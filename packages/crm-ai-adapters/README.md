@@ -2,7 +2,7 @@
 
 本包是同宿主公共 AI 与 CRM 的选装连接。普通 CRM Core 不依赖 AI。本包不认证成员、不启动 worker、不开事务、不调用模型，业务写入仅由原客户待办服务执行。
 
-入口 [renewal-task](src/renewal-task.ts) → 公共 [批准消费](../ai-native-server/src/approval-persistence.ts) → CRM [同事务参加者](../crm-core/src/renewal-task.ts) → 原 [待办服务](../crm-core/src/customer-task-service.ts) 与 [MySQL 仓储](../crm-core/src/customer-task-mysql.ts)。公开出口为 `@rental-os/crm-ai-adapters`，读取 CRM 合同走其正式 `/contracts`、参加者走 `/collaboration`。
+入口 [renewal-task](src/renewal-task.ts) → 公共 [批准消费](../ai-native-server/src/approval-persistence.ts) → CRM [同事务参加者](../crm-core/src/renewal-task.ts) → 原 [待办服务](../crm-core/src/customer-task-service.ts) 与 [PostgreSQL 仓储](../crm-core/src/customer-task-postgres.ts)。公开出口为 `@rental-os/crm-ai-adapters`，读取 CRM 合同走其正式 `/contracts`、参加者走 `/collaboration`。
 
 `prepareCrmRenewalAiAction` 从服务端冻结的获权输入生成动作及原提案引用。负责人 Task 内固定一个 `crm-renewal-followup` 动作槽位；业务操作键取原协作、租户、成员及客户，不随计划修订、Run 或持有者变化。提案输入和预览指向同一摘要，批准页面必须从原冻结输入显示客户、标题、截止时间、本人处理和依据，不能只显示摘要要求盲批。输入持久化、当前来源与页面装配仍由宿主负责。
 

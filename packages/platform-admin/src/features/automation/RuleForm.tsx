@@ -1,5 +1,5 @@
 /** 规则编辑沿静态目录和同源合同；保存、校验、发布分开，编辑使旧预览失效。 */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dayjs from "dayjs";
 import { AutomationRuleDefinitionSchema, type AutomationRuleDefinition, type AutomationSchedule } from "@rental-os/core-contracts/automation";
 import type { CoreEventValue } from "@rental-os/core-contracts/events";
@@ -19,8 +19,7 @@ type FormValue = { name: string; triggerKind: "event" | "platform_event" | "sche
   conditions: AutomationRuleDefinition["conditions"]; actionKind: "notification" | "core"; action?: string;
   title?: string; text?: string; input: Record<string, { kind: string; field?: string; value?: CoreEventValue }>;
   limits: AutomationRuleDefinition["limits"] };
-function initial(rule?: Rule): FormValue {
-  const d = rule?.definition;
+function initial(d?: AutomationRuleDefinition): FormValue {
   return { name: d?.name ?? "", triggerKind: d?.trigger.kind ?? "schedule", event: d?.trigger.kind === "event"
       ? `${d.trigger.coreId}:${d.trigger.type}:${d.trigger.version}` : d?.trigger.kind === "platform_event"
         ? `platform:${d.trigger.source}:${d.trigger.type}:${d.trigger.version}` : undefined,
@@ -36,23 +35,43 @@ function initial(rule?: Rule): FormValue {
 
 export function AutomationRuleForm({ rule, catalog, onSaved }: { rule?: Rule; catalog: AutomationCatalog; onSaved(rule: Rule): Promise<void> }) {
   const text = useAutomationText(), api = useAutomationApi(), runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch();
-  const [form] = Form.useForm<FormValue>(), defaults = useMemo(() => initial(rule), [rule]);
+  const [form] = Form.useForm<FormValue>(), defaults = useMemo(() => initial(rule?.definition), [rule]);
   const triggerKind = Form.useWatch("triggerKind", form), selectedEvent = Form.useWatch("event", form);
   const actionKind = Form.useWatch("actionKind", form), selectedAction = Form.useWatch("action", form);
   const event = catalog.events.find(item => eventKey(item) === selectedEvent), action = catalog.actions.find(item => actionKey(item) === selectedAction);
   const [dirty, setDirty] = useState(false), [error, setError] = useState<string>(), [pending, setPending] = useState(false);
   const [uncertain, setUncertain] = useState(false);
+  const [suggestionKey, setSuggestionKey] = useState<string>();
+  const suggestion = catalog.suggestions?.find(item => `${item.id}@${item.version}` === suggestionKey);
   const [approved, setApproved] = useState<{ hash: string; revision: number }>(), [preview, setPreview] = useState<AutomationSchedulePreview>();
   const inFlight = useRef<Promise<unknown> | null>(null);
-  const current = () => runtime.currentSessionEpoch() === epoch && runtime.getSession().sessionVerified && canManageAutomation(runtime.getSession().user);
-  const run = (work: () => Promise<unknown>) => {
+  const mounted = useRef(true), draftChanged = useRef(false), currentCatalog = useRef(catalog);
+  const suggestionRead = useRef<AbortController | null>(null);
+  currentCatalog.current = catalog;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; suggestionRead.current?.abort(); }; }, []);
+  const current = () => mounted.current && runtime.currentSessionEpoch() === epoch && runtime.getSession().sessionVerified && canManageAutomation(runtime.getSession().user);
+  const run = (work: () => Promise<unknown>, failureMessage = text("操作未确认成功，请读取原记录；不要重复发布。", "The operation was not confirmed. Read the original record before retrying.")) => {
     if (inFlight.current) return inFlight.current;
     if (!current()) return Promise.reject(new Error(text("会话已变化，请重新打开", "Session changed. Reopen this page.")));
     setPending(true); setError(undefined);
-    const request = work().catch(caught => { if (current()) setError(text("操作未确认成功，请读取原记录；不要重复发布。", "The operation was not confirmed. Read the original record before retrying.")); throw caught; })
+    const request = work().catch(caught => { if (current()) setError(failureMessage); throw caught; })
       .finally(() => { inFlight.current = null; if (current()) setPending(false); });
     inFlight.current = request; return request;
   };
+  const applySuggestion = () => run(async () => {
+    if (rule || dirty || draftChanged.current || uncertain || currentCatalog.current !== catalog || !suggestion) return;
+    const session = runtime.getSession(), controller = new AbortController();
+    suggestionRead.current = controller;
+    try {
+      // 旧目录只定位建议；填表前再读取当前权威，撤权或同版本内容变化均不能继续使用旧定义。
+      const fresh = await api.catalog(controller.signal);
+      if (!current() || runtime.getSession() !== session || currentCatalog.current !== catalog || draftChanged.current) return;
+      const available = fresh.suggestions.find(item => item.id === suggestion.id && item.version === suggestion.version);
+      if (!available || JSON.stringify(available.definition) !== JSON.stringify(suggestion.definition)) throw new Error("automation_suggestion_unavailable");
+      form.setFieldsValue(initial(structuredClone(available.definition)));
+      draftChanged.current = true; setDirty(true); setApproved(undefined); setPreview(undefined);
+    } finally { if (suggestionRead.current === controller) suggestionRead.current = null; }
+  }, text("配置建议读取失败或已失效，请重新打开规则页后重试。", "The suggestion could not be read or is no longer available. Reopen the rule page and try again."));
   function definition(values: FormValue): AutomationRuleDefinition {
     const e = catalog.events.find(item => eventKey(item) === values.event), a = catalog.actions.find(item => actionKey(item) === values.action);
     const input = Object.fromEntries(Object.entries(values.input ?? {}).filter(([, binding]) => binding?.kind).map(([key, binding]) => {
@@ -71,6 +90,7 @@ export function AutomationRuleForm({ rule, catalog, onSaved }: { rule?: Rule; ca
   const save = (_values: FormValue) => run(async () => {
     if (uncertain) throw new Error("original_save_requires_read");
     const valid = await api.validate(definition(form.getFieldsValue(true)));
+    if (!current()) return;
     try { const result = await api.save(valid.definition, rule); if (current()) { setDirty(false); await onSaved(result); } return result; }
     catch (error) { if (current()) setUncertain(true); throw error; }
   });
@@ -83,8 +103,20 @@ export function AutomationRuleForm({ rule, catalog, onSaved }: { rule?: Rule; ca
     {error && <Alert type="error" showIcon title={error} />}
     {!catalog.events.length && !catalog.actions.length && <Alert type="info" showIcon
       title={text("当前组合未登记业务事件和动作，可使用定时站内通知。", "No business events or actions are registered. Scheduled in-app notifications are available.")} />}
-    <Form form={form} layout="vertical" initialValues={defaults} disabled={pending} onValuesChange={() => { setDirty(true); setApproved(undefined); setPreview(undefined); }}
+    <Form form={form} layout="vertical" initialValues={defaults} disabled={pending} onValuesChange={() => { draftChanged.current = true; setDirty(true); setApproved(undefined); setPreview(undefined); }}
       onFinish={values => { void save(values).catch(() => undefined); }} scrollToFirstError>
+      {!rule && Boolean(catalog.suggestions?.length) && <FormSection title={text("从配置建议开始", "Start from a suggestion")}>
+        <Form.Item label={text("选择流程步骤", "Choose a workflow step")}>
+          <Select value={suggestionKey} placeholder={text("选择建议，也可以直接填写下方表单", "Choose a suggestion or fill in the form below")}
+            disabled={pending || dirty || uncertain} options={catalog.suggestions?.map(item => ({
+              value: `${item.id}@${item.version}`, label: `${item.definition.name} · v${item.version}`
+            }))} onChange={key => { if (current() && !draftChanged.current && !inFlight.current && !uncertain) setSuggestionKey(key); }} />
+        </Form.Item>
+        {suggestion && <p className={styles.note}>{suggestion.description}</p>}
+        <ActionButton variant="secondary" label={text("填入草稿", "Fill draft")} disabled={!suggestion || pending || dirty || uncertain} onAction={applySuggestion} />
+        <p className={styles.note}>{dirty ? text("已有草稿不会被建议覆盖。", "Suggestions do not overwrite an existing draft.")
+          : text("填入后可继续修改，保存草稿、校验和发布分别进行。", "Edit the suggested values, then save, validate and publish separately.")}</p>
+      </FormSection>}
       <Form.Item name="name" label={text("规则名称", "Rule name")} rules={required}><Input maxLength={100} /></Form.Item>
       <FormSection title={text("何时触发", "When to run")}>
         <Form.Item name="triggerKind" label={text("触发方式", "Trigger")}><Select options={[

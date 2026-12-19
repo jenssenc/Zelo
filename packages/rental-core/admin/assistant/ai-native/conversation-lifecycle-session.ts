@@ -4,10 +4,12 @@
  * a new key. Reconciliation reads the original receipt and never repeats writes. */
 import { AI_CONVERSATION_DRAFT_VERSION, AI_CONVERSATION_UNSTARTED_DRAFT_VERSION, AI_SCENE_CODES, validateAiConversationOperationDraft,
   type AiConversationCreateDraft, type AiConversationMutationDraft, type AiConversationUnstartedCloseDraft, type AiConversationOperationObservationDraft } from '@rental-os/shared';
+import { CoreAiPresetReferenceSchema, type CoreAiPresetReference } from '@rental-os/core-contracts/ai';
 
 type Command = AiConversationCreateDraft | AiConversationMutationDraft | AiConversationUnstartedCloseDraft;
+export type ConversationClosureProof = { operationKey: string; expectedRevision: number; turnId: string; originalInputRef: string };
 type Pending = { action: 'create' | 'archive' | 'delete' | 'release' | 'closeUnstarted'; command: Command;
-  binding?: { turnId: string; originalInputRef: string } };
+  binding?: Pick<ConversationClosureProof, 'turnId' | 'originalInputRef'> };
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Ports = {
   create(command: AiConversationCreateDraft, signal: AbortSignal): Promise<unknown>;
@@ -31,10 +33,12 @@ function pending(value: unknown): value is Pending {
   const command = value.command;
   if (command.draftVersion !== (value.action === 'closeUnstarted' ? AI_CONVERSATION_UNSTARTED_DRAFT_VERSION : AI_CONVERSATION_DRAFT_VERSION)
     || !id(command.operationKey) || command.operationKey.length > 128) return false;
-  const keys = value.action === 'create' ? ['draftVersion', 'operationKey', 'capabilityCode'] : ['draftVersion', 'operationKey', 'conversationId', 'expectedRevision',
+  const keys = value.action === 'create' ? ['draftVersion', 'operationKey', 'capabilityCode',
+    ...('capabilityPreset' in command ? ['capabilityPreset'] : [])] : ['draftVersion', 'operationKey', 'conversationId', 'expectedRevision',
     ...(value.action === 'closeUnstarted' ? ['turnId', 'originalInputRef'] : [])];
   if (Object.keys(command).length !== keys.length || Object.keys(command).some(key => !keys.includes(key))) return false;
   return value.action === 'create' ? AI_SCENE_CODES.includes(command.capabilityCode as AiConversationCreateDraft['capabilityCode'])
+    && (!('capabilityPreset' in command) || CoreAiPresetReferenceSchema.safeParse(command.capabilityPreset).success)
     : id(command.conversationId) && Number.isSafeInteger(command.expectedRevision) && (command.expectedRevision as number) >= 1 && (command.expectedRevision as number) < 4294967294
       && (value.action !== 'closeUnstarted' || object(value.binding) && command.turnId === value.binding.turnId && command.originalInputRef === value.binding.originalInputRef);
 }
@@ -66,11 +70,14 @@ export class ConversationLifecycleSession {
       || 'conversationId' in original.command && value.conversationId !== original.command.conversationId) throw Error('AI_RESULT_UNKNOWN');
     return structuredClone(value);
   }
-  create = (capabilityCode: AiConversationCreateDraft['capabilityCode']) => this.send('create', { capabilityCode });
+  create = (capabilityCode: AiConversationCreateDraft['capabilityCode'], capabilityPreset?: CoreAiPresetReference) => this.send('create', {
+    capabilityCode, ...(capabilityPreset ? { capabilityPreset: CoreAiPresetReferenceSchema.parse(capabilityPreset) } : {}),
+  });
   mutate = (action: 'archive' | 'delete', conversationId: string, expectedRevision: number) => this.send(action, { conversationId, expectedRevision });
   close = (action: 'release' | 'closeUnstarted', conversationId: string, expectedRevision: number, turnId: string, originalInputRef: string) =>
     this.send(action, { conversationId, expectedRevision, ...(action === 'closeUnstarted' ? { turnId, originalInputRef } : {}) }, { turnId, originalInputRef });
-  private async send(action: Pending['action'], fields: { capabilityCode: AiConversationCreateDraft['capabilityCode'] } | { conversationId: string; expectedRevision: number; turnId?: string; originalInputRef?: string }, binding?: Pending['binding']) {
+  private async send(action: Pending['action'], fields: { capabilityCode: AiConversationCreateDraft['capabilityCode']; capabilityPreset?: CoreAiPresetReference }
+    | { conversationId: string; expectedRevision: number; turnId?: string; originalInputRef?: string }, binding?: Pending['binding']) {
     this.check(); if (this.request) throw Error('AI_BUSY');
     if (this.state.locked || !this.storage) throw Error('AI_RESULT_UNKNOWN');
     const controller = new AbortController(); this.request = controller;
@@ -104,7 +111,8 @@ export class ConversationLifecycleSession {
       throw failure;
     } finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   }
-  completeClosure = async (complete: (proof: { operationKey: string; expectedRevision: number; turnId: string; originalInputRef: string }, acknowledge: () => void) => Promise<void>) => {
+  completeClosure = async (complete: (proof: ConversationClosureProof,
+    acknowledge: () => void, signal: AbortSignal) => Promise<void>) => {
     this.check(); if (this.request) throw Error('AI_BUSY');
     const marker = this.storage?.getItem(this.key); if (!marker || marker.length > JOURNAL_MAX_LENGTH) throw Error('AI_RESULT_UNKNOWN');
     const original: unknown = JSON.parse(marker);
@@ -117,7 +125,7 @@ export class ConversationLifecycleSession {
       await complete({ operationKey: original.command.operationKey, expectedRevision: original.command.expectedRevision, ...original.binding }, () => {
         this.check(controller.signal); this.clear(marker); acknowledged = true;
         this.publish({ locked: false, receipt: null, feedback: 'recorded' });
-      });
+      }, controller.signal);
       if (!acknowledged) throw Error('AI_RESULT_UNKNOWN');
     } finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   };

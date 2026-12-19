@@ -1,4 +1,5 @@
 import type { ReactNode, ComponentType } from "react";
+import { CoreAgentReference } from "@rental-os/platform-admin/core";
 import dayjs from "dayjs";
 import { formatRentalMoney, type RentalFundingBalance, type RentalOrder } from "@rental-os/rental-core";
 import { useLocale } from "@rental-os/platform-admin/locale";
@@ -30,6 +31,9 @@ export function OrderDetailSummary({ order, funding, fundingState, deliveryAddre
   return <section className={styles.overview} data-copilot-detail="" data-copilot-record={order.id} data-copilot-id={order.id} data-copilot-label={order.orderNo} aria-label={t("订单概览")}>
     <div>
       <div className={styles.identity}>
+        <CoreAgentReference kind="record" id={order.id} revision={order.updatedAt} label={order.orderNo} skills={["orders"]}
+          facts={[{ label: t("状态"), value: t(detailStatusLabels[order.status]) },
+            { label: t("当前应还时间"), value: date(end) }]} />
         <span data-copilot-field="status" data-copilot-label={t("状态")}><DataTableStatus variant="soft" tone={tone}>{t(detailStatusLabels[order.status])}</DataTableStatus></span>
         <span className={styles.customer}><CustomerPreview customerId={order.customerId} name={order.customerName} type={order.customerType} snapshot /></span>
         <span className={styles.secondary}>{t(order.customerType === "corporate" ? "企业客户" : "个人客户")} · {t(detailFulfillmentLabels[order.fulfillmentMode] ?? order.fulfillmentMode)}</span>

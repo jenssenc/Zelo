@@ -3,16 +3,30 @@ import { CoreOpenApiContributionSchema, coreOpenApiSchema, type CoreOpenApiContr
 import { z } from "zod";
 import { CRM_HTTP, CRM_HTTP_BASE, CrmErrorBodySchema, crmHttpActionId } from "./http";
 import { CrmTimeZoneSchema, CrmSettingsSchema, CrmPipelineSchema } from "./contracts";
+import { CrmDuplicateQuerySchema } from "./duplicate-contracts";
+import { CrmOutreachControlsInputSchema } from "./outreach-delivery-contracts";
+import { CrmOutreachPendingSchema } from "./outreach-feedback-pending-contracts";
+import { CrmLeadOutreachPendingSchema } from "./lead-outreach-feedback-contracts";
+import { CrmDiscoveryFieldsSchema } from "./acquisition-discovery-contracts";
 
 /** 公共转换器故意拒绝 Effects；只显式记录 CRM 已知校验，不静默丢掉未来的新约束。 */
 function crmOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   if (schema instanceof z.ZodOptional) return crmOpenApiSchema(schema.unwrap());
+  if (schema instanceof z.ZodNullable) {
+    const value: Record<string, unknown> = { ...crmOpenApiSchema(schema.unwrap()), nullable: true };
+    if (Array.isArray(value.enum)) value.enum = [...value.enum, null];
+    return value;
+  }
   if (schema instanceof z.ZodRecord && schema.keySchema instanceof z.ZodString && schema.keySchema._def.checks.length === 0)
     return { type: "object", additionalProperties: crmOpenApiSchema(schema.valueSchema) };
   if (schema instanceof z.ZodEffects) {
     const rule = schema === CrmTimeZoneSchema ? "有效 IANA 时区，由服务端 Intl.DateTimeFormat 验证"
       : schema === CrmSettingsSchema ? "来源 id 唯一，defaultSourceId 指向 active 来源"
-      : schema === CrmPipelineSchema ? "流程内阶段 id 唯一，阶段进入条件不得重复" : undefined;
+      : schema === CrmPipelineSchema ? "流程内阶段 id 唯一，阶段进入条件不得重复"
+      : schema === CrmDuplicateQuerySchema ? "名称或至少一个联系方式必填；联系值沿原联系点规范化规则验证"
+      : schema === CrmOutreachControlsInputSchema ? "已启用安静时段的开始与结束分钟不得相同；跨午夜按原CRM时区解释"
+      : schema === CrmOutreachPendingSchema || schema === CrmLeadOutreachPendingSchema ? "linked状态必须包含原关联结果；pending状态不得包含关联结果"
+      : schema === CrmDiscoveryFieldsSchema ? "查询必须包含名称且字段不得重复" : undefined;
     if (!rule || schema._def.effect.type !== "refinement") throw new Error("CRM OpenAPI 存在未登记的运行时转换或校验");
     return { ...crmOpenApiSchema(schema.innerType()), "x-crm-runtime-validation": rule };
   }
@@ -30,6 +44,9 @@ function crmOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   }
   if (schema instanceof z.ZodDiscriminatedUnion)
     return { oneOf: schema.options.map((option: z.ZodTypeAny) => crmOpenApiSchema(option)), discriminator: { propertyName: schema.discriminator } };
+  // 普通联合使用标准 anyOf，允许重叠备选；每个分支仍完整经过原结构/运行校验转换。
+  if (schema instanceof z.ZodUnion)
+    return { anyOf: schema.options.map((option: z.ZodTypeAny) => crmOpenApiSchema(option)) };
   return coreOpenApiSchema(schema);
 }
 
@@ -58,7 +75,8 @@ export function createCrmOpenApi(): CoreOpenApiContribution {
         403: { description: "当前Core/成员/业务授权不足", content: json("crm.Error") },
         404: { description: "对象不存在或不在当前可读范围", content: json("crm.Error") },
         409: { description: "修订、状态或原操作键冲突；核对原操作，不自动换键重做", content: json("crm.Error") },
-        500: { description: "存储或宿主执行失败；写入结果未明时按原操作键核对，不能自动换键重发" }
+        500: { description: "存储或宿主执行失败；写入结果未明时按原操作键核对，不能自动换键重发" },
+        503: { description: "当前宿主、数据或所需文件/执行能力不可用；已保存的原操作和结果仍按所属读取入口核对" }
       }
     };
     if ("body" in definition) {

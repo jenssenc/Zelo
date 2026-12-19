@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { CrmIdSchema } from "./contract-values";
 import { CrmCustomerPageSchema, CrmCustomerQuerySchema } from "./customer-contracts";
+import { CrmLeadRecordCandidatePageSchema, CrmLeadRecordQuerySchema } from "./lead-record-contracts";
 import { CommitCrmLeadConversionSchema, CrmLeadConversionLookupSchema, CrmLeadConversionOptionsSchema,
   CrmLeadConversionPreviewSchema, CrmLeadConversionResultSchema, CrmLeadConversionSelectionSchema } from "./lead-conversion-contracts";
 
@@ -9,6 +10,8 @@ const params = z.object({ leadId: CrmIdSchema }).strict();
 const base = "leads/:leadId/conversion";
 const read = { method: "GET", params, resource: "lead", permission: "read", purpose: "business", startsNewBusiness: false } as const;
 export const CRM_LEAD_CONVERSION_HTTP = {
+  leadConversionRecords: { ...read, method: "POST", permission: "convert", path: `${base}/records/query`, body: CrmLeadRecordQuerySchema,
+    response: CrmLeadRecordCandidatePageSchema, summary: "读取本线索当前获权的活动和附件交接候选" },
   leadConversionCustomers: { ...read, method: "POST", permission: "convert", path: `${base}/customers/query`, body: CrmCustomerQuerySchema,
     response: CrmCustomerPageSchema, summary: "读取本人且同主体类型的转化客户候选及同范围总数" },
   leadConversionOptions: { ...read, permission: "convert", path: `${base}/options`, response: CrmLeadConversionOptionsSchema, summary: "读取线索转化可用销售流程及字段范围" },

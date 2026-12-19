@@ -16,7 +16,14 @@ import { ENTERPRISE_COMPONENT_SCHEMAS } from "./http-openapi-enterprise-schemas"
 import { ENTERPRISE_ORDER_DELEGATION_SCHEMAS } from "./http-openapi-enterprise-order-delegation-schemas";
 import { RENTAL_ORDER_COMPONENT_SCHEMAS } from "./http-openapi-rental-order-schemas";
 import { RENTAL_ASSET_SCHEDULE_SCHEMAS } from "./http-openapi-asset-schedule";
+import { RENTAL_ACQUISITION_SCHEMAS } from "./http-openapi-asset-acquisitions";
+import { RENTAL_LOT_SCHEMAS } from "./http-openapi-operating-lots";
+import { RENTAL_RECEIPT_COST_SCHEMAS } from "./http-openapi-receipt-costs";
+import { ORDER_RENT_BASIS_SCHEMA, ORDER_RENT_CONFIRMATION_SCHEMAS } from "./http-openapi-order-rent-basis";
+import { RENTAL_WORK_ORDER_COST_SCHEMAS } from "./http-openapi-work-order-costs";
+import { RENTAL_COMPOSITION_SCHEMAS } from "./http-openapi-fixed-compositions";
 import { RENTAL_ASSET_PROFILE_SCHEMAS } from "./http-openapi-asset-operating-profile";
+import { RENTAL_RECEIVING_SOURCE_SCHEMAS } from "./http-openapi-asset-receiving-sources";
 import { RENTAL_ASSET_TRANSFER_SCHEMAS } from "./http-openapi-asset-transfers";
 import { RENTAL_ASSET_CONTROL_SCHEMAS } from "./http-openapi-asset-controls";
 import { RENTAL_ORDER_DOCUMENT_COMPONENT_SCHEMAS } from "./http-openapi-rental-order-document-schemas";
@@ -33,7 +40,15 @@ import { adminContainerRadiusInput, adminControlRadiusInput, storedAdminRadiusSc
 export const RENTAL_HTTP_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
   ...RENTAL_MARKETING_SCHEMAS,
   ...RENTAL_ASSET_SCHEDULE_SCHEMAS,
+  ...RENTAL_ACQUISITION_SCHEMAS,
+  ...RENTAL_LOT_SCHEMAS,
+  ...RENTAL_RECEIPT_COST_SCHEMAS,
+  ...RENTAL_WORK_ORDER_COST_SCHEMAS,
+  OrderRentBasis: ORDER_RENT_BASIS_SCHEMA,
+  ...ORDER_RENT_CONFIRMATION_SCHEMAS,
+  ...RENTAL_COMPOSITION_SCHEMAS,
   ...RENTAL_ASSET_PROFILE_SCHEMAS,
+  ...RENTAL_RECEIVING_SOURCE_SCHEMAS,
   ...RENTAL_ASSET_TRANSFER_SCHEMAS,
   ...RENTAL_ASSET_CONTROL_SCHEMAS,
   RentalClientContributionContext: objectOf({ audience: { type: "string", enum: ["client", "staff"] },

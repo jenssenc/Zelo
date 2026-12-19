@@ -52,7 +52,7 @@ export function createCategoryGovernanceApi(request: AdminRuntime["request"]) {
   opening: (code: string, data: SaveCategoryOpeningRequest) => request<unknown>(`/platform/rental-categories/${encodeURIComponent(code)}/opening-policy`, { method: "put", data }),
   policy: (code: string, id: string, data: SaveCategoryVersionPolicyRequest) => request<CategoryVersionView>(`/platform/rental-categories/${encodeURIComponent(code)}/versions/${encodeURIComponent(id)}/adoption-policy`, { method: "put", data }),
   audits: async (code: string) => readCategoryGovernanceAudits(await request<unknown>(`/platform/rental-categories/${encodeURIComponent(code)}/audits`), code),
-  catalog: () => request<{ dynamicCreationEnabled: boolean; templates: Array<{ id: "serialized" | "quantity" | "kit"; revision: string; definition: RentalCategoryDefinition }>; capabilities: Array<RentalCapabilityModuleDefinition & { implemented: boolean;
+  catalog: () => request<{ dynamicCreationEnabled: boolean; templates: Array<{ id: NonNullable<PreviewRentalCategoryCreationRequest["templateId"]>; revision: string; definition: RentalCategoryDefinition }>; capabilities: Array<RentalCapabilityModuleDefinition & { implemented: boolean;
     composition?: RentalCapabilityCompositionContract & { points: RentalCapabilityHookPoint[]; order: number } }>; pricingStrategies: Array<{ code: string; implementationVersion: string }> }>("/platform/rental-categories/capability-catalog")
   };
 }

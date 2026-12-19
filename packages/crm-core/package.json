@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/crm-core",
-  "version": "0.1.25",
+  "version": "0.16.0",
   "private": true,
   "license": "MIT",
   "description": "独立CRM客户、原服务记录与受权跟进",
@@ -8,6 +8,12 @@
   "types": "dist/index.d.ts",
   "typesVersions": {
     "*": {
+      "automation": [
+        "dist/automation.d.ts"
+      ],
+      "events": [
+        "dist/events.d.ts"
+      ],
       "contracts": [
         "dist/contracts.d.ts"
       ],
@@ -20,8 +26,8 @@
       "openapi": [
         "dist/openapi.d.ts"
       ],
-      "mysql": [
-        "dist/mysql.d.ts"
+      "postgres": [
+        "dist/postgres.d.ts"
       ],
       "platform-host": [
         "dist/platform-host.d.ts"
@@ -43,10 +49,21 @@
       ],
       "opportunity-contracts": [
         "dist/opportunity-contracts.d.ts"
+      ],
+      "ai": [
+        "dist/ai.d.ts"
       ]
     }
   },
   "exports": {
+    "./automation": {
+      "types": "./dist/automation.d.ts",
+      "default": "./dist/automation.js"
+    },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "default": "./dist/events.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -67,9 +84,9 @@
       "types": "./dist/openapi.d.ts",
       "default": "./dist/openapi.js"
     },
-    "./mysql": {
-      "types": "./dist/mysql.d.ts",
-      "default": "./dist/mysql.js"
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "default": "./dist/postgres.js"
     },
     "./platform-host": {
       "types": "./dist/platform-host.d.ts",
@@ -95,6 +112,10 @@
     "./opportunity-contracts": {
       "types": "./dist/opportunity-contracts.d.ts",
       "default": "./dist/opportunity-contracts.js"
+    },
+    "./ai": {
+      "types": "./dist/ai.d.ts",
+      "default": "./dist/ai.js"
     }
   },
   "scripts": {
@@ -121,7 +142,8 @@
     "@rental-os/platform-server": "0.1.0",
     "@rental-os/platform-contracts": "0.1.0",
     "@rental-os/core-host": "0.1.0",
-    "@rental-os/platform-admin": "0.1.0"
+    "@rental-os/platform-admin": "0.1.0",
+    "@rental-os/ai-native-server": "0.2.1"
   },
   "peerDependenciesMeta": {
     "@dnd-kit/core": {
@@ -152,6 +174,9 @@
       "optional": true
     },
     "@rental-os/platform-admin": {
+      "optional": true
+    },
+    "@rental-os/ai-native-server": {
       "optional": true
     }
   }

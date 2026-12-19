@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "outDir": "dist-client-ai", "noEmitOnError": true },
+  "include": ["src/client-ai-data.ts"],
+  "exclude": ["dist", "dist-client-ai"]
+}

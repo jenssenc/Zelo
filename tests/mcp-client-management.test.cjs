@@ -66,7 +66,7 @@ test('missing/mismatched reviews, policy expansion, caller claims and non-SaaS i
     if (kind === 'missing') f.review = undefined; if (kind === 'callback') command.registration.redirectUris = ['https://other.example.invalid/callback']; if (kind === 'scope') command.registration.scopes = ['rental.order.write'];
     if (kind === 'expiry') f.review.expiresAt = 1; if (kind === 'review-ref') f.review.reference = '';
     if (kind === 'review-getter') f.reviewHook = row => { Object.defineProperty(row, 'reference', { enumerable: true, get() { getters++; return 'forged-review'; } }); return row; };
-    if (kind === 'tenant-admin') { f.user.isSaasAdmin = false; f.user.isPlatformAdmin = true; } if (kind === 'memory') f.mysql = false; if (kind === 'password') f.user.mustChangePassword = true;
+    if (kind === 'tenant-admin') { f.user.isSaasAdmin = false; f.user.isPlatformAdmin = true; } if (kind === 'memory') f.postgres = false; if (kind === 'password') f.user.mustChangePassword = true;
     if (kind === 'staff') { f.payload.aud = 'staff'; f.management = createOriginalMcpPublicClientManagement({ registration: api.captureRegisteredPublicClient, receipt: api.capturePublicClientRegistrationReceipt }, f.auth, f.browser(), f.readonly, f.logs, f.reviews); f.registry = api.createPrismaPublicClientRegistry(f.database, f.management); }
     if (kind === 'caller-actor') command.actorId = 'administrator';
     await assert.rejects(() => f.registry.save(command, signal()), undefined, kind); assert.deepEqual(f.state.clients, {}); assert.deepEqual(f.state.operations, {}); assert.deepEqual(f.audits, []); assert.equal(getters, 0);

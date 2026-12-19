@@ -32,6 +32,8 @@ export { InfoPopover } from "./InfoPopover";
 export { Input } from "./Input";
 export { SearchField } from "./SearchField";
 export { DataTableLeading } from "./data-table/DataTable";
+export { PageStack } from "./PageStack";
+export { DataTableLabel } from "./data-table/DataTableLabel";
 export { DataTableText } from "./data-table/DataTableText";
 export { CardBadge, CardFacts, CardList, CardSecondary, CardSection } from "./data-table/RecordCard";
 export { DataTableMoney } from "./data-table/DataTableMoney";

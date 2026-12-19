@@ -16,6 +16,7 @@ export interface ClientViewState {
   readonly receiptError?: ClientError["code"];
   readonly feedback?: ClientOperationResult | { readonly status: "error"; readonly code: ClientError["code"] };
   readonly busy: boolean;
+  readonly sessionBusy: boolean;
   readonly scopeChoices: readonly ClientScopeChoice[];
 }
 const code = (error: unknown): ClientError["code"] => error instanceof ClientError ? error.code : "unavailable";
@@ -26,7 +27,7 @@ export function createClientView(runtime: ClientRuntime, store?: ClientOperation
   let generation = 0, readSequence = 0, sessionAttempt = 0, disposed = false, suspended = false;
   let queuedDestination: ClientDestination | undefined;
   let state: ClientViewState = { session: runtime.getSnapshot(), generation, request: { params: {}, search: "" },
-    page: { status: "idle" }, pending: [], busy: false, scopeChoices: [] };
+    page: { status: "idle" }, pending: [], busy: false, sessionBusy: false, scopeChoices: [] };
   const current = (value: number) => !disposed && value === generation;
   function update(patch: Partial<ClientViewState>) {
     if (disposed) return;
@@ -92,12 +93,14 @@ export function createClientView(runtime: ClientRuntime, store?: ClientOperation
       else { void reload(); void choices(expected); }
     });
   });
-  async function sessionChange(work: () => Promise<void>) {
+  async function sessionChange(work: () => Promise<void>, replace = false) {
+    if (state.sessionBusy && !replace) return;
     const attempt = ++sessionAttempt;
+    update({ sessionBusy: true, feedback: undefined });
     try { await work(); }
     catch (error) {
       if (!disposed && attempt === sessionAttempt && code(error) !== "stale") update({ feedback: { status: "error", code: code(error) } });
-    }
+    } finally { if (!disposed && attempt === sessionAttempt) update({ sessionBusy: false }); }
   }
   async function action(work: () => Promise<ClientOperationResult>) {
     if (state.busy) return;
@@ -128,7 +131,7 @@ export function createClientView(runtime: ClientRuntime, store?: ClientOperation
       runtime.invalidate();
       clear(state.destination && { routeId: state.destination.routeId });
     },
-    resume() { suspended = false; return sessionChange(() => runtime.refresh()); },
+    resume() { suspended = false; return sessionChange(() => runtime.refresh(), true); },
     async scan(value: string): Promise<ClientDestination | undefined> {
       if (!state.destination || state.busy) return;
       const expected = generation;
@@ -140,7 +143,10 @@ export function createClientView(runtime: ClientRuntime, store?: ClientOperation
       } catch (error) { if (current(expected) && code(error) !== "stale") update({ feedback: { status: "error", code: code(error) } }); }
     },
     signIn(fields: Readonly<Record<string, string>>) { return sessionChange(() => runtime.signIn(fields)); },
-    signOut() { queuedDestination = undefined; return sessionChange(() => runtime.signOut()); },
+    signOut() { queuedDestination = undefined; return sessionChange(() => runtime.signOut(), true); },
+    changePassword(input: { readonly currentPassword: string; readonly newPassword: string }) {
+      return sessionChange(() => runtime.changePassword(input));
+    },
     selectScope(id: string) { return sessionChange(() => runtime.selectScope(id)); },
     refreshSession() { return sessionChange(() => runtime.refresh()); },
     execute(actionId: string, values: Readonly<Record<string, string>>) {

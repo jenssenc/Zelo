@@ -165,7 +165,8 @@ export interface CategoryPreparationPreview {
     capabilities?: Array<{ code: RentalCapability; status: string; revision: number; implementationVersion: string; configVersion: string; config: RentalCapabilityConfig }> };
 }
 export interface CreateCategoryDraftRequest { sourceVersionId: string; versionLabel: string; reason: string }
-export const RENTAL_CATEGORY_TEMPLATE_IDS = ["serialized", "quantity", "kit"] as const;
+export const RENTAL_INDUSTRY_TEMPLATE_IDS = ["venue", "event_equipment", "apparel"] as const;
+export const RENTAL_CATEGORY_TEMPLATE_IDS = ["serialized", "quantity", "kit", ...RENTAL_INDUSTRY_TEMPLATE_IDS] as const;
 export interface PreviewRentalCategoryCreationRequest {
   code: string;
   name: string;

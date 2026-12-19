@@ -10,7 +10,7 @@ import { RENTAL_CORE_ID, RENTAL_CORE_SCOPE, RENTAL_CORE_VERSION } from "./core-i
 import { createRentalDataRelease, readRentalPrismaSchema, RENTAL_DATA_MIGRATIONS,
   RENTAL_DATA_READABLE, RENTAL_DATA_VERSION, RENTAL_PRISMA_SCHEMA } from "./data";
 import { createRentalPrismaContribution } from "./prisma-schema";
-import { createRentalMysqlDataPlanFromRelease } from "./mysql-data";
+import { createRentalPostgresDataPlanFromRelease } from "./postgres-data";
 
 export function readRentalDataPackage(files: ReadonlyMap<string, Uint8Array>,
   input: CoreDeploymentLock["cores"][number], host: CoreHostVersions, legacyApiRoutes: readonly string[] = []) {
@@ -40,7 +40,7 @@ function readDataPackage(files: ReadonlyMap<string, Uint8Array>, input: CoreDepl
   const openapi = pin.manifest.entries.openapi
     ? CoreOpenApiContributionSchema.parse(JSON.parse(Buffer.from(required(pin.manifest.entries.openapi)).toString("utf8"))) : undefined;
   return { manifest: pin.manifest, sha256: pin.sha256, release, schema,
-    openapi, prisma: createRentalPrismaContribution(schema), dataPlan: createRentalMysqlDataPlanFromRelease(release) };
+    openapi, prisma: createRentalPrismaContribution(schema), dataPlan: createRentalPostgresDataPlanFromRelease(release) };
 }
 
 function requireOrdinaryDirectory(directory: string): string {

@@ -51,7 +51,8 @@ function fixedRegistration(registration: CoreServerRegistration): CoreServerRegi
     ...(server.initialization ? { initialization: Object.freeze({ initialize: server.initialization.initialize.bind(server.initialization) }) } : {}),
     ...(server.assessRemoval ? { assessRemoval: server.assessRemoval.bind(server) } : {})
   });
-  return { manifest: registration.manifest, server: contribution };
+  return { manifest: registration.manifest, server: contribution,
+    ...(registration.ai ? { ai: registration.ai } : {}) };
 }
 
 function dataAvailable(data: CoreDataContract, observation: CoreDataObservation["platform"] | undefined): boolean {
@@ -63,18 +64,33 @@ function dataAvailable(data: CoreDataContract, observation: CoreDataObservation[
       && migration.sha256 === data.migrations[position].sha256));
 }
 
-/** 清单由唯一schema解析，实际服务从受控组合直接传入，与发行锁的源码/版本逐项匹配。 */
-export function createCoreDeployedCatalogue(input: {
+export interface CoreDeployedCatalogueDefinition {
   lock: CoreDeploymentLock;
   registrations: readonly CoreServerRegistration[];
+  /** 当前已装配Controller的同源政策；未提供HTTP的Core可以省略，缺政策的路由仍默认拒绝。 */
+  http?: readonly CoreHttpContribution[];
+}
+export interface CoreDeploymentSources {
   observations?: CoreDeploymentObservationSource;
   /** 明确选择旧账桥接；不得同时提供新装观察，升级预检仍须专用旧账方案。 */
   historical?: CoreHistoricalDataSource;
-  /** 当前已装配Controller的同源政策；未提供HTTP的Core可以省略，缺政策的路由仍默认拒绝。 */
-  http?: readonly CoreHttpContribution[];
-}): CoreDeployedCatalogue {
+}
+
+function requireDeploymentSource(input: CoreDeploymentSources): void {
   if (Boolean(input.observations) === Boolean(input.historical))
     throw new CoreAccessError("core_unavailable", "必须且只能选择一种真实迁移账读取器");
+}
+
+/** 清单由唯一schema解析，实际服务从受控组合直接传入，与发行锁的源码/版本逐项匹配。 */
+export function createCoreDeployedCatalogue(input: CoreDeployedCatalogueDefinition & CoreDeploymentSources): CoreDeployedCatalogue {
+  requireDeploymentSource(input);
+  return createCoreDeployedCatalogueFactory(input)(input);
+}
+
+/** 固定部署的清单/服务方法/HTTP政策只核定一次；每个事务另绑定自己的真实观察。
+ * 工厂不保存任何准入结果、迁移账或物理状态，部署变更必须重新建立工厂。 */
+export function createCoreDeployedCatalogueFactory(input: CoreDeployedCatalogueDefinition):
+  (sources: CoreDeploymentSources) => CoreDeployedCatalogue {
   const lock = CoreDeploymentLockSchema.parse(input.lock);
   const capabilityIssues = checkPlatformDataCapabilities(lock);
   if (capabilityIssues.length) throw new CoreAccessError("core_unavailable", capabilityIssues.map(issue => `${issue.owner}:${issue.field} ${issue.message}`).join("\n"));
@@ -110,61 +126,66 @@ export function createCoreDeployedCatalogue(input: {
         throw new CoreAccessError("core_unavailable", "所选平台能力的 Core 数据前置尚未就绪");
     }
   };
-  const catalogue: CoreDeployedCatalogue = {
-    http: policies.registry,
-    async requireDataCapabilityAvailable(capabilityId) {
-      const release = capabilities.get(capabilityId);
-      if (!release) throw new CoreAccessError("core_unavailable", "该数据能力未在当前部署选择");
-      if (input.historical) {
-        const observed = await input.historical.read();
-        requireHistoricalDataContract(observed, "platform", lock.platform.data);
-        requireHistoricalDataContract(observed, `capability:${release.id}`, release.data);
-        for (const prerequisite of release.prerequisites.cores) {
-          const pin = pins.get(prerequisite.coreId);
-          if (!pin) throw new CoreAccessError("core_unavailable", "旧账桥接缺少能力依赖的Core");
-          requireHistoricalDataContract(observed, `core:${prerequisite.coreId}`, pin.manifest.data);
-        }
-      } else requireCapabilityData(release, CoreDataObservationSchema.parse(await input.observations!.read()));
-    },
-    get registrations() {
-      // ReadonlyMap只约束类型；返回隔离清单，调用方改副本不能改本次部署。
-      return new Map([...registrations].map(([id, registration]) => [id,
-        { manifest: CoreManifestSchema.parse(registration.manifest), server: registration.server }]));
-    },
-    availability: {
-      requireRegistered,
-      async requireAvailable(coreId) {
-        await requireRegistered(coreId);
-        const pin = pins.get(coreId)!;
-        const required = pin.manifest.requires.flatMap(requirement => {
-          const release = capabilities.get(requirement.capability);
-          return release ? [release] : [];
-        });
-        if (input.historical) {
-          const observed = await input.historical.read();
+  return (sources: CoreDeploymentSources): CoreDeployedCatalogue => {
+    requireDeploymentSource(sources);
+    const { observations, historical } = sources;
+    const catalogue: CoreDeployedCatalogue = {
+      http: policies.registry,
+      async requireDataCapabilityAvailable(capabilityId) {
+        const release = capabilities.get(capabilityId);
+        if (!release) throw new CoreAccessError("core_unavailable", "该数据能力未在当前部署选择");
+        if (historical) {
+          const observed = await historical.read();
           requireHistoricalDataContract(observed, "platform", lock.platform.data);
-          requireHistoricalDataContract(observed, `core:${coreId}`, pin.manifest.data);
-          for (const release of required) {
-            requireHistoricalDataContract(observed, `capability:${release.id}`, release.data);
-            for (const prerequisite of release.prerequisites.cores) {
-              const dependency = pins.get(prerequisite.coreId);
-              if (!dependency) throw new CoreAccessError("core_unavailable", "旧账桥接缺少能力依赖的Core");
-              requireHistoricalDataContract(observed, `core:${prerequisite.coreId}`, dependency.manifest.data);
-            }
+          requireHistoricalDataContract(observed, `capability:${release.id}`, release.data);
+          for (const prerequisite of release.prerequisites.cores) {
+            const pin = pins.get(prerequisite.coreId);
+            if (!pin) throw new CoreAccessError("core_unavailable", "旧账桥接缺少能力依赖的Core");
+            requireHistoricalDataContract(observed, `core:${prerequisite.coreId}`, pin.manifest.data);
           }
-          return;
+        } else requireCapabilityData(release, CoreDataObservationSchema.parse(await observations!.read()));
+      },
+      get registrations() {
+        // ReadonlyMap只约束类型；返回隔离清单，调用方改副本不能改本次部署。
+        return new Map([...registrations].map(([id, registration]) => [id,
+          { manifest: structuredClone(registration.manifest), server: registration.server,
+            ...(registration.ai ? { ai: registration.ai } : {}) }]));
+      },
+      availability: {
+        requireRegistered,
+        async requireAvailable(coreId) {
+          await requireRegistered(coreId);
+          const pin = pins.get(coreId)!;
+          const required = pin.manifest.requires.flatMap(requirement => {
+            const release = capabilities.get(requirement.capability);
+            return release ? [release] : [];
+          });
+          if (historical) {
+            const observed = await historical.read();
+            requireHistoricalDataContract(observed, "platform", lock.platform.data);
+            requireHistoricalDataContract(observed, `core:${coreId}`, pin.manifest.data);
+            for (const release of required) {
+              requireHistoricalDataContract(observed, `capability:${release.id}`, release.data);
+              for (const prerequisite of release.prerequisites.cores) {
+                const dependency = pins.get(prerequisite.coreId);
+                if (!dependency) throw new CoreAccessError("core_unavailable", "旧账桥接缺少能力依赖的Core");
+                requireHistoricalDataContract(observed, `core:${prerequisite.coreId}`, dependency.manifest.data);
+              }
+            }
+            return;
+          }
+          // 能力可以依赖另一 Core 的数据；仅此情形需要完整组合观察，普通 Core 仍读取原目标。
+          const observed = CoreDataObservationSchema.parse(await observations!.read(required.length ? undefined : coreId));
+          if (!dataAvailable(lock.platform.data, observed.platform))
+            throw new CoreAccessError("core_unavailable", "平台实际数据或迁移执行状态尚未就绪");
+          const core = observed.cores.find(item => item.coreId === coreId);
+          if (!dataAvailable(pin.manifest.data, core))
+            throw new CoreAccessError("core_unavailable", "该Core实际数据或迁移执行状态尚未就绪");
+          for (const release of required) requireCapabilityData(release, observed);
         }
-        // 能力可以依赖另一 Core 的数据；仅此情形需要完整组合观察，普通 Core 仍读取原目标。
-        const observed = CoreDataObservationSchema.parse(await input.observations!.read(required.length ? undefined : coreId));
-        if (!dataAvailable(lock.platform.data, observed.platform))
-          throw new CoreAccessError("core_unavailable", "平台实际数据或迁移执行状态尚未就绪");
-        const core = observed.cores.find(item => item.coreId === coreId);
-        if (!dataAvailable(pin.manifest.data, core))
-          throw new CoreAccessError("core_unavailable", "该Core实际数据或迁移执行状态尚未就绪");
-        for (const release of required) requireCapabilityData(release, observed);
       }
-    }
+    };
+    Object.freeze(catalogue.availability);
+    return Object.freeze(catalogue);
   };
-  Object.freeze(catalogue.availability);
-  return Object.freeze(catalogue);
 }

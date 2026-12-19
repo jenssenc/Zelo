@@ -1,8 +1,9 @@
-/** Rental订单/资产/库存/检查与工单的私有MySQL视图；公共Core合同不携带生成模型或整库写权限。 */
+/** Rental订单/资产/库存/检查与工单的私有PostgreSQL视图；公共Core合同不携带生成模型或整库写权限。 */
 import type { Prisma } from "@prisma/client";
-import type { RentalCategoryWriteTransaction } from "./mysql-category-write";
+import type { RentalCategoryWriteTransaction } from "./postgres-category-write";
 import type { RentalFactRequestContext } from "./fact-request-context";
 import type { RentalFrozenFactContacts } from "./frozen-fact-storage";
+import type { RentalIndustryEntitlement } from "./industry-entitlements";
 
 export type RentalCoreFactTransaction = RentalCategoryWriteTransaction & {
   $queryRaw: Prisma.TransactionClient["$queryRaw"];
@@ -36,6 +37,7 @@ export type RentalCoreFactStorage<TTransaction extends RentalCoreFactTransaction
 
 export interface RentalCoreFactContacts<TTransaction extends RentalCoreFactTransaction>
   extends RentalFactRequestContext, RentalFrozenFactContacts {
+  industryEntitlement?: RentalIndustryEntitlement<TTransaction>;
   /** 原组织算法消费已按租户过滤的节点；这里不取得公共组织写权。 */
   enabledOrganizationSubtreeIds(organizations: Array<{ id: string; parentId: string | null; status: string }>, rootId: string): string[];
   events?: {

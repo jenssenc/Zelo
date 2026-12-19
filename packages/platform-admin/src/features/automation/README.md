@@ -8,6 +8,12 @@
 
 执行详情区分取消请求和已取消、明确失败和unknown、未派发恢复和原结果核对。推进一轮、暂停/恢复派发均需明确确认并等待真实Promise，worker默认关闭时页面如实显示。列表使用有界游标，可见页为空而仍有下一页，不把当前页当全部数据。中文/英文、窄屏布局、原主题及动效沿公共后台。
 
-规则列表提供直接停用，当前Core或字段读取权已失效时仍可止损；同源 `AutomationRuleDisabledSchema` 只接受 id/revision/enabled/publishedVersion，不带定义、条件或动作字面值。完整定义必须从原读取入口重新复权。客户端不把停用响应拼成可编辑草稿。
+列表与详情使用[公共管理投影](../../../../platform-contracts/src/automation.ts)的可选 `publication`。列表对照该规则的发布版本，详情只对照实例原版本。服务端核实定义摘要和当前读取范围后，提供展示名、登记的触发和动作名称、计划和条件数量，不下发条件字面值、绑定或通知正文。缺少投影时保留有权查看的控制元数据和原操作入口，不从当前草稿猜历史。执行信息、原结果和处理进度来自同一实例，时间线不推测未返回的步骤。
+
+规则列表提供直接停用，当前 Core 或字段读取权已失效时仍可止损。同源 `AutomationRuleDisabledSchema` 只接受 id/revision/enabled/publishedVersion，不带定义、条件或动作字面值。完整定义必须从原读取入口重新复权。客户端不把停用响应拼成可编辑草稿。
+
+### 本机设计核对
+
+仅在开发模式的回环地址、会话已验证并有自动化管理权限时，`/settings/automation?preview=rules` 和 `/settings/automation?view=executions&preview=run` 分别显示规则与待核执行的[只读示例](AutomationExamples.tsx)。页头和工具栏标出示例，退出后回到真实列表。示例只复用[正式展示组件](AutomationViews.tsx)，不挂载自动化业务查询、编辑器、调度、核对、撤销或重处理命令，不写入真实数据。正式入口永远从服务端读取，空列表不填示例。
 
 完整权限、持久化、保留及恢复约束见[服务端说明](../../../../platform-server/src/modules/automation/README.md)。

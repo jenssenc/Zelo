@@ -1,4 +1,51 @@
 .stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.stack .overviewBar, .runToolbar, .runTitle, .runFooter, .next {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between;
+  gap: var(--space-3); min-width: 0;
+}
+.overviewBar, .runToolbar { border-bottom: 1px solid var(--border); }
+.overviewBar > :first-child { flex: 1 1 320px; min-width: 0; margin: 0; }
+.overviewBar > .actions { padding-bottom: var(--space-1); }
+.worker, .context, .next, .runFooter > span { font-size: var(--rental-list-primary-size); color: var(--text-secondary); margin: 0; }
+.worker { margin-inline-end: var(--space-2); }
+.worker::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); margin-inline-end: 8px; vertical-align: middle; }
+.worker[data-running=true]::before { background: var(--rental-status-success-ink); }
+.ruleTitle, .runTitle h2 { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); color: var(--foreground); font-size: var(--rental-typography-page-title-size); line-height: 1.4; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.ruleTitle small { font-size: 13px; font-weight: 400; color: var(--text-muted); }
+.ruleLabel { display: inline-flex; align-items: center; gap: var(--space-3); min-height: 54px; }
+.ruleLabel > :last-child { min-width: 0; }
+.runToolbar { padding-bottom: var(--space-3); }
+.runTitle { padding-block: var(--space-2); gap: var(--space-4); }
+.runTitle > :global(.uxd-symbol) { width: 48px; height: 48px; border-radius: var(--rental-ui-radius-container); }
+.runTitle > :global(.uxd-symbol) svg { width: 25px; height: 25px; }
+.runTitle > div { flex: 1 1 260px; min-width: 0; }
+.runTitle h2 { font-size: 20px; }
+.context { margin-top: var(--space-2); color: var(--text-muted); overflow-wrap: anywhere; }
+.notice { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; padding: var(--space-4); background: var(--ux-head); color: var(--text-secondary); border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); }
+.notice > svg { color: var(--rental-status-warning-ink); }
+.notice strong { font-weight: 600; color: var(--foreground); }
+.runBody { display: grid; grid-template-columns: minmax(0,2fr) minmax(278px,1fr); gap: var(--space-6); overflow-wrap: anywhere; padding-block: var(--space-3); }
+.runData { min-width: 0; }
+.runBody h3 { display: flex; align-items: center; gap: var(--space-2); font-size: 15px; font-weight: 600; margin: 0 0 var(--space-6); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); color: var(--foreground); }
+.runBody h3 svg { color: var(--text-secondary); }
+.runData h3:not(:first-child) { margin-top: var(--space-8); }
+.runBody aside { border-inline-start: 1px solid var(--border); padding-inline-start: var(--space-6); }
+.reference { display: inline-flex; max-width: 100%; align-items: center; gap: var(--space-1); vertical-align: middle; }
+.reference > span:first-child { min-width: 0; font-variant-numeric: tabular-nums; }
+.progress { list-style: none; padding: 0; margin: 0; }
+.progress li { position: relative; padding: 0 0 var(--space-8) 38px; min-height: 90px; }
+.progress li:not(:last-child)::before { content: ''; position: absolute; inset-inline-start: 12px; top: 24px; bottom: 0; width: 1px; background: var(--border-strong); }
+.progress li > svg { position: absolute; inset-inline-start: 0; width: 24px; height: 24px; border-radius: 50%; padding: 4px; background: var(--rental-status-info-surface); color: var(--rental-status-info-ink); }
+.progress li:first-child > svg { background: var(--rental-status-success-surface); color: var(--rental-status-success-ink); }
+.progress li[data-checking=true] > svg { background: var(--rental-status-warning-surface); color: var(--rental-status-warning-ink); }
+.progress strong { color: var(--foreground); font-weight: 600; }
+.progress span { display: block; margin-top: var(--space-2); color: var(--text-secondary); font-size: 13px; }
+.runFooter, .next { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+.runFooter > span { display: flex; gap: var(--space-2); align-items: center; }
+@media (max-width: 1060px) {
+  .runBody { grid-template-columns: minmax(0,1fr); }
+  .runBody aside { border: 0; padding: 0; }
+}
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-4); }
 .full { grid-column: 1 / -1; }

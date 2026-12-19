@@ -23,7 +23,7 @@ import type {
   RentalRuleConfig,
   RentalWorkspaceCapabilitySnapshotEntry
 } from "./contracts";
-import { RentalCoreOrderStatus } from "./contracts";
+import { RENTAL_CARRIER_SHIPMENT_EVENT_TYPES, RentalCoreOrderStatus } from "./contracts";
 import {
   arrayOf,
   booleanSchema,
@@ -90,6 +90,10 @@ export const RENTAL_ORDER_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
       locationId: stringSchema,
       exchangeId: stringSchema,
       exchangeDisposition: { type: "string", enum: ["return_to_warehouse", "off_shelf"] },
+      pickupReceipt: objectOf({
+        batchId: stringSchema, basis: { type: "string", enum: ["direct_handover", "inspection", "carrier_signature", "exchange"] },
+        pickedUpAt: stringSchema, recordedAt: stringSchema, sourceAllocationId: stringSchema, orderLineId: stringSchema, quantity: numberSchema
+      }, ["batchId", "basis", "pickedUpAt", "recordedAt", "sourceAllocationId", "orderLineId", "quantity"]),
       returnReceipt: objectOf({
         batchId: stringSchema,
         returnedAt: stringSchema,
@@ -169,7 +173,8 @@ export const RENTAL_ORDER_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
       amount: numberSchema,
       sourceId: stringSchema,
       sourceVersion: stringSchema,
-      detail: stringSchema
+      detail: stringSchema,
+      originalOrderLineId: stringSchema
     } satisfies Record<keyof RentalQuoteChargeLine, SchemaObject>, ["code", "name", "type", "amount"]),
     description: "原追加费用事实。提前归还退款和订单变更差额按原记录保留金额正负号。"
   },
@@ -527,7 +532,11 @@ export const RENTAL_ORDER_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
       page: { type: "integer", minimum: 1 },
       pageSize: { type: "integer", minimum: 1, maximum: 200 },
       total: { type: "integer", minimum: 0 },
-      summary: ref("RentalOrderListSummary")
+      summary: ref("RentalOrderListSummary"),
+      shipments: { type: "array", items: objectOf({
+        orderId: stringSchema, type: { type: "string", enum: [...RENTAL_CARRIER_SHIPMENT_EVENT_TYPES] },
+        occurredAt: { type: "string", format: "date-time" }, trackingNumber: stringSchema, carrierName: stringSchema
+      }, ["orderId", "type", "occurredAt", "trackingNumber", "carrierName"]) }
     } satisfies Record<keyof RentalOrderPage, SchemaObject>, ["items", "page", "pageSize", "total"]),
     description: "提供 page 或 pageSize 时的原分页响应。摘要按同一筛选集合计算，历史调用方可省略 summary。",
     example: { items: [], page: 1, pageSize: 20, total: 0, summary: { statusBreakdown: [], pendingFeeCount: 0 } }

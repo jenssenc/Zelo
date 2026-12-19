@@ -1,5 +1,5 @@
 /** 平台管理员从当前受控注册读取Core元数据，原主体与权限在返回前复核。 */
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { PlatformCoreTransaction, PlatformCoreUsers } from "./ports";
 import { coreRegisteredSummary } from "@rental-os/core-contracts";
 import { CoreAccessError, type CoreDeployedCatalogue } from "@rental-os/core-host";

@@ -1,7 +1,7 @@
 /** 标准Core宿主只消费公共身份、有限SQL事务及真实订阅/审计；不引用行业API或生成模型。 */
 import type { PlatformAuthTransaction } from "@rental-os/platform-server/auth-store";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
-import type { CoreHostSqlTransaction, CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction, CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { CoreAccessReceipt, CoreBindingReceipt } from "@rental-os/core-host";
 
 export type PlatformCoreTransaction = PlatformAuthTransaction & CoreHostSqlTransaction;

@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict'), path = require('node:path');
-if (process.env.DATABASE_URL !== 'mysql://offline:offline@127.0.0.1:1/rental_os_offline' || !process.env.AI_OFFLINE_WRITE_ROOT) {
+if (process.env.DATABASE_URL !== 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline' || !process.env.AI_OFFLINE_WRITE_ROOT) {
   throw Error('Run only with the existing offline guard and lane-b-local-runtime preloads');
 }
 require('ts-node').register({ project: path.resolve(__dirname, '../apps/api/tsconfig.json'), transpileOnly: false,

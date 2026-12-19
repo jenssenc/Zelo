@@ -3,6 +3,7 @@ import { BadRequestException } from "@nestjs/common";
 import { RENTAL_CATEGORY_DEFINITIONS, RentalInventoryMode, isRentalCategoryCode,
   type RentalCategoryDefinition, type RentalCapability } from "./contracts";
 import type { PreviewRentalCategoryCreationRequest } from "./category-governance";
+import { industryCategoryCreationTemplates } from "./category-industry-templates";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 
 function genericDefinition(templateId: "serialized" | "quantity" | "kit"): RentalCategoryDefinition {
@@ -41,7 +42,8 @@ function genericDefinition(templateId: "serialized" | "quantity" | "kit"): Renta
 }
 
 export function categoryCreationTemplates() {
-  return (["serialized", "quantity", "kit"] as const).map(id => ({ id, revision: "rental-template-1", definition: genericDefinition(id) }));
+  return [...(["serialized", "quantity", "kit"] as const).map(id => ({ id, revision: "rental-template-1", definition: genericDefinition(id) })),
+    ...industryCategoryCreationTemplates(genericDefinition)];
 }
 
 /** Selections are subsets of one fixed source. The resulting identity and body are independent of that source. */

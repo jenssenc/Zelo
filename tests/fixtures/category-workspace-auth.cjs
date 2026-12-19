@@ -5,7 +5,7 @@ const { PlatformRepository } = require("../../apps/api/dist/modules/platform/pla
 const { PlatformService } = require("../../apps/api/dist/modules/platform/platform.service.js");
 
 /** Offline auth rows; uses the production Auth/Platform mapping and transaction
- * adapter. This fixture records lock order, not real MySQL lock behavior. */
+ * adapter. This fixture records lock order, not real PostgreSQL lock behavior. */
 function categoryWorkspaceAuth(tx, { tenantId, userId, workspaceId }) {
   const role = { id: `${userId}-role`, tenantId, name: "Adoption role", scope: "OPERATOR", isActive: true,
     fixedAllPermissions: false, dataScope: "ALL", buttonPermissions: [],
@@ -55,7 +55,7 @@ function categoryWorkspaceAuth(tx, { tenantId, userId, workspaceId }) {
     return state.member?.isActive ? structuredClone(state.member) : null;
   } };
   const root = new Proxy({}, { get: () => { throw new Error("Auth must use the supplied transaction, never the root Prisma client"); } });
-  const platform = new PlatformService({ get: key => key === "PLATFORM_DATA_SOURCE" ? "mysql" : undefined }, new PlatformRepository(root));
+  const platform = new PlatformService({ get: key => key === "PLATFORM_DATA_SOURCE" ? "postgresql" : undefined }, new PlatformRepository(root));
   const auth = new AuthService(platform, { get: () => undefined });
   const identity = { tenantId, userId, workspaceId, audience: "operator", isSaasAdmin: false, dataScope: "all",
     locationScope: { mode: "all", locationIds: [] }, accessSession: { sessionId: state.session.id, expiresAt: Math.floor(Date.now() / 1000) + 3600 } };

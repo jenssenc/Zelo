@@ -4,21 +4,22 @@ import { getRequestDataScope, getRequestLocationIds, getRequestUserId } from "@r
 import { getRentalHumanRequestIdentity as getRequestIdentity } from "./server-fact-context";
 import { createRentalApplicationRepositories, type RentalRepositoryDatabase,
   type RentalRepositoryTransaction, type RentalRepositoryEvents } from "./application-repositories";
-import { createRentalPrimaryApplications, type RentalPrimaryDependencies, type RentalPrimaryTransaction } from "./mysql-primary-application";
+import { createRentalPrimaryApplications, type RentalPrimaryDependencies, type RentalPrimaryTransaction } from "./postgres-primary-application";
 import { RentalCategoryResolver, type RentalCategoryStore } from "./category-runtime";
 import { WorkspaceCapabilityRepository, type WorkspaceCapabilityStore, type WorkspaceCapabilityTransaction } from "./workspace-capability-repository";
 import { WorkspaceCapabilityService } from "./workspace-capabilities";
 import { CapabilityHookRepository, type CapabilityHookAuditStore, type CapabilityHookAuditTransaction } from "./capability-audit";
 import { CapabilityHookRuntime } from "./capability-runtime";
 import { registerRentalCapabilityHooks } from "./capabilities";
-import { RentalServiceCapacityService, type RentalServiceCapacityStorage } from "./mysql-service-capacity";
-import { RentalFundingService, type RentalFundingStorage } from "./mysql-funding";
-import { RentalOrderReceivableRepository, type RentalOrderReceivableStorage, type RentalOrderReceivableTransaction } from "./mysql-order-receivables";
-import { requestRentalOrderVisibilityWhere } from "./mysql-core-facts";
-import { lockActiveCategoryBinding } from "./mysql-category-write";
-import { resolveScopeWorkspaceId } from "./mysql-workspace-scope";
-import type { RentalSnapshotConfig } from "./mysql-state";
-import type { RentalReceiptCommitted } from "./mysql-idempotency";
+import { RentalServiceCapacityService, type RentalServiceCapacityStorage } from "./postgres-service-capacity";
+import { RentalFundingService, type RentalFundingStorage } from "./postgres-funding";
+import { RentalOrderReceivableRepository, type RentalOrderReceivableStorage, type RentalOrderReceivableTransaction } from "./postgres-order-receivables";
+import { requestRentalOrderVisibilityWhere } from "./postgres-core-facts";
+import { lockActiveCategoryBinding } from "./postgres-category-write";
+import { resolveScopeWorkspaceId } from "./postgres-workspace-scope";
+import type { RentalSnapshotConfig } from "./postgres-state";
+import type { RentalReceiptCommitted } from "./postgres-idempotency";
+import type { RentalIndustryEntitlement } from "./industry-entitlements";
 
 export type RentalDomainTransaction = RentalRepositoryTransaction & RentalPrimaryTransaction
   & WorkspaceCapabilityTransaction & RentalOrderReceivableTransaction & CapabilityHookAuditTransaction;
@@ -35,6 +36,7 @@ export type RentalDomainDependencies<Tx extends RentalDomainTransaction> = Pick<
 /** 先建立资金和事实实例，供客户/企业参加者复用，随后再组合核心与报价，避免循环构造。 */
 export function createRentalDomainFoundation<Tx extends RentalDomainTransaction>(input: {
   database: RentalDomainDatabase<Tx>; configuration: RentalSnapshotConfig; events?: RentalRepositoryEvents<Tx>; receiptCommitted?: RentalReceiptCommitted<Tx>;
+  industryEntitlement?: RentalIndustryEntitlement<Tx>;
 }) {
   const { database } = input;
   const repositories = createRentalApplicationRepositories<Tx>(input);

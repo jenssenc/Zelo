@@ -6,7 +6,7 @@ import type { PlatformAuthTransaction } from "../platform/platform-auth-data-sto
 import { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
 import { PlatformServiceIdentityManagement } from "../service-identities/authority";
 import type { ServiceIdentitiesApplication } from "../service-identities/service";
-import { clientAddress, consumeRateLimitBucket } from "../public-rate-limit/mysql-rate-limit";
+import { clientAddress, consumeRateLimitBucket } from "../public-rate-limit/postgres-rate-limit";
 import { PLATFORM_API_RATE_LIMIT_TABLE, type SqlRateLimitStore } from "../public-rate-limit/rate-limit.store";
 import { IntegrationHttpTransport, type StaticIntegrationNetworkPolicy } from "./system-outbound";
 import { WebhookApplication } from "./webhooks";
@@ -20,7 +20,7 @@ export function createPlatformWebhooks<Tx extends WebhookTransaction & PlatformA
   diagnostics?: PlatformDiagnosticRecorder;
 }): WebhookHttpRuntime<Tx> {
   const principals = new PlatformPrincipalAuthority<Tx>(options.authentication, Date.now,
-    { read: (tx, input) => options.authentication.readCurrentIdentityInMysqlTransaction(tx, input) });
+    { read: (tx, input) => options.authentication.readCurrentIdentityInPostgresTransaction(tx, input) });
   const application = new WebhookApplication<Tx>(options.database, new PlatformServiceIdentityManagement(principals), options.services,
     options.secrets, new IntegrationHttpTransport(options.network), options.connectors, options.diagnostics);
   return { application, async limit(request) {

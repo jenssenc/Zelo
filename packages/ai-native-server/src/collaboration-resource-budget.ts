@@ -58,7 +58,7 @@ export function createPublicAiCollaborationResourceBudget(input: {
       }
       // Task creation and the Gateway capacity gate both hold this canonical
       // scope before the collaboration root. Keep the same order here.
-      await tx.$queryRaw`SELECT id FROM ai_scopes WHERE id = ${scopeId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "ai_scopes" WHERE "id" = ${scopeId} FOR UPDATE`;
       const task = await tx.aiTask.findUnique({ where: { scopeId_id: { scopeId, id: taskId } } });
       if (!task || task.id !== taskId || task.scopeId !== scopeId || task.scopeKind !== 'TENANT'
         || task.ownerKind !== 'USER' || task.audience !== 'OPERATOR' || task.sceneCode !== AI_CRM_RENEWAL_TEMPLATE_V1.id
@@ -68,7 +68,7 @@ export function createPublicAiCollaborationResourceBudget(input: {
       const rootId = dispatch?.collaborationId ?? taskId;
       // Authority precedes this lock. Root precedes Task/Run/budget locks on
       // every reserve, rotation, unknown and original-settlement path.
-      await tx.$queryRaw`SELECT id FROM ai_collaborations WHERE scopeId = ${scopeId} AND id = ${rootId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "ai_collaborations" WHERE "scopeId" = ${scopeId} AND "id" = ${rootId} FOR UPDATE`;
       const root = await tx.aiCollaboration.findUnique({ where: { scopeId_id: { scopeId, id: rootId } } });
       if (!root || root.id !== rootId || root.scopeId !== scopeId || root.scopeKind !== 'TENANT'
         || root.rootTaskId !== rootId || root.ownerId !== task.ownerId || root.templateId !== task.sceneCode

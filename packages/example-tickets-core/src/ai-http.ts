@@ -5,6 +5,7 @@ import { z } from "zod";
 import { validateAiDevelopmentInput } from "@rental-os/core-contracts/development-ai";
 import { AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT, AI_TASK_DRAFT_VERSION, AI_TASK_TRANSITION_REASONS_DRAFT,
   AI_STEP_TRANSITION_REASONS_DRAFT } from "@rental-os/platform-contracts/ai-task";
+import { AI_TASK_ATTENTION_PAGE_SIZE, AI_TASK_DELIVERY_WINDOW } from "@rental-os/platform-contracts";
 import { ChangeTicketStateSchema, TicketIdSchema, TicketSchema } from "./contracts";
 import { TicketReceiptSchema } from "./http";
 import { TicketAiRouteStateSchema } from "./ai-status";
@@ -43,14 +44,26 @@ export const TicketsStartBindingDataSchema = z.object({
   source: z.object({ recordId: ref, revision: z.number().int().positive().max(4294967294), contentHash: textHash }).strict(),
   original: TicketsStartOriginalSchema }).strict();
 const taskRef = z.object({ taskId: ref }).strict(), sourceRef = z.object({ inputRef: ref }).strict();
+const taskCursor = z.string().min(1).max(512);
+const taskList = z.object({ createdFrom: z.string().datetime({ offset: true }).optional(), createdBefore: z.string().datetime({ offset: true }).optional(),
+  status: z.enum(AI_TASK_STATUSES_DRAFT).optional(), statuses: z.array(z.enum(AI_TASK_STATUSES_DRAFT)).min(1).max(AI_TASK_STATUSES_DRAFT.length).optional(),
+  query: z.string().trim().min(1).max(160).optional(), taskIds: z.array(ref).min(1).max(20).optional(),
+  cursor: taskCursor.optional(), limit: z.number().int().min(1).max(50).default(20) }).strict();
+const taskAttentionList = taskList.pick({ createdFrom: true, createdBefore: true, status: true, query: true, cursor: true })
+  .extend({ sceneCode: z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/).optional() });
+// 工单的 C05 提案待确认时，原 Task 仍是 running；异常来自当前原 Step。
+export const TICKETS_AI_TASK_ATTENTION = Object.freeze({ attentionKinds: ["approval", "exception"] as const, approvalWhileRunning: true as const });
 export const TicketsAiDecisionSchema = taskRef.extend({ proposalId: ref, proposalRevision: z.literal(1),
   reviewedPayloadHash: textHash, decision: z.enum(["approved", "rejected"]) }).strict();
 export const TicketsAiRunCommandSchema = taskRef.extend({ runId: ref, expectedRevision: z.number().int().min(1).max(4294967294) }).strict();
 export const TICKETS_AI_TASK_INPUTS = {
   status: z.object({ ticketId: TicketIdSchema, taskId: ref.optional() }).strict(),
   readFacts: ChangeTicketStateSchema,
-  taskList: z.object({ createdFrom: z.string().datetime({ offset: true }).optional(), createdBefore: z.string().datetime({ offset: true }).optional(),
-    status: z.enum(AI_TASK_STATUSES_DRAFT).optional(), cursor: z.string().min(1).max(512).optional(), limit: z.number().int().min(1).max(50).default(20) }).strict(),
+  taskList: z.union([taskList, taskList.extend({ query: taskList.shape.query.unwrap(),
+    searchSceneCodes: z.array(z.literal(TICKETS_START_TOOL.scene)).length(1) })]),
+  taskAttention: z.union([taskRef, taskAttentionList, taskAttentionList.extend({ query: taskList.shape.query.unwrap(),
+    searchSceneCodes: z.array(z.literal(TICKETS_START_TOOL.scene)).length(1) })]),
+  taskDeliveries: z.object({}).strict(), taskDeliveryPreview: z.object({}).strict(),
   taskEvents: taskRef.extend({ after: z.string().regex(/^(0|[1-9][0-9]{0,19})$/).default("0"), limit: z.number().int().min(1).max(100).default(30) }).strict(),
   taskDiagnostics: taskRef,
   prepareInput: ChangeTicketStateSchema, originalInput: z.object({ operationId: TicketIdSchema }).strict(),
@@ -95,11 +108,32 @@ const result = z.object({ taskId: ref, runId: ref, taskStatus: z.enum(AI_TASK_ST
   retryable: z.literal(false), execution: z.literal("not_invoked"), taskReconciliationRequired: z.boolean(),
   result: z.object({ resultId: ref, status: z.enum(["succeeded", "failed", "unknown"]), errorCode: z.string().nullable(),
     completeMeasurement: z.boolean(), observedAt: z.string().datetime() }).strict().nullable() }).strict();
+const taskMetadata = z.object({ taskId: ref, status: z.enum(AI_TASK_STATUSES_DRAFT), revision,
+  sceneCode: z.literal(TICKETS_START_TOOL.scene), sceneVersion: z.literal(TICKETS_START_TOOL.version),
+  createdAt: z.string().datetime(), updatedAt: z.string().datetime(), cancelRequestedAt: z.string().datetime().nullable() }).strict();
+const taskAttentionOriginal = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("approval"), id: ref, revision: z.literal(1), expiresAt: z.string().datetime() }).strict(),
+  z.object({ kind: z.literal("exception"), id: ref, revision, expiresAt: z.null() }).strict(),
+]);
+const taskReadValidity = (limit: number) => z.object({ checkedAt: z.string().datetime(),
+  items: z.array(z.object({ taskId: ref, metadataUntil: z.string().datetime() }).strict()).max(limit),
+  nextCursorUntil: z.string().datetime().optional() }).strict().optional();
+const taskDeliveryPage = z.object({ items: z.array(z.object({ task: taskMetadata, observations: z.array(z.object({
+  kind: z.enum(["original_core_receipt", "unresolved"]), observedAt: z.string().datetime() }).strict()).min(1).max(2) }).strict())
+  .max(AI_TASK_DELIVERY_WINDOW), incomplete: z.boolean(), hasMore: z.boolean(), readValidity: taskReadValidity(AI_TASK_DELIVERY_WINDOW) }).strict();
+/** A locator for the same original result reader. The ticket revision is
+ * from the immutable operation receipt, never the live ticket revision. */
+export const TicketsTaskReceiptReferenceSchema = taskRef.extend({ runId: ref, stepId: ref, operationId: TicketIdSchema,
+  receiptRevision: revision }).strict();
+export type TicketsTaskReceiptReference = z.infer<typeof TicketsTaskReceiptReferenceSchema>;
 export const TICKETS_AI_TASK_RESPONSES = { status: TicketAiRouteStateSchema,
   taskDiagnostics: TicketsTaskDiagnosticsSchema,
-  taskList: z.object({ items: z.array(z.object({ taskId: ref, status: z.enum(AI_TASK_STATUSES_DRAFT), revision,
-    sceneCode: z.literal(TICKETS_START_TOOL.scene), sceneVersion: z.literal(TICKETS_START_TOOL.version),
-    createdAt: z.string().datetime(), updatedAt: z.string().datetime(), cancelRequestedAt: z.string().datetime().nullable() }).strict()).max(50), nextCursor: z.string().nullable() }).strict(),
+  taskList: z.object({ items: z.array(taskMetadata).max(50), nextCursor: taskCursor.nullable(), readValidity: taskReadValidity(50) }).strict(),
+  taskAttention: z.object({ items: z.array(z.object({ task: taskMetadata, original: taskAttentionOriginal }).strict()).max(AI_TASK_ATTENTION_PAGE_SIZE),
+    nextCursor: taskCursor.nullable(), incomplete: z.boolean(), readValidity: taskReadValidity(AI_TASK_ATTENTION_PAGE_SIZE) }).strict(),
+  taskDeliveries: taskDeliveryPage,
+  taskDeliveryPreview: z.object({ page: taskDeliveryPage,
+    receiptReferences: z.array(TicketsTaskReceiptReferenceSchema).max(AI_TASK_DELIVERY_WINDOW) }).strict(),
   taskEvents: z.union([
     z.object({ contractVersion: z.literal(AI_TASK_DRAFT_VERSION), taskId: ref, events: z.array(event).max(100), nextCursor: cursor, hasMore: z.boolean() }).strict(),
     z.object({ contractVersion: z.literal(AI_TASK_DRAFT_VERSION), taskId: ref, status: z.literal("reset_required"), reason: z.enum(["cursor_expired", "unsupported_version"]) }).strict()
@@ -113,3 +147,17 @@ export const TICKETS_AI_TASK_HTTP = Object.fromEntries(Object.entries(TICKETS_AI
     [Action in TicketsAiTaskAction]: { path: string; body: typeof TICKETS_AI_TASK_INPUTS[Action]; response: typeof TICKETS_AI_TASK_RESPONSES[Action] }
   };
 export type TicketsAiTaskResponses = { [Action in TicketsAiTaskAction]: z.infer<typeof TICKETS_AI_TASK_RESPONSES[Action]> };
+
+export function ticketsOriginalReceiptReference(value: TicketsAiTaskResponses["result"]): TicketsTaskReceiptReference | undefined {
+  const receipt = value.originalReceipt;
+  if (value.business !== "committed" || value.approvalConsumption !== "committed" || !value.step || !receipt
+    || receipt.operationId !== value.operationId || receipt.ticket.id !== value.ticketId) return;
+  return TicketsTaskReceiptReferenceSchema.parse({ taskId: value.taskId, runId: value.runId, stepId: value.step.stepId,
+    operationId: receipt.operationId, receiptRevision: receipt.ticket.revision });
+}
+
+export function matchesTicketsOriginalReceipt(value: TicketsAiTaskResponses["result"], expected: TicketsTaskReceiptReference) {
+  const current = ticketsOriginalReceiptReference(value);
+  return !!current && current.taskId === expected.taskId && current.runId === expected.runId && current.stepId === expected.stepId
+    && current.operationId === expected.operationId && current.receiptRevision === expected.receiptRevision;
+}

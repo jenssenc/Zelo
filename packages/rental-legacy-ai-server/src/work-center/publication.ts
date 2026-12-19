@@ -72,8 +72,8 @@ export class WorkCenterPublication {
       // The tenant's principal lock is already held; this scope and policy
       // follow it in the same order as the original configuration producer.
       await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${where.scopeId} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${where.scopeId}
-        AND sceneCode = ${where.sceneCode} AND sceneVersion = ${where.sceneVersion} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${where.scopeId}
+        AND "sceneCode" = ${where.sceneCode} AND "sceneVersion" = ${where.sceneVersion} FOR UPDATE`);
       const old = await policyRow(tx, owner.scopeId);
       if ((old?.revision ?? null) !== command.expectedRevision || (old?.revision ?? 0) >= 4294967294) throw conflict();
       const next = { revision: (old?.revision ?? 0) + 1, enabled: command.enabled, expiresAt: deadline,

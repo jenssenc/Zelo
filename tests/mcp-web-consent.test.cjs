@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual Web consent source -> grant -> code -> token, with real original Auth.
  * SQL, reviewed notice/applicable MFA policy and audit are explicit substitutes;
  * no browser UI/human event/MFA execution, actual DB/DI or production publication. */
@@ -159,17 +160,17 @@ function fixture(api, requestedScopes = scopes) {
           if (sql === 'SELECT id FROM business_workspaces WHERE tenantId = ? AND id = ? FOR UPDATE') {
             assert.deepEqual(bound, ['tenant-a', 'workspace-a']); return [{ id: 'workspace-a' }];
           }
-          if (sql === 'SELECT * FROM rental_item_groups WHERE tenantId = ? AND workspaceId = ? ORDER BY id LIMIT ? LOCK IN SHARE MODE') {
+          if (sql === 'SELECT * FROM rental_item_groups WHERE tenantId = ? AND workspaceId = ? ORDER BY id LIMIT ? FOR SHARE') {
             assert.deepEqual(bound, ['tenant-a', 'workspace-a', 3]);
             f.transactionEvents.push(['catalog', transactionId, bound[2]]);
             if (f.failCatalog) throw Error('explicit database read failure');
             await f.afterCatalog?.(); return structuredClone(f.catalogRows.slice(0, bound[2]));
           }
-          assert.equal(sql, 'SELECT b.componentItemGroupId, b.quantity, b.optional, b.substitutionGroup, g.code, g.name, g.tenantId, g.workspaceId FROM rental_bundle_components b JOIN rental_item_groups g ON g.id = b.componentItemGroupId WHERE b.bundleItemGroupId = ? ORDER BY b.componentItemGroupId LIMIT 257 LOCK IN SHARE MODE');
+          assert.equal(sql, 'SELECT b.componentItemGroupId, b.quantity, b.optional, b.substitutionGroup, g.code, g.name, g.tenantId, g.workspaceId FROM rental_bundle_components b JOIN rental_item_groups g ON g.id = b.componentItemGroupId WHERE b.bundleItemGroupId = ? ORDER BY b.componentItemGroupId LIMIT 257 FOR SHARE');
           assert.equal(bound.length, 1); const row = f.catalogRows.find(row => row.id === bound[0]); assert.ok(row);
           return structuredClone(row.bundleComponents.map(part => ({ ...part, ...part.componentItemGroup })));
         }
-        assert.ok(Array.isArray(parts.raw)); const sql = parts.join('?').replace(/\s+/g, ' ').trim(), table = /FROM (\w+)/.exec(sql)[1];
+        assert.ok(Array.isArray(parts.raw)); const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(), table = /FROM (\w+)/.exec(sql)[1];
         f.sqlEvents?.push({ transactionId, table, sql });
         if (nested) assert.ok(table.startsWith('mcp_read_') || table==='client_api_rate_buckets', 'budget cannot reacquire original Auth/grant locks');
         if (table==='client_api_rate_buckets') {
@@ -194,11 +195,11 @@ function fixture(api, requestedScopes = scopes) {
             const row = sql.includes('WHERE ownerKey') ? working[table][values[0]] : Object.values(working[table]).find(row => row.goalId === values[0]);
             return row ? [structuredClone(row)] : [];
           }
-          if (table === 'mcp_read_calls' && sql.includes('FORCE INDEX')) {
-            assert.match(sql,/FORCE INDEX \(mcp_read_calls_goal\).*ORDER BY callId LIMIT 21 FOR UPDATE NOWAIT$/);
+          if (table === 'mcp_read_calls' && sql.includes('WHERE goalId')) {
+            assert.match(sql,/WHERE goalId = \?.*ORDER BY callId LIMIT 21 FOR UPDATE NOWAIT$/);
             return structuredClone(Object.values(working[table]).filter(row=>row.goalId===values[0]).sort((a,b)=>a.callId < b.callId ? -1 : a.callId > b.callId ? 1 : 0).slice(0,21));
           }
-          if (sql.includes('FORCE INDEX')) {
+          if (sql.includes('WHERE userId') || sql.includes('WHERE grantId')) {
             const rows = Object.values(working[table]).filter(row => table === 'mcp_read_goal_budgets' ? row.grantId === values[0]
               : row.userId === values[0] && row.tenantId === values[1] && row.workspaceId === values[2]);
             return structuredClone(rows.slice(0,1));
@@ -207,7 +208,7 @@ function fixture(api, requestedScopes = scopes) {
           if (sql.startsWith('SELECT goalId ')) return row ? [{ goalId: row.goalId }] : [];
           return row ? [structuredClone(row)] : [];
         }
-        if (table === 'mcp_oauth_grants' && sql.includes('FORCE INDEX')) {
+        if (table === 'mcp_oauth_grants' && sql.includes('WHERE userId')) {
           assert.match(sql, /LIMIT 51 FOR UPDATE NOWAIT$/);
           return Object.values(working[table]).filter(row => row.userId === values[0] && row.tenantId === values[1] && row.workspaceId === values[2])
             .sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0,51).map(({ id }) => ({ id }));
@@ -231,7 +232,7 @@ function fixture(api, requestedScopes = scopes) {
         const found = table === 'mcp_oauth_codes' && sql.includes('WHERE authorizationId') ? Object.values(working[table]).find(row => row.authorizationId === key) : working[table][key];
         const rows = found ? [structuredClone(found)] : []; return f.queryHook ? f.queryHook(table, rows) : rows;
       },
-      async $executeRaw(parts, ...values) { const sql = parts.join('?').replace(/\s+/g, ' ').trim(), table = /(?:INTO|UPDATE) (\w+)/.exec(sql)[1];
+      async $executeRaw(parts, ...values) { const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(), table = /(?:INTO|UPDATE) (\w+)/.exec(sql)[1];
         if (nested) assert.ok(['mcp_read_goal_budgets','mcp_read_calls','client_api_rate_buckets'].includes(table), 'separate budget mutates only original budget/call/class-rate metadata');
         if (table==='client_api_rate_buckets') {
           if (f.missingTrafficSchema) throw Error('explicit original rate schema unavailable');
@@ -955,7 +956,7 @@ test('real original browser identity + persisted nonce/decision is consumed by o
   await assert.rejects(() => readContext.withReadNative(contextCall, signal(), async () => { unauthorizedReads++; }));
   assert.equal(unauthorizedReads, 0);
   // Original preparation-port observation only; the actual goal writer/SQL/audit
-  // is tested in mcp-mysql-store. Prove its transaction ends before read/accounting.
+  // is tested in mcp-postgres-store. Prove its transaction ends before read/accounting.
   let preparationNative, preparations = 0, phasedReads = 0;
   const phased = createOriginalMcpCatalogReadAuthority(api, { enabled: true, resourceUrl: resource, allowedScopes: scopes },
     { store: hosted.store, grantAuthority: readGrant }, hosted.original.auth, hosted.original.guard, readContext,
@@ -1240,6 +1241,6 @@ test('audit/late rights rollback, lost responses, cancellation and corrupt rows 
   await assert.rejects(() => cancelled.web.decide(cancelled.post(originalDraft), controller.signal), error => error.kind === 'unknown'); assert.equal(cancelled.state.mcp_oauth_browser_consents[originalDraft.authorizationId].state, 'approved');
   cancelled.cancelCommit = undefined; let getters = 0; cancelled.queryHook = (table, rows) => { if (table === 'mcp_oauth_browser_consents') Object.defineProperty(rows[0], 'recordJson', { enumerable: true, get() { getters++; return '{}'; } }); return rows; };
   await assert.rejects(() => cancelled.authorize()); assert.equal(getters, 0);
-  const ddl = fs.readFileSync(path.join(root, 'packages/mcp-server/mysql-oauth-schema.sql'), 'utf8').split('-- Trusted Web consent preparation')[1].split('-- Original current consent review policy')[0];
-  assert.equal((ddl.match(/ENGINE=InnoDB/g) || []).length, 1); assert.match(ddl, /decidedAt IS NOT NULL/); assert.match(ddl, /PRIMARY KEY \(id\)/);
+  const ddl = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, 'packages/mcp-server/postgres-oauth-schema.sql'), 'utf8')]).split('-- Trusted Web consent preparation')[1].split('-- Original current consent review policy')[0];
+  assert.equal((ddl.match(/CREATE TABLE /g) || []).length, 1); assert.match(ddl, /decidedAt IS NOT NULL/); assert.match(ddl, /PRIMARY KEY \(id\)/);
 });

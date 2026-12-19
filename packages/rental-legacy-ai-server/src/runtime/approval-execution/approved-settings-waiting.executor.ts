@@ -93,8 +93,8 @@ export function composeApprovedSettingsWaiting(d: ApprovedSettingsApplicationDep
         const decision = waiting.receipt;
         const key = { scopeId: found.binding.scopeId, taskId: input.taskId, runId: input.runId, stepId: input.stepId };
         const witness = async (tx: Prisma.TransactionClient) => {
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${key.scopeId} AND id = ${key.taskId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${key.scopeId} AND taskId = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${key.scopeId} AND id = ${key.taskId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${key.scopeId} AND "taskId" = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
           const task = await tx.aiTask.findFirst({ where: { id: key.taskId, scopeId: key.scopeId,
             ownerKind: 'USER', ownerId: found.grant.actor.actorId,
             ...(decision.kind === 'absent'

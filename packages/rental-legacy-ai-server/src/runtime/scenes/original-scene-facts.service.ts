@@ -9,6 +9,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { aiCatalogReadInputSchema } from '../catalog-read-facts.service';
 import { aiOrderExtensionPreviewInputSchema } from '../tools/order-extension-preview.service';
 import { AI_ORDER_EXPLANATION_MATERIAL_V2_VERSION, AI_ORDER_EXPLANATION_SOURCE_FIELDS_V2 } from '@rental-os/shared';
+import type { Prisma } from '@prisma/client';
 
 const fields = ['itemLabel', 'itemGroupLabel', 'assetLabel', 'fulfillmentLabel', 'pickupLabel', 'returnLabel'] as const;
 const citationSchema = originalRequestReferenceSchema.extend({ version: z.string().min(1).max(191),
@@ -26,7 +27,16 @@ const quoteConfirmation = originalRequestReferenceSchema.extend({
  * freshly resolved server principal; independent final reads cannot bind earlier
  * material from another actor. No order approval or alternate Core path is added. */
 export class AiOriginalSceneFactsService {
-  constructor(private readonly requests: PrismaOriginalRequestRepository, private readonly tools: ReturnType<typeof composeAiAuthorizedBusinessTools>) {}
+  constructor(private readonly requests: PrismaOriginalRequestRepository, private readonly tools: ReturnType<typeof composeAiAuthorizedBusinessTools>,
+    private readonly quotePreflight?: (original: import('@rental-os/shared').AiSceneRequestReadDraft, contentHash: string) => Promise<void>) {}
+  /** Fixed original port only. It returns no reusable grant or execution Step. */
+  async prepareQuotePersistence(ref: import('@rental-os/shared').AiSceneRequestReadDraft, contentHash: string) {
+    ref = freezeOriginalInput(originalRequestReferenceSchema.parse(structuredClone(ref)));
+    if (!this.quotePreflight) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+    await this.quotePreflight(ref, contentHash);
+    return (native: Prisma.TransactionClient, revalidateMaterial?: () => Promise<void>) =>
+      this.requests.assertQuotePersistenceIn(native, ref, contentHash, revalidateMaterial);
+  }
   /** Explicit human-requested preview for the original next-step question.
    * Current extend permission is independent of the original order read. */
   async previewOrderExtension(value: unknown) {
@@ -301,10 +311,11 @@ export class AiOriginalSceneFactsService {
     const grant = await this.requests.resolve(original.request.sceneCode, ref.inputRef);
     if (originalIdentityHash(before.context) !== originalIdentityHash(grant.context)
       || original.receipt.contentHash !== again.receipt.contentHash) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    const quoteFence = await this.prepareQuotePersistence(ref, original.receipt.contentHash);
     const result = await this.tools.quote.preview.previewOriginal(selected.request, {
       reference: `${ref.inputRef}:${original.receipt.contentHash}`,
       expectedIdentityHash: originalIdentityHash(grant.context)
-    }, selected.configurationFingerprint, false, selected.addressFingerprint);
+    }, selected.configurationFingerprint, false, selected.addressFingerprint, undefined, native => quoteFence(native));
     const final = await this.requests.read(ref);
     const after = await this.requests.resolve(original.request.sceneCode, ref.inputRef);
     if (originalIdentityHash(grant.context) !== originalIdentityHash(after.context)

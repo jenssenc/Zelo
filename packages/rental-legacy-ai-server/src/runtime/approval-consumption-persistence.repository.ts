@@ -23,6 +23,9 @@ export interface ApprovalEffectSource<Binding> {
   assertCommitted(tx: Tx, binding: Readonly<Binding>, resultRef: string): Promise<void>;
 }
 
+type PreparedApprovalEffectSource<Binding> = ApprovalEffectSource<Binding> & {
+  assertNewEffectIn?(tx: Tx, input: Readonly<HeldApprovalConsumptionInput>): Promise<void>;
+};
 
 export class AiApprovalConsumptionRepositoryError extends Error {
   constructor(readonly code: 'INVALID_BINDING' | 'CONFLICT' | 'UNKNOWN' | 'STORAGE_UNAVAILABLE') { super(code); this.name = 'AiApprovalConsumptionRepositoryError'; }
@@ -47,7 +50,7 @@ const project = (row: { scopeId: string; taskId: string; actionId: string; appro
 export class ApprovalConsumptionPersistenceRepository implements AiApprovalConsumptionRepository {
   constructor(private readonly db: Db, private readonly clock: () => Date = () => new Date()) {}
 
-  protected effectTransaction<Binding>(value: HeldApprovalConsumptionInput, toolCode: string, source: ApprovalEffectSource<Binding>,
+  protected effectTransaction<Binding>(value: HeldApprovalConsumptionInput, toolCode: string, source: PreparedApprovalEffectSource<Binding>,
     transactions?: Pick<AiTaskTransactionBoundary<Tx>, 'withHeldAiTaskTransaction'>) {
     const identifier = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
     const parsed = z.object({ context: z.unknown(), scopeId: identifier.max(36), taskId: identifier.max(36), actionId: identifier,
@@ -61,6 +64,7 @@ export class ApprovalConsumptionPersistenceRepository implements AiApprovalConsu
     const input: HeldApprovalConsumptionInput = { ...parsed.data, context: parsed.data.context };
     if (input.context.actor.kind === 'automation') throw new AiApprovalConsumptionRepositoryError('INVALID_BINDING');
     const authorizeEffect = source.resolve.bind(source), assertCommitted = source.assertCommitted.bind(source);
+    const assertNewEffectIn = source.assertNewEffectIn?.bind(source);
     const identity = (context: HeldApprovalConsumptionInput['context']) => {
       const { requestId: _, authorizedAt: __, ...bound } = context;
       return requestFingerprint(bound);
@@ -136,6 +140,9 @@ export class ApprovalConsumptionPersistenceRepository implements AiApprovalConsu
         await verify(tx, binding);
         const existing = await tx.aiApprovalConsumption.findFirst({ where, select });
         if (existing) throw new AiApprovalConsumptionRepositoryError(same(project(existing)) ? 'UNKNOWN' : 'CONFLICT');
+        // The original Task is locked until Core commits. Check new work here,
+        // after original-key reconciliation, without gating reads or receipts.
+        if (assertNewEffectIn) await assertNewEffectIn(tx, structuredClone(input));
         const { context: _, lease: __, ...record } = input;
         await tx.aiApprovalConsumption.create({ data: { ...record, status: 'RESERVED', resultRef: null }, select });
       }),

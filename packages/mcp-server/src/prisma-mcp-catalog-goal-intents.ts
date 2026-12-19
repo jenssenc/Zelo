@@ -139,7 +139,7 @@ export function createPrismaMcpCatalogGoalIntents<Native extends OAuthSqlTransac
   };
   const row = async (sql: Native, operationKey: string, p: OAuthConsentBrowserPrincipal, signal: AbortSignal): Promise<Row | undefined> => {
     live(sql, signal); const expected = originalId(operationKey, p);
-    const rows = snapshotJson(await sql.$queryRaw<unknown[]>`SELECT id, operationKey, ownerKey, userId, tenantId, workspaceId, sessionId, goalId, goalRecordHash, nextInputHash, recordHash, nonceHash, revision, state, CAST(decidedAt AS DOUBLE) AS decidedAt, recordJson FROM mcp_catalog_goal_intents WHERE id = ${expected} FOR UPDATE NOWAIT`, limits);
+    const rows = snapshotJson(await sql.$queryRaw<unknown[]>`SELECT "id", "operationKey", "ownerKey", "userId", "tenantId", "workspaceId", "sessionId", "goalId", "goalRecordHash", "nextInputHash", "recordHash", "nonceHash", "revision", "state", CAST("decidedAt" AS DOUBLE PRECISION) AS "decidedAt", "recordJson" FROM "mcp_catalog_goal_intents" WHERE "id" = ${expected} FOR UPDATE NOWAIT`, limits);
     live(sql, signal); if (!Array.isArray(rows) || rows.length > 1) throw fail('unavailable'); if (!rows.length) return undefined;
     const r = object(rows[0], ['id','operationKey','ownerKey','userId','tenantId','workspaceId','sessionId','goalId','goalRecordHash','nextInputHash','recordHash','nonceHash','revision','state','decidedAt','recordJson']);
     const d = object(r.recordJson, ['operationKey','owner','goal','nextInputHash','policyHash','expiresAt']), g = captureOriginalMcpCatalogGoal(d.goal, goalPolicy);
@@ -171,7 +171,7 @@ export function createPrismaMcpCatalogGoalIntents<Native extends OAuthSqlTransac
           const nonce = randomBytes(32).toString('base64url'), nonceHash = createHash('sha256').update(nonce).digest('hex');
           const d: Draft = { operationKey: input.operationKey, owner: fixedOwner(c.principal), goal: c.goal, nextInputHash: input.nextInputHash, policyHash: c.policyHash, expiresAt: c.expiresAt };
           const recordHash = captureMcpReadInput(d).inputHash, value = originalId(input.operationKey, c.principal);
-          const count = await sql.$executeRaw`INSERT INTO mcp_catalog_goal_intents (id, operationKey, ownerKey, userId, tenantId, workspaceId, sessionId, goalId, goalRecordHash, nextInputHash, recordHash, nonceHash, revision, state, decidedAt, recordJson) VALUES (${value}, ${input.operationKey}, ${c.goal.ownerKey}, ${c.principal.userId}, ${c.principal.tenantId}, ${c.principal.workspaceId}, ${c.principal.sessionId}, ${c.goal.target.goalId}, ${c.goal.recordHash}, ${input.nextInputHash}, ${recordHash}, ${nonceHash}, ${1}, ${'pending'}, ${null}, ${JSON.stringify(d)})`;
+          const count = await sql.$executeRaw`INSERT INTO "mcp_catalog_goal_intents" ("id", "operationKey", "ownerKey", "userId", "tenantId", "workspaceId", "sessionId", "goalId", "goalRecordHash", "nextInputHash", "recordHash", "nonceHash", "revision", "state", "decidedAt", "recordJson") VALUES (${value}, ${input.operationKey}, ${c.goal.ownerKey}, ${c.principal.userId}, ${c.principal.tenantId}, ${c.principal.workspaceId}, ${c.principal.sessionId}, ${c.goal.target.goalId}, ${c.goal.recordHash}, ${input.nextInputHash}, ${recordHash}, ${nonceHash}, ${1}, ${'pending'}, ${null}, CAST(${JSON.stringify(d)} AS JSONB))`;
           live(sql, stop); if (count !== 1) throw fail('conflict'); const saved = await row(sql, input.operationKey, c.principal, stop);
           if (!saved || saved.state !== 'pending' || saved.recordHash !== recordHash || saved.nonceHash !== nonceHash) throw fail('unavailable');
           await audit(sql, auditInput(saved), stop); live(sql, stop);
@@ -193,7 +193,7 @@ export function createPrismaMcpCatalogGoalIntents<Native extends OAuthSqlTransac
           await audit(sql, auditInput(saved), stop, true); live(sql, stop);
           if (saved.state === 'pending') {
             if (decision === 'accepted') requireNewWork?.(sql, stop);
-            const count = await sql.$executeRaw`UPDATE mcp_catalog_goal_intents SET revision = ${2}, state = ${decision}, decidedAt = ${Math.floor(Date.now() / 1000)} WHERE id = ${saved.id} AND revision = ${1} AND state = ${'pending'}`;
+            const count = await sql.$executeRaw`UPDATE "mcp_catalog_goal_intents" SET "revision" = ${2}, "state" = ${decision}, "decidedAt" = ${Math.floor(Date.now() / 1000)} WHERE "id" = ${saved.id} AND "revision" = ${1} AND "state" = ${'pending'}`;
             live(sql, stop); if (count !== 1) throw fail('conflict'); const recorded = await row(sql, input.operationKey, c.principal, stop);
             if (!recorded || recorded.state !== decision || recorded.recordHash !== saved.recordHash) throw fail('unavailable');
             await audit(sql, auditInput(recorded), stop); live(sql, stop);

@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-server/request-identity";
 import type { RentalHttpApplications } from "./http-applications";
-import { assertAssetProfileAuthority } from "./mysql-asset-operating-profile";
+import { assertAssetProfileAuthority } from "./postgres-asset-operating-profile";
 import { SaveAssetOperatingProfileSchema, assetProfileId, ASSET_PROFILE_OPERATION_PATTERN, type RentalAssetOperatingProfileReceipt } from "./asset-operating-profile";
 interface Original { tenantId: string; workspaceId: string; actorId: string; assetId: string; receipt: Exclude<RentalAssetOperatingProfileReceipt, { status: "unknown" }> }
 export class RentalAssetOperatingProfileApplication {
@@ -24,16 +24,16 @@ export class RentalAssetOperatingProfileApplication {
     context.current(); const original = value as Original | undefined, receipt = original?.receipt;
     if (!original || original.tenantId !== context.tenantId || original.workspaceId !== context.workspaceId || original.actorId !== context.actorId
       || original.assetId !== context.assetId || !receipt || receipt.operationId !== operationId || receipt.assetId !== context.assetId) return undefined;
-    const view = await this.core.assetOperatingProfile(context.tenantId, context.assetId);
+    const revision = await this.core.assetOperatingProfileReceiptRevision(context.tenantId, context.assetId);
     if (receipt.status === "committed") {
-      if (!Number.isSafeInteger(receipt.revision) || receipt.revision < 1 || !view.profile || view.profile.revision < receipt.revision) return undefined;
+      if (!Number.isSafeInteger(receipt.revision) || receipt.revision < 1 || revision === null || revision < receipt.revision) return undefined;
     } else if (receipt.status !== "rejected" || !Number.isSafeInteger(receipt.expectedRevision) || receipt.expectedRevision < 0 || typeof receipt.message !== "string") return undefined;
     context.current(); return original;
   }
   async read(tenantId: string, actorId: string, assetId: string, operationId: string): Promise<RentalAssetOperatingProfileReceipt> {
     const context = this.context(tenantId, actorId, assetId, operationId, false);
     // 即使尚无收据，也核对原资产当前范围，不能将不存在和越权都返回unknown。
-    await this.core.assetOperatingProfile(tenantId, assetId); context.current();
+    await this.core.assetOperatingProfileReceiptRevision(tenantId, assetId); context.current();
     const original = await this.idempotent.readReceipt({ tenantId, action: "asset_operating_profile.save", key: context.key, orderId: null,
       replay: value => this.replay(context, operationId, value) });
     context.current(); return original?.receipt ?? { status: "unknown" };

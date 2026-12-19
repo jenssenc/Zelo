@@ -6,57 +6,41 @@ import { isDeepStrictEqual } from "node:util";
 import { CoreDataContractSchema, type CoreDataContract } from "@rental-os/core-contracts";
 import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 
-export const PUBLIC_AI_DATA_VERSION = "0.3.1";
+export const PUBLIC_AI_DATA_VERSION = "0.3.0";
 export const PUBLIC_AI_DATA_OWNER = { kind: "platform-capability", id: "ai-native" } as const;
-export const LEGACY_PUBLIC_AI_DATA_FILES = [
-  { file: "prisma-public/schema.prisma", sha256: "c83f610971f4a99247af9c2c4d16c28605b72af2794ab70bd8752ea85a3ec874" },
-  { file: "prisma-public/20261126000000-initial.sql", sha256: "2309b03cab4c9bfd8c70d59c221990a8c0ff93e547e75b09f6d087b0aac3b111" },
-  { file: "prisma-public/provenance.json", sha256: "a53f24d378ab06cc83fe803de4acec03e0b5872ffabe8792afe3dff160b974cc" }
-] as const;
-export const COLLABORATION_V0_DATA_FILES = [
-  { file: "prisma-public/schema.prisma", sha256: "5122880e52e5c7977718d7e141cd858679bfb3550d6e08f40c19d2067f5d3712" },
-  ...LEGACY_PUBLIC_AI_DATA_FILES.slice(1),
-  { file: "prisma-public/20261204000000-collaboration.sql", sha256: "f585ffbe41be3743a3d30cc02db8813dd64b7a2786b6edfcc1d4e5b265a96eef" }
+export const BASELINE_PG_PUBLIC_AI_DATA_FILES = [
+  { file: "prisma-public/schema.prisma", sha256: "6576f1c843fdef4068fad22adcdb3c59b1b06cad677dc2d5d6274e913c872072" },
+  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "163ec517537ec038858f1d44f260380010728e097644f14fc9e0cf341572d29c" },
+  { file: "prisma-public/provenance.json", sha256: "d2fde4e4f27ab739b90d2a255fe4dfdce413831af6e081ec3fe3d11b49f5b588" }
 ] as const;
 export const PUBLIC_AI_DATA_FILES = [
-  { file: "prisma-public/schema.prisma", sha256: "da9c70a9f1ee4b24ffce4b480176938ec79d93e185a92d33f733b95d5dd0f11a" },
-  ...COLLABORATION_V0_DATA_FILES.slice(1),
-  { file: "prisma-public/20261204010000-collaboration-policy.sql", sha256: "c48c419e66a8feac100150b059e86f41d39bf623796091c8b9bbc3b80b0e5a27" }
+  { file: "prisma-public/schema.prisma", sha256: "54b47494d80781a200b38704cb56974875d061db2d12b8b87bd4d44df8e0a711" },
+  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "163ec517537ec038858f1d44f260380010728e097644f14fc9e0cf341572d29c" },
+  { file: "prisma-public/provenance.json", sha256: "d2fde4e4f27ab739b90d2a255fe4dfdce413831af6e081ec3fe3d11b49f5b588" },
+  { file: "prisma-public/20261220000000-pg-collaboration.sql", sha256: "5beb98ae42e2586e90a07fcaa1f8a07aef8e05c1c11ab15d9e1a5d79f5c8a156" }
 ] as const;
+/** PostgreSQL 17 fresh baseline keeps its exact material list and data version. */
+export function publicAiDataFiles(version = PUBLIC_AI_DATA_VERSION) {
+  if (version !== PUBLIC_AI_DATA_VERSION) throw new Error("不支持的公共 AI 数据版本");
+  return PUBLIC_AI_DATA_FILES;
+}
 export const PUBLIC_AI_DATA_PREREQUISITES = {
-  platform: { minInclusive: "0.1.8", maxExclusive: "0.1.15" }, cores: []
+  platform: { minInclusive: "0.2.0", maxExclusive: "0.3.0" }, cores: []
 } as const;
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const initialMigration = {
-  id: "ai-native.20261126000000-public-initial", ...LEGACY_PUBLIC_AI_DATA_FILES[1],
-  name: "platform-capability.ai-native.20261126000000-public-initial"
+  id: "ai-native.20261219000000-pg-initial", ...PUBLIC_AI_DATA_FILES[1],
+  name: "platform-capability.ai-native.20261219000000-pg-initial"
 } as const;
 const collaborationMigration = {
-  id: "ai-native.20261204000000-collaboration",
-  file: "prisma-public/20261204000000-collaboration.sql",
-  sha256: "f585ffbe41be3743a3d30cc02db8813dd64b7a2786b6edfcc1d4e5b265a96eef",
-  name: "platform-capability.ai-native.20261204000000-collaboration"
+  id: "ai-native.20261220000000-pg-collaboration", ...PUBLIC_AI_DATA_FILES[3],
+  name: "platform-capability.ai-native.20261220000000-pg-collaboration"
 } as const;
-const policyMigration = {
-  id: "ai-native.20261204010000-collaboration-policy", ...PUBLIC_AI_DATA_FILES[PUBLIC_AI_DATA_FILES.length - 1],
-  name: "platform-capability.ai-native.20261204010000-collaboration-policy"
-} as const;
-export function publicAiDataFilesForVersion(version: string) {
-  if (version === "0.2.0") return LEGACY_PUBLIC_AI_DATA_FILES;
-  if (version === "0.3.0") return COLLABORATION_V0_DATA_FILES;
-  if (version === PUBLIC_AI_DATA_VERSION) return PUBLIC_AI_DATA_FILES;
-  throw new Error("公共 AI 数据版本未知");
-}
-function definition(version: string) {
-  if (!["0.2.0", "0.3.0", PUBLIC_AI_DATA_VERSION].includes(version)) throw new Error("公共 AI 数据版本未知");
-  const assets = publicAiDataFilesForVersion(version);
-  const migrations = version === "0.2.0" ? [initialMigration] : version === "0.3.0" ? [initialMigration, collaborationMigration]
-    : [initialMigration, collaborationMigration, policyMigration];
-  return { assets, migrations, materialHash: hash(JSON.stringify(assets)),
-    contract: CoreDataContractSchema.parse({ version,
-      readable: { minInclusive: "0.2.0", maxExclusive: version === "0.2.0" ? "0.3.0" : "0.4.0" },
-      migrations: migrations.map(({ id, file, sha256 }) => ({ id, file, sha256 })) }) };
-}
+const migrations = (_version: string) => [initialMigration, collaborationMigration];
+const contract = (version: string) => CoreDataContractSchema.parse({
+  version, readable: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
+  migrations: migrations(version).map(({ id, file, sha256 }) => ({ id, file, sha256 }))
+});
 
 export interface PublicAiDataContribution {
   readonly owner: typeof PUBLIC_AI_DATA_OWNER;
@@ -67,11 +51,10 @@ export interface PublicAiDataContribution {
   readonly migrations: readonly { id: string; file: string; sha256: string; name: string; sql: string }[];
 }
 
-export function createPublicAiDataContribution(files: ReadonlyMap<string, Uint8Array>,
-  version: string = PUBLIC_AI_DATA_VERSION): PublicAiDataContribution {
-  const selected = definition(version);
+export function createPublicAiDataContribution(files: ReadonlyMap<string, Uint8Array>, version = PUBLIC_AI_DATA_VERSION): PublicAiDataContribution {
+  const assets = publicAiDataFiles(version);
   const content = new Map<string, string>();
-  for (const asset of selected.assets) {
+  for (const asset of assets) {
     const bytes = files.get(asset.file);
     if (!(bytes instanceof Uint8Array) || bytes.byteLength > 32 * 1024 * 1024 || hash(bytes) !== asset.sha256)
       throw new Error(`公共 AI 固定材料缺失或变化：${asset.file}`);
@@ -79,22 +62,43 @@ export function createPublicAiDataContribution(files: ReadonlyMap<string, Uint8A
   }
   for (const file of files.keys()) if (file.startsWith("prisma-public/") && !content.has(file))
     throw new Error(`公共 AI 目录包含未登记材料：${file}`);
-  return Object.freeze({ owner: PUBLIC_AI_DATA_OWNER, installation: "fresh-public", sha256: selected.materialHash,
-    data: selected.contract, schema: content.get(selected.assets[0].file)!,
-    migrations: Object.freeze(selected.migrations.map(migration => Object.freeze({ ...migration, sql: content.get(migration.file)! }))) });
+  return Object.freeze({ owner: PUBLIC_AI_DATA_OWNER, installation: "fresh-public", sha256: hash(JSON.stringify(assets)),
+    data: contract(version), schema: content.get(assets[0].file)!,
+    migrations: Object.freeze(migrations(version).map(migration => Object.freeze({ ...migration, sql: content.get(migration.file)! }))) });
 }
 
 export function assertPublicAiDataContribution(value: PublicAiDataContribution): void {
-  const selected = definition(value.data.version);
-  if (value.installation !== "fresh-public" || value.sha256 !== selected.materialHash
+  const version = value.data.version, assets = publicAiDataFiles(version), expected = migrations(version);
+  if (value.installation !== "fresh-public" || value.sha256 !== hash(JSON.stringify(assets))
     || !isDeepStrictEqual(value.owner, PUBLIC_AI_DATA_OWNER)
-    || !isDeepStrictEqual(CoreDataContractSchema.parse(value.data), selected.contract)
-    || hash(value.schema) !== selected.assets[0].sha256 || value.migrations.length !== selected.migrations.length)
+    || !isDeepStrictEqual(CoreDataContractSchema.parse(value.data), contract(version))
+    || hash(value.schema) !== assets[0].sha256 || value.migrations.length !== expected.length)
     throw new Error("公共 AI 数据贡献不是本版固定材料");
   value.migrations.forEach(({ sql, ...metadata }, index) => {
-    if (!isDeepStrictEqual(metadata, selected.migrations[index]) || hash(sql) !== selected.migrations[index].sha256)
+    if (!isDeepStrictEqual(metadata, expected[index]) || hash(sql) !== expected[index].sha256)
       throw new Error("公共 AI 迁移身份或正文变化");
   });
+}
+
+/** Call before selecting customer-account Tasks; a historical package remains
+ * readable but cannot admit a User/client Task without the appended migration. */
+export function assertPublicAiClientAccountData(value: PublicAiDataContribution): void {
+  assertPublicAiDataContribution(value);
+  if (!["0.2.1", "0.2.2", PUBLIC_AI_DATA_VERSION].includes(value.data.version)) throw new Error("公共客户 Agent 缺少客户账号数据迁移");
+}
+
+/** The current conversation producer needs the appended head binding column.
+ * Older packages remain readable, but cannot be selected for this producer. */
+export function assertPublicAiConversationVersionData(value: PublicAiDataContribution): void {
+  assertPublicAiDataContribution(value);
+  if (!["0.2.2", PUBLIC_AI_DATA_VERSION].includes(value.data.version)) throw new Error("原会话版本绑定需要追加迁移，不能将旧包识别为当前运行数据");
+}
+
+/** Relationship readers remain unavailable until the selected data actually
+ * contains the additive relation table. Existing owner reads keep their contract. */
+export function assertPublicAiTaskReadRelationData(value: PublicAiDataContribution): void {
+  assertPublicAiDataContribution(value);
+  if (value.data.version !== PUBLIC_AI_DATA_VERSION) throw new Error("任务参与读取需要追加关系数据迁移");
 }
 
 /** The host contributes its own generator, public models and existing Tenant key. */

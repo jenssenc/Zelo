@@ -56,8 +56,7 @@ type NativeTaskRow = Omit<TaskRow, "id" | "revision" | "inputRevision"> & { id: 
 const taskStatus = z.enum(["QUEUED", "RUNNING", "WAITING_INPUT", "WAITING_CONFIRMATION", "WAITING_EXTERNAL",
   "CANCEL_REQUESTED", "SUCCEEDED", "PARTIALLY_SUCCEEDED", "FAILED", "CANCELLED"]);
 function nativeTaskRevision(value: number | bigint): number {
-  // MySQL raw UINT32 can be bigint; restore the same bounded number as Prisma
-  // without accepting strings, truncating values or weakening revision checks.
+  // 原始整型可能返回 bigint；无损还原为与 Prisma 一致的有界整数。
   if (typeof value !== "number" && typeof value !== "bigint") throw unavailable();
   const number = Number(value);
   if (!Number.isSafeInteger(number) || number < 1 || number > 4294967295
@@ -73,7 +72,7 @@ export function ticketsAiPrincipal(context: AiExecutionContext): CorePrincipal {
 /** 此class核工单自己的场景/业务来源，公共bound继续拥有签名会话、Task政策与同Native复权。 */
 export class TicketsAiAuthority {
   constructor(readonly database: PrismaClient, readonly tickets: TicketsTransactionHost,
-    private readonly subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInMysqlTransaction">,
+    private readonly subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInPostgresTransaction">,
     readonly signal: AbortSignal, readonly clock: () => Date = () => new Date()) {}
 
   active() { if (this.signal.aborted) throw unavailable(); }
@@ -108,7 +107,7 @@ export class TicketsAiAuthority {
       throw new TicketsAiSceneError("entitlement_denied", "AI_ACCESS_DENIED");
     // 原锁方法已经读取完整权益。直接采用本次取得锁后按场景当前时钟读取的结果；
     // 不保留到下一次复权，也不以锁句柄代替当前订阅/目录/授权读取。
-    const current = await this.subscriptions.lockCategoryCommercialContextInMysqlTransaction(tenantId, tx, [feature], this.clock);
+    const current = await this.subscriptions.lockCategoryCommercialContextInPostgresTransaction(tenantId, tx, [feature], this.clock);
     const rows = current.entitlements.filter(row => row.code === feature);
     if (!["active", "expiring"].includes(current.serviceStatus) || !current.newBusinessAllowed
       || !Number.isSafeInteger(current.revision) || current.revision < 1 || rows.length !== 1 || !rows[0].available
@@ -148,7 +147,7 @@ export class TicketsAiAuthority {
       if (basis.state === "prepared" && hash(basis.ticket) !== hash(binding.original.fact)) throw changed();
       const entitlementRevision = await this.entitlement(tx, who.principal.tenantId), policy = await this.policy(tx, who.scopeId);
       if (row.policyHash !== policy.hash || row.policyRevision !== policy.revision) throw changed();
-      this.active(); return { who, ...source, policy, entitlementRevision };
+      this.active(); return { who, ...source, policy, entitlementRevision, basisState: basis.state };
     });
   }
 
@@ -161,17 +160,17 @@ export class TicketsAiAuthority {
       // 同一条语句保留完整归属谓词；不读正文、不缓存授权、不改变前后actionOn复权。
       // LEFT JOIN保留缺scope与不可见Task的原拒绝，不因JOIN缺行把查询失败当空成功。
       const rows = await reader.$queryRaw<NativeTaskRow[]>`
-        SELECT s.id AS canonicalScopeId, UPPER(s.kind) AS canonicalKind, s.scopeKey AS canonicalKey,
-          s.tenantId AS canonicalTenantId, s.workspaceId AS canonicalWorkspaceId,
-          t.id, t.scopeId, UPPER(t.scopeKind) AS scopeKind, UPPER(t.ownerKind) AS ownerKind,
-          t.ownerId, UPPER(t.audience) AS audience, t.archivedAt, t.sceneCode, t.sceneVersion,
-          t.inputRef, t.inputRevision, t.inputHash, t.creationKey, UPPER(t.status) AS status,
-          t.revision, t.cancelRequestedAt
-        FROM ai_scopes s LEFT JOIN ai_tasks t ON t.scopeId = s.id AND t.id = ${taskId}
-          AND t.scopeKind = 'tenant' AND t.ownerKind = 'user' AND t.ownerId = ${principal.subjectId}
-          AND t.audience = 'operator' AND t.archivedAt IS NULL
-        WHERE s.kind = 'tenant' AND s.scopeKey = ${access.scope.scopeKey}
-          AND s.tenantId = ${principal.tenantId} AND s.workspaceId IS NULL`;
+        SELECT s."id" AS "canonicalScopeId", UPPER(s."kind"::text) AS "canonicalKind", s."scopeKey" AS "canonicalKey",
+          s."tenantId" AS "canonicalTenantId", s."workspaceId" AS "canonicalWorkspaceId",
+          t."id", t."scopeId", UPPER(t."scopeKind"::text) AS "scopeKind", UPPER(t."ownerKind"::text) AS "ownerKind",
+          t."ownerId", UPPER(t."audience"::text) AS "audience", t."archivedAt", t."sceneCode", t."sceneVersion",
+          t."inputRef", t."inputRevision", t."inputHash", t."creationKey", UPPER(t."status"::text) AS "status",
+          t."revision", t."cancelRequestedAt"
+        FROM ai_scopes s LEFT JOIN ai_tasks t ON t."scopeId" = s."id" AND t."id" = ${taskId}
+          AND t."scopeKind"::text = 'tenant' AND t."ownerKind"::text = 'user' AND t."ownerId" = ${principal.subjectId}
+          AND t."audience"::text = 'operator' AND t."archivedAt" IS NULL
+        WHERE s."kind"::text = 'tenant' AND s."scopeKey" = ${access.scope.scopeKey}
+          AND s."tenantId" = ${principal.tenantId} AND s."workspaceId" IS NULL`;
       if (!Array.isArray(rows) || rows.length !== 1) throw unavailable();
       const { canonicalScopeId, canonicalKind, canonicalKey, canonicalTenantId, canonicalWorkspaceId, ...task } = rows[0];
       if (!canonicalScopeId || canonicalKind !== access.scope.kind || canonicalKey !== access.scope.scopeKey
@@ -230,7 +229,7 @@ export class TicketsAiAuthority {
       return native ? check(native) : this.database.$transaction(check, TICKETS_AI_TRANSACTION);
     }, assertCreationOpen: async (tx, command, grant) => {
       if (command.creationKey !== ticketsAiCreationKey(command.inputRef)) throw deny();
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE id = ${command.inputRef} AND scopeId = ${grant.scopeId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT "id" FROM ai_task_original_requests WHERE "id" = ${command.inputRef} AND "scopeId" = ${grant.scopeId} FOR UPDATE`);
       const source = await this.live(tx, grant.context, command.inputRef);
       if (source.row.contentHash !== grant.inputHash || source.who.scopeId !== grant.scopeId) throw changed();
     }, registerActions: async (tx, created) => {

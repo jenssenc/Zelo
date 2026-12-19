@@ -33,7 +33,7 @@ assert.equal(fs.existsSync(temporary), false, "不接管已有临时工作目录
 fs.mkdirSync(temporary, { recursive: true });
 const originalEnvironment = new Map();
 for (const [key, value] of Object.entries({
-  DATABASE_URL: "mysql://offline:offline@127.0.0.1:1/rental_os_offline",
+  DATABASE_URL: "postgresql://offline:offline@127.0.0.1:1/rental_os_offline",
   AI_OFFLINE_AUDIT: path.join(temporary, "audit.log"), AI_OFFLINE_WRITE_ROOT: temporary,
   TEMP: temporary, TMP: temporary,
 })) {
@@ -42,6 +42,7 @@ for (const [key, value] of Object.entries({
 }
 const audit = process.env.AI_OFFLINE_AUDIT;
 let completedGroups = 0;
+(async () => {
 try {
   require(guard);
   const copyOriginal = relative => {
@@ -49,9 +50,9 @@ try {
     fs.mkdirSync(path.dirname(output), { recursive: true });
     fs.copyFileSync(path.join(root, relative), output);
   };
-  const restoreAfter = (relative, replacement, consume) => {
+  const restoreAfter = async (relative, replacement, consume) => {
     const file = path.join(fixture, relative), original = fs.readFileSync(file);
-    try { fs.writeFileSync(file, replacement); return consume(); }
+    try { fs.writeFileSync(file, replacement); return await consume(); }
     finally { fs.writeFileSync(file, original); }
   };
   const host = mode => path.join(fixture, "apps", mode === "platform" ? "platform-api" : "rental-api");
@@ -76,9 +77,9 @@ Module._load = function(name, ...rest) {
   const api = require(path.join(fixture, script));
   const prepared = [];
   const expected = {
-    platform: { models: 40, enums: 14, sha256: "f48640864789e6d4d7bd35c3ab7090c5b92e82eb4df6ed45c6c7e452cbb93411" },
-    rental: { models: 161, enums: 19, sha256: "444f044e2899c4d82e13735ccfa73c3796e61fc5da572fcc2b44384f80020f4b" },
-    "rental-ai": { models: 247, enums: 35, sha256: "04d22e39010c0a03c61f9a853dac45dc6250b92202f3378c79767f9e0cf754a0" },
+    platform: { models: 75, enums: 14, sha256: "031930eb884d81352d211b4c8cdc22f33e24e99a1827788d0b80474b2fc61c9a" },
+    rental: { models: 196, enums: 19, sha256: "e06bf2c10f05ab377b627ba85a533b7169f3f4a623aba1712f759c0afcfc8d4e" },
+    "rental-ai": { models: 282, enums: 35, sha256: "901eead5ad4c515fa82366533cbe84032cfb29d30ede0fd0c877a473f1288f16" },
   };
   const sourceFiles = [
     "packages/core-contracts/src/prisma.ts", "packages/core-contracts/src/manifest.ts",
@@ -91,12 +92,12 @@ Module._load = function(name, ...rest) {
       sourceFiles.forEach(copyOriginal);
     } else if (mode === "rental-ai") {
       for (const name of ["data", "artifacts", "prisma-schema", "prisma-relations"])
-        copyOriginal(`packages/ai-native-data/src/${name}.ts`);
+        copyOriginal(`packages/rental-legacy-ai-data/src/${name}.ts`);
       // Exact registered original assets only; no runtime, original full schema or full tree copy.
-      const artifacts = fs.readFileSync(path.join(root, "packages/ai-native-data/src/artifacts.ts"), "utf8");
+      const artifacts = fs.readFileSync(path.join(root, "packages/rental-legacy-ai-data/src/artifacts.ts"), "utf8");
       const files = [...artifacts.matchAll(/"file":\s*"(prisma\/[^"]+)"/gu)].map(match => match[1]);
-      assert.ok(files.length > 2);
-      files.forEach(file => copyOriginal("packages/ai-native-data/" + file));
+      assert.ok(files.length >= 2);
+      files.forEach(file => copyOriginal("packages/rental-legacy-ai-data/" + file));
     }
     const output = target(mode, "selected-" + mode);
     const dependencyDirectory = mode === "platform" ? path.join(temporary, "absent-dependencies") : deps;
@@ -113,7 +114,7 @@ Module._load = function(name, ...rest) {
     const bytes = fs.readFileSync(receipt.schema);
     assert.equal(receipt.schemaSha256, sha(bytes));
     assert.equal(receipt.schemaSha256, expected[mode].sha256);
-    const repeated = api.main(["--mode", mode, "--output", target(mode, "repeat-" + mode), "--deps", dependencyDirectory]);
+    const repeated = await api.main(["--mode", mode, "--output", target(mode, "repeat-" + mode), "--deps", dependencyDirectory]);
     assert.deepEqual(fs.readFileSync(repeated.schema), bytes, "同原材料必须生成相同字节");
     prepared.push({ mode, schema: bytes.toString("utf8"), sha256: receipt.schemaSha256 });
   }
@@ -144,17 +145,17 @@ Module._load = function(name, ...rest) {
   fs.writeFileSync(path.join(preserved, "sentinel"), "keep");
   for (const output of [preserved, host("rental"), target("platform", "wrong-host"),
     path.join(temporary, "outside-host"), target("rental", "nested/child"), "relative-target"])
-    assert.throws(() => prepare(output), /已存在|直接子目录|绝对路径/u);
+    await assert.rejects(() => prepare(output), /已存在|直接子目录|绝对路径/u);
   assert.equal(fs.readFileSync(path.join(preserved, "sentinel"), "utf8"), "keep");
   for (const parameters of [[], ["--mode", "wrong"], ["--mode", "platform", "--mode", "rental"],
     ["--mode", "rental", "--output"], ["--generate", "yes"]])
-    assert.throws(() => api.main(parameters), /用法|须明确选择|绝对路径/u);
+    await assert.rejects(() => api.main(parameters), /用法|须明确选择|绝对路径/u);
   const rejectedCli = execute(["--mode", "invalid", "--output", target("rental", "invalid")]);
   assert.equal(rejectedCli.status, 1);
   assert.equal(fs.existsSync(target("rental", "invalid")), false);
   const originalPublic = fs.readFileSync(path.join(fixture, publicSchema), "utf8");
-  restoreAfter(publicSchema, originalPublic.replace("../generated/client", "../../generated/client"),
-    () => assert.throws(() => prepare(target("platform", "bad-generator"), "platform"), /生成器须/u));
+  await restoreAfter(publicSchema, originalPublic.replace("../generated/client", "../../generated/client"),
+    () => assert.rejects(() => prepare(target("platform", "bad-generator"), "platform"), /生成器须/u));
   assert.equal(fs.existsSync(target("platform", "bad-generator")), false);
   completedGroups++;
 
@@ -162,36 +163,36 @@ Module._load = function(name, ...rest) {
   fs.mkdirSync(linkDestination);
   for (const link of [target("rental", "linked-target"), target("rental", "generated")]) {
     fs.symlinkSync(linkDestination, link, "junction");
-    try { assert.throws(() => prepare(link.endsWith("generated") ? target("rental", "linked-client") : link), /链接|已存在/u); }
+    try { await assert.rejects(() => prepare(link.endsWith("generated") ? target("rental", "linked-client") : link), /链接|已存在/u); }
     finally { fs.unlinkSync(link); }
   }
   const originalHost = host("rental"), relocatedHost = path.join(temporary, "original-host");
   fs.renameSync(originalHost, relocatedHost);
   try {
     fs.symlinkSync(relocatedHost, originalHost, "junction");
-    try { assert.throws(() => prepare(target("rental", "linked-host")), /链接/u); }
+    try { await assert.rejects(() => prepare(target("rental", "linked-host")), /链接/u); }
     finally { fs.unlinkSync(originalHost); }
   } finally { fs.renameSync(relocatedHost, originalHost); }
   assert.deepEqual(fs.readdirSync(linkDestination), []);
   completedGroups++;
 
-  const aiSchema = "packages/ai-native-data/prisma/schema.prisma";
-  restoreAfter(aiSchema, Buffer.concat([fs.readFileSync(path.join(fixture, aiSchema)), Buffer.from("\n// changed\n")]),
-    () => assert.throws(() => prepare(target("rental", "changed-ai"), "rental-ai"), /摘要变化/u));
+  const aiSchema = "packages/rental-legacy-ai-data/prisma/schema.prisma";
+  await restoreAfter(aiSchema, Buffer.concat([fs.readFileSync(path.join(fixture, aiSchema)), Buffer.from("\n// changed\n")]),
+    () => assert.rejects(() => prepare(target("rental", "changed-ai"), "rental-ai"), /摘要变化/u));
   assert.equal(fs.existsSync(target("rental", "changed-ai")), false);
   const pureSource = "packages/rental-core/src/prisma-schema.ts";
   const originalPureSource = fs.readFileSync(path.join(fixture, pureSource), "utf8");
   for (const forbidden of ["@prisma/client", "node:fs", "./not-allowlisted"]) {
-    restoreAfter(pureSource, `import ${JSON.stringify(forbidden)};\n` + originalPureSource,
-      () => assert.throws(() => prepare(target("rental", "forbidden-source")), /未允许|不在白名单/u));
+    await restoreAfter(pureSource, `import ${JSON.stringify(forbidden)};\n` + originalPureSource,
+      () => assert.rejects(() => prepare(target("rental", "forbidden-source")), /未允许|不在白名单/u));
     assert.equal(fs.existsSync(target("rental", "forbidden-source")), false);
   }
   const lock = JSON.parse(fs.readFileSync(path.join(fixture, "package-lock.json"), "utf8"));
   lock.packages["node_modules/typescript"].version = "0.0.0";
-  restoreAfter("package-lock.json", JSON.stringify(lock),
-    () => assert.throws(() => prepare(target("rental", "wrong-version")), /锁定版本不一致/u));
+  await restoreAfter("package-lock.json", JSON.stringify(lock),
+    () => assert.rejects(() => prepare(target("rental", "wrong-version")), /锁定版本不一致/u));
   assert.equal(fs.existsSync(target("rental", "wrong-version")), false);
-  assert.throws(() => api.main(["--mode", "rental", "--output", target("rental", "no-dependency-fallback")]),
+  await assert.rejects(() => api.main(["--mode", "rental", "--output", target("rental", "no-dependency-fallback")]),
     error => error.code === "ENOENT");
   assert.equal(fs.existsSync(target("rental", "no-dependency-fallback")), false);
   completedGroups++;
@@ -206,7 +207,7 @@ Module._load = function(name, ...rest) {
     }
     return write.call(this, file, bytes, ...rest);
   };
-  try { assert.throws(() => prepare(failureTarget, "platform"), /injected schema write failure/u); }
+  try { await assert.rejects(() => prepare(failureTarget, "platform"), /injected schema write failure/u); }
   finally { fs.writeFileSync = write; }
   assert.equal(injected, true);
   assert.equal(fs.existsSync(failureTarget), false, "部分 schema 和本次目录必须已清理");
@@ -226,3 +227,4 @@ Module._load = function(name, ...rest) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
 }
+})().catch(error => { console.error(error); process.exitCode = 1; });

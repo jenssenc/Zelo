@@ -1,6 +1,6 @@
 /** 商机的正向金额使用十进制字符串，未填值与零值分开。 */
 import { z } from "zod";
-import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
+import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmCustomerMergeOriginSchema } from "./contract-values";
 import { CrmOpportunityTaskPlanSchema } from "./opportunity-task-contracts";
 export * from "./opportunity-task-contracts";
 import { CrmFileIdSchema } from "./attachment-contracts";
@@ -23,6 +23,7 @@ const probability = z.discriminatedUnion("source", [
 ]);
 const card = z.object({
   id: CrmIdSchema, customerId: CrmIdSchema, ownerId: CrmMemberIdSchema, title,
+  customerMerge: CrmCustomerMergeOriginSchema.optional(),
   pipelineVersion: CrmRevisionSchema, stageId: CrmIdSchema, stageEnteredAt: z.string().datetime(),
   expectedCloseDate: CrmOpportunityDateSchema.nullable(), revision: CrmRevisionSchema,
   status: z.enum(["open", "won", "lost"]).default("open"), currentCloseId: CrmIdSchema.optional(),
@@ -125,10 +126,10 @@ export const CrmOpportunityCloseHistorySchema = z.object({
   entries: z.array(CrmOpportunityCloseViewSchema).max(50), next: CrmRevisionSchema.optional()
 }).strict();
 export const CrmOpportunityListQuerySchema = z.object({
-  after: CrmIdSchema.optional(), limit: z.number().int().min(1).max(50).default(20)
+  after: CrmIdSchema.optional(), includeArchived: z.boolean().optional(), limit: z.number().int().min(1).max(50).default(20)
 }).strict();
 export const CrmOpportunityListSchema = z.object({
-  rows: z.array(CrmOpportunitySchema).max(50), next: CrmIdSchema.optional()
+  rows: z.array(CrmOpportunitySchema).max(50), next: CrmIdSchema.optional(), customerArchived: z.boolean().optional()
 }).strict();
 export const CrmOpportunityStageEventSchema = z.object({
   revision: CrmRevisionSchema, actorId: CrmMemberIdSchema, at: z.string().datetime(), pipelineVersion: CrmRevisionSchema,
@@ -165,7 +166,9 @@ export const CrmOpportunityCreateOptionsSchema = z.object({
 }).strict();
 export const CrmOpportunityReceiptSchema = z.object({
   opportunityId: CrmIdSchema, customerId: CrmIdSchema, operationId: CrmIdSchema, revision: CrmRevisionSchema,
-  action: z.enum(["created", "updated", "moved", "closed", "reopened", "migrated", "stakeholder_saved", "stakeholder_removed", "task_created", "task_resolved"])
+  action: z.enum(["created", "updated", "moved", "closed", "reopened", "migrated", "stakeholder_saved", "stakeholder_removed", "task_created", "task_resolved"]),
+  // 新待办操作保存最小目标映射；既有只含商机编号的历史收据仍可读取，不据此重发。
+  taskId: CrmIdSchema.optional(), taskRevision: CrmRevisionSchema.optional()
 }).strict();
 export type CrmOpportunityReceipt = z.infer<typeof CrmOpportunityReceiptSchema>;
 export const CrmOpportunityReceiptLookupSchema = z.discriminatedUnion("status", [

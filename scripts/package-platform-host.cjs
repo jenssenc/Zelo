@@ -91,7 +91,7 @@ WORKDIR /app
 FROM base AS clients
 COPY . .
 RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
-RUN DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline node node_modules/prisma/build/index.js generate --schema ${profile.ai ? profile.deploymentDirectory : host + '/prisma'}/schema.prisma
+RUN DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public node node_modules/prisma/build/index.js generate --schema ${profile.ai ? profile.deploymentDirectory : host + '/prisma'}/schema.prisma
 FROM base AS runtime
 ENV NODE_ENV=production ${profile.lockVariable}=/app/${profile.deploymentDirectory}/core.deployment.lock.json${profile.ai ? ' PLATFORM_AI_DATA_PACKAGE_DIR=/app/data-capabilities/ai-native' : ''}
 COPY . .

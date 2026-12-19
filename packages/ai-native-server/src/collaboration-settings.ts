@@ -43,7 +43,7 @@ export function createPublicAiCollaborationSettings(input: {
         try {
           const scope = await tx.aiScope.findFirst({ where: { tenantId: selected.tenantId, kind: 'TENANT', workspaceId: null } });
           if (!scope || scope.tenantId !== selected.tenantId || scope.kind !== 'TENANT' || scope.workspaceId !== null) throw unavailable();
-          await tx.$queryRaw`SELECT id FROM ai_scopes WHERE id = ${scope.id} FOR UPDATE`;
+          await tx.$queryRaw`SELECT "id" FROM "ai_scopes" WHERE "id" = ${scope.id} FOR UPDATE`;
           const result = await work(tx, scope.id, selected);
           await lease.revalidate();
           completed = true;

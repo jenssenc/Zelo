@@ -24,10 +24,10 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
-const { buildCloneDatabaseName, buildDatabaseUrl, isOwnedCloneDatabase, redact, quoteSqlString, OpsTargetError } = require("./dedicated-env.cjs");
-const { rewriteBackupForTarget, verifyClone, BUSINESS_SAMPLE_TABLES } = require("./restore-core.cjs");
+const { buildCloneDatabaseName, buildDatabaseUrl, isOwnedCloneDatabase, redact, OpsTargetError } = require("./dedicated-env.cjs");
+const { assertPostgresDump, rewriteBackupForTarget, verifyClone, BUSINESS_SAMPLE_TABLES, readCount } = require("./restore-core.cjs");
 const { assertRestoreAiBarrier, readRetentionCertificates } = require("./ai-retention.cjs");
-const { ROOT, requireTarget, requireAdminTarget, assertContainerEndpoint, loadDatabaseUrl, log, fail, runPackageCommand, containerRunning, runMysql, sql } = require("./runtime.cjs");
+const { ROOT, requireTarget, requireAdminTarget, assertContainerEndpoint, loadDatabaseUrl, log, fail, runPackageCommand, containerRunning, runPostgres, sql, databaseExists, quoteSqlIdentifier, isolateClone, grantCloneAccess, revokeCloneAccess } = require("./runtime.cjs");
 
 const ARTIFACT_DIR = process.env.OPS_ARTIFACT_DIR || path.join(ROOT, "artifacts", "release");
 const API_DIR = path.join(ROOT, "apps", "api");
@@ -173,9 +173,10 @@ void (async () => {
     fail(error instanceof Error ? error.message : String(error));
     return;
   }
-  if (!containerRunning()) fail("MySQL 容器未运行，先跑 ops:preflight");
+  if (!process.env.POSTGRES_BIN_DIR && !containerRunning()) fail("PostgreSQL 容器未运行，先跑 ops:preflight");
 
   const secrets = [target.password, admin.password, process.env.AUTH_TOKEN_SECRET].filter(Boolean);
+  const query = (statement, options) => sql(options.database === target.database ? target : admin, statement, options);
   const finalizing = arg("finalize-ai");
   if (finalizing && !arg("file")) { fail("升级恢复接续必须用 --file 指定原备份"); return; }
   const file = arg("file") ? path.resolve(ROOT, arg("file")) : latestBackup(target.database);
@@ -186,6 +187,7 @@ void (async () => {
 
   const steps = [];
   const created = [];
+  const createAttempted = [];
   const granted = [];
   const dropped = [];
   let apiHandle;
@@ -199,6 +201,7 @@ void (async () => {
   try {
     // ---------- 1. 验证备份 ----------
     const body = fs.readFileSync(file);
+    const backupText = assertPostgresDump(body);
     if (!body.length) throw new OpsTargetError(`备份文件为空：${path.relative(ROOT, file)}`);
     const sidecar = `${file}.sha256`;
     if (!fs.existsSync(sidecar)) {
@@ -217,31 +220,35 @@ void (async () => {
     let restored, rolledBack;
     if (saved) {
       for (const database of [upgradeDb, rollbackDb]) {
-        if (!sql(admin, `SHOW DATABASES LIKE '${database}'`)) throw new OpsTargetError(`原接续克隆库 ${database} 不存在`);
+        if (!databaseExists(admin, database)) throw new OpsTargetError(`原接续克隆库 ${database} 不存在`);
         created.push(database);
       }
-      rolledBack = verifyClone((statement) => sql(admin, statement), target.database, rollbackDb);
+      rolledBack = verifyClone(query, target.database, rollbackDb);
       restored = rolledBack;
       continuationFile = saved.file;
       step("原配对克隆库接续", true, `${upgradeDb} / ${rollbackDb}；不重复导入或迁移`);
     } else {
-      if (sql(admin, `SHOW DATABASES LIKE '${upgradeDb}'`)) throw new OpsTargetError(`克隆库 ${upgradeDb} 已存在，拒绝复用既有库`);
-      sql(admin, `CREATE DATABASE \`${upgradeDb}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      if (databaseExists(admin, upgradeDb)) throw new OpsTargetError(`克隆库 ${upgradeDb} 已存在，拒绝复用既有库`);
+      const script = rewriteBackupForTarget(backupText, target.database, upgradeDb);
+      createAttempted.push(upgradeDb);
+      sql(admin, `CREATE DATABASE ${quoteSqlIdentifier(upgradeDb)} TEMPLATE template0 ENCODING 'UTF8' ALLOW_CONNECTIONS false`, { database: "postgres" });
       created.push(upgradeDb);
-      const script = rewriteBackupForTarget(body.toString("utf8"), target.database, upgradeDb);
-      const load = runMysql("mysql", admin, [upgradeDb], { input: script });
+      isolateClone(admin, upgradeDb);
+      const load = runPostgres("psql", admin, ["--single-transaction"], { input: script, database: upgradeDb });
       if (load.status !== 0) throw new OpsTargetError(`导入失败：${redact(String(load.stderr ?? ""), secrets)}`);
-      restored = verifyClone((statement) => sql(admin, statement), target.database, upgradeDb);
+      restored = verifyClone(query, target.database, upgradeDb);
       step("恢复到升级克隆库", true, `${upgradeDb}｜表 ${restored.targetTables}｜迁移 ${restored.targetMigrations}｜${restored.sampled.join("，")}`);
-      if (rollbackDb === upgradeDb || sql(admin, `SHOW DATABASES LIKE '${rollbackDb}'`)) {
+      if (rollbackDb === upgradeDb || databaseExists(admin, rollbackDb)) {
         throw new OpsTargetError(`回滚克隆库 ${rollbackDb} 与升级库冲突或已存在`);
       }
-      sql(admin, `CREATE DATABASE \`${rollbackDb}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      const rollbackScript = rewriteBackupForTarget(backupText, target.database, rollbackDb);
+      createAttempted.push(rollbackDb);
+      sql(admin, `CREATE DATABASE ${quoteSqlIdentifier(rollbackDb)} TEMPLATE template0 ENCODING 'UTF8' ALLOW_CONNECTIONS false`, { database: "postgres" });
       created.push(rollbackDb);
-      const rollbackScript = rewriteBackupForTarget(body.toString("utf8"), target.database, rollbackDb);
-      const rollbackLoad = runMysql("mysql", admin, [rollbackDb], { input: rollbackScript });
+      isolateClone(admin, rollbackDb);
+      const rollbackLoad = runPostgres("psql", admin, ["--single-transaction"], { input: rollbackScript, database: rollbackDb });
       if (rollbackLoad.status !== 0) throw new OpsTargetError(`回滚库导入失败：${redact(String(rollbackLoad.stderr ?? ""), secrets)}`);
-      rolledBack = verifyClone((statement) => sql(admin, statement), target.database, rollbackDb);
+      rolledBack = verifyClone(query, target.database, rollbackDb);
     }
 
     // ---------- 3. migrate deploy（只作用于克隆库） ----------
@@ -253,7 +260,7 @@ void (async () => {
     );
     const adminUrl = cloneUrlFor(admin.user, admin.password);
     const appUrl = cloneUrlFor(target.user, target.password);
-    const appAccount = `${quoteSqlString(target.user)}@'%'`;
+    const appAccount = quoteSqlIdentifier(target.user);
     if (!saved) {
       const deploy = runPackageCommand("npx", ["prisma", "migrate", "deploy"], {
         cwd: API_DIR, encoding: "utf8", env: { ...process.env, DATABASE_URL: adminUrl }
@@ -261,7 +268,7 @@ void (async () => {
       const deployOut = redact(`${deploy.stdout ?? ""}${deploy.stderr ?? ""}`, secrets);
       if (deploy.status !== 0) throw new OpsTargetError(`克隆库 migrate deploy 失败：${deployOut.split(/\r?\n/).slice(-4).join(" ")}`);
     }
-    const appliedNow = Number(sql(admin, `SELECT COUNT(*) FROM \`${upgradeDb}\`._prisma_migrations WHERE finished_at IS NOT NULL`));
+    const appliedNow = readCount(sql(admin, 'SELECT COUNT(*) FROM "_prisma_migrations" WHERE "finished_at" IS NOT NULL', { database: upgradeDb }), "升级库迁移记录");
     if (saved && appliedNow !== saved.journal.preparedMigrationCount) throw new OpsTargetError("原接续升级库的迁移基线已变化，需重新核验可信重放");
     const newlyApplied = appliedNow - restored.targetMigrations;
     if (newlyApplied < 0) {
@@ -271,7 +278,7 @@ void (async () => {
     // 把它们混进「必须一致」的比对里，会让一次成功的升级被判成失败（实测踩过）。
     // 业务数据必须一行不差——升级不该丢数据。
     const verifiedAfterDeploy = verifyClone(
-      (statement) => sql(admin, statement),
+      query,
       target.database,
       upgradeDb,
       { expectSameMigrations: false, sampleTables: BUSINESS_SAMPLE_TABLES }
@@ -299,17 +306,16 @@ void (async () => {
     // 首次 AI 恢复只准备隔离库。证书来自后续可信宿主重放，不从克隆快照补造账本。
     const certificates = name => saved && arg(name) ? readRetentionCertificates(path.resolve(ROOT, arg(name))) : undefined;
     const publicKey = process.env.OPS_AI_RETENTION_PUBLIC_KEY;
-    const upgradePrivacy = assertRestoreAiBarrier(statement => sql(admin, statement), upgradeDb, actual,
+    const upgradePrivacy = assertRestoreAiBarrier((statement, options) => sql(admin, statement, options), upgradeDb, actual,
       certificates("ai-retention-certificates"), publicKey);
-    const rollbackPrivacy = assertRestoreAiBarrier(statement => sql(admin, statement), rollbackDb, actual,
+    const rollbackPrivacy = assertRestoreAiBarrier((statement, options) => sql(admin, statement, options), rollbackDb, actual,
       certificates("rollback-ai-retention-certificates"), publicKey);
     step("升级与回滚隐私屏障", true, `${upgradeDb} / ${upgradePrivacy.state}；${rollbackDb} / ${rollbackPrivacy.state}`);
 
     // ---------- 4. 独立端口起 API ----------
     await assertPortFree(DRILL_PORT);
     granted.push(upgradeDb);
-    sql(admin, `GRANT ALL PRIVILEGES ON \`${upgradeDb}\`.* TO ${appAccount}`);
-    sql(admin, "FLUSH PRIVILEGES");
+    grantCloneAccess(admin, upgradeDb, target.user);
     const appProbe = sql(target, "SELECT 1", { database: upgradeDb });
     if (appProbe !== "1") throw new OpsTargetError("应用账号无法读取升级克隆库，拒绝启动健康检查");
     step("应用账号克隆库连通", true, `${upgradeDb} / SELECT 1`);
@@ -381,20 +387,20 @@ void (async () => {
     if (apiHandle) { apiHandle.child.kill(); apiHandle = undefined; }
     // 临时 API 结束就回收本次授予的权限；--keep 只保留经核验的克隆库。
     for (const db of [...granted]) {
-      sql(admin, `REVOKE ALL PRIVILEGES ON \`${db}\`.* FROM ${appAccount}`);
+      // 先移出待清理集；撤权结果未知时留给原操作核查，不在 finally 重发。
       granted.splice(granted.indexOf(db), 1);
+      revokeCloneAccess(admin, db, target.user);
     }
-    sql(admin, "FLUSH PRIVILEGES");
     if (keep) {
       log(`\n✓ 演练通过。按要求保留克隆库：${created.join("、")}`);
       for (const db of created) {
-        log(`  清理：DROP DATABASE \`${db}\`;`);
+        log(`  清理：先在 ${db} 撤销 ${appAccount} 的表/序列/schema 权限，再在 postgres 执行 REVOKE ALL PRIVILEGES ON DATABASE ${quoteSqlIdentifier(db)} FROM ${appAccount}; DROP DATABASE ${quoteSqlIdentifier(db)};`);
       }
     } else {
       for (const db of created) {
         // 只处理本次创建或原接续记录确认的配对克隆库，仍须符合专用库形态。
         if (!isOwnedCloneDatabase(db)) throw new OpsTargetError(`拒绝删除：${db} 不符合本工具克隆库形态`);
-        sql(admin, `DROP DATABASE \`${db}\``);
+        sql(admin, `DROP DATABASE ${quoteSqlIdentifier(db)}`, { database: "postgres" });
         dropped.push(db);
       }
       if (continuationFile) fs.unlinkSync(continuationFile);
@@ -407,11 +413,13 @@ void (async () => {
     const remaining = created.filter(db => !dropped.includes(db));
     if (remaining.length) {
       console.error("  以下克隆库按设计**保留**供排查（失败时不自动删除）：");
-      for (const db of remaining) console.error(`    - ${db}    清理：DROP DATABASE \`${db}\`;`);
+      for (const db of remaining) console.error(`    - ${db}    清理：DROP DATABASE ${quoteSqlIdentifier(db)};`);
       if (continuationFile) console.error(`  可信宿主完成两库删除标记重放后，以同一 --file、--finalize-ai ${path.relative(ROOT, continuationFile)}、--ai-retention-certificates <升级证书数组.json> 和 --rollback-ai-retention-certificates <回滚证书数组.json> 接续。`);
     } else {
       console.error("  本次没有未清理的克隆库。");
     }
+    const unconfirmed = createAttempted.filter(db => !created.includes(db));
+    if (unconfirmed.length) console.error(`  创建未获确认：按原库名 ${unconfirmed.join("、")} 核查，不复用、不重发创建操作。`);
     console.error(`  源库未被本脚本修改：${target.database}`);
     console.error("  不要用 schema 回滚冒充数据恢复：先确认备份可用，再决定修迁移还是切到回滚库（见 OPS-01A §5）。");
     process.exitCode = 1;
@@ -425,8 +433,7 @@ void (async () => {
     }
     for (const db of granted) {
       try {
-        sql(admin, `REVOKE ALL PRIVILEGES ON \`${db}\`.* FROM ${quoteSqlString(target.user)}@'%';`);
-        sql(admin, "FLUSH PRIVILEGES");
+        revokeCloneAccess(admin, db, target.user);
       } catch (error) {
         console.error(`  临时应用授权回收失败，仍须核对 ${db}：${redact(error instanceof Error ? error.message : String(error), secrets)}`);
         process.exitCode = 1;

@@ -51,7 +51,7 @@ export function createOriginalMcpOAuthAudit(logs: Pick<OperationLogService, 'rec
       try {
         live(signal); const v = fields(input, ['authorizationId', 'authorizationRevision', 'grantId']);
         if (!ref(v.authorizationId) || !rev(v.authorizationRevision) || !ref(v.grantId)) throw unavailable();
-        const rows = await tx.$queryRaw<unknown[]>`SELECT id, userId, tenantId, workspaceId, recordJson FROM mcp_oauth_grants WHERE id = ${v.grantId} FOR UPDATE`;
+        const rows = await tx.$queryRaw<unknown[]>`SELECT id, "userId", "tenantId", "workspaceId", "recordJson" FROM mcp_oauth_grants WHERE id = ${v.grantId} FOR UPDATE`;
         live(signal); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length !== 1) throw unavailable();
         const index = Object.getOwnPropertyDescriptor(rows, '0'); if (!index?.enumerable || !Object.hasOwn(index, 'value')) throw unavailable();
         const row = fields(index.value, ['id', 'userId', 'tenantId', 'workspaceId', 'recordJson'], false);

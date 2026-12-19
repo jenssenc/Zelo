@@ -1,13 +1,13 @@
 /** 原平台身份、成员分配、Core准入、绑定及审计接入；没有默认租户或角色授权。 */
 import { isCoreVersionSupported, type CoreScopeRequest } from "@rental-os/core-contracts";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { PlatformCoreAccess, type PlatformCoreTransaction, type PlatformCoreUsers, type PlatformCoreTermPolicy,
   type PlatformCoreBusinessAudit } from "@rental-os/platform-core-host";
 import { CORE_ID, DATA_READABLE, ItemError } from "./contracts";
 import { ItemService } from "./service";
-import { createMysqlExecution, assessRemoval } from "./mysql";
+import { createPostgresExecution, assessRemoval } from "./postgres";
 import { createServer } from "./server";
 
 export function composePlatformHost<Tx extends PlatformCoreTransaction>(input: {
@@ -17,7 +17,7 @@ export function composePlatformHost<Tx extends PlatformCoreTransaction>(input: {
 }) {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
-  const execution = createMysqlExecution<Tx>(input.database, {
+  const execution = createPostgresExecution<Tx>(input.database, {
     async authorize(tx, request) {
       const lease = await principals.lock(tx, request.principal, request.principal.tenantId);
       const authorize = async () => {

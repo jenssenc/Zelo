@@ -112,7 +112,7 @@ export class WorkCenterConversations {
   }
 
   async assertCreationOpen(tx: Tx, scope: Owner, row: AiTaskOriginalRequest) {
-    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${scope.scopeId} AND id = ${row.id} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${scope.scopeId} AND id = ${row.id} FOR UPDATE`);
     const { row: original } = await this.readOriginal(row.id, tx, scope);
     const turn = await tx.aiConversationTurn.findUnique({ where: { scopeId_originalRequestId: { scopeId: scope.scopeId, originalRequestId: row.id } } });
     if (!turn) throw denied();
@@ -126,11 +126,11 @@ export class WorkCenterConversations {
     if (!head.activeTurnId) throw conflict();
     const turn = await tx.aiConversationTurn.findFirst({ where: { ...scoped(scope), conversationId: head.id, id: head.activeTurnId } });
     if (!turn || turn.id !== head.activeTurnId) throw unavailable();
-    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${scope.scopeId} AND id = ${turn.originalRequestId} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${scope.scopeId} AND id = ${turn.originalRequestId} FOR UPDATE`);
     const current = await this.turn(tx, scope, head, turn);
     if (current.task) {
       const taskId = current.task.taskId;
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${scope.scopeId} AND id = ${taskId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${scope.scopeId} AND id = ${taskId} FOR UPDATE`);
       if (await aiTaskHasUnresolvedEffects(tx, scope.scopeId, taskId, { kind: 'TENANT', tenantId: scope.tenantId, workspaceId: null })) throw conflict();
       return;
     }

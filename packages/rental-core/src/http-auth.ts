@@ -1,15 +1,30 @@
 /** 原 Web/员工/客户权限及受信只读租约的单源实现。
  * 宿主提供原发布常量及同一认证/数据库；规则不从 HTTP 输入注册，构造不启动业务。 */
 import { ForbiddenException, UnauthorizedException, type CanActivate, type ExecutionContext } from "@nestjs/common";
+import { RENTAL_REVENUE_VIEW } from "./order-rent-basis";
+import { RENTAL_REVENUE_CONFIRM } from "./order-rent-confirmation";
+import { RENT_CASH_FINANCE_READ } from "./confirmed-rent-cash";
+import { RENT_CASH_RECONCILE } from "./rent-cash-reconciliation";
+import { RECEIPT_COST_ACTIONS, receiptCostWriteCode, type ReceiptCostAction } from "./receipt-costs";
+import { ACQUISITION_COST_VIEW } from "./acquisition-cost-basis";
+import { ACQUISITION_ACTIONS, ACQUISITION_READ_CODES, acquisitionWritePermission, type AcquisitionAction } from "./asset-acquisitions";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { SystemUserRow } from "@rental-os/platform-contracts";
+import {
+  AI_ASSISTANT_HOST_HTTP,
+  AI_TASK_GUI_CONTROL_HTTP,
+  AI_TASK_PARTICIPANT_HTTP,
+  AI_TASK_PARTICIPANT_MANAGE_PERMISSION,
+  type SystemUserRow
+} from "@rental-os/platform-contracts";
 import { RentalCategoryCode, type RentalCapability } from "./contracts";
 import { ASSET_PROFILE_READ_CODES } from "./asset-operating-profile";
+import { LOT_READ_CODES } from "./operating-lots";
+import { COMPOSITION_READ_CODES } from "./fixed-compositions";
 import { ASSET_TRANSFER_READ_CODES } from "./asset-transfers";
 import { ASSET_CONTROL_READ_CODES } from "./asset-controls";
 import type { RentalAuthService } from "./auth-service";
-import type { ClientAuthService } from "./mysql-client-auth";
-import type { ClientApiRateLimitService } from "./mysql-client-rate-limit";
+import type { ClientAuthService } from "./postgres-client-auth";
+import type { ClientApiRateLimitService } from "./postgres-client-rate-limit";
 import type { WorkspaceCapabilityService } from "./workspace-capabilities";
 import type { SubscriptionService } from "@rental-os/platform-server/subscription";
 import { enterRequestIdentity, getRequestIdentity, runWithRequestIdentity, type RequestIdentity } from "@rental-os/platform-server/request-identity";
@@ -40,6 +55,23 @@ export function createRentalAuthorization(contracts: RentalGuardContracts) {
 const { AI_TASK_OPENING_PROPOSAL_HTTP_DRAFT, AI_TASK_READ_POLICY_HTTP, AI_TASK_ORDER_HANDOFF_HTTP, AI_TASK_CALENDAR_DRAFT_HTTP, AI_TASK_CALENDAR_DRAFT_READ_PERMISSIONS, AI_TASK_CALENDAR_DRAFT_PREPARATION_HTTP, AI_TASK_CALENDAR_DRAFT_PREPARATION_CONTRACTS, AI_TASK_RULE_SOURCE_ENTRY_HTTP, AI_TASK_RULE_SOURCE_ENTRY_CONTRACTS, AI_MEMBER_NAME_HTTP, AI_ORIGINAL_TASK_ACCOUNTING_HTTP_DRAFT, AI_SCENE_ORDER_READ_HTTP_DRAFT, AI_MODEL_SETTINGS_HTTP_DRAFT, AI_OPENING_MODEL_EXECUTION_HTTP_DRAFT, AI_QUOTE_SELECTION_HTTP_DRAFT, AI_HUMAN_QUOTE_ORDER_HTTP_DRAFT, AI_SELECTED_QUOTE_TASK_HTTP_DRAFT, AI_CLARIFIED_QUOTE_SELECTION_HTTP_DRAFT, AI_CLIENT_TASK_POLICY_HTTP_DRAFT, AI_CLIENT_PUBLIC_HTTP, AI_ENTRY_SCENE_CATALOG_HTTP, AI_TASK_RULE_DRAFT_HTTP, AI_TASK_RULE_DRAFT_READ_PERMISSIONS, AI_TASK_ORIGINAL_READ_POLICY_HTTP, AI_TASK_ORIGINAL_READ_POLICY_ENTRY_PERMISSIONS, AI_TASK_CENTER_HTTP_DRAFT, AI_TASK_CENTER_ENTRY_PERMISSIONS, AI_CONVERSATION_HTTP_DRAFT, AI_TASK_CENTER_RECOVERY_HTTP, AI_TASK_CENTER_RECOVERY_CONTRACTS, AI_AUTOMATION_EXPLANATION_HTTP, AI_AUTOMATION_EXPLANATION_CONTRACTS, AI_ORDER_EXPLANATION_HTTP_V2, AI_COUNTING_HTTP_DRAFT, AI_COUNTING_HTTP_OPERATIONS, AI_CATEGORY_DRAFT_HTTP_CONTRACTS, AI_CATEGORY_PROPOSAL_HTTP, AI_CATEGORY_PROPOSAL_CONTRACTS, AI_SCENE_REQUEST_HTTP_DRAFT, AI_SCENE_MODEL_HTTP_DRAFT, AI_MEMORY_MANAGEMENT_HTTP_DRAFT, AI_KNOWLEDGE_MANAGEMENT_HTTP_DRAFT, AI_KNOWLEDGE_CONSUMPTION_HTTP_DRAFT, AI_KNOWLEDGE_POLICY_HTTP_DRAFT, AI_TEXT_CAPABILITY_HTTP_DRAFT, AI_BUDGET_MANAGEMENT_HTTP_DRAFT, AI_ORIGINAL_TASK_ACTION_POLICY_HTTP_DRAFT, AI_SCENE_PLAN_POLICY_HTTP_DRAFT, AI_REGISTERED_ENTRY_ACTION_HTTP, AI_REGISTERED_ENTRY_ACTION_CONTRACTS, AI_ENTRY_NOTIFICATION_DRAFT_HTTP, AI_ENTRY_NOTIFICATION_DRAFT_CONTRACTS, AI_STAFF_INSPECTION_HTTP_DRAFT, AI_INSPECTION_RECOGNITION_TASK_HTTP_DRAFT, AI_STAFF_INSPECTION_TASK_POLICY_HTTP_DRAFT, AI_AUTOMATION_REVIEW_GRANT_HTTP_DRAFT, AI_AUTOMATION_EVENT_TASK_HTTP_DRAFT, AI_AUTOMATION_PENDING_BATCH_HTTP_DRAFT, STAFF_UPLOAD_OBSERVATION_HTTP, AI_BUSINESS_OUTBOX_OBSERVATION_HTTP_DRAFT, AI_PLATFORM_CAPABILITY_HTTP_DRAFT, AI_PLATFORM_CAPABILITY_HTTP_OPERATIONS, AI_PLATFORM_RETENTION_HTTP, AI_PLATFORM_RETENTION_HTTP_CONTRACTS } = contracts;
 const { isHumanAutomationRoute, isStaffAuthPath, isStaffBusinessRouteAllowed, staffRoutePermissions } = createRentalStaffPolicy(contracts);
 const { PLATFORM_AI_PROVIDER_PERMISSIONS, isPlatformAiProviderPath, platformAiProviderPermission, platformCapabilityProbePermission, platformRetentionPermission } = createRentalPlatformAiPolicy(contracts);
+
+// The published history set waives only the new-task entry permission.
+// Authentication and each original Task/action/source authority still run.
+const taskCenterHistoryReadPaths = new Set<string>();
+for (const action of contracts.AI_TASK_CENTER_HISTORY_READ_OPERATIONS ?? []) {
+  const route = AI_TASK_CENTER_HTTP_DRAFT[action];
+  if (typeof route === "string") taskCenterHistoryReadPaths.add(`/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${route}`.toLowerCase());
+}
+const taskControlFenceReadPaths = new Set<string>([
+  `/${AI_TASK_GUI_CONTROL_HTTP.basePath}/${AI_TASK_GUI_CONTROL_HTTP.read}`.toLowerCase(),
+  `/${AI_TASK_GUI_CONTROL_HTTP.basePath}/${AI_TASK_GUI_CONTROL_HTTP.operation}`.toLowerCase()
+]);
+const taskParticipantManagePaths = new Set<string>([
+  `/${AI_TASK_PARTICIPANT_HTTP.basePath}/${AI_TASK_PARTICIPANT_HTTP.read}`.toLowerCase(),
+  `/${AI_TASK_PARTICIPANT_HTTP.basePath}/${AI_TASK_PARTICIPANT_HTTP.replace}`.toLowerCase(),
+  `/${AI_TASK_PARTICIPANT_HTTP.basePath}/${AI_TASK_PARTICIPANT_HTTP.operation}`.toLowerCase()
+]);
 
 /** Original route/data authorization for Web sessions and scoped current principals.
  * Trusted catalog/order reads enter the same checks and ALS, never a client-supplied
@@ -140,7 +172,10 @@ const PUBLIC_ROUTES = new Set([
   "/payments/webhooks/wechat_pay",
   "/payments/webhooks/stripe",
   "/payments/webhooks/alipay/refund",
-  "/payments/webhooks/wechat_pay/refund"
+  "/payments/webhooks/wechat_pay/refund",
+  // These routes still authenticate; exact POST reads alone waive entry RBAC.
+  ...taskCenterHistoryReadPaths,
+  ...taskControlFenceReadPaths
 ]);
 
 /**
@@ -320,6 +355,16 @@ const originalOrderExecutionRoutes = new Set(([
 ] as const).map(action => `POST /${AI_SCENE_ORDER_READ_HTTP_DRAFT.basePath}/${AI_SCENE_ORDER_READ_HTTP_DRAFT[action]}`));
 
 function requiredPermissions(method: string, path: string) {
+  if (taskCenterHistoryReadPaths.has(path))
+    return method.toUpperCase() === AI_TASK_CENTER_HTTP_DRAFT.method ? [] : [UNMATCHED_ROUTE_PERMISSION];
+  if (path === `/${AI_ASSISTANT_HOST_HTTP.path}`)
+    return method.toUpperCase() === AI_ASSISTANT_HOST_HTTP.method ? [] : [UNMATCHED_ROUTE_PERMISSION];
+  if (taskControlFenceReadPaths.has(path))
+    return method.toUpperCase() === "POST" ? [] : [UNMATCHED_ROUTE_PERMISSION];
+  if (path === `/${AI_TASK_GUI_CONTROL_HTTP.basePath}/${AI_TASK_GUI_CONTROL_HTTP.command}`.toLowerCase())
+    return method.toUpperCase() === "POST" ? [...AI_TASK_CENTER_ENTRY_PERMISSIONS] : [UNMATCHED_ROUTE_PERMISSION];
+  if (taskParticipantManagePaths.has(path))
+    return method.toUpperCase() === "POST" ? [AI_TASK_PARTICIPANT_MANAGE_PERMISSION] : [UNMATCHED_ROUTE_PERMISSION];
   if (method.toUpperCase() === "GET" && path === "/rental/v1/contribution-access") return ["rental-os:order:operate"];
   if (method.toUpperCase() === "GET" && path === "/rental/v1/contribution-page-access") return ["rental-os:order:view"];
   if (method.toUpperCase() === "GET" && path === "/rental/v1/contribution-locations") return ["rental-os:order:view"];
@@ -396,8 +441,9 @@ function requiredPermissions(method: string, path: string) {
   if (method.toUpperCase() === 'POST' && Object.keys(AI_TASK_CENTER_RECOVERY_CONTRACTS).some(action =>
     path === `/${AI_TASK_CENTER_RECOVERY_HTTP.basePath}/${AI_TASK_CENTER_RECOVERY_HTTP[action as keyof typeof AI_TASK_CENTER_RECOVERY_CONTRACTS]}`))
     return [...AI_TASK_CENTER_ENTRY_PERMISSIONS];
-  if (method.toUpperCase() === 'POST' && (['list', 'snapshot', 'events', 'result', 'source', 'usage', 'usageSummary', 'outcomes', 'performance', 'visibleReport', 'confirmation', 'review', 'decision', 'decisionReceipt', 'business', 'continue', 'stop', 'stopReceipt', 'input', 'resumeInput', 'inputReceipt', 'continueInput'] as const)
-    .some(action => path === `/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT[action]}`))
+  if (method.toUpperCase() === 'POST' && (['list', 'workspace', 'plans', 'verification', 'snapshot', 'events', 'result', 'source', 'usage', 'usageSummary', 'outcomes', 'performance', 'visibleReport', 'confirmation', 'review', 'decision', 'decisionReceipt', 'business', 'continue', 'stop', 'stopReceipt', 'input', 'resumeInput', 'inputReceipt', 'continueInput'] as const)
+    .some(action => typeof AI_TASK_CENTER_HTTP_DRAFT[action] === 'string'
+      && path === `/${AI_TASK_CENTER_HTTP_DRAFT.basePath}/${AI_TASK_CENTER_HTTP_DRAFT[action]}`))
     return [...AI_TASK_CENTER_ENTRY_PERMISSIONS]; // entry alternatives only; original per-task owner/action checks still apply
   if (method.toUpperCase() === 'POST' && (['read', 'change', 'operation', 'readModelPlan', 'changeModelPlan'] as const)
     .some(operation => path === `/${AI_CLIENT_TASK_POLICY_HTTP_DRAFT.basePath}/${AI_CLIENT_TASK_POLICY_HTTP_DRAFT[operation]}`))
@@ -880,12 +926,39 @@ function requiredPermissions(method: string, path: string) {
       ? ["rental-core:maintenance:view", "rental-core:asset:view", "rental-core:asset:manage"]
       : ["rental-core:maintenance:review", "rental-core:asset:manage"];
   }
-  if (path === "/rental/v1/stock-ledger") {
+  if (/^\/rental\/v1\/asset-acquisitions\/[^/]+\/cost-basis$/u.test(path)) return method === "GET" ? [ACQUISITION_COST_VIEW] : [UNMATCHED_ROUTE_PERMISSION];
+  if (path === "/rental/v1/asset-acquisitions" || path === "/rental/v1/asset-acquisition-options"
+    || /^\/rental\/v1\/asset-acquisitions\/[^/]+(?:\/operations\/[^/]+)?$/u.test(path))
+    return method === "GET" ? [...ACQUISITION_READ_CODES] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/asset-acquisitions\/[^/]+\/evidence(?:\/operations\/[^/]+|\/[^/]+\/download-url)?$/u.test(path))
+    return method === "GET" ? [...ACQUISITION_READ_CODES] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/asset-acquisitions\/[^/]+\/evidence\/(?:uploads(?:\/[^/]+\/complete)?|operations\/[^/]+\/reconcile)$/u.test(path))
+    return method === "POST" ? ["rental-core:asset:acquisition:manage", "rental-core:asset:acquisition:confirm"] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/(?:receipt-costs|work-order-costs)\/[^/]+(?:\/confirmed-at|\/operations\/[^/]+)?$/u.test(path))
+    return method === "GET" ? [ACQUISITION_COST_VIEW] : [UNMATCHED_ROUTE_PERMISSION];
+  if (path.startsWith("/rental/v1/receipt-costs/") || path.startsWith("/rental/v1/work-order-costs/")) {
+    const action = path.match(/^\/rental\/v1\/(?:receipt-costs|work-order-costs)\/[^/]+\/commands\/([^/]+)$/u)?.[1] as ReceiptCostAction;
+    return method === "POST" && RECEIPT_COST_ACTIONS.includes(action) ? [receiptCostWriteCode(action)] : [UNMATCHED_ROUTE_PERMISSION];
+  }
+  if (/^\/rental\/v1\/operating-lots\/[^/]+\/acquisition-costs$/u.test(path)) return method === "GET" ? [ACQUISITION_COST_VIEW] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/assets\/[^/]+\/operating-profile\/acquisition-cost$/u.test(path))
+    return method === "GET" ? [ACQUISITION_COST_VIEW] : [UNMATCHED_ROUTE_PERMISSION];
+  const acquisitionCommand = path.match(/^\/rental\/v1\/asset-acquisitions\/[^/]+\/commands\/([^/]+)$/u);
+  if (acquisitionCommand) return method === "POST" && ACQUISITION_ACTIONS.includes(acquisitionCommand[1] as AcquisitionAction)
+    ? [acquisitionWritePermission(acquisitionCommand[1] as AcquisitionAction)] : [UNMATCHED_ROUTE_PERMISSION];
+  if (path === "/rental/v1/stock-ledger" || path === "/rental/v1/stock-receiving-sources") {
     return method === "GET" ? ["rental-core:asset:view", "rental-core:asset:manage"] : ["rental-core:asset:manage"];
   }
   if (path === "/rental/v1/stock-operations") {
     return ["rental-core:asset:manage"];
   }
+  if (/^\/rental\/v1\/fixed-compositions(?:\/[^/]+(?:\/operations\/[^/]+)?)?$/u.test(path)
+    || /^\/rental\/v1\/fixed-composition-members\/(?:asset|lot)\/[^/]+$/u.test(path)) return method === "GET" ? [...COMPOSITION_READ_CODES] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/fixed-compositions\/[^/]+\/commands\/(?:register|revise|close)$/u.test(path)) return method === "POST" ? ["rental-core:asset:composition:manage"] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/operating-lots(?:\/[^/]+(?:\/operations\/[^/]+)?)?$/u.test(path)) return method === "GET" ? [...LOT_READ_CODES] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/operating-lots\/[^/]+\/commands\/(?:register|restructure)$/u.test(path)) return method === "POST" ? ["rental-core:asset:batch:manage"] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/assets\/[^/]+\/operating-profile\/rental-lineage$/u.test(path))
+    return method === "GET" ? [...ASSET_PROFILE_READ_CODES] : [UNMATCHED_ROUTE_PERMISSION];
   if (/^\/rental\/v1\/assets\/[^/]+\/operating-profile(?:\/operations\/[^/]+)?$/u.test(path))
     return method === "GET" ? [...ASSET_PROFILE_READ_CODES] : ["rental-core:asset:profile:manage"];
   if (path === "/rental/v1/assets" || path.startsWith("/rental/v1/assets/") || path === "/rental/v1/stock-balances" || path === "/rental/v1/stock-dispositions") {
@@ -900,6 +973,24 @@ function requiredPermissions(method: string, path: string) {
   if (path === "/rental/v1/orders") {
     return method === "GET" ? ["rental-os:order:view"] : ["rental-os:order:operate", "rental-os:order:create"];
   }
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-basis$/u.test(path))
+    return method === "GET" ? [RENTAL_REVENUE_VIEW] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-attribution\/extension-attributions(?:\/sources|\/operations\/[^/]+|\/[^/]+\/preview)?$/u.test(path))
+    return method === "GET" ? [RENTAL_REVENUE_VIEW] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-attribution\/extension-attributions\/[^/]+\/confirm$/u.test(path))
+    return method === "POST" ? [RENTAL_REVENUE_CONFIRM] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-attribution\/exchange-attributions(?:\/operations\/[^/]+|\/[^/]+\/preview)?$/u.test(path))
+    return method === "GET" ? [RENTAL_REVENUE_VIEW] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-attribution\/exchange-attributions\/[^/]+\/confirm$/u.test(path))
+    return method === "POST" ? [RENTAL_REVENUE_CONFIRM] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-attribution(?:\/operations\/[^/]+|\/exchange-adjustments)?$/u.test(path))
+    return method === "GET" ? [RENTAL_REVENUE_VIEW] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-attribution\/confirm$/u.test(path))
+    return method === "POST" ? [RENTAL_REVENUE_CONFIRM] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-attribution\/cash\/commands$/u.test(path))
+    return method === "POST" ? [RENT_CASH_RECONCILE] : [UNMATCHED_ROUTE_PERMISSION];
+  if (/^\/rental\/v1\/orders\/[^/]+\/original-rent-attribution\/cash(?:\/operations\/[^/]+)?$/u.test(path))
+    return method === "GET" ? [...RENT_CASH_FINANCE_READ] : [UNMATCHED_ROUTE_PERMISSION];
   if (path.match(/^\/rental\/v1\/orders\/[^/]+\/delivery-address\/reveal$/u)) return ["rental-os:customer:reveal-sensitive"];
   if (path.match(/^\/rental\/v1\/orders\/[^/]+\/carrier-shipment\/events$/u)) {
     return method === "GET" ? ["rental-os:order:view"] : ["rental-os:order:operate"];

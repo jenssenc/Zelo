@@ -2,6 +2,7 @@
 import { CoreManifestSchema, type CoreManifest } from "@rental-os/core-contracts";
 import { CRM_CORE_ID, CRM_CORE_VERSION, CRM_DATA_VERSION, CRM_DATA_READABLE } from "./contracts";
 import { CRM_CUSTOMER_PERMISSIONS } from "./customer-contracts";
+import { CRM_CUSTOMER_ARCHIVE_PERMISSIONS } from "./customer-archive-contracts";
 import { CRM_CUSTOMER_ACCESS_PERMISSIONS } from "./customer-access-contracts";
 import { CRM_OPPORTUNITY_PERMISSIONS } from "./opportunity-contracts";
 import { CRM_CONTACT_PERMISSIONS } from "./contact-contracts";
@@ -13,47 +14,72 @@ import { CRM_CUSTOMER_HANDOFF_PERMISSIONS } from "./customer-handoff-contracts";
 import { CRM_LEAD_PERMISSIONS } from "./lead-contracts";
 import { CRM_LEAD_CONTACT_POINT_PERMISSIONS } from "./lead-contact-point-contracts";
 import { CRM_TIMELINE_PERMISSIONS } from "./timeline-contracts";
-// 前九项保留原身份；后续尚未安装的候选采用固定宽度序号，保证 Prisma 目录顺序与声明顺序一致。
+import { CRM_DUPLICATE_PERMISSIONS } from "./duplicate-contracts";
+import { CRM_IMPORT_PERMISSIONS } from "./import-contracts";
+import { CRM_EXPORT_PERMISSIONS } from "./export-contracts";
+import { CRM_CUSTOMER_MERGE_PERMISSIONS } from "./customer-merge-contracts";
+import { CRM_AUTOMATION_PERMISSIONS } from "./automation-contracts";
+import { CRM_OUTREACH_PERMISSIONS } from "./outreach-contracts";
+import { CRM_OUTREACH_DELIVERY_PERMISSIONS } from "./outreach-delivery-contracts";
+import { CRM_OUTREACH_TEMPLATE_PERMISSIONS } from "./outreach-template-contracts";
+import { CRM_OUTREACH_RUN_PERMISSIONS } from "./outreach-run-contracts";
+import { CRM_OUTREACH_FEEDBACK_PERMISSIONS } from "./outreach-feedback-contracts";
+import { CRM_ACQUISITION_PERMISSIONS } from "./acquisition-contracts";
+import { CRM_SEGMENT_PERMISSIONS } from "./segment-contracts";
+import { CRM_MAINTENANCE_PERMISSIONS } from "./maintenance-contracts";
+import { CRM_AI_RESEARCH_PERMISSIONS } from "./ai-research-contracts";
+import { CRM_AGENT_GOAL_PERMISSIONS } from "./agent-goal-contracts";
+// PG17 从核定完整结构开始一条新链；原 56 份迁移保留在固定来源提交。
 export const CRM_MIGRATIONS = [
-  { id: "crm.initial", file: "migrations/001-crm.sql", sha256: "907309f837281f087c72f25675ddd129054b66f85edf69b2fd69cf07646f7a28" },
-  { id: "crm.v2-customers", file: "migrations/002-customers.sql", sha256: "99e42256b7e0b0bc54afd070006bff29aa57416d695434035768fb9c4d67b68f" },
-  { id: "crm.v3-service-followup", file: "migrations/003-service-followup.sql", sha256: "f80d73d0d60a5d6c107f5959cfd021ace6c9bcbe6ea64f415c9ae510e3f8dff1" },
-  { id: "crm.v4-platform-member-ids", file: "migrations/004-platform-member-ids.sql", sha256: "78b017c56c72716cec65af7b9f75df35f2a902c5776d3d2dcb7d78339ac2b99d" },
-  { id: "crm.v5-contacts", file: "migrations/005-contacts.sql", sha256: "895183d207b649015c6f65b7c2a5ec55c470942617234ac613cd7a9476c0a09d" },
-  { id: "crm.v6-contact-points", file: "migrations/006-contact-points.sql", sha256: "2f9f9d79d3c20038428f887da4e4a334ddb284c93311e73302b0e89a19bbd56d" },
-  { id: "crm.v7-attachments", file: "migrations/007-attachments.sql", sha256: "50f8bc5097d6a04107db3e64eedaff4c4cdfc97f041cba9b520ff32b2f8b4151" },
-  { id: "crm.v8-customer-access", file: "migrations/008-customer-access.sql", sha256: "d72b90e7f67ce5c6d46c8c578c4cb1d02bfad6debc634b8fbc72681c04e48425" },
-  { id: "crm.v9-pipeline-publications", file: "migrations/009-pipeline-publications.sql", sha256: "58801b07298563668ad93838f832f28d8376d21911704f2669b38ea60e65b40f" },
-  { id: "crm.w0010-opportunities", file: "migrations/010-opportunities.sql", sha256: "1b39b803790d8d6854c0c11ba85f6750f26e6532a7ed67592aceeef4d7b86322" },
-  { id: "crm.w0011-opportunity-close-results", file: "migrations/011-opportunity-close-results.sql", sha256: "03735fdd86d869af09fa4041d6b107f8330a0c50cef6305e7c8466669d661459" },
-  { id: "crm.w0012-opportunity-migration-preview", file: "migrations/012-opportunity-migration-preview.sql", sha256: "25238c43a93fe2d7fe95c5c74a2b98e82a97edb85a193f12c362cf08429be4d2" },
-  { id: "crm.w0013-opportunity-stakeholders", file: "migrations/013-opportunity-stakeholders.sql", sha256: "7abe589b96dc54d399bd672ca4c5ae7636d2565a9ccad526c731bfc18164bd1c" },
-  { id: "crm.w0014-opportunity-board-index", file: "migrations/014-opportunity-board-index.sql", sha256: "5bbab5c87bf2f0ed6d9bf2cac5c40807c7be1e7ad8e7e25a459bce59e733e2bf" },
-  { id: "crm.w0015-opportunity-close-files", file: "migrations/015-opportunity-close-files.sql", sha256: "127490e91d6ae08914fde2e9062eebfba7d285505f93c2a613d4b0a925839ae1" },
-  { id: "crm.w0016-opportunity-tasks", file: "migrations/016-opportunity-tasks.sql", sha256: "7171be31bdf22e8e2600bf7930ed41523583fb59f1746881e83d6183fdbe84af" },
-  { id: "crm.w0017-manual-activities", file: "migrations/017-manual-activities.sql", sha256: "adc1ddfc0c2707069c5dfa3ca6029910d5cd1de0189d9322f9a29cf24bd4f7c2" },
-  { id: "crm.w0018-customer-tasks", file: "migrations/018-customer-tasks.sql", sha256: "b547c25a4539ac2e2d349ff4517b2180c2d160e0a44b03ed7e0a7499d18d956e" },
-  { id: "crm.w0019-task-reminders", file: "migrations/019-task-reminders.sql", sha256: "5baaaf534748585c6733af5267322e282e7e0635c0376c609654810704e4dfb5" },
-  { id: "crm.w0020-customer-handoffs", file: "migrations/020-customer-handoffs.sql", sha256: "fd1951f87e860523de3df069d812de8da2b50d95b0b4dcf9a322acb29f95afc9" },
-  { id: "crm.w0021-leads", file: "migrations/021-leads.sql", sha256: "ea8781388735593b5ee4af55c21aab013a4e7021ef9c5e3b9fccda7b1cdab01a" },
-  { id: "crm.w0022-lead-contact-points", file: "migrations/022-lead-contact-points.sql", sha256: "1974d42cde046bfb436c09d6087eb6bdeebbc2f78d1cbbc375d1fa2d47241205" },
-  { id: "crm.w0023-lead-conversions", file: "migrations/023-lead-conversions.sql", sha256: "7c6d337902be90041391b7631b4972846a3564cc14471543447a2fc4496b5fa3" }
+  { id: "crm.pg17-initial", file: "migrations/001-crm-pg17.sql", sha256: "e603698efb9cd71bf6da0d1f4ca822acee8233827049a67f329eacdb712b42a0" }
 ];
-const modules = ["contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
-  "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-mysql",
+const modules = ["agent-run-contracts", "agent-run-native", "agent-task-contracts", "agent-task-native", "agent-goal-boundary", "agent-goal-contracts", "agent-goal-platform", "agent-goal-postgres", "agent-goal-service", "agent-goal-http", "contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "postgres", "platform-host", "package", "metadata",
+  "ai", "ai-research-contracts", "ai-research-input", "ai-research-postgres", "ai-research-native", "ai-research-platform",
+  "maintenance-contracts", "maintenance-platform", "maintenance-evaluation", "maintenance-postgres", "maintenance-service", "maintenance-http", "maintenance-automation", "maintenance-definition",
+  "maintenance-actions", "maintenance-effect-postgres", "maintenance-action-observation",
+  "maintenance-date-merge", "maintenance-merge-origin",
+  "maintenance-control-postgres",
+  "segment-contracts", "segment-platform", "segment-evaluation", "segment-postgres", "segment-service", "segment-http", "segment-automation", "segment-automation-definition",
+  "acquisition-discovery-contracts", "acquisition-discovery-source", "acquisition-discovery-postgres", "acquisition-discovery-service", "acquisition-discovery-http",
+  "acquisition-admission-contracts", "acquisition-admission-postgres", "acquisition-lead-participant", "acquisition-contracts", "acquisition-platform", "acquisition-assessment", "acquisition-scoring", "acquisition-service", "acquisition-postgres", "acquisition-http",
+  "events", "automation", "automation-definition", "automation-platform", "automation-contracts", "automation-rule-service", "automation-execution-service", "automation-http",
+  "outreach-contracts", "outreach-service", "outreach-platform", "outreach-postgres", "outreach-http",
+  "lead-outreach-contracts", "lead-outreach-service", "lead-outreach-postgres", "lead-outreach-http",
+  "lead-outreach-delivery-contracts", "lead-outreach-delivery-service", "lead-outreach-delivery-postgres", "lead-outreach-delivery-http", "outreach-dispatch", "outreach-dispatch-postgres",
+  "outreach-delivery-contracts", "outreach-delivery-service", "outreach-delivery-postgres", "outreach-delivery-http", "outreach-smtp",
+  "outreach-template-contracts", "outreach-template-service", "outreach-template-observation", "outreach-template-postgres", "outreach-template-http", "outreach-template-ledger",
+  "lead-outreach-template-contracts", "lead-outreach-template-service", "lead-outreach-template-postgres", "lead-outreach-template-http",
+  "outreach-run-contracts", "outreach-run-service", "outreach-run-platform", "outreach-run-postgres", "outreach-run-observation", "outreach-run-http",
+  "lead-outreach-run-contracts", "lead-outreach-run-service", "lead-outreach-run-http", "outreach-run-control",
+  "outreach-feedback-pending-contracts", "outreach-feedback-pending-postgres",
+  "outreach-feedback-contracts", "outreach-feedback-service", "outreach-feedback-platform", "outreach-feedback-postgres", "outreach-feedback-observation", "outreach-feedback-http",
+  "lead-outreach-feedback-contracts", "lead-outreach-feedback-http",
+  "outreach-run-schedule", "outreach-automation", "outreach-automation-contracts", "outreach-automation-definition", "outreach-automation-postgres",
+  "outreach-automation-service", "outreach-automation-observation", "outreach-automation-http",
+  "customer-contracts", "customer-ports", "customer-service", "customer-http", "customer-platform", "customer-postgres",
   "customer-access-contracts", "customer-access-service", "customer-access-http",
-  "customer-handoff-contracts", "customer-handoff-service", "customer-handoff-mysql", "customer-handoff-http", "opportunity-customer-access",
-  "lead-contracts", "lead-ports", "lead-service", "lead-platform", "lead-mysql", "lead-http",
-  "lead-contact-point-contracts", "lead-contact-point-service", "lead-contact-point-mysql", "lead-contact-point-http", "contact-destination-mysql",
-  "opportunity-contracts", "opportunity-task-contracts", "opportunity-task-mysql", "opportunity-service", "opportunity-mysql", "opportunity-http",
-  "contact-contracts", "contact-service", "contact-http", "contact-mysql",
-  "contact-point-contracts", "contact-point-service", "contact-point-http", "contact-point-mysql",
+  "customer-handoff-contracts", "customer-handoff-service", "customer-handoff-postgres", "customer-handoff-http", "opportunity-customer-access",
+  "lead-contracts", "lead-ports", "lead-service", "lead-platform", "lead-postgres", "lead-http",
+  "lead-contact-point-contracts", "lead-contact-point-service", "lead-contact-point-postgres", "lead-contact-point-http", "contact-destination-postgres",
+  "lead-task-contracts", "lead-task-service", "lead-task-postgres", "lead-task-http",
+  "lead-record-contracts", "lead-record-postgres", "lead-record-service", "lead-record-http",
+  "duplicate-contracts", "duplicate-service", "duplicate-postgres", "duplicate-platform", "duplicate-http",
+  "import-contracts", "import-csv", "import-platform", "import-postgres", "import-preview", "import-service", "import-runtime", "import-http",
+  "import-execution-contracts", "import-execution-postgres", "import-execution-platform", "import-execution-service",
+  "import-revision-contracts", "import-revision-postgres", "import-revision-service",
+  "export-contracts", "export-csv", "export-platform", "export-source-postgres", "export-postgres", "export-service", "export-runtime", "export-http",
+  "customer-merge-contracts", "customer-merge-platform", "customer-merge-postgres", "customer-merge-commit-postgres", "customer-merge-location", "customer-merge-service", "customer-merge-http",
+  "customer-archive-contracts", "customer-archive-service", "customer-archive-postgres", "customer-archive-http", "record-archive-dependencies",
+  "opportunity-contracts", "opportunity-task-contracts", "opportunity-task-postgres", "opportunity-service", "opportunity-postgres", "opportunity-http",
+  "contact-contracts", "contact-service", "contact-http", "contact-postgres",
+  "contact-point-contracts", "contact-point-service", "contact-point-http", "contact-point-postgres",
   "attachment-contracts", "attachment-http", "attachment-runtime",
-  "timeline-contracts", "timeline-service", "timeline-mysql", "timeline-platform", "timeline-http", "manual-activity-contracts", "manual-activity-service", "manual-activity-mysql", "manual-activity-http",
-  "customer-task-contracts", "customer-task-service", "customer-task-mysql", "customer-task-http",
-  "task-reminder-schedule", "task-reminder-mysql", "task-reminder-contracts", "task-reminder-http",
-  "customer-history-contracts", "customer-history-service", "customer-history-mysql", "customer-history-http",
-  "lead-conversion-contracts", "lead-conversion-service", "lead-conversion-mysql", "lead-conversion-http", "data-plan", "collaboration", "collaboration-services"];
+  "timeline-contracts", "timeline-service", "timeline-postgres", "timeline-platform", "timeline-http", "manual-activity-contracts", "manual-activity-service", "manual-activity-postgres", "manual-activity-http",
+  "customer-task-contracts", "customer-task-service", "customer-task-postgres", "customer-task-http",
+  "task-reminder-schedule", "task-reminder-postgres", "task-reminder-contracts", "task-reminder-http",
+  "customer-history-contracts", "customer-history-service", "customer-history-postgres", "customer-history-http",
+  "lead-conversion-contracts", "lead-conversion-service", "lead-conversion-postgres", "lead-conversion-http", "data-plan", "platform-data-port", "collaboration", "collaboration-services",
+  "customer-collaboration", "renewal-reads", "renewal-task"];
 export function createCrmManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({
     manifestVersion: 1, id: CRM_CORE_ID, name: "销售 CRM", description: "独立销售 CRM Core：客户、企业联系人与原服务跟进",
@@ -61,16 +87,16 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
     compatibility: { platform: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
       contract: { minInclusive: "0.1.1", maxExclusive: "0.2.0" } },
     runtime: { node: { minInclusive: "22.12.0", maxExclusive: "25.0.0" } },
-    entries: { server: "dist/index.js", admin: "admin/index.tsx", openapi: "openapi.json" },
-    permissions: [{ resource: "settings", action: "manage", name: "管理 CRM 业务配置" }, ...CRM_CUSTOMER_PERMISSIONS,
-      ...CRM_CUSTOMER_ACCESS_PERMISSIONS, ...CRM_CONTACT_PERMISSIONS, ...CRM_CONTACT_POINT_PERMISSIONS,
-      ...CRM_ATTACHMENT_PERMISSIONS, ...CRM_TIMELINE_PERMISSIONS, ...CRM_MANUAL_ACTIVITY_PERMISSIONS, ...CRM_CUSTOMER_TASK_PERMISSIONS,
-      ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS],
+    entries: { server: "dist/index.js", admin: "admin/index.tsx", openapi: "openapi.json", ai: "dist/ai.js", events: "dist/events.js", jobs: "dist/automation.js" },
+    permissions: [{ resource: "settings", action: "manage", name: "管理 CRM 业务配置" }, ...CRM_CUSTOMER_PERMISSIONS, ...CRM_AI_RESEARCH_PERMISSIONS, ...CRM_AGENT_GOAL_PERMISSIONS,
+      ...CRM_CUSTOMER_ACCESS_PERMISSIONS, ...CRM_CUSTOMER_ARCHIVE_PERMISSIONS, ...CRM_CONTACT_PERMISSIONS, ...CRM_CONTACT_POINT_PERMISSIONS,
+      ...CRM_ATTACHMENT_PERMISSIONS, ...CRM_TIMELINE_PERMISSIONS, ...CRM_MANUAL_ACTIVITY_PERMISSIONS, ...CRM_CUSTOMER_TASK_PERMISSIONS, ...CRM_SEGMENT_PERMISSIONS, ...CRM_MAINTENANCE_PERMISSIONS,
+      ...CRM_CUSTOMER_HANDOFF_PERMISSIONS, ...CRM_OPPORTUNITY_PERMISSIONS, ...CRM_LEAD_PERMISSIONS, ...CRM_LEAD_CONTACT_POINT_PERMISSIONS, ...CRM_DUPLICATE_PERMISSIONS, ...CRM_IMPORT_PERMISSIONS, ...CRM_EXPORT_PERMISSIONS, ...CRM_CUSTOMER_MERGE_PERMISSIONS, ...CRM_AUTOMATION_PERMISSIONS, ...CRM_OUTREACH_PERMISSIONS, ...CRM_OUTREACH_DELIVERY_PERMISSIONS, ...CRM_OUTREACH_TEMPLATE_PERMISSIONS, ...CRM_OUTREACH_RUN_PERMISSIONS, ...CRM_OUTREACH_FEEDBACK_PERMISSIONS, ...CRM_ACQUISITION_PERMISSIONS],
     scope: { kind: "tenant" },
     data: { version: CRM_DATA_VERSION, readable: CRM_DATA_READABLE, migrations: CRM_MIGRATIONS },
     requires: [],
-    assets: ["package.json", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
-      "admin/timeline.tsx", "admin/customer-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
+    assets: ["package.json", "admin/work-sources.ts", "admin/agent-goal-boundary.tsx", "admin/agent-goals.tsx", "admin/agent-goal-operation.tsx", "admin/maintenance-takeover.tsx", "admin/maintenance.tsx", "admin/maintenance-dates.tsx", "admin/maintenance-operation.tsx", "admin/segments.tsx", "admin/acquisition.tsx", "admin/lead-outreach.tsx", "admin/outreach-feedback-pending.tsx", "admin/outreach-feedback.tsx", "admin/outreach-rules.tsx", "admin/outreach-runs.tsx", "admin/outreach-templates.tsx", "admin/outreach-controls.tsx", "admin/outreach.tsx", "admin/automation.tsx", "admin/automation-executions.tsx", "admin/customer-archive.tsx", "admin/customer-merge.tsx", "admin/exports.tsx", "admin/imports.tsx", "admin/duplicates.tsx", "admin/customers.tsx", "admin/leads.tsx", "admin/lead-operation.tsx", "admin/lead-contact-points.tsx", "admin/lead-conversion.tsx", "admin/lead-attachments.tsx", "admin/customer-access.tsx", "admin/customer-handoff.tsx", "admin/contacts.tsx", "admin/contact-points.tsx",
+      "admin/timeline.tsx", "admin/customer-history.tsx", "admin/lead-record-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
       "admin/task-reminders.tsx", "admin/task-schedule-time.ts", "admin/activity-attachments.tsx",
       "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", ...modules.map(name => `dist/${name}.js`),
       ...["index", ...modules].map(name => `dist/${name}.d.ts`)]

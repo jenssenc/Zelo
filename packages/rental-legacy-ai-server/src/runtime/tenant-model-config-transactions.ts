@@ -4,7 +4,7 @@
 import type { Prisma } from '@prisma/client';
 import type { RentalAuthService } from '@rental-os/rental-core/auth-service';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import type { AiTaskCredentialSource } from './task-current-action.authority';

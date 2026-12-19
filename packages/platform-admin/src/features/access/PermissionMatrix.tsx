@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { PermissionModule, SystemRoleRow } from "@rental-os/platform-contracts";
 import { ConfigProvider } from "antd";
-import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, Columns3, LockKeyhole, Minus } from "lucide-react";
+import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, Columns3, FilePenLine, Info, LockKeyhole, Minus } from "lucide-react";
 import { ActionButton, Alert, Button, SearchField, AnimatedNumber, EmptyScene, ListFilterBar, ListFilterItem, Select, Tooltip } from "../../components/ui";
 import { Checkbox } from "@/registry/components/checkbox/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/registry/components/popover/popover";
@@ -33,9 +33,9 @@ export function PermissionMatrix({ roles, modules, onEdit, draft, onDraftChange,
   const [moduleCode, setModuleCode] = useState<string>();
   const [selectedRoles, setSelectedRoles] = useState<string[] | null>(null);
   const [differencesOnly, setDifferencesOnly] = useState(false);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState<Set<string> | null>(null);
   const [focused, setFocused] = useState("");
-  const [highlightedRole, setHighlightedRole] = useState<string | null>(null);
+  const highlightedRole = useRef<string | null>(null);
   const [delays, setDelays] = useState<Record<string, number>>({});
   const [announcement, setAnnouncement] = useState("");
   const draftRole = roles.find(role => role.id === draft?.roleId);
@@ -43,10 +43,25 @@ export function PermissionMatrix({ roles, modules, onEdit, draft, onDraftChange,
   const chosen = roles.filter(role => selectedRoles === null || selectedRoles.includes(role.id) || draft?.roleId === role.id);
   const compared = chosen.length ? chosen : roles.slice(0, 1);
   const visible = projectPermissionModules(modules, compared, query, moduleCode, differencesOnly, t);
-  const open = (code: string) => !collapsed.has(code);
+  // Keep every role and every group total visible. Large catalogues open on the
+  // first module. A search or a specific module exposes its matches immediately.
+  const permissionCount = visible.reduce((total, module) => total + module.children.length, 0);
+  const overview = !query.trim() && !moduleCode && !differencesOnly && permissionCount * compared.length > 400;
+  const folded = collapsed ?? new Set(overview ? visible.slice(1).map(module => module.code) : []);
+  const open = (code: string) => !folded.has(code);
+  const toggleModule = (code: string) => {
+    const next = new Set(folded);
+    if (next.has(code)) next.delete(code);
+    else next.add(code);
+    setCollapsed(next);
+  };
   const allExpanded = visible.every(module => open(module.code));
   const changes = draftRole ? permissionDraftChanges(draftRole, draft) : { added: [], removed: [] };
   const changedCodes = new Set([...changes.added, ...changes.removed]);
+  const changeLabel = (codes: string[]) => {
+    const first = modules.flatMap(module => module.children).find(item => item.code === codes[0]);
+    return first ? t(first.name) + (codes.length > 1 ? ` +${codes.length - 1}` : "") : String(codes.length);
+  };
   const currentGrant = (role: SystemRoleRow, code: string) => draft?.roleId === role.id && !stale ? draft.permissions.includes(code) : roleHasPermission(role, code);
   const disabledFor = (role: SystemRoleRow) => busy || stale || Boolean(draft && draft.roleId !== role.id);
   const cells: PermissionCell[] = [{ key: "expand-all", row: 0, column: 0 }, ...compared.map((role, index) => ({ key: `head:${role.id}`, row: 0, column: index + 1 }))];
@@ -59,11 +74,25 @@ export function PermissionMatrix({ roles, modules, onEdit, draft, onDraftChange,
       rowIndex++;
     }
   }
+  // Hover is purely visual. Moving across a row must not render every switch
+  // or re-run the permission comparison. The draft is always owned by React.
+  const highlight = (roleId: string | null) => {
+    if (highlightedRole.current === roleId) return;
+    highlightedRole.current = roleId;
+    grid.current?.querySelectorAll<HTMLElement>("[data-role-column]").forEach(cell => {
+      cell.toggleAttribute("data-highlighted", cell.dataset.roleColumn === roleId);
+    });
+  };
+  const columnProps = (role: SystemRoleRow) => ({
+    "data-role-column": role.id,
+    "data-editing": !stale && role === draftRole || undefined,
+    onPointerEnter: () => highlight(role.id),
+  });
   const focusKey = cells.some(cell => cell.key === focused) ? focused : cells[0]?.key;
   const navigation = (key: string) => ({ "data-matrix-nav": key, tabIndex: key === focusKey ? 0 : -1, onFocus: () => {
     setFocused(key);
     const column = cells.find(cell => cell.key === key)?.column ?? 0;
-    setHighlightedRole(compared[column - 1]?.id ?? null);
+    highlight(compared[column - 1]?.id ?? null);
   } });
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.metaKey) return;
@@ -104,15 +133,15 @@ export function PermissionMatrix({ roles, modules, onEdit, draft, onDraftChange,
     window.addEventListener('resize', measure);
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
   }, [compared.length, visible.length]);
-  return <section ref={workspace} className={styles.matrixWorkspace} aria-label={t("权限对照")} style={{
+  return <section ref={workspace} className={styles.matrixWorkspace} aria-label={t("权限对照")} data-motion={reduced ? "reduced" : "full"} style={{
     "--matrix-label-default": `${ADMIN_PERMISSION_MATRIX_METRICS.labelWidth}px`,
     "--matrix-role-default": `${ADMIN_PERMISSION_MATRIX_METRICS.roleWidth}px`,
     "--matrix-label-compact": `${ADMIN_PERMISSION_MATRIX_METRICS.compactLabelWidth}px`,
     "--matrix-role-compact": `${ADMIN_PERMISSION_MATRIX_METRICS.compactRoleWidth}px`,
   } as CSSProperties}>
-    <ListFilterBar>
-      <SearchField label={t("查找权限")} placeholder={t("权限名称、编码或说明")} value={query} onValueChange={value => { setQuery(value); setCollapsed(new Set()); }} />
-      <ListFilterItem label={t("权限模块")} active={Boolean(moduleCode)}><Select allowClear aria-label={t("权限模块")} placeholder={t("全部模块")} value={moduleCode} onChange={value => setModuleCode(value)} options={modules.map(module => ({ value: module.code, label: t(module.name) }))} /></ListFilterItem>
+    <div className={styles.matrixToolbar}><ListFilterBar>
+      <SearchField label={t("查找权限")} placeholder={t("权限名称、编码或说明")} value={query} onValueChange={value => { setQuery(value); setCollapsed(null); }} />
+      <ListFilterItem label={t("权限模块")} active={Boolean(moduleCode)}><Select allowClear aria-label={t("权限模块")} placeholder={t("全部模块")} value={moduleCode} onChange={value => { setModuleCode(value); setCollapsed(null); }} options={modules.map(module => ({ value: module.code, label: t(module.name) }))} /></ListFilterItem>
       <ListFilterItem kind="action"><Popover><PopoverTrigger asChild><Button icon={<Columns3 size={16} />} aria-label={`${t("对照角色")} ${compared.length}`} title={t("对照角色")}><span className={styles.roleChooserText}>{t("对照角色")}</span>{compared.length}<ChevronDown className={styles.roleChooserText} size={14} /></Button></PopoverTrigger>
         <PopoverContent align="end" className={styles.roleChooser}>
           <SearchField label={t("查找角色")} placeholder={t("角色名称或编码")} value={roleQuery} onValueChange={setRoleQuery} />
@@ -123,41 +152,48 @@ export function PermissionMatrix({ roles, modules, onEdit, draft, onDraftChange,
           {!roles.some(role => `${role.name} ${role.code}`.toLocaleLowerCase().includes(roleQuery.trim().toLocaleLowerCase())) && <p>{t("没有匹配的角色")}</p>}
           <Button type="text" onClick={() => setSelectedRoles(null)}>{t("显示全部角色")}</Button>
         </PopoverContent></Popover></ListFilterItem>
-      <ListFilterItem active={differencesOnly && compared.length > 1}><Tooltip title={compared.length < 2 ? t("选择至少两个角色后可比较差异") : undefined}><span className={styles.differenceControl}><Checkbox label={t("只看差异")} checked={differencesOnly && compared.length > 1} disabled={compared.length < 2} onCheckedChange={checked => setDifferencesOnly(checked === true)} /></span></Tooltip></ListFilterItem>
-      <ListFilterItem kind="action"><ActionButton className={styles.matrixRefresh} title={t("刷新权限")} variant="secondary" label={t("刷新权限")} disabled={busy || Boolean(draft)} onAction={onRefresh} /></ListFilterItem>
-      {(query || moduleCode || differencesOnly) && <Button data-list-filter-reset type="text" onClick={() => { setQuery(""); setModuleCode(undefined); setDifferencesOnly(false); }}>{t("清除筛选")}</Button>}
+      <ListFilterItem active={differencesOnly && compared.length > 1}><Tooltip title={compared.length < 2 ? t("选择至少两个角色后可比较差异") : undefined}><span className={styles.differenceControl}><Checkbox label={t("只看差异")} checked={differencesOnly && compared.length > 1} disabled={compared.length < 2} onCheckedChange={checked => { setDifferencesOnly(checked === true); setCollapsed(null); }} /></span></Tooltip></ListFilterItem>
+      {(query || moduleCode || differencesOnly) && <Button data-list-filter-reset type="text" onClick={() => { setQuery(""); setModuleCode(undefined); setDifferencesOnly(false); setCollapsed(null); }}>{t("清除筛选")}</Button>}
     </ListFilterBar>
+      <ActionButton className={styles.matrixRefresh} title={t("刷新权限")} variant="secondary" label={t("刷新权限")} disabled={busy || Boolean(draft)} onAction={onRefresh} />
+    </div>
     {stale && <Alert type="warning" showIcon title={t("角色资料已更新，请放弃旧草稿后重新核对。")}
       action={<Button onClick={() => onDraftChange(null)}>{t("放弃修改")}</Button>} />}
-    <div className={styles.matrixHelp}>{compared.some(role => !isFixedRole(role)) && <span>{t("勾选先记入草稿，核对并保存后生效。")}</span>}{compared.some(isFixedRole) && <span>{t("系统预设角色的权限不可修改。")}</span>}</div>
+    <div className={styles.matrixHelp}><Info size={15} aria-hidden="true" />
+      {draftRole && !stale && <span>{draftRole.name} · {t("编辑中")}，{t("其他角色暂时只读。")}</span>}
+      {compared.some(role => !isFixedRole(role)) && <span>{t("勾选先记入草稿，核对并保存后生效。")}</span>}
+      {!draft && compared.some(isFixedRole) && <span>{t("系统预设角色的权限不可修改。")}</span>}
+    </div>
     <div className={`${classes.card} ${classes.frame} ${styles.matrix}`} data-single-role={compared.length === 1 || undefined} style={{ "--matrix-role-count": compared.length } as CSSProperties}>
       {!compared.length || !visible.length ? <EmptyScene compact scene="search" title={t(!compared.length ? "没有匹配的角色" : differencesOnly && compared.length > 1 ? "所选角色在当前范围内没有权限差异" : "没有匹配的权限")} /> : <div ref={scroller} className={`${classes.scroller} ${styles.matrixScroller}`} aria-label={t("权限对照表")}>
         <div ref={grid} className={`${classes.frame} ${classes.grid}`} role="grid" aria-label={t("角色权限")} aria-rowcount={rowIndex} aria-colcount={compared.length + 1} onKeyDown={moveFocus}
-          onPointerLeave={() => setHighlightedRole(null)}>
+          onPointerLeave={() => highlight(null)}>
           <div className={`${classes.row} ${classes.headRow} ${styles.matrixHead}`} role="row">
-            <div className={`${classes.label} ${classes.corner} ${styles.matrixCorner}`} role="columnheader"><span>{t("操作权限")} · {visible.reduce((total, module) => total + module.children.length, 0)}</span>
+            <div className={`${classes.label} ${classes.corner} ${styles.matrixCorner}`} role="columnheader" onPointerEnter={() => highlight(null)}><span>{t("操作权限")} · {permissionCount}</span>
               <Tooltip title={t(allExpanded ? "收起全部" : "展开全部")}><Button {...navigation("expand-all")} type="text" size="small" aria-label={t(allExpanded ? "收起全部" : "展开全部")}
-                icon={allExpanded ? <ChevronsDownUp size={16} /> : <ChevronsUpDown size={16} />} onClick={() => setCollapsed(previous => { const next = new Set(previous); visible.forEach(module => allExpanded ? next.add(module.code) : next.delete(module.code)); return next; })} /></Tooltip>
+                icon={allExpanded ? <ChevronsDownUp size={16} /> : <ChevronsUpDown size={16} />} onClick={() => setCollapsed(new Set(allExpanded ? visible.map(module => module.code) : []))} /></Tooltip>
             </div>
-            {compared.map(role => <div key={role.id} className={classes.cell} role="columnheader" data-highlighted={highlightedRole === role.id || undefined} onPointerEnter={() => setHighlightedRole(role.id)}>
+            {compared.map(role => <div key={role.id} className={classes.cell} role="columnheader" {...columnProps(role)}>
               <button {...navigation(`head:${role.id}`)} className={classes.roleTrigger} title={role.name} onClick={() => onEdit(role, { section: "permissions", draft: draft?.roleId === role.id && !stale ? draft : undefined, query })}>
                 <span className={classes.roleName}>{isFixedRole(role) && <LockKeyhole className={classes.lock} size={12} aria-hidden="true" />}<span className={classes.roleText}>{role.name}</span></span>
-                <span className={classes.rolePeople}>{t(isFixedRole(role) ? "查看固定权限" : "编辑角色权限")}</span>
-                {!role.isActive && <span className={styles.inactiveRole}>{t("已停用")}</span>}
+                <span className={styles.roleMeta}>
+                  <span className={classes.rolePeople}>{t(isFixedRole(role) ? "固定权限" : draft && !stale ? role === draftRole ? "编辑中" : "仅对照" : "编辑角色权限")}</span>
+                  {!role.isActive && <span className={styles.inactiveRole}>{t("已停用")}</span>}
+                </span>
               </button>
             </div>)}
           </div>
           {visible.map(module => <Fragment key={module.code}>
             <div className={`${classes.row} ${classes.groupRow}`} role="row">
               <div className={classes.label} role="rowheader"><button {...navigation(`group:${module.code}`)} className={classes.disclosure} aria-expanded={open(module.code)} aria-controls={`${uid}-${module.code}`}
-                onPointerEnter={() => setHighlightedRole(null)} onClick={() => setCollapsed(previous => { const next = new Set(previous); next.has(module.code) ? next.delete(module.code) : next.add(module.code); return next; })}>
+                onPointerEnter={() => highlight(null)} onClick={() => toggleModule(module.code)}>
                 <motion.span className={classes.disclosureIcon} initial={false} animate={{ rotate: open(module.code) ? 0 : -90 }} transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}><ChevronDown size={16} aria-hidden="true" /></motion.span>
                 <span className={classes.groupName}>{t(module.name)}</span><span className={classes.groupCount}>{module.children.length}</span>
               </button></div>
               {compared.map(role => {
                 const count = module.children.filter(permission => currentGrant(role, permission.code)).length;
-                return <div className={classes.cell} role="gridcell" key={role.id} data-highlighted={highlightedRole === role.id || undefined} onPointerEnter={() => setHighlightedRole(role.id)}>
-                  <div className={styles.groupGrant}><PermissionToggle {...navigation(`${module.code}:${role.id}`)} role="checkbox" state={count === module.children.length ? "on" : count ? "mixed" : "off"}
+                return <div className={classes.cell} role="gridcell" key={role.id} {...columnProps(role)}>
+                  <div className={styles.groupGrant}><PermissionToggle reduced={reduced} {...navigation(`${module.code}:${role.id}`)} role="checkbox" state={count === module.children.length ? "on" : count ? "mixed" : "off"}
                     label={`${role.name} · ${t(module.name)} · ${t("全选当前显示权限")}`} title={isFixedRole(role) ? t("系统预设角色的权限不可修改。") : disabledFor(role) ? t("请先核对或放弃当前角色的修改") : undefined}
                     locked={isFixedRole(role)} disabled={disabledFor(role)} dirty={draft?.roleId === role.id && module.children.some(permission => changedCodes.has(permission.code))}
                     onToggle={() => toggle(role, module.children.map(permission => permission.code), count !== module.children.length)} /><span>{count}/{module.children.length}</span></div>
@@ -166,13 +202,14 @@ export function PermissionMatrix({ roles, modules, onEdit, draft, onDraftChange,
             </div>
             <AnimatePresence initial={false}>{open(module.code) && <PermissionGroupRows id={`${uid}-${module.code}`}>
               {module.children.map(permission => <div className={`${classes.row} ${classes.permRow}`} key={permission.code} role="row">
-                <div className={`${classes.label} ${classes.permLabel}`} role="rowheader" title={[t(permission.name), permission.description && t(permission.description), permission.code].filter(Boolean).join("\n")} onPointerEnter={() => setHighlightedRole(null)}>{t(permission.name)}</div>
-                {compared.map(role => <div className={classes.cell} key={role.id} role="gridcell" data-highlighted={highlightedRole === role.id || undefined} onPointerEnter={() => setHighlightedRole(role.id)}>
-                  <div className={styles.permissionGrant}><PermissionToggle {...navigation(`${permission.code}:${role.id}`)} state={currentGrant(role, permission.code) ? "on" : "off"}
+                <div className={`${classes.label} ${classes.permLabel}`} role="rowheader" title={[t(permission.name), permission.description && t(permission.description), permission.code].filter(Boolean).join("\n")} onPointerEnter={() => highlight(null)}>{t(permission.name)}</div>
+                {compared.map(role => <div className={classes.cell} key={role.id} role="gridcell" {...columnProps(role)}>
+                  <div className={styles.permissionGrant}><PermissionToggle reduced={reduced} {...navigation(`${permission.code}:${role.id}`)} state={currentGrant(role, permission.code) ? "on" : "off"}
                     label={`${role.name} · ${t(permission.name)}${isFixedRole(role) ? ` · ${t("系统预设")}` : ""}`}
                     title={isFixedRole(role) ? t("系统预设角色的权限不可修改。") : disabledFor(role) ? t("请先核对或放弃当前角色的修改") : permission.code}
-                    locked={isFixedRole(role)} disabled={disabledFor(role)} dirty={draft?.roleId === role.id && changedCodes.has(permission.code)} delay={draft?.roleId === role.id ? delays[permission.code] : 0}
+                    locked={isFixedRole(role)} disabled={disabledFor(role)} delay={draft?.roleId === role.id ? delays[permission.code] : 0}
                     onToggle={() => toggle(role, [permission.code], !currentGrant(role, permission.code))} />
+                  {role === draftRole && !stale && changedCodes.has(permission.code) && <small className={styles.change} data-added={currentGrant(role, permission.code)}>{t(currentGrant(role, permission.code) ? "新增" : "移除")}</small>}
                     {compared.length === 1 && <span aria-hidden="true">{t(currentGrant(role, permission.code) ? "已授权" : "未授权")}</span>}
                   </div>
                 </div>)}
@@ -186,7 +223,11 @@ export function PermissionMatrix({ roles, modules, onEdit, draft, onDraftChange,
     <p className={classes.srOnly} role="status" aria-live="polite">{announcement}</p>
     <AnimatePresence>{draft && draftRole && <motion.div className={styles.draftBar} data-permission-draft role="region" aria-label={t("未保存的权限修改")}
       initial={reduced ? { opacity: 0 } : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? { opacity: 0 } : { opacity: 0, y: 16 }} transition={reduced ? { duration: 0 } : { y: motionTokens.spring.smooth, opacity: { duration: motionTokens.duration.fast, ease: motionTokens.ease.standard } }}>
-      <div><strong>{draftRole.name}</strong><span><AnimatedNumber value={changes.added.length + changes.removed.length} /> {t("项权限待保存")} · {t("新增")} {changes.added.length} · {t("移除")} {changes.removed.length}</span></div>
+      <div className={styles.draftSummary}><FilePenLine size={18} aria-hidden="true" />
+        <strong>{draftRole.name}　<AnimatedNumber value={changes.added.length + changes.removed.length} /> {t("项权限待保存")}</strong>
+        <span>{changes.added.length > 0 && <span><b data-added="">{t("新增")}</b> {changeLabel(changes.added)}</span>}
+          {changes.removed.length > 0 && <span><b>{t("移除")}</b> {changeLabel(changes.removed)}</span>}</span>
+      </div>
       <div><Button onClick={() => { onDraftChange(null); setDelays({}); }}>{t("放弃修改")}</Button><Button type="primary" disabled={stale || busy} onClick={() => onEdit(draftRole, { section: "permissions", draft, query })}>{t("核对并保存")}</Button></div>
     </motion.div>}</AnimatePresence>
   </section>;

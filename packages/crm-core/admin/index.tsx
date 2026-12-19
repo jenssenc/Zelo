@@ -12,6 +12,7 @@ import { CRM_CORE_ID, CRM_CORE_VERSION, CrmConfigurationSchema, CrmCurrencySchem
   CrmReceiptLookupSchema, CrmSettingsInputSchema, CrmSettingsReceiptSchema, CrmTimeZoneSchema,
   UpdateCrmSettingsSchema, initialCrmPipeline, type CrmSettingsInput } from "@rental-os/crm-core/contracts";
 import { crmCustomerPages } from "./customers";
+import { crmCustomerArchivePages } from "./customer-archive";
 import { crmContactPage } from "./contacts";
 import { crmContactPointPages } from "./contact-points";
 import { CrmCustomerAccessPage, customerAccessPermissions } from "./customer-access";
@@ -19,14 +20,37 @@ import { CrmPipelineSettingsPage } from "./pipeline-settings";
 import { CrmOpportunityBoardPage } from "./opportunity-board";
 import { CrmOpportunitiesPage, crmOpportunityPagePermissions } from "./opportunities";
 import { crmManualActivityPages } from "./manual-activities";
-import { crmCustomerTaskPages } from "./customer-tasks";
+import { crmCustomerTaskPages, crmLeadTaskPages } from "./customer-tasks";
 import { crmCustomerHistoryPages } from "./customer-history";
 import { crmTaskReminderPages } from "./task-reminders";
 import { crmCustomerHandoffPages } from "./customer-handoff";
 import { crmLeadPages } from "./leads";
 import { crmLeadContactPointPages } from "./lead-contact-points";
 import { crmLeadConversionPages } from "./lead-conversion";
+import { crmLeadAttachmentPages } from "./lead-attachments";
 import { crmTimelinePages } from "./timeline";
+import { crmLeadRecordHistoryPages } from "./lead-record-history";
+import { crmDuplicatePages } from "./duplicates";
+import { crmImportPages } from "./imports";
+import { crmExportPages } from "./exports";
+import { crmCustomerMergePages } from "./customer-merge";
+import { crmAutomationPages } from "./automation";
+import { crmAutomationExecutionPages } from "./automation-executions";
+import { crmOutreachPages } from "./outreach";
+import { crmLeadOutreachPages } from "./lead-outreach";
+import { crmOutreachControlsPages } from "./outreach-controls";
+import { crmOutreachTemplatePages } from "./outreach-templates";
+import { crmOutreachRunPages } from "./outreach-runs";
+import { crmOutreachRulePages } from "./outreach-rules";
+import { crmOutreachFeedbackPages } from "./outreach-feedback";
+import { crmOutreachPendingPages } from "./outreach-feedback-pending";
+import { crmAcquisitionPages } from "./acquisition";
+import { crmAgentGoalPages } from "./agent-goals";
+import { crmSegmentPages } from "./segments";
+import { crmMaintenancePages } from "./maintenance";
+import { crmMaintenanceDatePages } from "./maintenance-dates";
+
+export { createCrmWorkSources } from "./work-sources";
 
 const manage = [{ resource: "settings", action: "manage" }];
 type Reference = { operationId: string };
@@ -251,7 +275,7 @@ export function createCrmAdmin(): CoreAdminContribution<ComponentType> {
       purpose: "configuration", menu: { order: 10 }, permissions: [], component: CrmSetupPage },
     { id: "pipeline-settings", path: "/settings/pipeline", title: { default: "销售流程", translations: { "en-US": "Sales pipeline" } },
       permissions: manage, component: CrmPipelineSettingsPage },
-    ...crmCustomerPages(),
+    ...crmCustomerPages(), ...crmCustomerArchivePages(),
     { id: "customer-access", path: "/customers/:customerId/access", title: { default: "客户共享", translations: { "en-US": "Customer sharing" } },
       permissions: customerAccessPermissions, component: CrmCustomerAccessPage },
     { id: "opportunity-board", path: "/opportunities", title: { default: "商机", translations: { "en-US": "Opportunities" } },
@@ -263,7 +287,7 @@ export function createCrmAdmin(): CoreAdminContribution<ComponentType> {
       permissions: [...crmOpportunityPagePermissions, { resource: "opportunity", action: "update" }], component: CrmOpportunitiesPage },
     { id: "customer-opportunities", path: "/customers/:customerId/opportunities", title: { default: "客户商机", translations: { "en-US": "Customer opportunities" } },
       permissions: crmOpportunityPagePermissions, component: CrmOpportunitiesPage },
-    crmContactPage(), ...crmContactPointPages(), ...crmTimelinePages(), ...crmManualActivityPages(), ...crmCustomerTaskPages(),
-    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages()
+    crmContactPage(), ...crmContactPointPages(), ...crmTimelinePages(), ...crmManualActivityPages(), ...crmCustomerTaskPages(), ...crmLeadTaskPages(),
+    ...crmCustomerHistoryPages(), ...crmTaskReminderPages(), ...crmCustomerHandoffPages(), ...crmLeadPages(), ...crmLeadContactPointPages(), ...crmLeadConversionPages(), ...crmLeadAttachmentPages(), ...crmLeadRecordHistoryPages(), ...crmDuplicatePages(), ...crmImportPages(), ...crmExportPages(), ...crmCustomerMergePages(), ...crmAutomationPages(), ...crmAutomationExecutionPages(), ...crmOutreachPages(), ...crmLeadOutreachPages(), ...crmOutreachControlsPages(), ...crmOutreachTemplatePages(), ...crmOutreachRunPages(), ...crmOutreachRulePages(), ...crmOutreachFeedbackPages(), ...crmOutreachPendingPages(), ...crmAcquisitionPages(), ...crmAgentGoalPages(), ...crmSegmentPages(), ...crmMaintenancePages(), ...crmMaintenanceDatePages()
   ] };
 }

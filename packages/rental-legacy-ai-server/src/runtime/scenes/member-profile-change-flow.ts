@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import type { ApiAuthGuard } from '../rental-adapters/api-auth.guard';
-import type { MembershipService } from '@rental-os/rental-core/mysql-membership';
+import type { MembershipService } from '@rental-os/rental-core/postgres-membership';
 import { ApprovedProfileRouteAuthority, type ApprovedProfileActor } from '../profile/approved-profile-route.authority';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from '../ai-task.repository';

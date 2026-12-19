@@ -305,7 +305,7 @@ test('AIN16 notification recovery ACK loss or abort after claim remains unknown 
 
 // Ordinary-name acceptance uses the existing serialized Prisma-shaped store.
 // Auth/Guard/ALS, plan/input/Step repositories, name CAS and approvals are real;
-// storage/session/catalog facts are explicit doubles, not MySQL or HTTP proof.
+// storage/session/catalog facts are explicit doubles, not PostgreSQL or HTTP proof.
 async function profileInputSetup({ start = true, normal = false, cancellationEvidence = false, policyReceipts = false } = {}) {
   const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
   const { composeApprovedProfileApplication } = require('../apps/api/src/modules/ai-native/approval-execution/approved-profile-application.composition');

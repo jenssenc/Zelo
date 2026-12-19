@@ -70,17 +70,21 @@ function ServiceEditor({ row, catalog, onSaved, onClose }: { row?: ServiceRow; c
 function ServiceCredentialEditor({ row, mode, onSaved, onClose }: { row: ServiceRow; mode: "rotate" | "restore";
   onSaved(secret: { id: string; value: string }): Promise<void>; onClose(): void }) {
   const text = useExternalText(), api = useExternalIntegrationsApi(), command = useExternalCommand(), [form] = Form.useForm<{ expiresAt: string; overlapSeconds: number }>();
+  const [dirty, setDirty] = useState(false);
   const save = (values: { expiresAt: string; overlapSeconds: number }) => command.run(() => mode === "restore" ? api.restoreService(row, values.expiresAt)
-    : api.rotateService(row, values.expiresAt, values.overlapSeconds), result => onSaved({ id: result.credential.id, value: result.credential.token }));
-  return <div className={styles.stack}><CommandError value={command.error} /><p>{row.name}</p>
+    : api.rotateService(row, values.expiresAt, values.overlapSeconds), async result => {
+      setDirty(false); await onSaved({ id: result.credential.id, value: result.credential.token });
+    });
+  return <div className={styles.stack}><UnsavedChangesGuard dirty={dirty} busy={command.busy} /><CommandError value={command.error} /><p>{row.name}</p>
     <Form name="external-service-credential" form={form} layout="vertical" disabled={command.locked}
       initialValues={{ expiresAt: mode === "restore" ? new Date(Date.now() + 7 * 86400000).toISOString() : row.expiresAt, overlapSeconds: 0 }}
+      onValuesChange={() => setDirty(true)}
       onFinish={values => { void save(values).catch(() => undefined); }}>
       <ExpiryField name="expiresAt" label={text("新凭据到期时间", "New credential expiry")} maxDays={90} />
       {mode === "rotate" && <><p className={styles.note}>{text("不能晚于身份到期时间。旧凭据过渡最多600秒。", "Cannot exceed the identity expiry. Old credentials may overlap for up to 600 seconds.")}</p>
         <NumericField name="overlapSeconds" label={text("旧凭据过渡（秒）", "Old credential overlap (seconds)")} min={0} max={600} /></>}
       <div className={styles.actions}><SaveButton form={form} label={text(mode === "restore" ? "恢复并生成凭据" : "轮换凭据", mode === "restore" ? "Restore and issue credential" : "Rotate credential")}
-        pending={command.busy} disabled={command.uncertain} onSave={save} /><Button disabled={command.busy} onClick={onClose}>{text("返回列表", "Back to list")}</Button></div>
+        pending={command.busy} disabled={command.uncertain} onSave={save} /><EditorBack dirty={dirty} busy={command.busy} onClose={onClose} /></div>
     </Form></div>;
 }
 export function ServiceIdentities() {

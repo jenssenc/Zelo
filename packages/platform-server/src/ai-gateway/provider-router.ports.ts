@@ -8,6 +8,9 @@ export interface ProviderRouteRequest {
   mode: AiProfileServiceMode;
   scene: AiRouteScene;
   requiredCapabilities: readonly AiProfileCapability[];
+  /** Server-projected human choice from an immutable original request. This
+   * narrows the current route; it cannot change scopes or bypass preflight. */
+  profileSelection?: { profileId: string; configRevision: number };
 }
 export interface ProviderRouteDecision {
   profile: AiProviderProfileRecord;

@@ -35,7 +35,7 @@ export class FileAiRetentionParticipant {
     if (!receipt) throw new NotFoundException('清理收据不可用');
     const asset = await this.prisma.fileAsset.findFirst({ where: { id: receipt.resourceId, tenantId,
       businessModule: 'ai-native', businessType: 'ai_knowledge_document',
-      status: { in: ['ai_erasure_pending', 'deleted'] }, metadata: { path: '$.workspaceId', equals: workspaceId } } });
+      status: { in: ['ai_erasure_pending', 'deleted'] }, metadata: { path: ["workspaceId"], equals: workspaceId } } });
     if (!asset || aiRetentionObjectHash(asset) !== receipt.targetHash) throw new ConflictException('清理对象已变化');
     if (receipt.state === 'erased' && asset.status === 'deleted') return { id: receiptId, state: 'erased', replayed: true };
     if (!['prepared', 'deleting', 'unknown'].includes(receipt.state)) throw new ConflictException('清理状态不允许执行');

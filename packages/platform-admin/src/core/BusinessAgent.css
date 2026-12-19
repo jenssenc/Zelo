@@ -1,0 +1,81 @@
+/* The optional companion lives inside WorkspacePanel. Its composer stays
+   reachable with a short sheet, zoomed text and long record labels. */
+.business-agent {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: min(25rem, 100%);
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.business-agent header, .business-agent-context > div, .business-agent dl > div {
+  display: flex; align-items: center; gap: var(--space-2); justify-content: space-between;
+}
+.business-agent header > div { flex: 1; min-width: 0; }
+.business-agent h2, .business-agent h3, .business-agent p, .business-agent dl, .business-agent dd { margin: 0; }
+.business-agent h2 { font-size: 1rem; font-weight: 600; }
+.business-agent h3 { font-size: var(--text-xs); font-weight: 500; margin-block-start: var(--space-4); }
+.business-agent p, .business-agent small, .business-agent dt, .business-agent h3 {
+  font-size: var(--text-xs); line-height: 1.6; color: var(--text-secondary);
+}
+.business-agent-mark { display: grid; place-items: center; background: var(--surface-muted); width: 34px; height: 34px;
+  border-radius: var(--rental-ui-radius-button); font-size: 19px; }
+.business-agent-body { overflow: auto; flex: 1 0 6rem; padding: 2px; scrollbar-width: thin; }
+.business-agent-body > button { display: flex; max-width: 100%; white-space: normal; text-align: start; height: auto; justify-content: start; }
+.business-agent-context { background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container); padding: var(--space-3); }
+.business-agent-context strong { display: block; margin-block: var(--space-1); font-weight: 600; }
+.business-agent dl { margin-block-start: var(--space-2); border-top: 1px solid var(--border); }
+.business-agent dl > div { align-items: baseline; padding-block-start: var(--space-2); }
+.business-agent dd { text-align: end; font-variant-numeric: tabular-nums; }
+.business-agent footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2);
+  border-top: 1px solid var(--border); padding-block-start: var(--space-3); }
+.business-agent footer > button { justify-self: end; }
+.business-agent footer textarea { min-height: 3.4rem; max-height: 7rem; resize: vertical; }
+.workspace-panel-host.is-sheet .business-agent > header { display: none; }
+.business-agent .business-agent-context { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.business-agent-context > div, .business-agent-context > dl { grid-column: 1 / -1; }
+.business-agent-context > strong { min-width: 0; }
+.business-agent .business-agent-answer { margin-block: var(--space-2); }
+.business-agent footer > p { line-height: 1.45; }
+.business-agent-reference { vertical-align: middle; }
+.business-agent-checks { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-start: var(--space-2); }
+.business-inline { height: 100%; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.business-inline > header { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.business-inline > div { flex: 1 1 0; min-height: 0; overflow: auto; }
+.business-inline > [hidden] { display: none; }
+.business-inline .agent-chat-stage { --agent-conversation-measure: 100%; }
+.business-agent footer > [role="status"] { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.business-agent-answer { display: grid; gap: var(--space-1); margin-block: var(--space-3);
+  padding: var(--space-3); border-inline-start: 2px solid var(--text-secondary); }
+.business-agent-body > [role="status"]:last-child { margin-block-start: var(--space-4); }
+.business-agent-menu {
+  z-index: 1200; min-width: 12rem; max-width: min(22rem, calc(100vw - 16px));
+  padding: var(--space-1); color: var(--foreground); background: var(--surface-raised);
+  border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container);
+  box-shadow: var(--shadow-raised); font-size: var(--text-sm);
+}
+.business-agent-menu > div { padding: var(--space-2) var(--space-3); overflow-wrap: anywhere; }
+.business-agent-menu > div:not([role=menuitem]), .business-agent-tray time {
+  color: var(--text-secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums;
+}
+.business-agent-menu [role=menuitem] {
+  display: flex; align-items: center; gap: var(--space-2); cursor: pointer;
+  outline: none; border-radius: var(--rental-ui-radius-button);
+}
+.business-agent-menu [data-disabled] { opacity: .55; cursor: default; }
+.business-agent-menu [data-highlighted], .business-agent-tray > div[data-active] { background: var(--surface-muted); }
+.business-agent-tray { display: grid; gap: var(--space-1); margin-block-end: var(--space-3); }
+.business-agent-tray > div {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+  gap: var(--space-1); border-radius: var(--rental-ui-radius-button);
+}
+.business-agent-tray button:first-child { justify-content: start; white-space: normal; height: auto; min-height: 32px; text-align: start; overflow-wrap: anywhere; }
+.business-agent-compare { margin-block-end: var(--space-3); }
+.business-agent-compare section { padding-inline: var(--space-2); }
+.business-agent-compare dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.business-agent-compare dd { font-size: var(--text-sm); }
+.agent-capability-scope { border-inline-start: 2px solid var(--border); padding-inline-start: var(--space-2); }
+.business-agent .agent-capability-scope { max-height: 6rem; overflow: auto; }

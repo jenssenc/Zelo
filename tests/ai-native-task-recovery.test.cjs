@@ -10,7 +10,7 @@ const now = new Date("2026-10-03T00:01:00Z");
 const command = { taskId: "task-1", runId: "run-1", holderId: "worker-new", expectedTaskRevision: 3, expectedRunRevision: 4, expectedFencingToken: "9007199254740993", leaseMs: 5000 };
 const code = expected => error => error instanceof AiTaskRepositoryError && error.code === expected && error.message === expected;
 
-// Predicate-executing test double, not a MySQL concurrency/transaction simulation.
+// Predicate-executing test double, not a PostgreSQL concurrency/transaction simulation.
 function matches(value, where) {
   if (where === null || typeof where !== "object") return value === where;
   if (where instanceof Date) return value instanceof Date && value.getTime() === where.getTime();

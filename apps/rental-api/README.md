@@ -2,7 +2,13 @@
 
 普通入口使用同一所选 Prisma Client 连接 Zelo 公共能力与 Rental 业务。授权、订单、库存、原收据和后台所用接口仍走原处理器。新装 AI 是显式选择；普通入口不会加载 AI 或 MCP。
 
+[宿主装配](src/assembly.ts) 同时提供公共企业工作能力配置和本人能力目录，复用当前数据库、原账号、Core 目录及事务内的部署观察。Rental 的目录与能力发现使用同一个[原经营空间权限投影](../../packages/rental-core/src/core-session.ts)，不会把租户管理员的宽权限当成空间业务权限。配置服务不加载 AI Runtime，也不创建模型、任务或默认模板；未贡献标准能力的 Core 返回空目录。实际 AI 执行仍需独立装配与原任务授权。
+
 可选跨Core宿主通过 `composeRentalApplication` 的静态 `receiptCommitted` 将原成功收据交给同一事务参加者，并通过 `extendCoreHttp` / `extendRemoval` 组合公共协作路由与删除前依赖观察。额外租户Core的 `bind(context)` 使用 `context.resolveTransaction` 解析该宿主唯一绑定实例发出的活跃句柄；不能另造绑定运行时或断言请求对象为事务。普通入口不提供这些扩展时保持原服务图，CRM只在独立宿主选择，不进入Rental领域依赖。
+
+[平台移除观察](src/core-removal-source.ts)分别读取平台绑定、四类公共台账和上传会话，以及 Rental 本地对象的同租户归属。平台候选按原 ID 有界分页；`DocumentPrintJob` 与 `TBoxDevice` 随 Rental 数据，通用打印/设备引用在 Core 本地核定。跨界观察复读平台版本/摘要和本地归属，原终态历史仍保留，任何缺源、未决归属或漂移产生 unknown 阻断项。[专属回归](test/core-removal-source.test.cjs)覆盖原历史、AI 来源和最后的部署准入观察。
+
+`platformFacts` 来源只能由正式宿主供给已授权的全局 SaaS 管理绑定。当前通用 Bridge 的普通同租户 Core 策略不提供该全局管理读权，未装配专用策略时返回 unknown 并阻断移除；配置 tenantId 或换租户不授予该权限。此读口拆分不改变 Rental 整体仍仅支持 L1 的边界，跨平台外键、其余原事实耦合及完整分库运行验收继续按原专项处理。
 
 `createRentalHostModule` 只创建一份 `PlatformServerModule`，通过 `additionalHttp(assembly, platform)` 交给选装模块复用；原单参数回调仍兼容。受信源码可通过 `assemblyDependencies` 注入同一Recorder，通过 `platform.imports / commerce / guardProvider` 装配原公共选项；`applicationsProvider` 仍固定读取原 `host.platform`，不允许替换成第二Auth/Client/保险箱。可选 `externalHttp.registered(method,path)` 与同一 `routesToPlatform` 供原请求middleware和Guard共同使用，只登记实际服务操作及签名接收的精确方法/路径，不接受宽前缀放行。原请求排空、staff路由隔离与 `rawBody:true` 保持；签名由原Webhook控制器核原字节。`createRentalHostOpenApi` 的末项 `{ commerce:true }` 只由实际选装经营模块的宿主传入。默认普通/AI宿主不传这些选项时行为不变。
 
@@ -16,7 +22,7 @@
 node scripts/package-rental-host.cjs --development --repo <Zelo目录> --repository https://github.com/JinPen-G/Nativark --commit <Zelo完整SHA> --core-repo <Rental目录> --core-commit <Rental完整SHA> --output <新归档绝对路径.tgz>
 ```
 
-解包后按归档 README 安装原锁依赖、生成两份所选 Client、验证运行包和迁移。只对为本次启动准备的空 MySQL 库应用归档内 `apps/rental-api/prisma-deployment` 的迁移；该开发入口不接管旧库。设置该库的 `DATABASE_URL` 与本机 `AUTH_TOKEN_SECRET`，按归档步骤初始化。`RENTAL_AI_MODE=disabled`、`RENTAL_DEPLOYMENT_LOCK` 指向随包锁的绝对路径，启动 `node apps/rental-api/dist/main.js` 后检查 `/api/health`。API 和后台须使用同一个包与锁。开发归档不满足正式版本 Tag 或服务器更新资格。
+解包后按归档 README 安装原锁依赖、生成两份所选 Client、验证运行包和迁移。只对为本次启动准备的空 PostgreSQL 17 库应用归档内 `apps/rental-api/prisma-deployment` 的迁移；该开发入口不接管旧库。设置该库的 `DATABASE_URL` 与本机 `AUTH_TOKEN_SECRET`，按归档步骤初始化。`RENTAL_AI_MODE=disabled`、`RENTAL_DEPLOYMENT_LOCK` 指向随包锁的绝对路径，启动 `node apps/rental-api/dist/main.js` 后检查 `/api/health`。API 和后台须使用同一个包与锁。开发归档不满足正式版本 Tag 或服务器更新资格。
 
 ### 交互事务的宿主预算
 
@@ -26,7 +32,7 @@ node scripts/package-rental-host.cjs --development --repo <Zelo目录> --reposit
 
 ## 新装 Rental 与公共 AI
 
-在包含 v2 构建工具的固定 Zelo 检出，执行上面的命令，在 `--development` 后追加 `--fresh-ai`。用同一组 Git SHA 和 `--fresh-ai --profile host` 准备后台源码。API 运行包保存两个来源、编译证明、公共 AI 数据包和四阶段原 SQL。迁移组成由同次正式准备材料和完整部署锁确定；公共数据 `0.1.14` 与 Rental 数据 `0.1.6` 的声明为公共 19、Rental 7、公共 AI 1、Rental 扩展 1。旧发行按各自原锁核对。
+在包含 v2 构建工具的固定 Zelo 检出，执行上面的命令，在 `--development` 后追加 `--fresh-ai`。用同一组 Git SHA 和 `--fresh-ai --profile host` 准备后台源码。API 运行包保存两个来源、编译证明、公共 AI 数据包和四阶段原 SQL。迁移组成由同次正式准备材料和完整部署锁确定；公共数据 `0.1.14` 与 Rental 数据 `0.1.16` 的声明为公共 19、Rental 16、公共 AI 1、Rental 扩展 1。旧发行按各自原锁核对。 Rental 资产经营扩展沿原订阅权益开通，默认关闭；普通页面和命令重核当前权益，本人原操作收据沿当前权限独立恢复。数据就绪不代表已向租户开通。
 
 ### 历史 AI 快照的固定兼容覆盖
 
@@ -36,19 +42,49 @@ node scripts/package-rental-host.cjs --development --repo <Zelo目录> --reposit
 
 使用专用空库，按包内说明生成两份 Client、应用完整锁声明的迁移并初始化 SaaS。设置 `RENTAL_AI_MODE=enabled`，`RENTAL_DEPLOYMENT_LOCK` 指向完整 v2 锁，`RENTAL_PUBLIC_AI_DATA_PACKAGE_DIR` 指向同包的 `public-ai-data`。先执行 [品类初始化](src/ai-fresh-initialize.ts)，再运行 [新装入口](src/ai-fresh-main.ts)。后台使用同一部署锁、数据包及已核标准 Rental 包，执行 `build:fresh`。旧库继续使用原 SQL、原锁与原账，不能直接重跑新装材料。
 
-AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保持原范围，`0.1.4` 保留独立的 `>=0.1.4 <0.1.5` 声明，追加调拨的 `0.1.5` 使用 `>=0.1.5 <0.1.6`，追加经营档案的 `0.1.6` 使用 `>=0.1.6 <0.1.7`；其他版本拒绝。准备、运行选择及数据观察使用同一版本，仍核完整迁移摘要与实际物理计划，不改旧 SQL、来源或已发行锁。
+AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保持原范围，`0.1.4` 保留独立的 `>=0.1.4 <0.1.5` 声明，追加调拨的 `0.1.5` 使用 `>=0.1.5 <0.1.6`，追加经营档案的 `0.1.6` 使用 `>=0.1.6 <0.1.7`，取得凭证的 `0.1.7` 使用 `>=0.1.7 <0.1.8`，经营批次的 `0.1.8` 使用 `>=0.1.8 <0.1.9`。后继明确登记 `0.1.9/0.1.10/0.1.11/0.1.13/0.1.14/0.1.15/0.1.16` 各自精确补丁区间；未登记版本拒绝。准备、运行选择及数据观察使用同一版本，仍核完整迁移摘要与实际物理计划，不改旧 SQL、来源或已发行锁。
 
-当前新装扩展为 [20261127000000](prisma/ai-extension/20261127000000-initial.sql)。它只修正 MySQL 对中间 `CHECK` 布尔类型的要求，末态约束与原方案相同；前版 [原 SQL](prisma/ai-extension/20261126000000-initial.sql) 及其 [来源](prisma/ai-extension/provenance.json)保留，不作为可执行的新装文件。
+当前 PostgreSQL 17 新装扩展为 [20261219000000](prisma/ai-extension/20261219000000-pg-initial.sql)，固定摘要由[原组合器](src/ai-data-schema.ts)核验。原 MySQL 8.4 已归档；旧 [20261127000000 扩展](https://github.com/JinPen-G/Zelo/blob/fb436a94773216001d695466c463f74e79574d4f/apps/rental-api/prisma/ai-extension/20261127000000-initial.sql)、前版 [原 SQL](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/rental-api/prisma/ai-extension/20261126000000-initial.sql)及其[来源](prisma/ai-extension/provenance.json)仅保留历史身份，不作为当前新装文件。
 
 扩展的公共 AI 发行前置只接受已核 `0.2.0 / 0.2.2 / 0.2.4 / 0.2.6 / 0.2.8`，各自使用精确补丁区间；后两版分别来自固定 Zelo `7f77c3218fced0cf2624a3e5a8cb4f3c9c1f84c8` 和 `784ded68c08a06ff5e5bc63f7dc7955abe0dc947`。这些发行仍使用原公共 AI 数据版本 `0.2.0`、同一 schema、SQL 与来源摘要；Rental 后置扩展及其原账也保持原字节。SDK `0.2.7 / 0.2.9` 与数据发行是不同版本，不能互换。 后继明确接受已冻结商业基线对应的 `[0.2.10, 0.2.11)` 与协作基线对应的 `[0.2.12, 0.2.13)`，分别消费同源 SDK `0.2.11 / 0.2.13`；后置扩展数据和SQL仍不变。未登记的后续发行仍拒绝；此范围声明不替代所选底座、锁、后置迁移账及实际物理结构检查。
 
 外部接入固定 Zelo `59c911cc9ec7adcfd8c06cb673cb3361b116c672` 的公共 AI 数据发行精确接受 `[0.2.14, 0.2.15)`，对应同源 SDK `0.2.15`、公共数据 `0.1.14`；原 AI 数据版本仍为 `0.2.0`。本项不接受未知 `0.2.x`，也不改变任何原 schema、SQL、来源摘要或已应用账。
 
+会话版本候选新增公共发行 `0.2.22`／SDK `0.2.23`／数据 `0.2.2` 的精确映射，并保留 `0.2.16/0.2.18/0.2.20` 的原客户数据映射。`createRentalAiPostgresPlans`要求贡献与指定发行的数据合同一致，扩展观察按实际选定数据版本标记；省略发行仅允许原 `0.2.0` 数据。原Rental扩展schema和SQL保持，旧锁不自动换版本，历史混合AI与任一已知公共数据版本的切换仍需专用桥接。此处只是固定材料与准入兼容，不代表旧Rental业务会话已经获得Core模板绑定或完成迁移验收；服务包、Client及完整宿主组合仍需配套核定。
+
+### 标准能力与原Runtime配对
+
+[标准宿主](src/ai-composition.ts)把规则、日历、开业提案、读取策略和恢复请求接入原身份上下文。独立旧宿主保留原隔离。列表、恢复快照和策略查看按[历史读口](src/ai-http-policy.ts)核实当前成员及部署状态。按原操作键取回执、批准、保存与接管各走原权限。
+
+登记入口与通知草稿的[观察审计](src/ai-entry-audit.ts)在原请求下核对同一租户、工作区、人员和数据范围。预览不会保存或发送。显式保存仍由业务事务写入未发送草稿及其收据，后续观察失败不证明保存回滚，须按原操作键核对。
+
+[会员普通姓名办理](../../packages/rental-legacy-ai-server/src/runtime/member-name.application.ts)使用原会员权限和显式启用配置。标准宿主登记四个查询、两个原记录读取和四个写入口。只有 `read` 与 `readReconfirmation` 可在已确认停止新增时按原成员权限继续读取，租户停用或部署状态未知时不适用。登记控制器不会开启新业务，也不能用任务号替代原请求键。
+
+`createRentalAiHostModule` 的源码选项 `standardConversations` 接收已有工作模板的选择，每项含 `id`、原 `resourceLimits`、允许的 `serviceModes` 和 `roles`。类型从 `@rental-os/rental-api/ai-app-module` 复用；不接收工具执行函数、schema 副本、Provider 端点或凭据。只有已核完整所选数据的 `FreshRentalAiSelection` 或 `ActivatedRentalAiSelection` 与非 legacy 宿主接受该选择。单独提供前端能力菜单或普通部署锁不能开启此路径。
+
+[同实例组合](src/ai-composition.ts)从原 `AI_NATIVE_RUNTIME_PUBLICATION` 读取配置，由 [原生产者](../../packages/rental-legacy-ai-server/src/runtime/rental-standard-conversations.ts)提供对应工具校验和实际模型政策。原 `conversations` 与所选 `orderModel/quoteModel/openingModel` 配置须有效且启用；模式和角色只能收紧，资源上限全部明确提供，不使用样例数字或默认额度。标准模板与原 DI 工厂共享同一不可变发布快照，原 Gateway 当前配置、能力、价格和预算仍在调用前核定。模型政策定义变化会改变模板摘要，旧会话不能静默换用新政策。
+
+组合把 [Rental Core AI 贡献](../../packages/rental-core/src/ai.ts)交给原部署注册，再把同一 `aiConfiguration` 权威、实际范围／模型政策与正文数据库绑定到原会话及任务工厂。企业启用、员工分配、原场景／任务／计划政策和业务权不由装配创建。历史没有绑定的会话不回填；已绑定输入漏装参加者拒绝新工作，原历史／unknown及结清路径继续独立核对。
+
+[任务历史](src/ai-http-policy.ts)允许当前仍获权的成员在部署已确认开放或停止新增时读取原任务列表、计划、快照和事件，也包括原业务收据、结果来源、确认材料和待补充问题的精确 POST 读口。各读口继续校验原 Task／步骤及业务或来源 ACL；回答问题、审批决定和继续执行保持原新工作门禁。部署状态无法核实时，这些读口返回不可用；独立原收据和已登记善后仍按各自的精确凭据与当前权限核对。
+
+审批及回答收据的原 POST 读口同时支持按 Task 查找和按原凭据恢复。宿主按原处理器校验完整请求：按 Task 查找单条或分页均走历史准入，只有携带原操作凭据的请求适用原收据恢复例外。两类请求均在进入读链和返回前核同一请求内容、当前身份和原读取权限。
+
+新增任务历史门禁要求配套 Rental `0.2.3` 或更高版本。普通 `0.2.2` 包仍可在新底座的无 AI 宿主运行；提供新历史读取参加者时，宿主先核原锁中的 Core 版本，不能把旧工厂忽略可选字段当成权限检查已经生效。
+
+原授权工厂同时消费 Shared 发布的 `AI_TASK_CENTER_HISTORY_READ_OPERATIONS`：仅对该集合的精确 POST 读口移除新任务中心入口权限，仍要求登录、当前成员／Core／范围和原 Task、动作、关系及来源授权。旧宿主没有提供集合时保留原入口门禁；回答、批准、继续、停止等命令不会由此获得权限。
+
+固定 [Core 打包工厂](src/package.ts)接受显式 `standardAi: true`，声明 `entries.ai=dist/ai.js` 并要求实际构建文件。开发打包命令可在 `--development --fresh-ai` 后加 `--standard-ai`，只选择包含版本及绑定字段的完整公共 AI 数据候选；不改写历史 portable 发行。不加该选项时原清单保持。该声明不启用模板、模型或业务执行，也不构成发行、迁移或部署许可。
+
+第一方源码可以从 `@rental-os/rental-api/ai-fresh-bootstrap` 调用 `bootstrapFreshRentalAi(platformRetention, standardConversations)`，或从原模块工厂配对同一选择。默认 `ai-fresh-main` 不传标准选择，不据环境或 HTTP 内容生成模板。实际启动前仍需同次固定包、所选 Client、原迁移账／物理结构及当前授权；源码与离线类型检查不能代替本机登录、真实模型或业务收据验证。
+
+[20261127000000 来源记录](prisma/ai-extension/20261127000000-provenance.json)保留原摘要 `618895a8c8bc99d7c03ca3dd86f4fc0fd609eab2d143b0dd03450070e149e24e`。其中旧 `packages/ai-native-data/prisma/schema.prisma` 是历史来源定位，不是当前新装加载路径；不能因同仓改目录重写原 provenance 或调整校验摘要。实际公共贡献与 Rental 扩展继续由 [原组合器](src/ai-data-extension.ts)加载。
+
 ### v2 安装观察接点
 
 `@rental-os/rental-api/ai-app-module` 导出 [FreshRentalAiSelection](src/ai-fresh-selection.ts)。`lock` 返回完整 v2 锁的副本；`inspect(transaction)` 每次核实际 Rental/能力包，并复用原 `phasedData` 的迁移顺序、摘要和物理检查，返回 `CoreDataObservation | null` 及后置扩展的原收据、`CoreMigrationExecution | null`、`CorePhysicalDataObservation | null`。缺账、冲突、未完成和读取失败使用固定原因码，不返回原数据库错误，也不推断允许重跑。`data().phasedData` 仍只在整条原门禁通过时返回准入观察。
 
-同一出口的 [readFreshRentalClientObservation](src/ai-installation-observation.ts) 与启动入口共用所选 schema 及实际加载 Client 模型检查；`readFreshRentalInitialization(database, transaction)` 只读原 SaaS 初始化状态/收据和 Rental 内置品类对象。调用者须使用同一数据库、原身份围栏和一致读取事务，分别报告 Client、包、原账、物理、初始化证据；这些事实不代表服务已运行、部署准入或成员业务授权。
+同一出口的 [readFreshRentalClientObservation](src/ai-installation-observation.ts) 与启动入口共用所选 schema、实际加载 Client 模型及 `AiConversation` 的版本／模板绑定字段检查；旧数据不要求新字段，实际 Client 与所选 schema 的字段不一致时拒绝启动。`readFreshRentalInitialization(database, transaction)` 只读原 SaaS 初始化状态/收据和 Rental 内置品类对象。调用者须使用同一数据库、原身份围栏和一致读取事务，分别报告 Client、包、原账、物理、初始化证据；这些事实不代表服务已运行、部署准入或成员业务授权。
 
 显式 fresh、非 legacy 的 AI 宿主挂载 `GET /api/platform/core-installation/status`，不接受查询参数，响应禁止缓存。合同复用 `@rental-os/core-contracts/phased-installation`；当前 operator/SaaS 身份和 `system:tenant:manage` 权限由原 Guard 与同一 RepeatableRead 事务前后复核。实际包、Client、原账、物理结构和初始化分别报告；读取失败返回固定原因码及 null/not_checked，不执行初始化或迁移。
 
@@ -56,9 +92,17 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 
 本候选使用包含完整 v2 读口与 SDK 同源映射修复的固定 Zelo `5a6bbbf7593414a122a060018cb1abd87f1c20bf`。开发组合不具备正式发版或服务器迁移许可。
 
+### 已有标准安装追加公共 AI
+
+`@rental-os/rental-api/activation-baseline` 的[普通基线读取器](src/activation-baseline.ts)接受原 v1 锁及全部额外 Core 的真实物理读参加者，在调用者的同一只读事务取得完整原账和结构。连接、迁移和数据库生命周期由宿主持有；这个读口不安装 AI，不初始化数据或分配权限。
+
+`@rental-os/rental-api/ai-activation-deployment` 的[存量准备器](src/ai-activation-deployment.ts)沿公共 `capability-activation` 合同保留原平台、全部 Core pin、顺序及历史账，只追加已选公共 AI 和 Rental 后置扩展。`@rental-os/rental-api/ai-activation-bootstrap` 的[启动入口](src/ai-activation-main.ts)消费完整 v3 锁、同次固定包、Client、Runtime 来源和实际安装证据；[安装状态](src/ai-activation-status.ts)分别报告包、Client、原账、物理和原初始化，不以清单或表存在代替就绪。
+
+普通、fresh 和 activated 入口各用对应数据与启动路径，不将 v3 投影成 v1／v2。额外 Core 沿原 `additional-cores` 接口与锁中顺序参加，原 Auth、Guard、任务历史读门禁、文件下载和业务收据保持。准备结果不授予实际迁移或部署许可；缺正式出口、同源归档、所选 Client 或当前授权时拒绝启动。
+
 ## 显式选装 MCP（仅新装开发）
 
-在同一打包命令上使用 `--development --fresh-ai --mcp`。配套源码也要使用同一组 SHA 和 `--fresh-ai --mcp --profile host`。只对 `utf8mb4_unicode_ci` 的专用空库应用 **14 公共 → 6 Rental → 1 公共 AI → 5 MCP → 1 Rental 扩展**，以本次完整锁为准。沿包内步骤设置 `RENTAL_MCP_DATA_PACKAGE_DIR`，指向实际随包的 `packages/mcp-server` 绝对目录；再用 `dist-mcp/mcp-fresh-initialize.js` 初始化，启动 `dist-mcp/mcp-fresh-main.js`。AI-only、普通库、旧混合库及旧发行的 23 条 MCP 链不能换锁直接采用这条新链。
+在同一打包命令上使用 `--development --fresh-ai --mcp`。配套源码也要使用同一组 SHA 和 `--fresh-ai --mcp --profile host`。只对 `utf8mb4_unicode_ci` 的专用空库应用 **14 公共 → 8 Rental → 1 公共 AI → 5 MCP → 1 Rental 扩展**，以本次完整锁为准。沿包内步骤设置 `RENTAL_MCP_DATA_PACKAGE_DIR`，指向实际随包的 `packages/mcp-server` 绝对目录；再用 `dist-mcp/mcp-fresh-initialize.js` 初始化，启动 `dist-mcp/mcp-fresh-main.js`。AI-only、普通库、旧混合库及旧发行的 23 条 MCP 链不能换锁直接采用这条新链。
 
 该开发启动叶只核验 MCP 原账与物理结构，默认不挂 MCP HTTP。需对外接入时，第一方源码显式调用 [bootstrapFreshRentalMcp(sources)](src/mcp-bootstrap.ts)。`SelectedRentalMcpSources` 由原权威供给：AS 当前元数据，目录真实发布、输出字段投影和分类计量，及需启用的原验证来源。可选报价只在取得原对象 Guard、同事务历史读者、原键目标和外发策略后登记。Web 登录、通用目录与数据库表存在本身都不会开放这些能力。[同实例装配](src/mcp-host.ts)
 
@@ -72,9 +116,9 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 
 旧库不使用任何新装执行目录。受控宿主从正式 `@rental-os/rental-api/app-module` 或 `/ai-app-module` 导出的 [LegacyRentalDataSelection](src/legacy-data-selection.ts) 选择旧账模式，传入完整固定部署锁和底座源码归档原字节；归档SHA须等于该锁。所选Core仍由原安装包读取器核清单、来源和摘要。普通、新装与MCP默认入口不改变；旧库模式当前只支持单Rental及可选AI，MCP必须另有旧账/结构映射，不能借空库链启用。
 
-[七表预检](src/legacy-public-upgrade.ts)读取完整原Prisma账和物理目录。260成功＋1指定恢复回滚只返回 `requires_original_three`，须先另获批准执行原三份历史增量；到263成功＋1原回滚且七表不存在才返回 `ready_for_seven_tables`。`selection.publicUpgrade().files()`给出原公共Core访问、绑定、限流三份SQL及MySQL锁文件；它们只有七表CREATE，不包含完整public initial。追加后必须有三条原名/原摘要成功账并通过七表字段/索引/CHECK检查；部分DDL、缺账、未完成账或摘要变化均拒绝继续。该方法不执行SQL、不写或resolve原账。
+[七表预检](src/legacy-public-upgrade.ts)读取完整原Prisma账和物理目录。260成功＋1指定恢复回滚只返回 `requires_original_three`，须先另获批准执行原三份历史增量；到263成功＋1原回滚且七表不存在才返回 `ready_for_seven_tables`。`selection.publicUpgrade().files()`给出原公共Core访问、绑定、限流三份SQL及原迁移锁文件；它们只有七表CREATE，不包含完整public initial。追加后必须有三条原名/原摘要成功账并通过七表字段/索引/CHECK检查；部分DDL、缺账、未完成账或摘要变化均拒绝继续。该方法不执行SQL、不写或resolve原账。
 
-运行通过 `RentalAppModule.register({lock,aiMode:"disabled",legacy:selection})`；已选AI时沿原 `createRentalAiHostModule({lock,fresh:materials,legacy:selection,...})`，其中 `fresh`只提供已核新版本材料和物理计划，运行时明确使用legacy原账读取器，不能调用新装initialize。AI还须由同一正式数据/扩展材料的 `createRentalAiMysqlPlans`供给 `additionalPhysical:[{owner:"rental-ai-extension",read:plans.extension.readPhysical}]`。每次准入检查旧完整账、追加账及公共/Rental/所选AI/扩展实际物理合同，保留旧表与原账；不生成新装appliedMigrations。物理合同不等价时报告具体owner并停止，不能把七表完成视为整个组合已可运行。
+运行通过 `RentalAppModule.register({lock,aiMode:"disabled",legacy:selection})`；已选AI时沿原 `createRentalAiHostModule({lock,fresh:materials,legacy:selection,...})`，其中 `fresh`只提供已核新版本材料和物理计划，运行时明确使用legacy原账读取器，不能调用新装initialize。AI还须由同一正式数据/扩展材料的 `createRentalAiPostgresPlans`供给 `additionalPhysical:[{owner:"rental-ai-extension",read:plans.extension.readPhysical}]`。每次准入检查旧完整账、追加账及公共/Rental/所选AI/扩展实际物理合同，保留旧表与原账；不生成新装appliedMigrations。物理合同不等价时报告具体owner并停止，不能把七表完成视为整个组合已可运行。
 
 [可信管理应用](src/legacy-access-management.ts)由[同一宿主](src/assembly.ts)构造，[管理HTTP](src/legacy-access-http.ts)仅在显式旧库模块挂载。所有路由为POST，根前缀 `/api/platform/rental-legacy/`，文档来自同一登记表。当前operator签名、原会话及租户管理权限必须有效：
 
@@ -92,3 +136,11 @@ AI 后置扩展按锁内 Rental 数据版本选择前置：旧 `0.1.0/0.1.1` 保
 `confirmed`由最近一次准备结果取 `tenantId/sourceFingerprint/coreFingerprint`。按租户授权→重新准备→逐成员分配→重新准备→逐范围绑定处理；每次调用均使用原expectedRevision和独立稳定operationId。原disabled/revoked记录保留，原角色、组织、地点和空间数据不重建，现有行业initializer不运行。失应答只查原operationId；不存在收据不证明可换键重做。
 
 上线审批须固定双SHA/包摘要/完整锁、当次一致备份及恢复证明，再依次批准原三DDL、七表追加、只读桥接观察、单项授权映射及同锁API/Web切换。本工具不授权这些线上动作。旧镜像回退必须先核它能读取升级后的库且停止所有新旧写方；不删除新表或新收据来伪装回退，数据库恢复另走经验证的备份恢复。未完成的原unknown继续按原键调查，不因切换重发。
+
+当前同仓 PostgreSQL 17 资产经营组合使用 Rental 与公共数据各自 `0.2.0` 的初始基线，完整组合和后置扩展以本次部署锁为准。[Rental 数据范围](../../packages/rental-core/prisma/README.md#迁移与历史)保留 `0.1.x` 的历史功能分期；旧 `0.1.16/0.1.14` 的十六/十九份迁移计数不适用于当前基线。MCP等选装项由完整锁另计，旧发行继续使用其原迁移账。数据观察不能仅凭开发版本号宣布就绪。
+
+- [固定组合与成员区间](../../packages/rental-core/admin/catalog/README.md#固定组合与成员区间)核当前成员范围、原来源修订与有效区间，不改变库存。
+- [实收取得成本](../../packages/rental-core/admin/catalog/README.md#实收取得成本)从实际接收份额办理确认、更正和当时已知口径；[工单成本](../../packages/rental-core/admin/work-orders/README.md#已验收工单成本)另核原验收及独立成本权限。
+- [原租金归集](../../packages/rental-core/admin/orders/README.md#原始净租金)先核原费用与交接区间，随后确认冻结权重；[续租归属](../../packages/rental-core/admin/orders/README.md#续租费用与逐件归属)沿原五条业务路由消费独立或全期差额，原现金归属另行办理。
+
+上述入口同时核当前业务权限和默认关闭的资产生命周期 Pro。本人原操作收据按当前范围独立恢复，unknown不换键重发，原Core停用恢复集合仍为90个处理器。本次迁入不改旧发行清单、旧SQL或历史Tag，也不构成发布、业务库迁移或租户开通。

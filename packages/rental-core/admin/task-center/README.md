@@ -39,6 +39,14 @@
 
 [任务中心](<TaskCenterPage.tsx>)保留原筛选、日期、游标、折叠和明确启动的有界跟随；对话历史日志键仍只含租户、空间与用户 ID，外层当前会话另查代次。切换任务、会话失效、隐藏页面或撤权时，旧读取和旧事实按原流程撤回。unknown 只读同一原操作，不更换操作键或自动重发写请求。
 
+[原任务只读页](<OriginalTaskPage.tsx>)可按当前有权的任务定位独立打开。收据定位沿原 `business` 读口检查任务归属、元数据、原终态确认步骤及各业务对象的读取权限；无需先取得事件读取权限。页面沿同一定位读取原收据，并在显示前核对定位是否仍有效。事件或模型结果暂不可读时，可独立重读原材料。
+
+任务中心仍由用户明确启用状态刷新；[共享校验与读取上限](../../../rental-legacy-ai-admin/src/ai-native/task-center-reader.ts)供本页和当前会话使用，统一3秒间隔、最长10分钟／200次、单次6秒。新观察拒绝后退Task／事件水位、同水位内容变化和后退Step修订，终态后停止跟随。停止仅结束页面的只读更新，保留最后已核观察，不取消任务或产生另一次执行。模型结果详情的读前读后比较覆盖完整已登记步骤投影，不以单一Task修订代替结果稳定性。
+
+[TaskRecovery](<TaskRecovery.tsx>)也可由原会话的准确定位消费者复用，选择相同的恢复服务和原操作日志。可选 `observationKey` 在当前Task观察变化后撤下旧恢复材料；可选 `readOnly` 只收紧提交，原读取保持。执行前、重读目标后、等待跨标签锁及派发前都核这些限制；服务端仍复核原CAS、计划和当前权限。已发送操作保留原键，未知仅核对该原操作；历史原操作观察与当前恢复材料分别显示。恢复运输要求已经验证的原会话，不用token存在代替验证状态。
+
+[原用量观察](<TaskUsageObservation.tsx>)按原 HTTP schema 验证分页；每页最多20个模型 Invocation，可包含其计数和生成两类原调用记录，最多40行。显示与去重使用 Invocation／call 联合定位，不把两类账合成一条或混算金额、tokens、calls。模型策略只展示原账允许投影的字段，组织托管服务不伪造具体供应商或模型；没有记录不证明未调用或费用为零。
+
 [经营待办导航](<automation-original-navigation.ts>)只消费宿主登记与当前授权：订单和检查进入原订单详情，仅退款可回退对账；通知进入原通知配置，普通配置进入开业页。原 ID、租户、空间、人员、audience 和取消检查全部保留。[开业诊断](<ReadinessDiagnosticsCard.tsx>)保留九分区、账号不可用时的角色入口、会员分区原普通权限及当前登记检查；导航前仍重读并比较原事实。纯 data 诊断展示不要求助手 Provider。
 
 API 工厂绑定同一 session，不新建客户端。除下表 12 份 API 外，[场景目录 reader](<entry-scene-catalog-api.ts>)和开业诊断中的原场景 POST 也复用该运输；路径、DTO、超时、取消、认证重试边界和原操作恢复均由原调用保留。
@@ -101,6 +109,14 @@ API 工厂绑定同一 session，不新建客户端。除下表 12 份 API 外�
 | [apps/admin/src/api/aiTaskRuleDraft.ts](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/admin/src/api/aiTaskRuleDraft.ts>) | [packages/rental-core/admin/task-center/api/aiTaskRuleDraft.ts](<api/aiTaskRuleDraft.ts>) |
 
 ## 消费者与验证入口
+
+[原任务页](<TaskCenterPage.tsx>)接受已登记页面的 `taskId` 查询定位。它先按当前身份与原任务政策读取该唯一任务，再展示原详情；不能只在第一页找任务或把查询参数当授权。筛选恢复普通列表时清除该定位，非法参数不触发读取，打开页面不执行模型、恢复任务或批准业务。共享Agent通过[原助手来源](<../assistant/agent-task-source.ts>)复用此入口；没有可用的准确会话绑定时仍可按原权限手工办理。
+
+[保存计划片段](<TaskSavedPlans.tsx>)在任务详情的“任务计划”中按需读取，也供共享Agent计划页使用。它是[底座 AgentTaskPlan](../../../platform-admin/src/core/README.md#原任务计划与交付核验)的薄适配，仅提供原 Rental 会话／空间／任务依据、对话前后准入复核、原 API 和工具名称。通用展示与可取消读取由底座统一维护，其他 Core 不必依赖 Rental。数据来自原TaskCenter的`plans`读口，含保存时的计划、资源上限、实际登记步骤及原人类目标；切换原运行只改变查看对象。新版计划显示 GoalSpec 原输入绑定、PlanGraph 版本／依赖／保留步骤、原审批要求及预期完成条件。条件明确仍显示等待原证据核验，不能用 Step 成功或模型回答代替目标完成。
+
+原保存计划未发布、内容已清理和超过读取窗口分别表示，不能从当前政策或登记步骤反推完整计划。敏感目标正文沿服务端当前权限与审计读取；计划只保存来源定位，正文未读或已清理时不回填。计划状态不代替业务收据、审批或费用。界面继续使用共享UIArc、原管理token和语言，不创建新的规划器或运行账。
+
+“核验交付条件”调用原TaskCenter的`verification`，在同一响应中取得当前计划及逐条件原证据。已核实、等待原结果、依据失效、未知、失败和无法核实分别表示；查看历史Run不会把当前核验套到历史版本。普通计划刷新会撤下旧核验，Task／视图／身份改变或请求失败也撤下过期结论。临时核验故障时可独立重新读取当前计划；只有原前后准入和任务依据仍相同才显示该新计划，并保留核验失败提示。权限拒绝、无效响应或版本冲突不走此回退。隐藏页面撤下材料，自动读取模式在返回页面时仅重读计划。该控件只读原结果，不发模型、批准、重新派发或更改Task。底座公开的[核验摘要](../../../platform-admin/src/core/AgentTaskPlanPresentation.tsx)也供Agent成果页使用，条件满足不扩展为未声明的付款、履约或账结清。
 
 [ConversationDetail](<../assistant/ai-native/ConversationDetail.tsx>)使用原开业诊断和读取政策，[ConversationOpeningExecution](<../assistant/ai-native/ConversationOpeningExecution.tsx>)消费原规则草稿；[EntrySceneCatalog](<EntrySceneCatalog.tsx>)供原助手场景入口复用。规则、日历及会员的旧正式消费者通过下表原入口继续获得原事实、权限和状态机。
 

@@ -3,15 +3,15 @@ import { ForbiddenException } from "@nestjs/common";
 import { registerCoreEvents, type CoreEventRegistry, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { AutomationEventEnvelopeSchema, registerPlatformEvents, combineAutomationEvents, automationTriggerSourceKey,
   isPlatformEvent, type AutomationEventEnvelope, type PlatformEventEnvelope, type PlatformEventRegistry } from "@rental-os/core-contracts/platform-events";
-import { registerCoreAutomationActions, AutomationRuleDefinitionSchema, type CoreAutomationRegistry,
+import { registerCoreAutomationActions, AutomationRuleDefinitionSchema, AutomationRuleSuggestionSchema, type AutomationRuleSuggestion, type CoreAutomationRegistry,
   type CoreAutomationActionParticipant, type AutomationRuleDefinition, type AutomationActor,
   type AutomationObservationPurpose } from "@rental-os/core-contracts/automation";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
 import { hasEffectivePermission } from "../../permission-match";
 import type { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
-import { PlatformAutomationManagementAuthority, withAutomationDelegate,
-  type AutomationIdentityTransaction, type AutomationIdentityReader } from "./authority";
+import { PlatformAutomationManagementAuthority, withAutomationDelegate, assertCoreAutomationDelegation,
+  type AutomationIdentityTransaction, type AutomationIdentityReader, type CoreAutomationDelegation } from "./authority";
 import { AutomationEventHandoff, type AutomationEventCommitAuthority, type AutomationPlatformEventCommitAuthority,
   type AutomationOutboundHandoff, type AutomationEventRetention, type AutomationExecutionRetention } from "./events";
 import { AutomationEngine } from "./engine";
@@ -21,6 +21,7 @@ import { AutomationObservations } from "./observations";
 import { AutomationScheduler } from "./scheduler";
 import { AutomationWorker } from "./worker";
 import { AutomationControls } from "./controls";
+import { validateAutomationDefinition } from "./definition";
 import { parseAutomationJson, readAutomationExecution, readAutomationVersion, type AutomationDatabase, type StoredAutomationEvent } from "./store";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 
@@ -30,6 +31,8 @@ export interface AutomationCoreParticipants<Tx extends AutomationIdentityTransac
   actions: CoreAutomationRegistry;
   sources: readonly { coreId: string; authority: AutomationEventCommitAuthority<Tx> }[];
   participants: readonly CoreAutomationActionParticipant<Tx>[];
+  /** 原工厂签发且绑定同版静态动作的Core范围；不改变通用自动化管理HTTP的权限。 */
+  delegations?: readonly CoreAutomationDelegation<Tx>[];
   assertDefinition(transaction: Tx, user: SystemUserRow, definition: AutomationRuleDefinition): Promise<void>;
   eventFields(transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope, purpose: AutomationObservationPurpose): Promise<readonly string[]>;
   /** 已派发观察按当前原结果读权/委托人/对象字段ACL和可读数据版本；不隐含要求仍可执行新动作。 */
@@ -49,6 +52,8 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
   database: AutomationDatabase<Tx>; identities: AutomationIdentityReader<Tx>; principals: PlatformPrincipalAuthority<Tx>;
   cores?: AutomationCoreParticipants<Tx>; diagnostics?: PlatformDiagnosticRecorder;
   platform?: AutomationPlatformParticipants<Tx>;
+  /** 静态装配建议；读取仍走原管理及Core权威，不接请求提供的定义或动态生成器。 */
+  suggestions?: readonly AutomationRuleSuggestion[];
   outbound?: readonly AutomationOutboundHandoff<Tx>[];
   eventRetention?: readonly AutomationEventRetention<Tx>[];
   executionRetention?: readonly AutomationExecutionRetention<Tx>[];
@@ -56,6 +61,12 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
 }) {
   const cores = options.cores, coreEvents = cores?.events ?? registerCoreEvents([]), actions = cores?.actions ?? registerCoreAutomationActions([]);
   const events = combineAutomationEvents(coreEvents, options.platform?.events ?? registerPlatformEvents([]));
+  const suggestionIds = new Set<string>();
+  const suggestions = AutomationRuleSuggestionSchema.array().max(12).parse(options.suggestions ?? []).map(suggestion => {
+    if (suggestionIds.has(suggestion.id)) throw new Error("automation_suggestion_duplicate");
+    suggestionIds.add(suggestion.id);
+    return { ...suggestion, definition: validateAutomationDefinition(suggestion.definition, events, actions) };
+  });
   const authorities = new Map<string, AutomationEventCommitAuthority<Tx>>();
   for (const source of cores?.sources ?? []) {
     if (authorities.has(source.coreId) || !coreEvents.entries.some(event => event.coreId === source.coreId))
@@ -111,7 +122,7 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
       if (version.delegateUserId !== user.id || !execution.eventId || definition.action.kind !== "notification")
         throw new ForbiddenException("平台通知仅当前原委托人可读");
       const rows = await transaction.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events
-        WHERE tenantId=${user.tenantId} AND id=${execution.eventId}`;
+        WHERE "tenantId" = ${user.tenantId} AND "id" = ${execution.eventId}`;
       if (rows.length !== 1) throw new ForbiddenException("平台事件原结果不可用");
       const event = AutomationEventEnvelopeSchema.parse(parseAutomationJson(rows[0].envelope));
       if (!isPlatformEvent(event) || event.source !== definition.trigger.source || requestFingerprint(event) !== rows[0].fingerprint)
@@ -129,8 +140,20 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
   const handoff = new AutomationEventHandoff(events, authorities,
     (transaction, event, version, state) => queue.materializeEvent(transaction, event, version, state), options.diagnostics, options.outbound,
     new Map([...platformSources].map(([source, participant]) => [source, participant.authority])));
+  const delegations = new Map<string, CoreAutomationDelegation<Tx>>();
+  for (const delegation of cores?.delegations ?? []) {
+    assertCoreAutomationDelegation(delegation, actions);
+    const key = `${delegation.coreId}:${delegation.actionId}:${delegation.version}`;
+    if (delegations.has(key)) throw new Error("automation_core_delegation_duplicate");
+    delegations.set(key, delegation);
+  }
   const engine = new AutomationEngine(queue, events, actions, cores?.participants ?? [], {
-    withDelegate: (transaction, actor, work) => withAutomationDelegate(transaction, options.identities, actor, work), eventFields
+    withDelegate: (transaction, actor, work) => withAutomationDelegate(transaction, options.identities, actor, work),
+    withCoreDelegate: (transaction, request, work) => {
+      const action = request.action, delegation = delegations.get(`${action.coreId}:${action.id}:${action.version}`);
+      return delegation ? delegation.withDelegate(transaction, options.identities, request, work)
+        : withAutomationDelegate(transaction, options.identities, request.invocation.actor, work);
+    }, eventFields
   }, options.diagnostics);
   const rules = new AutomationRulesApplication(options.database, management, events, actions, access);
   const scheduler = new AutomationScheduler(queue, platformSources.size ? async (transaction, tenantId, definition) => {
@@ -148,11 +171,24 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
     options.eventRetention, options.executionRetention);
   return { handoff, queue, engine, rules, scheduler, worker, observations, controls,
     async catalog() {
-      return options.database.$transaction(transaction => management.withCurrent(transaction, async user => ({
-        events: events.entries.filter(event => event.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
-        actions: actions.entries.filter(action => action.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
-        notification: { channel: "IN_APP", recipient: "delegate" }, worker: worker.state
-      })));
+      return options.database.$transaction(transaction => management.withCurrent(transaction, async user => {
+        const visibleSuggestions: AutomationRuleSuggestion[] = [];
+        for (const suggestion of suggestions) {
+          try { await assertDefinition(transaction, user, suggestion.definition); }
+          catch (error) {
+            // 仅明确无权隐藏建议；数据库/依赖失败必须保留失败态，不能伪装成无建议。
+            if (error instanceof ForbiddenException) continue;
+            throw error;
+          }
+          visibleSuggestions.push(structuredClone(suggestion));
+        }
+        return {
+          events: events.entries.filter(event => event.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
+          actions: actions.entries.filter(action => action.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
+          suggestions: visibleSuggestions,
+          notification: { channel: "IN_APP", recipient: "delegate" }, worker: worker.state
+        };
+      }));
     } };
 }
 export type PlatformAutomationRuntime<Tx extends AutomationIdentityTransaction = AutomationIdentityTransaction> = ReturnType<typeof createPlatformAutomation<Tx>>;

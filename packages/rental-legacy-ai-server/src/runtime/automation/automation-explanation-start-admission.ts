@@ -130,8 +130,8 @@ export async function admitOriginalAutomationExplanationStart(d: Dependencies & 
       await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_automation_subjects WHERE id = ${origin.subjectId} FOR UPDATE`);
       await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_business_failure_outbox WHERE id = ${origin.event.eventId} FOR UPDATE`);
       await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${origin.scopeId} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${origin.scopeId} AND id = ${origin.original.taskId} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${origin.scopeId} AND taskId = ${origin.original.taskId}
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${origin.scopeId} AND id = ${origin.original.taskId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${origin.scopeId} AND "taskId" = ${origin.original.taskId}
         AND id = ${origin.original.runId} FOR UPDATE`);
       const db = new Proxy(d.db, { get(target, key) {
         if (key === '$transaction') return (work: (native: Prisma.TransactionClient) => Promise<unknown>) => work(tx);

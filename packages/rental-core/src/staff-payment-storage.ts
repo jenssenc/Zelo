@@ -1,4 +1,4 @@
-/** 线下收款的私有MySQL视图；原资金参加者共用本事务，不允许跨事务补造确认。 */
+/** 线下收款的私有PostgreSQL视图；原资金参加者共用本事务，不允许跨事务补造确认。 */
 import type { RentalOfflinePaymentMethod } from "./contracts";
 import type { RentalFundingTransaction } from "./funding-storage";
 

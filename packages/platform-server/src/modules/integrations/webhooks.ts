@@ -46,7 +46,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     }));
     this.outbound = Object.freeze({ id: "external.webhook", append: (tx: Tx, event: Readonly<AutomationEventEnvelope>, state: PlatformEventState) => this.handoff(tx, event, state) });
     this.retention = Object.freeze({ id: "external.webhook", retain: async (tx: Tx, tenantId: string, eventId: string) => {
-      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM webhook_deliveries WHERE tenantId=${tenantId} AND eventId=${eventId} LIMIT 1`;
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM webhook_deliveries WHERE "tenantId" = ${tenantId} AND "eventId" = ${eventId} LIMIT 1`;
       return rows.length > 0;
     } });
   }
@@ -103,18 +103,18 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       if (service.revokedAt || service.expiresAt <= now) throw new ForbiddenException("连接所选服务身份已失效");
       const old = previous ? await webhookConnection(tx, user.tenantId, previous.id, false) : null;
       if (old && (old.revision !== previous!.revision || old.direction !== definition.direction)) throw new ConflictException("连接修订已变化或方向不能替换");
-      const counts = await tx.$queryRaw<Array<{ count: bigint | number }>>`SELECT COUNT(*) AS count FROM webhook_connections WHERE tenantId=${user.tenantId}`;
+      const counts = await tx.$queryRaw<Array<{ count: bigint | number }>>`SELECT COUNT(*) AS "count" FROM webhook_connections WHERE "tenantId" = ${user.tenantId}`;
       if (!old && Number(counts[0].count) >= WEBHOOK_POLICY.subscriptions) throw new ConflictException("Webhook连接已达容量上限");
       const id = old?.id ?? randomUUID(), version = (old?.version ?? 0) + 1;
       if (version > 1000) throw new ConflictException("连接不可变版本已达上限，请保留原结果并建立新的明确连接");
       const key = { id: randomUUID(), secret: randomBytes(32).toString("base64url") }, encrypted = this.secrets.encrypt({ keys: JSON.stringify({ current: key }) });
       const encoded = JSON.stringify(definition), hash = requestFingerprint(definition);
-      if (!old) await tx.$executeRaw`INSERT INTO webhook_connections (id,tenantId,name,serviceId,direction,revision,version,enabled,createdAt,updatedAt)
-        VALUES (${id},${user.tenantId},${definition.name},${definition.serviceId},${definition.direction},1,${version},FALSE,${now},${now})`;
-      else await tx.$executeRaw`UPDATE webhook_connections SET name=${definition.name},serviceId=${definition.serviceId},revision=revision+1,version=${version},
-        enabled=FALSE,updatedAt=${now} WHERE tenantId=${user.tenantId} AND id=${id}`;
-      await tx.$executeRaw`INSERT INTO webhook_connection_versions (tenantId,connectionId,version,definition,configurationHash,keyId,keysEncrypted,createdAt)
-        VALUES (${user.tenantId},${id},${version},${encoded},${hash},${key.id},${encrypted},${now})`;
+      if (!old) await tx.$executeRaw`INSERT INTO webhook_connections ("id", "tenantId", "name", "serviceId", "direction", "revision", "version", "enabled", "createdAt", "updatedAt")
+        VALUES (${id}, ${user.tenantId}, ${definition.name}, ${definition.serviceId}, ${definition.direction}, 1, ${version}, FALSE, ${now}, ${now})`;
+      else await tx.$executeRaw`UPDATE webhook_connections SET "name" = ${definition.name}, "serviceId" = ${definition.serviceId}, "revision" = "revision" + 1, "version" = ${version},
+        "enabled" = FALSE, "updatedAt" = ${now} WHERE "tenantId" = ${user.tenantId} AND "id" = ${id}`;
+      await tx.$executeRaw`INSERT INTO webhook_connection_versions ("tenantId", "connectionId", "version", "definition", "configurationHash", "keyId", "keysEncrypted", "createdAt")
+        VALUES (${user.tenantId}, ${id}, ${version}, CAST(${encoded} AS JSONB), ${hash}, ${key.id}, ${encrypted}, ${now})`;
       await webhookAudit(tx, user.tenantId, user.id, "webhook.connection_saved", id, { version, configurationHash: hash, enabled: false });
       return { connection: await this.summary(tx, await webhookConnection(tx, user.tenantId, id, false)),
         signingKey: { id: key.id, secret: key.secret, display: "once" as const } };
@@ -125,8 +125,8 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
       const row = await webhookConnection(tx, user.tenantId, id, false);
       if (row.revision !== revision) throw new ConflictException("连接修订已变化");
-      await tx.$executeRaw`UPDATE webhook_connections SET enabled=${enabled},revision=revision+1,updatedAt=UTC_TIMESTAMP(3)
-        WHERE tenantId=${user.tenantId} AND id=${id}`;
+      await tx.$executeRaw`UPDATE webhook_connections SET "enabled" = ${enabled}, "revision" = "revision" + 1, "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
+        WHERE "tenantId" = ${user.tenantId} AND "id" = ${id}`;
       await webhookAudit(tx, user.tenantId, user.id, enabled ? "webhook.enabled" : "webhook.disabled", id, { revision: revision + 1 });
       return { id, revision: revision + 1, enabled };
     }));
@@ -145,16 +145,16 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       if (key.id === current.id) throw new ConflictException("轮换须使用新的密钥版本");
       const until = overlapSeconds ? new Date(now.getTime() + overlapSeconds * 1000) : null;
       const encrypted = this.secrets.encrypt({ keys: JSON.stringify({ current: key, ...(until ? { previous: current } : {}) }) });
-      await tx.$executeRaw`UPDATE webhook_connection_versions SET keyId=${key.id},keysEncrypted=${encrypted},previousKeyUntil=${until}
-        WHERE tenantId=${user.tenantId} AND connectionId=${id} AND version=${row.version}`;
-      await tx.$executeRaw`UPDATE webhook_connections SET revision=revision+1,updatedAt=${now} WHERE tenantId=${user.tenantId} AND id=${id}`;
+      await tx.$executeRaw`UPDATE webhook_connection_versions SET "keyId" = ${key.id}, "keysEncrypted" = ${encrypted}, "previousKeyUntil" = ${until}
+        WHERE "tenantId" = ${user.tenantId} AND "connectionId" = ${id} AND "version" = ${row.version}`;
+      await tx.$executeRaw`UPDATE webhook_connections SET "revision" = "revision" + 1, "updatedAt" = ${now} WHERE "tenantId" = ${user.tenantId} AND "id" = ${id}`;
       await webhookAudit(tx, user.tenantId, user.id, "webhook.key_rotated", id, { keyId: key.id, overlapSeconds, targetVersion: row.version });
       return { id, revision: revision + 1, key: imported ? { id: key.id } : { ...key, display: "once" as const } };
     }));
   }
   async list() {
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
-      const rows = await tx.$queryRaw<StoredWebhookConnection[]>`SELECT * FROM webhook_connections WHERE tenantId=${user.tenantId} ORDER BY id LIMIT 101`;
+      const rows = await tx.$queryRaw<StoredWebhookConnection[]>`SELECT * FROM webhook_connections WHERE "tenantId" = ${user.tenantId} ORDER BY "id" LIMIT 101`;
       if (rows.length > WEBHOOK_POLICY.subscriptions) throw new Error("webhook_connection_capacity");
       const items = []; for (const row of rows) items.push(await this.summary(tx, row));
       return { items, connectors: [...this.connectors.values()].map(value => ({ id: value.id, version: value.version, inbound: value.inbound, outbound: value.outbound, events: structuredClone(value.events) })) };
@@ -165,12 +165,12 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     // 原平台权威已在同一事件事务确认事实；冻结只阻止实际派发，仍保存当时订阅/目标版引用。
     // Core交接与所有派发/接收路径仍要求active，不在交接时读取字段或发网络。
     await webhookTenant(tx, event.tenantId, !isPlatformEvent(event));
-    const rows = await tx.$queryRaw<Array<StoredWebhookConnection & { definition: unknown }>>`SELECT c.*,v.definition FROM webhook_connections c
-      JOIN webhook_connection_versions v ON v.tenantId=c.tenantId AND v.connectionId=c.id AND v.version=c.version
-      WHERE c.tenantId=${event.tenantId} AND c.enabled=TRUE AND c.direction='outbound' ORDER BY c.id LIMIT 101`;
+    const rows = await tx.$queryRaw<Array<StoredWebhookConnection & { definition: unknown }>>`SELECT c.*, v."definition" FROM webhook_connections c
+      JOIN webhook_connection_versions v ON v."tenantId" = c."tenantId" AND v."connectionId" = c."id" AND v."version" = c."version"
+      WHERE c."tenantId" = ${event.tenantId} AND c."enabled" = TRUE AND c."direction" = 'outbound' ORDER BY c."id" LIMIT 101`;
     if (rows.length > WEBHOOK_POLICY.subscriptions) throw new Error("webhook_connection_capacity");
-    const counts = await tx.$queryRaw<Array<{ count: bigint | number }>>`SELECT COUNT(*) AS count FROM webhook_deliveries
-      WHERE tenantId=${event.tenantId} AND finishedAt IS NULL`;
+    const counts = await tx.$queryRaw<Array<{ count: bigint | number }>>`SELECT COUNT(*) AS "count" FROM webhook_deliveries
+      WHERE "tenantId" = ${event.tenantId} AND "finishedAt" IS NULL`;
     let backlog = Number(counts[0].count);
     for (const row of rows) {
       const definition = WebhookConnectionDefinitionSchema.parse(webhookJson(row.definition));
@@ -181,8 +181,8 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       const status = valid ? "queued" : "manual", reason = state !== "recorded" ? state : selected.version !== event.version ? "unsupported_version" : "event_committed";
       const expires = new Date(now.getTime() + definition.lifetimeSeconds * 1000), id = randomUUID();
       await tx.$executeRaw`INSERT INTO webhook_deliveries
-        (id,tenantId,connectionId,targetVersion,eventId,state,attempt,nextAttemptAt,expiresAt,reason,createdAt)
-        VALUES (${id},${event.tenantId},${row.id},${row.version},${event.id},${status},0,${now},${expires},${reason},${now})`;
+        ("id", "tenantId", "connectionId", "targetVersion", "eventId", "state", "attempt", "nextAttemptAt", "expiresAt", "reason", "createdAt")
+        VALUES (${id}, ${event.tenantId}, ${row.id}, ${row.version}, ${event.id}, ${status}, 0, ${now}, ${expires}, ${reason}, ${now})`;
     }
   }
   private async bound(tx: Tx, row: StoredWebhookConnection, version: number, purpose: "business" | "original_receipt") {
@@ -190,7 +190,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     if (current.serviceId !== row.serviceId || purpose === "business" && current.version !== version) throw new ForbiddenException("Webhook目标已变化，旧积压禁止投向新地址");
   }
   private async event(tx: Tx, row: StoredWebhookDelivery): Promise<AutomationEventEnvelope> {
-    const events = await tx.$queryRaw<Array<{ envelope: unknown; fingerprint: string }>>`SELECT envelope,fingerprint FROM automation_events WHERE tenantId=${row.tenantId} AND id=${row.eventId}`;
+    const events = await tx.$queryRaw<Array<{ envelope: unknown; fingerprint: string }>>`SELECT "envelope", "fingerprint" FROM automation_events WHERE "tenantId" = ${row.tenantId} AND "id" = ${row.eventId}`;
     if (events.length !== 1) throw new Error("webhook_original_event_missing");
     const event = AutomationEventEnvelopeSchema.parse(webhookJson(events[0].envelope));
     if (event.tenantId !== row.tenantId || event.id !== row.eventId || requestFingerprint(event) !== events[0].fingerprint)
@@ -225,10 +225,10 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     const ids = await this.database.$transaction(async tx => {
       await webhookTenant(tx, tenantId);
       // 租约到期只说明领取失效；请求可能已发送，必须转原结果核对。
-      await tx.$executeRaw`UPDATE webhook_deliveries SET state='unknown',claimToken=NULL,leaseUntil=NULL,reason='transport_result_unknown'
-        WHERE tenantId=${tenantId} AND state='sending' AND leaseUntil<UTC_TIMESTAMP(3)`;
-      return tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM webhook_deliveries WHERE tenantId=${tenantId}
-        AND state IN ('queued','retry_wait') AND nextAttemptAt<=UTC_TIMESTAMP(3) ORDER BY nextAttemptAt,id LIMIT 20`;
+      await tx.$executeRaw`UPDATE webhook_deliveries SET "state" = 'unknown', "claimToken" = NULL, "leaseUntil" = NULL, "reason" = 'transport_result_unknown'
+        WHERE "tenantId" = ${tenantId} AND "state" = 'sending' AND "leaseUntil" < (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')`;
+      return tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM webhook_deliveries WHERE "tenantId" = ${tenantId}
+        AND "state" IN ('queued', 'retry_wait') AND "nextAttemptAt" <= (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') ORDER BY "nextAttemptAt", "id" LIMIT 20`;
     });
     let advanced = 0;
     for (const value of ids.slice(0, limit)) { await this.dispatch(tenantId, value.id); advanced++; }
@@ -237,7 +237,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   private async dispatch(tenantId: string, id: string): Promise<void> {
     const claimed = await this.database.$transaction(async tx => {
       await webhookTenant(tx, tenantId);
-      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
+      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`;
       const row = rows[0], now = await webhookClock(tx);
       if (!row || !["queued", "retry_wait"].includes(row.state) || row.nextAttemptAt && row.nextAttemptAt > now) return null;
       if (row.expiresAt <= now) { await this.terminal(tx, row, "expired", "delivery_expired"); return null; }
@@ -246,8 +246,8 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
       catch { await this.terminal(tx, row, "denied", "current_access_or_target_denied"); return null; }
       if (row.attempt >= projection.definition.maxAttempts) { await this.terminal(tx, row, "manual", "retry_exhausted"); return null; }
       const token = randomUUID(), until = new Date(now.getTime() + WEBHOOK_POLICY.claimSeconds * 1000), hash = digest(projection.bytes);
-      await tx.$executeRaw`UPDATE webhook_deliveries SET state='sending',claimToken=${token},leaseUntil=${until},attempt=attempt+1,payloadHash=${hash},reason='transport_started'
-        WHERE tenantId=${tenantId} AND id=${id}`;
+      await tx.$executeRaw`UPDATE webhook_deliveries SET "state" = 'sending', "claimToken" = ${token}, "leaseUntil" = ${until}, "attempt" = "attempt" + 1, "payloadHash" = ${hash}, "reason" = 'transport_started'
+        WHERE "tenantId" = ${tenantId} AND "id" = ${id}`;
       return { ...projection, token, attempt: row.attempt + 1 };
     });
     if (!claimed) return;
@@ -257,7 +257,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     try {
       // 外部等待前再次短事务复权；发送动作不持有数据库连接。
       await this.database.$transaction(async tx => { await webhookTenant(tx, tenantId);
-        const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
+        const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`;
         if (rows[0]?.claimToken !== claimed.token) throw new ForbiddenException("Webhook领取已失效");
         await this.projected(tx, rows[0], "business"); });
       const key = this.keys(claimed.version).current;
@@ -285,9 +285,9 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
         + Math.min(86400, claimed.definition.backoffSeconds * 2 ** (claimed.attempt - 1)) * 1000) : null;
       const finished = state === "denied" || observedReceipt && businessFinished(observedReceipt) ? now : null;
       const originalResult = observedReceipt ? JSON.stringify(observedReceipt) : null;
-      const changed = await tx.$executeRaw`UPDATE webhook_deliveries SET state=${state},reason=${reason},lastStatus=${status},originalReceiptId=${receiptId},originalResult=${originalResult},
-        claimToken=NULL,leaseUntil=NULL,nextAttemptAt=${next},finishedAt=${finished}
-        WHERE tenantId=${tenantId} AND id=${id} AND claimToken=${claimed.token} AND state='sending'`;
+      const changed = await tx.$executeRaw`UPDATE webhook_deliveries SET "state" = ${state}, "reason" = ${reason}, "lastStatus" = ${status}, "originalReceiptId" = ${receiptId}, "originalResult" = CAST(${originalResult} AS JSONB),
+        "claimToken" = NULL, "leaseUntil" = NULL, "nextAttemptAt" = ${next}, "finishedAt" = ${finished}
+        WHERE "tenantId" = ${tenantId} AND "id" = ${id} AND "claimToken" = ${claimed.token} AND "state" = 'sending'`;
       await webhookAudit(tx, tenantId, null, "webhook.transport_observed", id, { state, reason, httpStatus: status, attempt: claimed.attempt });
       return changed === 1;
     });
@@ -297,8 +297,8 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   }
   private async terminal(tx: Tx, row: StoredWebhookDelivery, state: WebhookDeliveryState, reason: string) {
     const finished = state === "manual" || state === "unknown" ? null : await webhookClock(tx);
-    await tx.$executeRaw`UPDATE webhook_deliveries SET state=${state},reason=${reason},finishedAt=${finished},claimToken=NULL,leaseUntil=NULL
-      WHERE tenantId=${row.tenantId} AND id=${row.id}`;
+    await tx.$executeRaw`UPDATE webhook_deliveries SET "state" = ${state}, "reason" = ${reason}, "finishedAt" = ${finished}, "claimToken" = NULL, "leaseUntil" = NULL
+      WHERE "tenantId" = ${row.tenantId} AND "id" = ${row.id}`;
   }
   private receipt(row: StoredWebhookReceipt): WebhookReceipt {
     const result = row.result ? webhookJson<Pick<WebhookReceipt, "business" | "resultReference">>(row.result) : null;
@@ -310,12 +310,12 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     WebhookIdSchema.parse(connectionId);
     if (bytes.byteLength > 65536) throw new ConflictException("Webhook正文超过上限");
     return this.database.$transaction(async tx => {
-      const locations = await tx.$queryRaw<Array<{ tenantId: string }>>`SELECT tenantId FROM webhook_connections WHERE id=${connectionId} AND direction='inbound'`;
+      const locations = await tx.$queryRaw<Array<{ tenantId: string }>>`SELECT "tenantId" FROM webhook_connections WHERE "id" = ${connectionId} AND "direction" = 'inbound'`;
       if (locations.length !== 1) throw new UnauthorizedException("Webhook接收入口不可用");
       const tenantId = locations[0].tenantId; await webhookTenant(tx, tenantId);
       const row = await webhookConnection(tx, tenantId, connectionId, false), located = locateWebhookSignature(headers);
       const old = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts
-        WHERE tenantId=${tenantId} AND connectionId=${connectionId} AND (deliveryId=${located.deliveryId} OR eventId=${located.eventId}) FOR UPDATE`;
+        WHERE "tenantId" = ${tenantId} AND "connectionId" = ${connectionId} AND ("deliveryId" = ${located.deliveryId} OR "eventId" = ${located.eventId}) FOR UPDATE`;
       if (old.length > 1) throw new ConflictException("Webhook事件与投递定位冲突");
       const version = await webhookVersion(tx, tenantId, connectionId, old[0]?.targetVersion ?? row.version);
       const definition = WebhookConnectionDefinitionSchema.parse(webhookJson(version.definition)), keys = this.keys(version), now = await webhookClock(tx);
@@ -339,8 +339,8 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
         connector.target(envelope, "business"), () => this.bound(tx, row, version.version, "business"), async () => undefined);
       const id = randomUUID(), key = `webhook:${connectionId}:${envelope.deliveryId}`, hash = digest(bytes), encrypted = this.secrets.encrypt({ envelope: JSON.stringify(envelope) });
       await tx.$executeRaw`INSERT INTO webhook_receipts
-        (id,tenantId,connectionId,targetVersion,deliveryId,eventId,payloadHash,envelopeEncrypted,originalKey,state,receivedAt)
-        VALUES (${id},${tenantId},${connectionId},${version.version},${envelope.deliveryId},${envelope.eventId},${hash},${encrypted},${key},'accepted',${now})`;
+        ("id", "tenantId", "connectionId", "targetVersion", "deliveryId", "eventId", "payloadHash", "envelopeEncrypted", "originalKey", "state", "receivedAt")
+        VALUES (${id}, ${tenantId}, ${connectionId}, ${version.version}, ${envelope.deliveryId}, ${envelope.eventId}, ${hash}, ${encrypted}, ${key}, 'accepted', ${now})`;
       await webhookAudit(tx, tenantId, null, "webhook.received", id, { connectionId, deliveryId: envelope.deliveryId, targetVersion: version.version });
       return this.receipt({ id, tenantId, connectionId, targetVersion: version.version, deliveryId: envelope.deliveryId, eventId: envelope.eventId,
         payloadHash: hash, envelopeEncrypted: encrypted, originalKey: key, state: "accepted", dispatchedAt: null, result: null, receivedAt: now, finishedAt: null });
@@ -350,12 +350,12 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   async queryReceipt(connectionId: string, headers: Readonly<Record<string, string | readonly string[] | undefined>>) {
     WebhookIdSchema.parse(connectionId);
     return this.database.$transaction(async tx => {
-      const locations = await tx.$queryRaw<Array<{ tenantId: string }>>`SELECT tenantId FROM webhook_connections WHERE id=${connectionId} AND direction='inbound'`;
+      const locations = await tx.$queryRaw<Array<{ tenantId: string }>>`SELECT "tenantId" FROM webhook_connections WHERE "id" = ${connectionId} AND "direction" = 'inbound'`;
       if (locations.length !== 1) throw new UnauthorizedException("Webhook接收入口不可用");
       const tenantId = locations[0].tenantId; await webhookTenant(tx, tenantId);
       const connection = await webhookConnection(tx, tenantId, connectionId, false), located = locateWebhookSignature(headers);
       const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts
-        WHERE tenantId=${tenantId} AND connectionId=${connectionId} AND deliveryId=${located.deliveryId} AND eventId=${located.eventId}`;
+        WHERE "tenantId" = ${tenantId} AND "connectionId" = ${connectionId} AND "deliveryId" = ${located.deliveryId} AND "eventId" = ${located.eventId}`;
       const version = await webhookVersion(tx, tenantId, connectionId, rows[0]?.targetVersion ?? connection.version);
       const definition = WebhookConnectionDefinitionSchema.parse(webhookJson(version.definition)), keys = this.keys(version);
       const signature = verifyWebhook(Buffer.alloc(0), headers, [keys.current, ...(keys.previous ? [keys.previous] : [])], await webhookClock(tx));
@@ -371,7 +371,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   async reconcile(id: string) {
     WebhookIdSchema.parse(id);
     const prepared = await this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
-      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE tenantId=${user.tenantId} AND id=${id} FOR UPDATE`;
+      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE "tenantId" = ${user.tenantId} AND "id" = ${id} FOR UPDATE`;
       const row = rows[0];
       if (!row || !["unknown", "manual", "accepted"].includes(row.state)) throw new ConflictException("本项无需原结果核对");
       const projection = await this.projected(tx, row, "original_receipt");
@@ -391,7 +391,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     } catch { /* 无可靠原回执保持unknown，不重投。 */ }
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
       if (user.tenantId !== prepared.tenantId) throw new ForbiddenException("原结果租户已变化");
-      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE tenantId=${user.tenantId} AND id=${id} FOR UPDATE`;
+      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE "tenantId" = ${user.tenantId} AND "id" = ${id} FOR UPDATE`;
       if (rows.length !== 1) throw new ConflictException("原投递不存在");
       await this.projected(tx, rows[0], "original_receipt");
       const oldReceipt = rows[0].originalResult ? WebhookReceiptSchema.parse(webhookJson(rows[0].originalResult)) : null;
@@ -412,8 +412,8 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
           throw new ConflictException("原投递状态已变化，请重新读取");
         const state = receipt.acceptance === "accepted" ? "accepted" : "rejected";
         const finished = businessFinished(receipt) ? rows[0].finishedAt ?? await webhookClock(tx) : null, encoded = JSON.stringify(receipt);
-        const changed = await tx.$executeRaw`UPDATE webhook_deliveries SET state=${state},originalReceiptId=${receipt.receiptId},originalResult=${encoded},reason='original_receipt_observed',finishedAt=${finished}
-          WHERE tenantId=${user.tenantId} AND id=${id} AND state IN ('unknown','manual','accepted')`;
+        const changed = await tx.$executeRaw`UPDATE webhook_deliveries SET "state" = ${state}, "originalReceiptId" = ${receipt.receiptId}, "originalResult" = CAST(${encoded} AS JSONB), "reason" = 'original_receipt_observed', "finishedAt" = ${finished}
+          WHERE "tenantId" = ${user.tenantId} AND "id" = ${id} AND "state" IN ('unknown', 'manual', 'accepted')`;
         if (changed !== 1) throw new ConflictException("原投递状态已变化，请重新读取");
       }
       const observed = receipt ?? oldReceipt;
@@ -423,7 +423,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   async deliveries(cursor: string | null = null) {
     if (cursor) WebhookIdSchema.parse(cursor);
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
-      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE tenantId=${user.tenantId} AND id>${cursor ?? ""} ORDER BY id LIMIT 51`;
+      const rows = await tx.$queryRaw<StoredWebhookDelivery[]>`SELECT * FROM webhook_deliveries WHERE "tenantId" = ${user.tenantId} AND "id" > ${cursor ?? ""} ORDER BY "id" LIMIT 51`;
       const items: WebhookDeliverySummary[] = rows.slice(0, 50).map(row => ({ id: row.id, connectionId: row.connectionId, targetVersion: row.targetVersion,
         eventId: row.eventId, state: row.state, attempt: row.attempt, expiresAt: row.expiresAt.toISOString(), nextAttemptAt: row.nextAttemptAt?.toISOString() ?? null,
         lastStatus: row.lastStatus, reason: row.reason, originalReceiptId: row.originalReceiptId,
@@ -435,8 +435,8 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   async receipts(cursor: string | null = null) {
     if (cursor) WebhookIdSchema.parse(cursor);
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
-      const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE tenantId=${user.tenantId}
-        AND id>${cursor ?? ""} ORDER BY id LIMIT 51`;
+      const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE "tenantId" = ${user.tenantId}
+        AND "id" > ${cursor ?? ""} ORDER BY "id" LIMIT 51`;
       // 管理列表只定位持久接收，不投影原业务字段或收据引用；核对结果仍需服务原结果读权。
       const items = rows.slice(0, 50).map(row => ({ id: row.id, connectionId: row.connectionId,
         targetVersion: row.targetVersion, deliveryId: row.deliveryId, eventId: row.eventId, state: row.state,
@@ -451,15 +451,15 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
     // 派发标记先提交；提交应答丢失时不执行第二次，下一次只读原键结果。
     const shouldExecute = await this.database.$transaction(async tx => {
       await webhookTenant(tx, tenantId);
-      const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
+      const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`;
       const row = rows[0]; if (!row) throw new ConflictException("Webhook原回执不存在");
       if (row.dispatchedAt || row.state !== "accepted") return false;
-      await tx.$executeRaw`UPDATE webhook_receipts SET dispatchedAt=UTC_TIMESTAMP(3),state='unknown' WHERE tenantId=${tenantId} AND id=${id}`;
+      await tx.$executeRaw`UPDATE webhook_receipts SET "dispatchedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), "state" = 'unknown' WHERE "tenantId" = ${tenantId} AND "id" = ${id}`;
       return true;
     });
     const observed = await this.database.$transaction(async tx => {
       await webhookTenant(tx, tenantId);
-      const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
+      const rows = await tx.$queryRaw<StoredWebhookReceipt[]>`SELECT * FROM webhook_receipts WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`;
       const receipt = rows[0]; if (!receipt) throw new ConflictException("Webhook原回执不存在");
       const connection = await webhookConnection(tx, tenantId, receipt.connectionId, shouldExecute), version = await webhookVersion(tx, tenantId, connection.id, receipt.targetVersion);
       const definition = WebhookConnectionDefinitionSchema.parse(webhookJson(version.definition)), connector = this.connector(definition);
@@ -472,7 +472,7 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
         });
       const state = result.business === "pending" ? "accepted" : result.business, finished = ["succeeded", "failed", "denied"].includes(state) ? await webhookClock(tx) : null;
       const encoded = JSON.stringify(result);
-      await tx.$executeRaw`UPDATE webhook_receipts SET state=${state},result=${encoded},finishedAt=${finished} WHERE tenantId=${tenantId} AND id=${id}`;
+      await tx.$executeRaw`UPDATE webhook_receipts SET "state" = ${state}, "result" = CAST(${encoded} AS JSONB), "finishedAt" = ${finished} WHERE "tenantId" = ${tenantId} AND "id" = ${id}`;
       await webhookAudit(tx, tenantId, null, "webhook.original_result_observed", id, { state, originalKey: receipt.originalKey });
       return this.receipt({ ...receipt, state, result });
     });
@@ -482,13 +482,13 @@ export class WebhookApplication<Tx extends WebhookTransaction = WebhookTransacti
   }
   async prune() {
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
-      const deliveries = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM webhook_deliveries WHERE tenantId=${user.tenantId}
-        AND state IN ('accepted','rejected','denied','expired') AND finishedAt<DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 90 DAY)
-        AND claimToken IS NULL ORDER BY finishedAt,id LIMIT 50`;
-      for (const row of deliveries) await tx.$executeRaw`DELETE FROM webhook_deliveries WHERE tenantId=${user.tenantId} AND id=${row.id}`;
-      const receipts = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM webhook_receipts WHERE tenantId=${user.tenantId}
-        AND state IN ('succeeded','failed','denied') AND finishedAt<DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 90 DAY) ORDER BY finishedAt,id LIMIT 50`;
-      for (const row of receipts) await tx.$executeRaw`DELETE FROM webhook_receipts WHERE tenantId=${user.tenantId} AND id=${row.id}`;
+      const deliveries = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM webhook_deliveries WHERE "tenantId" = ${user.tenantId}
+        AND "state" IN ('accepted', 'rejected', 'denied', 'expired') AND "finishedAt" < ((CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') - INTERVAL '90 days')
+        AND "claimToken" IS NULL ORDER BY "finishedAt", "id" LIMIT 50`;
+      for (const row of deliveries) await tx.$executeRaw`DELETE FROM webhook_deliveries WHERE "tenantId" = ${user.tenantId} AND "id" = ${row.id}`;
+      const receipts = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM webhook_receipts WHERE "tenantId" = ${user.tenantId}
+        AND "state" IN ('succeeded', 'failed', 'denied') AND "finishedAt" < ((CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') - INTERVAL '90 days') ORDER BY "finishedAt", "id" LIMIT 50`;
+      for (const row of receipts) await tx.$executeRaw`DELETE FROM webhook_receipts WHERE "tenantId" = ${user.tenantId} AND "id" = ${row.id}`;
       return { deliveries: deliveries.length, receipts: receipts.length, retentionDays: WEBHOOK_POLICY.retentionDays };
     }));
   }

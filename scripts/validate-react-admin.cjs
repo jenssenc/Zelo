@@ -216,7 +216,7 @@ const hostSource = host("src/main.tsx");
 // receipt remain checked here; the public tools client must not acquire it.
 const integrationController = server("http-integrations.controller.ts"), integrationRuntime = server("integration-runtime.ts");
 const integrationAccess = server("http-integration-access.ts"), integrationAuth = server("http-auth.ts");
-const integrationRepository = server("mysql-integrations.ts");
+const integrationRepository = server("postgres-integrations.ts");
 for (const field of ["provider", "capability", "operation"])
   requireText(integrationRuntime, "validateRequired(input." + field + ",", "Rental mock required input");
 for (const [source, expected, label] of [

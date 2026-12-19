@@ -1,8 +1,8 @@
 /** 品类治理、准备和采用共用原认证、能力、订阅和收据实例。
  * 这里只组合原应用，不读写数据库、不开放预览开关或改变采用事务/unknown 语义。 */
-import { CategoryGovernanceService } from "./mysql-category-governance";
-import { CategoryAdoptionPreparationService } from "./mysql-category-preparation";
-import { CategoryAdoptionApplication } from "./mysql-category-adoption";
+import { CategoryGovernanceService } from "./postgres-category-governance";
+import { CategoryAdoptionPreparationService } from "./postgres-category-preparation";
+import { CategoryAdoptionApplication } from "./postgres-category-adoption";
 import type { RentalCategoryGovernanceStorage, RentalCategoryGovernanceHooks,
   RentalCategoryGovernanceSessionReader, RentalCategoryGovernancePrincipalReader } from "./category-governance-storage";
 import type { RentalCategoryAdoptionStorage, RentalCategoryAdoptionReceiptStore, RentalCategoryAdoptionAuthority,

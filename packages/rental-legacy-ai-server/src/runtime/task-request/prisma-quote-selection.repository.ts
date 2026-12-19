@@ -17,7 +17,7 @@ import { parseQuoteSelection, parseQuoteSelectionRead, parseQuoteSelectionProof,
 import { readTaskModelRunOrigin } from '../task-input/prisma-task-input.repository';
 import { approvedOrderMerchantDelegationSnapshotSchema, approvedOrderSelectionInput,
   readOriginalMerchantDelegationSubmission, readApprovedOrderMerchantDelegation } from '../approval-execution/approved-order-merchant-delegation';
-import type { EnterpriseMerchantDelegationActorAuth } from '@rental-os/rental-core/mysql-enterprise-merchant-delegation';
+import type { EnterpriseMerchantDelegationActorAuth } from '@rental-os/rental-core/postgres-enterprise-merchant-delegation';
 import { AiBusinessReadRouteAuthority } from '../business-read-route.authority';
 import { approvedOrderReviewMaterial } from '../approval-execution/approved-order-review-material';
 import { checkedAiAvailabilityResult } from '../availability-read-facts.service';
@@ -75,6 +75,8 @@ export class PrismaQuoteSelectionRepository {
     const task = await this.d.originals.readTaskReceipt(inputRef, tx);
     if (task.state !== 'observed' || (taskId && task.taskId !== taskId)) throw unavailable();
     if (active) {
+      if ('request' in original && original.request.sceneCode === 'quote_clarification'
+        && original.request.input.deliverable === 'saved_quote') throw denied();
       await this.d.originals.resolve(original.receipt.sceneCode, inputRef, tx);
       if (!['queued', 'running', 'waiting_input', 'waiting_confirmation'].includes(task.status)) throw denied();
     }
@@ -255,7 +257,7 @@ export class PrismaQuoteSelectionRepository {
     let callbackReady = false, phase = 'acquiring_task_lock';
     try {
       return await this.d.db.$transaction(async tx => {
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE id = ${command.taskId} AND scopeId = ${initial.owner.scopeId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE id = ${command.taskId} AND "scopeId" = ${initial.owner.scopeId} FOR UPDATE`);
         phase = 'reading_selection';
         const prior = await tx.aiTaskQuoteSelection.findFirst({ where });
         if (prior) {
@@ -348,8 +350,8 @@ export class PrismaQuoteSelectionRepository {
     const ref = parseQuoteSelectionRead(value), original = await this.original(ref.originalInputRef, undefined, undefined, false, tx);
     const db: Pick<PrismaClient, 'aiTaskQuoteSelection'> = tx ?? this.d.db;
     if (tx) {
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE id = ${original.task.taskId} AND scopeId = ${original.owner.scopeId} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_quote_selections WHERE id = ${ref.selectionId} AND scopeId = ${original.owner.scopeId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE id = ${original.task.taskId} AND "scopeId" = ${original.owner.scopeId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_quote_selections WHERE id = ${ref.selectionId} AND "scopeId" = ${original.owner.scopeId} FOR UPDATE`);
     }
     let row;
     try { row = await db.aiTaskQuoteSelection.findFirst({ where: { ...original.owner, id: ref.selectionId, originalRequestId: ref.originalInputRef } }); }

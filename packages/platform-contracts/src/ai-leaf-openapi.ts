@@ -33,7 +33,7 @@ export interface AiOpenApiSchema {
 }
 
 /**
- * Only the JSON-Schema subset used by the authored AI leaf drafts. OpenAPI 3.0
+ * The authored JSON-Schema subset and its already converted projection. OpenAPI 3.0
  * has no const and takes boolean exclusive bounds; never publish those keywords
  * unchanged or silently drop a constraint. Unsupported input fails at import.
  */
@@ -80,13 +80,15 @@ export function aiLeafToOpenApi30(schema: unknown, path = "schema"): AiOpenApiSc
         if (typeof value !== "number" || !Number.isFinite(value)) return fail(`${key} must be finite`);
         output[key] = value;
         break;
-      case "writeOnly": case "readOnly": case "uniqueItems":
+      case "writeOnly": case "readOnly": case "uniqueItems": case "nullable":
         if (typeof value !== "boolean") return fail(`${key} must be boolean`);
+        if (key === "nullable" && value === false && Array.isArray(input.type) && input.type.includes("null"))
+          return fail("nullable conflicts with an explicit null type");
         output[key] = value;
         break;
       case "enum":
         if (!Array.isArray(value) || value.length === 0 || !value.every(item => scalar(item)
-          || item === null && Array.isArray(input.type) && input.type.includes('null'))) return fail("enum must contain finite scalar values, or null under an explicit nullable type");
+          || item === null && (input.nullable === true || Array.isArray(input.type) && input.type.includes('null')))) return fail("enum must contain finite scalar values, or null under an explicit nullable type");
         output.enum = [...value];
         break;
       case "required":
@@ -122,6 +124,13 @@ export function aiLeafToOpenApi30(schema: unknown, path = "schema"): AiOpenApiSc
   for (const [exclusive, inclusive] of [["exclusiveMinimum", "minimum"], ["exclusiveMaximum", "maximum"]] as const) {
     if (!Object.prototype.hasOwnProperty.call(input, exclusive)) continue;
     const value = input[exclusive];
+    // A composed host may pass the result of this converter again. Preserve
+    // its boolean bounds while still rejecting a bound without its number.
+    if (typeof value === "boolean") {
+      if (value && output[inclusive] === undefined) return fail(`${exclusive} requires its finite bound`);
+      output[exclusive] = value;
+      continue;
+    }
     if (typeof value !== "number" || !Number.isFinite(value)) return fail(`${exclusive} must be a finite JSON-Schema numeric bound`);
     const bound = output[inclusive];
     const inclusiveStricter = bound !== undefined && (inclusive === "minimum" ? bound > value : bound < value);

@@ -31,6 +31,7 @@ export const RENTAL_MEMBERSHIP_PAGES = {
   reviews: {
     id: "membership-reviews",
     path: "/membership/reviews",
+    workEntry: { kind: "approvals" },
     title: {
       default: "会员审核",
       translations: { "en-US": "Member reviews" },

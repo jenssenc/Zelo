@@ -238,7 +238,7 @@ export async function readTaskCenterRecoveryTarget(d: TaskCenterRecoveryTargetDe
             if (requestFingerprint(receipt) !== requestFingerprint(expected) || requestFingerprint(envelope.facts) !== envelope.materialHash) throw unavailable();
             if (lineage.continuation) {
               const prior = parseTaskModelInput(lineage.continuation.input, policy), result = lineage.continuation.result;
-              const { conversationHistory: _history, ...refreshed } = envelope;
+              const { conversationHistory: _history, attachments: _attachments, ...refreshed } = envelope;
               if (taskModelFingerprint(prior, policy) !== lineage.continuation.inputHash || !isGatewayResult(result)
                 || result.status !== 'completed' || result.usage.kind !== 'reported'
                 || requestFingerprint(withoutTaskModelDisplayMessages(model.intent.messages)) !== requestFingerprint(continueOriginalSceneMaterial(prior,

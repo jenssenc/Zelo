@@ -39,23 +39,23 @@ async function readDocument(tx: Transaction, boundary: Boundary, locked: boolean
   // title is an encrypted body field; ownership does not decrypt it, substitute
   // a fake title, or certify body integrity. Dates also detect non-source edits.
   const row = onlyRow(await tx.$queryRaw<unknown>(prismaRuntime.sql`
-    SELECT id, tenantId, workspaceId, revision, status, withdrawnAt, createdAt, updatedAt,
-      CAST(JSON_OBJECT(
-        'draftVersion', JSON_EXTRACT(state, '$.document.draftVersion'),
-        'documentId', JSON_EXTRACT(state, '$.document.documentId'),
-        'documentVersion', JSON_EXTRACT(state, '$.document.documentVersion'),
-        'attachmentId', JSON_EXTRACT(state, '$.document.attachmentId'),
-        'scope', JSON_EXTRACT(state, '$.document.scope'),
-        'owner', JSON_EXTRACT(state, '$.document.owner'),
-        'aclRevision', JSON_EXTRACT(state, '$.document.aclRevision'),
-        'publication', JSON_EXTRACT(state, '$.document.publication'),
-        'contentHash', JSON_EXTRACT(state, '$.contentHash'),
-        'revision', JSON_EXTRACT(state, '$.revision')) AS CHAR) AS source
-    FROM ai_knowledge_documents WHERE tenantId=${asset.tenantId} AND id=${asset.businessId}
-    ${locked ? prismaRuntime.sql`LOCK IN SHARE MODE` : prismaRuntime.empty}`));
+    SELECT id, "tenantId", "workspaceId", revision, status, "withdrawnAt", "createdAt", "updatedAt",
+      CAST(jsonb_build_object(
+        'draftVersion', (state #> '{document,draftVersion}'),
+        'documentId', (state #> '{document,documentId}'),
+        'documentVersion', (state #> '{document,documentVersion}'),
+        'attachmentId', (state #> '{document,attachmentId}'),
+        'scope', (state #> '{document,scope}'),
+        'owner', (state #> '{document,owner}'),
+        'aclRevision', (state #> '{document,aclRevision}'),
+        'publication', (state #> '{document,publication}'),
+        'contentHash', (state -> 'contentHash'),
+        'revision', (state -> 'revision')) AS TEXT) AS source
+    FROM ai_knowledge_documents WHERE "tenantId"=${asset.tenantId} AND id=${asset.businessId}
+    ${locked ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`));
   let source: unknown;
   try {
-    // CAST fixes the MySQL expression's wire type instead of treating an
+    // CAST fixes the PostgreSQL expression's wire type instead of treating an
     // untyped driver buffer as trusted JSON or returning the full stored body.
     if (typeof row.source !== "string" || Buffer.byteLength(row.source, "utf8") > 4096) throw denied();
     source = JSON.parse(row.source);
@@ -93,8 +93,8 @@ function sessionProjection(value: Record<string, unknown>) {
 async function readSession(tx: Transaction, boundary: Boundary, locked: boolean) {
   const { asset } = boundary;
   const session = sessionProjection(onlyRow(await tx.$queryRaw<unknown>(prismaRuntime.sql`
-    SELECT id, tenantId, fileAssetId, provider, storageKey, idempotencyKey, status, completedAt, expiresAt, updatedAt
-    FROM file_upload_sessions WHERE tenantId=${asset.tenantId} AND fileAssetId=${asset.id}
+    SELECT id, "tenantId", "fileAssetId", provider, "storageKey", "idempotencyKey", status, "completedAt", "expiresAt", "updatedAt"
+    FROM file_upload_sessions WHERE "tenantId"=${asset.tenantId} AND "fileAssetId"=${asset.id}
     ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`)));
   if (session.tenantId !== asset.tenantId || session.fileAssetId !== asset.id
     || session.provider !== asset.storageProvider || session.storageKey !== asset.storageKey

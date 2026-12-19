@@ -16,6 +16,10 @@ export interface ShellNotice {
   demo?: boolean;
 }
 export interface ShellNotifications {
+  /** 未接入来源与读取成功但没有消息分别呈现；省略兼容已接入的原宿主。 */
+  available?: boolean;
+  /** 把同一份未读数绑定到宿主已登记的消息页，不能授权打开该页。 */
+  center?: { coreId: string; pageId: string };
   messages: readonly ShellNotice[];
   loading: boolean;
   error: boolean;
@@ -27,16 +31,16 @@ import type { ReactNode } from "react";
 export function HeaderNotifications({ inbox, renderDetails }: { inbox: ShellNotifications; renderDetails?: (id: string) => ReactNode }) {
   const tr = useNotificationText(), { locale } = useLocale();
   const [open, setOpen] = useState(false);
-  const items = useMemo(() => inbox.messages.filter(item => item.folder === 'Inbox').map(item => ({
+  const items = useMemo(() => inbox.available === false ? [] : inbox.messages.filter(item => item.folder === 'Inbox').map(item => ({
     id: item.id, title: `${item.demo ? `${tr('Local AI demo')} · ` : ''}${item.title}`,
     description: item.description, read: item.read, pending: item.pending,
     time: formatNoticeTime(item.createdAt, locale), tone: item.priority === 'high' ? 'warning' as const : 'info' as const,
-  })), [inbox.messages, locale]);
-  const status = inbox.loading ? tr('Reading messages…') : inbox.error ? tr(items.length ? 'Messages could not be refreshed.' : 'Messages could not be loaded.') : null;
-  return <NotificationCenter notifications={items} label={tr('Notifications')} open={open} onOpenChange={value => { setOpen(value); if (value) void inbox.refresh(); }}
-    onReadChange={(item, read) => inbox.update(item.id, { read })}
-    onDismiss={item => inbox.update(item.id, { folder: 'Archive' })}
-    renderDetails={renderDetails ? item => renderDetails(item.id) : undefined}
+  })), [inbox.available, inbox.messages, locale]);
+  const status = inbox.available === false ? tr('No notification source is connected.') : inbox.loading ? tr('Reading messages…') : inbox.error ? tr(items.length ? 'Messages could not be refreshed.' : 'Messages could not be loaded.') : null;
+  return <NotificationCenter key={inbox.available === false ? "unavailable" : "connected"} notifications={items} label={tr('Notifications')} open={open} onOpenChange={value => { setOpen(value); if (value && inbox.available !== false) void inbox.refresh(); }}
+    onReadChange={(item, read) => { if (inbox.available !== false) inbox.update(item.id, { read }); }}
+    onDismiss={item => { if (inbox.available !== false) inbox.update(item.id, { folder: 'Archive' }); }}
+    renderDetails={inbox.available !== false && renderDetails ? item => renderDetails(item.id) : undefined}
     summaryText={status ?? undefined} emptyText={items.length === 0 ? status ?? undefined : undefined} />;
 }
 

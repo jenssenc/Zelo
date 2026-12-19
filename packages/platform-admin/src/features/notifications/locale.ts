@@ -1,6 +1,12 @@
 import { useLocale } from "../../app/locale";
 
 const labels: Record<string, string> = {
+  'Refresh inbox': '刷新消息',
+  'Try a different category or clear the filters.': '换个分类或清除筛选再看。', 'Clear filters': '清除筛选',
+  'No matching messages': '没有匹配的消息', 'Rental management': '租赁管理', 'Business task': '业务待办',
+  'Reading or archiving a message does not change its business status.': '标为已读或归档不会改变业务状态。',
+  'Order number': '关联订单', 'Current status': '当前状态', 'Quantity': '数量', 'In progress': '处理中',
+  'Awaiting review': '待复核', 'Work completed': '已完成', 'Work rejected': '已驳回', 'Work cancelled': '已取消',
   Notifications: '通知', All: '全部', Unread: '未读', 'Mark all read': '全部已读',
   'Mark unread': '标为未读', 'Mark read': '标为已读', Dismiss: '归档',
   'Clear read': '归档已读', 'Close notifications': '关闭通知', 'Show notifications': '筛选通知',
@@ -26,6 +32,7 @@ const labels: Record<string, string> = {
   'Open record': '查看业务', 'Message center': '消息中心', 'Refresh messages': '刷新消息',
   'Reading messages…': '正在读取消息…', 'Messages could not be refreshed.': '消息刷新失败，原有消息仍保留。',
   'Messages could not be loaded.': '暂时无法读取消息，请重试。', Retry: '重试',
+  'No notification source is connected.': '尚未接入通知来源。',
   'Saved on this device': '个人消息状态保存在本机', 'Session only': '本机存储不可用，状态仅本次会话有效',
   'Local AI demo': 'AI 本地演示', 'Pending': '待处理',
   'Pending notifications': '待处理消息', 'No pending tasks': '暂无待处理事项', 'Tasks that need action appear here.': '需要处理的事项会显示在这里。',

@@ -20,9 +20,9 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
-    "./mysql": {
-      "types": "./dist/mysql.d.ts",
-      "default": "./dist/mysql.js"
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "default": "./dist/postgres.js"
     },
     "./nest": {
       "types": "./dist/nest.d.ts",
@@ -48,8 +48,8 @@
       "contracts": [
         "dist/contracts.d.ts"
       ],
-      "mysql": [
-        "dist/mysql.d.ts"
+      "postgres": [
+        "dist/postgres.d.ts"
       ],
       "nest": [
         "dist/nest.d.ts"

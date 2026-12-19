@@ -4920,6 +4920,8 @@ export interface RentalQuoteChargeLine {
   sourceId?: string;
   sourceVersion?: string;
   detail?: string;
+  /** 下单时在订单的原租金行上保存；报价本身没有订单行标识。 */
+  originalOrderLineId?: string;
 }
 
 /** 服务端报价来源，不是客户端输入或永久授权；存量缺失不得推断创建者。 */
@@ -6126,6 +6128,17 @@ export interface RentalWorkbenchTodos {
   items: RentalWorkbenchTodo[];
 }
 
+/** 原履约事务保存的实际领取依据；历史缺失不以配货时间补齐。 */
+export type RentalAllocationPickupReceipt = {
+  batchId: string;
+  basis: "direct_handover" | "inspection" | "carrier_signature" | "exchange";
+  pickedUpAt: string;
+  recordedAt: string;
+  sourceAllocationId: string;
+  orderLineId: string;
+  quantity: number;
+};
+
 export interface RentalAllocation {
   id: string;
   orderId: string;
@@ -6148,6 +6161,7 @@ export interface RentalAllocation {
     /** 取货后换货产生的分配；归还时仍需按客户持有物回收。 */
     exchangeId?: string;
     exchangeDisposition?: "return_to_warehouse" | "off_shelf";
+    pickupReceipt?: RentalAllocationPickupReceipt;
     /** Server-stamped physical partial return; absent legacy facts remain unknown. */
     returnReceipt?: { batchId: string; returnedAt: string; sourceAllocationId: string; orderLineId: string; quantity: number };
   };
@@ -6395,6 +6409,8 @@ export type RentalOrderSortField = (typeof RENTAL_ORDER_SORT_FIELDS)[number];
  * （兼容既有调用方），给了任一分页参数才返回 `RentalOrderPage` 信封。
  */
 export interface RentalOrderListQuery {
+  /** 仅筛选有对应承运事件的寄送订单，按订单分页。 */
+  shipment?: "all" | "outbound" | "return";
   /** 宿主已校验的门店筛选，仅与原地点/dataScope范围求交，不授予访问权。 */
   locationId?: string;
   page?: number;
@@ -6418,6 +6434,8 @@ export interface RentalOrderListQuery {
 }
 
 export interface RentalOrderPage {
+  /** Only for paged shipment reads. No evidence files or operator identity. */
+  shipments?: Pick<RentalCarrierShipmentEvent, "orderId" | "type" | "occurredAt" | "trackingNumber" | "carrierName">[];
   items: RentalOrder[];
   page: number;
   pageSize: number;

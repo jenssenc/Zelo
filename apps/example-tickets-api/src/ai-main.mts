@@ -10,7 +10,7 @@ import { CoreDeploymentLockSchema, checkPlatformDataCapabilities, type CoreDeplo
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
 import { readPublicAiDataPackage } from "@rental-os/ai-native-data/public-data-package";
 import { composePublicAiPrismaSchema } from "@rental-os/ai-native-data/public-data";
-import { createPublicAiMysqlDataPlan } from "@rental-os/ai-native-data/public-mysql-data";
+import { createPublicAiPostgresDataPlan } from "@rental-os/ai-native-data/public-postgres-data";
 import { PlatformDatabaseClient, PlatformDatabaseModule } from "@rental-os/platform-api/database";
 import { PlatformAuthService, SecretBox, SubscriptionService, PLATFORM_AUTH_DATA_STORE } from "@rental-os/platform-server";
 import type { PlatformDiagnosticRecorder } from "@rental-os/platform-server/diagnostics";
@@ -30,7 +30,7 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
     throw new Error("可选工单AI需要同一完整AI工单包、单公共AI数据包和兼容部署锁");
   const { files } = readPlatformDataCapabilityPackage(directory, selected);
   const { contribution } = readPublicAiDataPackage(files, selected);
-  const plan = { ...createPublicAiMysqlDataPlan(contribution), capabilityId: selected.id };
+  const plan = { ...createPublicAiPostgresDataPlan(contribution), capabilityId: selected.id };
   // 这些模型名来自已逐字节核定的正式schema；不以三个存在的delegate冒充完整所选Client。
   const delegates = [...contribution.schema.matchAll(/^model\s+([A-Za-z][A-Za-z0-9_]*)\s*\{/gmu)]
     .map(match => match[1][0].toLowerCase() + match[1].slice(1));
@@ -65,7 +65,7 @@ export function selectTicketsAiApplication(value: CoreDeploymentLock, directory:
                 const query = parameters.args?.query;
                 logger.warn(JSON.stringify({ event: "tickets-ai-storage-failure", cause: code,
                   operation: parameters.action, model: parameters.model ?? null, inTransaction: parameters.runInTransaction,
-                  queryKind: typeof query === "string" && query.includes("information_schema.") ? "physical_schema" : "other",
+                  queryKind: typeof query === "string" && (query.includes("pg_catalog.") || query.includes("information_schema.")) ? "physical_schema" : "other",
                   elapsedMs: Math.ceil(performance.now() - started),
                   ...(expired ? { transactionTimeoutMs: Number(expired[1]), transactionElapsedMs: Number(expired[2]) } : {}) }));
               }

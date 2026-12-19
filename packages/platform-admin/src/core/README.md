@@ -1,6 +1,6 @@
 # Core 页面适配
 
-`@rental-os/platform-admin/core` 把Core页面和动作声明接到原React/UIArc组件。Core只提供路由、正文、权限与真实业务方法；公共应用维护登录、导航、面包屑、页头按钮、通知、休息和面板。先看[五步Core接入](../../../core-contracts/README.md#五步快速接入)，页面按下方模式开发。[正式出口](index.ts)
+`@rental-os/platform-admin/core` 把Core页面和动作声明接到原React/UIArc组件。Core只提供路由、正文、权限与真实业务方法；公共应用维护登录、导航、面包屑、页头按钮、主题、通知和面板。先看[五步Core接入](../../../core-contracts/README.md#五步快速接入)，页面按下方模式开发。[正式出口](index.ts)
 
 ## 先接入公共应用
 
@@ -24,6 +24,32 @@ const App = createPlatformAdminApplication({ brandName: "Zelo", brand: "Zelo", s
 ```
 
 入口加载 `@rental-os/platform-admin/styles`，渲染 `<App />` 并沿示范释放 `session.dispose()`；动效与Vite适配也沿同一示范。零Core省略 `pages` 即保留公共后台。已有业务容器或通知的宿主通过正式 `getCoreContainer` / `Shell` 选项供给当前已验证范围和展示，见[宿主接入](../../README.md#宿主接入)。
+
+原记录需在新业务暂停或创建配置未齐时保持可读的 Core，可在受信任页面贡献中登记 `purpose: "original_read"` 的独立纯读组件，再从原混合详情页用 `originalReadPage` 指向它。`useCoreSession().canReadPage` 只供该显式登记使用；`canAccess` 和普通页面的 scope/ready 要求不变。原读页的宿主只核当前目录及该读页权限，不提供合成绑定；实际空间、对象、字段范围仍由原服务端逐次授权。部署 unknown、授权撤销和目录失败均不能回退获准。
+
+[CoreRoutes](CoreRoutes.tsx) 保留原路由参数/查询，在已确认停新或已读取到未就绪范围时进入同 Core 的独立读页；页签失活、账号、租户、容器、目录修订和路由代次变化释放旧正文与回调。组件只能使用已核原读口，不装配执行、审批、取消、恢复或可见性写回。实际 [Rental 原任务读页](../../../rental-core/admin/task-center/OriginalTaskPage.tsx) 复用原任务列表、快照、事件、模型结果、来源与确认记录；业务收据独立手动读取并在前后比对原 Task 水位，模型读取失败不会挡住收据。未知/缺失结果明确表示，读取不产生模型调用或业务写入。
+
+宿主的动态容器读取失败时，该 Core 路由撤下正文并提供原读取重试；失败与合法的无容器范围分别处理，不能以空租户范围回退。可信 Core 目录尚未取得或已失效时不调用宿主容器读取器；只有当前目录明确允许的范围才能解释为空容器。目录首次加载显示原加载态，读取失败保留原错误和显式重试。原读页与普通业务页的当前访问回调再次核同一 Core 目录修订和容器，失败返回拒绝，其他 Core 来源保持独立。
+
+## 我的工作与受权搜索
+
+公共 `/work` 以“业务工作台”聚合当前获权来源，具体动作仍进入 Core 原页面。未装配 Agent 的租户继续保留该入口与原首页回退；宿主显式 `initialPage` 和登录开业引导优先级保持。共享 Agent 工作台将业务待办放在工作台与“待我处理”，并提供“业务搜索”“常用与最近”快捷入口，分别定位 `/work?view=search`、`/work?view=pages`；刷新、前进和后退沿 URL 选择原页签，未知值回退待处理。最近访问的业务页面仍与 Agent 任务历史分开。各 Core 菜单、经营空间和服务端授权保持独立，跨 Core 查询须在界面明确选择。
+
+宿主可将静态 `CoreWorkSource[]` 传给 `createPlatformAdminApplication({ workSources })`。每个来源登记 `coreId`、原列表 `pageId`、唯一 `id`、`kind`（`tasks`/`search`）、固定 Core 内只读路径与 `load`。读取使用传入的同一 `request`、`signal`、当前 `offset/limit`；POST 仅允许登记原有查询协议，不能接业务命令、任意外部 URL 或自定义身份头。贡献来自受信代码，不声称为不可信插件沙箱。
+
+有原生稳定游标的来源声明 `pagination: "cursor"`，使用传入的 `cursor/limit`，返回有界摘要与 `nextCursor`。`hasMore` 为真时必须提供不同于当前值的非空游标（最多 2048 字符），无需也不得遍历此前全部页来模拟 offset。平台保留当前会话/范围内的页游标以支持前后翻页；查询、语言或权限范围改变时重新开始。游标只是翻页位置，服务端每页仍核当前权限，不能把它作为授权或完整快照。
+
+返回有限 `CoreWorkItem` 摘要和 `CorePageLocation`，不能返回 HTML、任意 href、凭据或执行回调。平台先核原目录/分配、页面权限与 Core 范围就绪，读取前后继续核原会话/范围，结果与点击都重核同 Core、同容器的登记目标；其他范围须进入原业务页重新选择。改变租户、账号、空间、部署准入或退出页面会中止旧读取；失败独立显示，不当作零结果。常用和最近仅保存当前租户成员的菜单键，每次展示/进入按当前登记及权限过滤，不保存对象或搜索正文。
+
+实际贡献见 [Rental](../../../rental-core/admin/work-sources.ts) 和 [CRM](../../../crm-core/admin/work-sources.ts)，宿主见 [双 Core](../../../../apps/crm-admin/src/rental-collaboration-main.tsx)。Rental 来源使用标准 portable `/v1` 读口和原当前经营空间；待办沿原全量受权聚合接口读取后每页展示十条，本片不将其称为服务端分页；订单与 CRM 客户使用原服务端分页。CRM 本人待办沿原客户/商机任务读取口和稳定游标分页，保留原负责人/字段范围。没有全局本人任务读口的 Core 不得假造待办数量，也不能把平台自动化管理 inbox 开放给普通成员。
+
+## 通知与审批入口
+
+工作台的“通知与审批”直接消费原页面描述中的 `workEntry`，无需另设路由或复制消息。`kind: "notifications"` 登记通知列表，`kind: "approvals"` 登记审核列表；可选 `data` 明确该页面比 Core 基础绑定更高的可读版本要求。只允许没有对象参数的普通业务页。即使该页不显示在左栏，获权的已登记工作入口也可成为工作范围；没有接入或没有权限时明确显示无可用入口，不报告零条消息。
+
+平台按原 Core 目录、成员/页面权限、容器、绑定及就绪读取入口状态，版本不符显示“需升级此 Core”。切身份/空间、撤权、读取失败或离开页面后旧入口不能继续导航。点击只进入本 Core 的原登记页；已读、归档、审批及其幂等/收据仍由原页面和服务端负责，不在聚合页复制正文、数量或处理命令。
+
+当前接入 Rental 消息中心和会员审核，以及 CRM 待办提醒。Rental 个人已读/归档沿原本人、租户、空间的浏览器状态，不称为跨设备持久通知；CRM 提醒使用其原持久已读接口，要求绑定数据至少 `0.1.18`，未启用提醒执行器的状态仍由原页说明。平台集成管理通知日志保持原管理权限，不能用其填补普通成员通知来源。
 
 ## 页面只声明当前操作
 
@@ -188,7 +214,7 @@ const readOriginal = () => setup.reconcile();
 
 宿主须完整遵守[Core 后台职责边界](../../../core-contracts/README.md#后台接入的职责边界)。默认 `PlatformShell` 已拥有右侧工作区容器，Core 页面不要另造 `.workspace-main-panel` 或覆盖它的背景、边框和圆角。自定义 `Shell` 应组合公共壳并供给业务范围/通知等正式选项；缺失公共能力时在底座修复，不复制公共实现。
 
-公共壳按当前 Core 过滤业务菜单，共享管理与显式协作另分组。`useCoreWorkspaces` 返回以 Core ID 为键的当前受权空间 `{ label, options, value, onChange }`；`onChange` 必须接所属 Core 原切换命令并在成功时更新原会话／业务范围，不只改本地文字。若需回到业务入口，原命令在 Provider 外层核页面寿命与当前主体后导航，不以迟到回调覆盖新路由。不同 Core 的空间状态由各自适配保存；租户级 Core 不登记空间。底座只记当前用户的 Core 和可用菜单入口偏好，深链接以真实登记的 Core 为准，未获权条目不可由偏好恢复。无需为每个 Core 新建 Shell、Router 或 QueryClient。
+租户公共壳保留 Agent 与业务管理两个工作区域；业务管理按当前 Core 保留原折叠菜单组，公共功能排在其后。`useCoreWorkspaces` 返回以 Core ID 为键的当前受权空间 `{ label, options, value, onChange }`；`onChange` 必须接所属 Core 原切换命令并在成功时更新原会话／业务范围，不只改本地文字。若需回到业务入口，原命令在 Provider 外层核页面寿命与当前主体后导航，不以迟到回调覆盖新路由。不同 Core 的空间状态由各自适配保存；租户级 Core 不登记空间。底座只记当前用户的 Core 和可用菜单入口偏好，深链接以真实登记的 Core 为准，未获权条目不可由偏好恢复。无需为每个 Core 新建 Shell、Router 或 QueryClient。
 
 验收必须包含普通成员的个人外观、动效和音效入口，以及管理员的租户圆角权限；两者不能共用一个整页管理权限门槛。底座版本和各 Core 已安装实现版本分别显示。多 Core 模式分别注册各包真实页面及其 Provider，共用原会话和 QueryClient，并核对后端相同部署锁，不能把“第二个 Core 的 API 能启动”当作后台装配完成。
 
@@ -235,10 +261,34 @@ import { Button } from "@rental-os/platform-admin/ui";
 
 `canAccess(coreId, permissions)`必须同时核对租户Core授权、适用成员分配及额外业务权限。当前页无权时只呈现原Result，不渲染业务正文；动作执行前再次读当前判定，确认等待和已离页回调不能沿旧授权继续。这个前端判断不能代替服务端Guard，也不建立新的身份或查询缓存。
 
-现有宿主提供 `WorkspaceHeaderProvider` 的标题/动作目标后，原 `PageHeading`自动把标题和按钮呈现到顶部面包屑行，保留对应Form上下文；独立页面仍沿原PageHeading回退。公共左栏、铃铛、休息和面板收展继续由外壳负责，无需Core声明。
+现有宿主提供 `WorkspaceHeaderProvider` 的标题/动作目标后，原 `PageHeading`自动把标题和按钮呈现到顶部面包屑行，保留对应Form上下文；独立页面仍沿原PageHeading回退。公共左栏、通知、主题与面板收展由外壳负责。Core 沿公共主题变量显示明暗两态的中性表面、文字和边界，不向它们混入品牌色。
 
 零Core、工单与双Core宿主已经消费同一公共应用、注册表、服务端身份和授权链。类型、内存构建及定向离线行为已经验证；真实浏览器、数据库保存/重启及独立安装按相应宿主记录核收。构建前置和固定包要求见[公共包](../../README.md#来源与验证)及[工单宿主](../../../../apps/example-tickets-admin/README.md)，不依赖维护者私有output或其他树dist。
 
 源码路线为[路由/动作合同](../../../core-contracts/src/admin.ts) → [CorePage](CorePage.tsx) → 原[PageHeading](../components/PageHeading.tsx)/[WorkspaceHeader](../components/workspace/WorkspaceHeader.tsx) → 原[ActionButton/SaveButton](../components/ui/ActionButton.tsx)/[ConfirmAction](../components/ui/ConfirmAction.tsx)。列表/详情/查询沿[UI出口](../components/ui/index.ts)、[QueryState](../components/QueryState.tsx)和[界面标尺](../app/designTokens.ts)，不通过页面JSON建立第二套渲染器。
 
 动作的可选 `onActionError` 与表单的可选 `onError` 只承接原页面尚未报告的失败。业务 mutation 已提示时不再次追加通用消息；失效代次、`AbortError` 和字段校验失败保持原静默或字段提示。`ariaExpanded` 只传递原打开按钮的展开状态，不改变执行和权限。
+
+## 从业务页面返回原任务
+
+共享应用把已登记的 `agentTaskSources` 和原 `getCoreContainer` 交给公共壳。Core 在独立读取业务收据后，可用公开 `/core` 出口的 [useAgentTaskNavigation](AgentTaskNavigation.tsx) 取得 `{ coreId, sourceId, taskId }` 的导航状态，并随原已登记业务页面传给同一 Router。状态只含任务定位、成员、容器及本浏览文档的会话标记，不记录凭据、任务正文或执行许可；未装配原任务来源时返回 `null`，正常 GUI 导航继续可用。
+
+业务页的“返回原任务”先核当前成员、Core 页面和原容器。带有效原收据、结果或列表定位时，直接用已登记原读页的权限和同一 Task 的摘要核对，目标页再独立读取指定记录。来源可用 `taskListReturnState` 校验保留的浏览状态，并用 `taskRecordReturnQuery` 编码准确的结果或收据参数。平台始终提供已登记路径和同一 Task ID。
+
+普通返回与任务列表共用[目标映射](../features/workbench/agent-task-sources.ts)。实际装配共享会话且原能力仍有效时可打开原会话、轮次和 Task。无适用会话时，优先读取获权的原任务页。同一已验证会话内可往返，返回前仍须核验当前租户、用户、容器和页面权限。退出登录、重新验证为新会话、切换范围或开启新浏览文档后，旧历史项不再显示原任务关联。显式原任务链接不依赖这一浏览历史，仍由原入口单独核权。原任务明确被拒绝或已不存在时退回工作台，读口暂不可用时保留重试。
+
+该入口仅负责往返，不执行暂停、取消或接管。人工编辑、批准、接管与后续派发继续由原业务服务和 Runtime 的当前权限、版本、执行围栏及原收据决定。
+
+## 原任务计划与交付核验
+
+公开 `/core` 出口提供 [AgentTaskPlan](AgentTaskPlan.tsx)、`AgentTaskPlanSource` 和 [AgentGoalVerificationSummary](AgentTaskPlanPresentation.tsx)。它们复用现有 UIArc、主题、语言与 `AdminRuntimeProvider`，展示原目标、完成条件、选定 Run 的计划与依赖、实际登记状态、资源上限及逐条件原证据。Core 不需要复制计划界面或建立另一份执行记录。
+
+宿主提供稳定的 `source.plans(taskId, signal)` 及可选 `source.verification(taskId, signal)`；返回值分别沿 `@rental-os/platform-contracts/ai-task-plan` 和 `/ai-goal-verification` 的公共合同。读口必须使用宿主同一认证运输与服务端当前权限，不能使用模型生成地址。未提供核验读口时不显示核验按钮，并明确表示尚不可用。Core 可用 `toolLabels` 提供自己的双语工具名称；工具标识未登记名称时只作安全文本显示。
+
+`identity` 必须随 Core、容器、会话准入、读取政策和完整任务依据改变；`current` 实时复核这些原有边界，`onAccessDenied` 通知父级撤下受保护材料。已取得任务快照时传 `taskBasis`，按同一 Task、revision、cursor、状态和场景绑定响应；会话消费者再用 `beforeRead` 于前后核对准确 admission／轮次。公共会话检查不能代替这些 Core／对象校验。真实接法见 [Rental 薄适配](../../../rental-core/admin/task-center/TaskSavedPlans.tsx)，其他 Core 使用自己的原接口与授权。
+
+[读取生命周期](useAgentTaskPlan.ts)对计划与核验按公共合同和大小限制验证，并采用独立快照；身份、来源、任务依据改变、页面隐藏或卸载即中止读取并撤下正文。换任务同时重置历史 Run 与展开状态。`autoRead` 只在有效入口或页面重新可见时读取一次当前计划，不轮询、不核验写操作、不恢复执行；未启用时由用户显式读取。
+
+每次读取先撤下旧核验。核验发生网络、超时、限流或服务端临时故障时，只有重新读取并完成前后授权核对的当前计划可以保留，界面同时报告核验失败；不会让失败按钮显示成功。拒绝、版本冲突、无效材料和失权撤下整组，失权还通知父级；重读不能复活旧授权。当前目标条件与历史 Run 分开显示，成功读取、Step 成功或条件满足均不代表未声明业务已履约或财务账已结清。
+
+`AgentGoalVerificationSummary` 也可用于原成果页，调用方继续负责响应的当前身份、Task 水位、显示生命周期和失效撤回。摘要验证公共合同，只展示读到的证据，不额外读取、不创建 Task、不批准或派发动作。

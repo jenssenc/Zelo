@@ -2,8 +2,8 @@ import { prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { Prisma } from "@prisma/client";
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import type { RentalBusinessTenantTransaction } from "./mysql-business-fence";
-import type { FileAssetSummary } from '@rental-os/platform-contracts/files';
+import type { RentalBusinessTenantTransaction } from "./postgres-business-fence";
+import { isConversationDraftFile, type FileAssetSummary } from '@rental-os/platform-contracts/files';
 import { getRequestIdentity, type RequestIdentity } from '@rental-os/platform-server/request-identity';
 import type { RentalFileAccessStorage, RentalFileFacts, RentalFileQuoteFacts, RentalCustomerFileAccess } from './file-access-ports';
 import { assertQuoteReadAccess } from './server-quote-access';
@@ -78,7 +78,7 @@ export class RentalFileBusinessAccessService {
     const client = tx ?? this.prisma;
     const key = this.authorityKey(tenantId), actor = this.actor(tenantId);
     const type = file.businessType, id = file.businessId;
-    if (!id || !file.id || type === 'ai_knowledge_document') throw new ForbiddenException('文件缺少可读取的原业务绑定');
+    if (!id || !file.id || type === 'ai_knowledge_document' || isConversationDraftFile(file)) throw new ForbiddenException('文件缺少可读取的原业务绑定');
     if (['item_group', 'rental_item_group'].includes(type) && file.uploadScene === 'item-group-image'
       && (!actor.userId || actor.audience === 'client')) {
       await this.assertPublishedImage(tenantId, actor.workspaceId!, id, file.id, client);
@@ -116,7 +116,7 @@ export class RentalFileBusinessAccessService {
   async readHistoryOrderReference(tenantId: string, fileId: string, tx: RentalBusinessTenantTransaction) {
     const actor = this.actor(tenantId);
     type Row = FileBinding & { tenantId: string; status: string; uploadedBy: string | null; updatedAt: Date };
-    const rows = await tx.$queryRaw<Row[]>(prismaRuntime.sql`SELECT * FROM FileAsset WHERE tenantId=${tenantId} AND id=${fileId} AND status='active'`);
+    const rows = await tx.$queryRaw<Row[]>(prismaRuntime.sql`SELECT * FROM "FileAsset" WHERE "tenantId"=${tenantId} AND id=${fileId} AND status='active'`);
     const file = rows[0];
     if (rows.length !== 1 || !file || file.id !== fileId || file.tenantId !== tenantId || file.status !== "active")
       throw new NotFoundException("原订单证据文件不存在");
@@ -128,8 +128,8 @@ export class RentalFileBusinessAccessService {
       if (!id || seen.has(key) || seen.size >= 3) throw new ForbiddenException("文件原订单引用不能解析");
       seen.add(key);
       const references = await tx.$queryRaw<Array<{ id: string; tenantId: string; businessType: string; businessId: string | null }>>(binding.businessType === "async_job"
-        ? prismaRuntime.sql`SELECT id,tenantId,businessType,businessId FROM AsyncJob WHERE tenantId=${tenantId} AND id=${id}`
-        : prismaRuntime.sql`SELECT id,tenantId,businessType,businessId FROM DocumentPrintJob WHERE tenantId=${tenantId} AND id=${id}`);
+        ? prismaRuntime.sql`SELECT id,"tenantId","businessType","businessId" FROM "AsyncJob" WHERE "tenantId"=${tenantId} AND id=${id}`
+        : prismaRuntime.sql`SELECT id,"tenantId","businessType","businessId" FROM "DocumentPrintJob" WHERE "tenantId"=${tenantId} AND id=${id}`);
       const row = references[0];
       if (references.length !== 1 || !row || row.id !== id || row.tenantId !== tenantId || !row.businessId)
         throw new NotFoundException("文件任务缺少原订单关联");

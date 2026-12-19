@@ -130,7 +130,7 @@ export function createPrismaOAuthWebConsent<Native extends OAuthSqlTransaction =
   const row = async (tx: Native, id: string, signal: AbortSignal): Promise<ConsentRow | undefined> => {
     // BIGINT arrives as bigint through Prisma. Keep NULL/numeric SQL output and
     // let the existing safe-integer check reject values outside exact JSON range.
-    const rows = await tx.$queryRaw<unknown[]>`SELECT id, browserSessionId, userId, tenantId, workspaceId, nonceHash, revision, state, CAST(decidedAt AS DOUBLE) AS decidedAt, recordJson FROM mcp_oauth_browser_consents WHERE id = ${id} FOR UPDATE`;
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "id", "browserSessionId", "userId", "tenantId", "workspaceId", "nonceHash", "revision", "state", CAST("decidedAt" AS DOUBLE PRECISION) AS "decidedAt", "recordJson" FROM "mcp_oauth_browser_consents" WHERE "id" = ${id} FOR UPDATE`;
     live(signal); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length > 1) throw fail("unavailable");
     if (!rows.length) return undefined; const field = Object.getOwnPropertyDescriptor(rows, "0"); if (!field?.enumerable || !Object.hasOwn(field, "value")) throw fail("unavailable");
     const r = snapshotJsonFields(field.value, ["id", "browserSessionId", "userId", "tenantId", "workspaceId", "nonceHash", "revision", "state", "decidedAt", "recordJson"], { stringCharacters: 65_536, arrayItems: 50 });
@@ -201,8 +201,8 @@ export function createPrismaOAuthWebConsent<Native extends OAuthSqlTransaction =
           return { state: "observed" as const, authorizationId: id, revision: existing.revision, decision: existing.state, retryable: false as const }; }
         const nonce = randomBytes(32).toString("base64url"), expiresAt = Math.min(before.expiresAt, before.principal.expiresAt);
         const d: Draft = { id, request: input, principal: fixedPrincipal(before.principal), subject: before.subject, expiresAt, policyHash: before.policyHash };
-        const count = await sql.$executeRaw`INSERT INTO mcp_oauth_browser_consents (id, browserSessionId, userId, tenantId, workspaceId, nonceHash, revision, state, decidedAt, recordJson)
-          VALUES (${id}, ${d.principal.sessionId}, ${d.principal.userId}, ${d.principal.tenantId}, ${d.principal.workspaceId}, ${createHash("sha256").update(nonce).digest("hex")}, ${1}, ${"pending"}, ${null}, ${JSON.stringify(d)})`;
+        const count = await sql.$executeRaw`INSERT INTO "mcp_oauth_browser_consents" ("id", "browserSessionId", "userId", "tenantId", "workspaceId", "nonceHash", "revision", "state", "decidedAt", "recordJson")
+          VALUES (${id}, ${d.principal.sessionId}, ${d.principal.userId}, ${d.principal.tenantId}, ${d.principal.workspaceId}, ${createHash("sha256").update(nonce).digest("hex")}, ${1}, CAST(${"pending"} AS "McpOAuthReviewState"), ${null}, CAST(${JSON.stringify(d)} AS JSONB))`;
         live(signal); if (count !== 1) throw fail("unavailable");
         await audit(sql, { authorizationId: id, userId: d.principal.userId, tenantId: d.principal.tenantId, workspaceId: d.principal.workspaceId, revision: 1, stage: "prepared" }, signal);
         const prepared = await row(sql, id, signal);
@@ -220,7 +220,7 @@ export function createPrismaOAuthWebConsent<Native extends OAuthSqlTransaction =
         if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) throw fail("denied");
         if (saved.state !== "pending" && saved.state !== input.decision) throw fail("conflict");
         if (saved.state === "pending") {
-          const count = await sql.$executeRaw`UPDATE mcp_oauth_browser_consents SET revision = ${2}, state = ${input.decision}, decidedAt = ${Math.floor(Date.now() / 1000)} WHERE id = ${input.id} AND revision = ${1} AND state = ${"pending"}`;
+          const count = await sql.$executeRaw`UPDATE "mcp_oauth_browser_consents" SET "revision" = ${2}, "state" = CAST(${input.decision} AS "McpOAuthReviewState"), "decidedAt" = ${Math.floor(Date.now() / 1000)} WHERE "id" = ${input.id} AND "revision" = ${1} AND "state" = CAST(${"pending"} AS "McpOAuthReviewState")`;
           live(signal); if (count !== 1) throw fail("conflict");
           await audit(sql, { authorizationId: input.id, userId: d.principal.userId, tenantId: d.principal.tenantId, workspaceId: d.principal.workspaceId, revision: 2, stage: input.decision }, signal);
         }

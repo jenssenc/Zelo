@@ -156,7 +156,8 @@ export class PrismaTaskRunEvidenceRepository extends TaskRunEvidenceRepository<D
     // A durable started marker precedes the callback. Its unique generation key
     // prevents two instances executing while neither has a completed artifact.
     // COMMIT acknowledgement loss leaves an incomplete marker, not retry permission.
-    const firstPhase = structuredClone(await this.locked(lease, async tx => {
+    const firstPhase = structuredClone(await this.locked(lease, async (tx, currentAccess) => {
+      if (currentAccess.scopeId !== access.scopeId || currentAccess.bindingKey !== access.bindingKey) throw denied();
       const plan = await this.currentPlan(tx, lease, access.scopeId);
       const phases = phase ? taskExecutionPhaseStore(tx) : null;
       if (phases && !continuing && ((await phases.readStarts({ scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId })).length !== 0
@@ -179,6 +180,7 @@ export class PrismaTaskRunEvidenceRepository extends TaskRunEvidenceRepository<D
         || continuing.remainingOutputBytes > Math.min(plan.limits.maxOutputBytes, Number(lockedCharges.find(c => c.resource === 'OUTPUT_BYTES')!.amount)) - Number(basis.receipt.outputBytes))) throw denied();
       if (phases && (current.inputRef !== step.inputRef || current.toolCode !== this.confirmationTool
         || current.toolVersion !== AI_TOOL_DRAFT_VERSION || current.effect !== 'POSSIBLE')) throw denied();
+      await this.assertNewInvocationIn(tx, lease.taskId, currentAccess.scopeId);
       if (!basis) await tx.aiTaskResultArtifact.create({ data: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId, id: ref,
         actionId: step.actionId, stepFingerprint: step.requestFingerprint, leaseOwnerId: lease.holderId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken),
         outcome: 'RUNNING', payload: {}, contentHash: requestFingerprint({}), outputBytes: 0n, activeMs: 0n, completeMeasurement: false } });

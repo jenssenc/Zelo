@@ -1,5 +1,7 @@
 # 公共 SaaS 服务
 
+新 Core 客户网站可从 `/client-auth` [显式接入公共客户身份](src/modules/client-auth/README.md)：复用原公共账号、会话算法和同事务主体，固定 `client` 受众；客户组织、对象及业务操作仍由所属 Core 核验，默认管理宿主不自动开启。
+
 受控宿主从`/automation`使用[可靠事件与自动化](src/modules/automation/README.md)，复用唯一数据库、原AsyncJob及Core动作权威，worker默认关闭。零Core根已挂载受权管理HTTP；所选Core静态接入事实和原结果。
 
 自部署维护者和原任务消费者从 `/diagnostics` 使用[分层状态、有界采样与当前权限投影](src/diagnostics/README.md)。详细 HTTP 沿原 SaaS 会话/角色复验，原 `/health` 仍只给最小存活信息。
@@ -14,7 +16,7 @@
 | Prisma SQL运行值 | [官方运行库适配](src/prisma-runtime.ts)从 `/prisma-runtime` 提供 schema 无关的 SQL、Decimal、空值单例、错误类及隔离级别；生成 Client 及其输入类型由所选宿主和业务适配持有。宿主用 `mapPrismaNullInputs` 将三个官方空值映射为该 Client 的同义单例，普通 JSON 值保持原义 |
 | 公共会话 | [公共认证](src/modules/auth/platform-auth.service.ts)、[共享会话算法](src/modules/auth/auth-session.service.ts)、[HTTP](src/modules/auth/auth-session.controller.ts)及[Web 登录/改密](../platform-admin/src/session-pages.tsx)，复用原签名、失败保护、单次刷新和改密 |
 | 当前组织范围 | [组织子树与地点交集](src/common/organization-location-scope.ts) 从 `/organization-location-scope` 提供；调用方先限定租户，缺失/停用组织返回空集合，配置地点只缩小已映射范围 |
-| 公共数据与原账 | [公共 schema](../../apps/platform-api/prisma/schema.prisma)、[固定数据计划](../../apps/platform-api/src/platform-data.ts)、[原账观察](../core-host/src/mysql-deployment.ts)与[物理读取](../platform-core-host/src/mysql-physical.ts)；公共表、迁移原文及当前结构分别核定，Core 外键由所选宿主供给 |
+| 公共数据与原账 | [公共 schema](../../apps/platform-api/prisma/schema.prisma)、[固定数据计划](../../apps/platform-api/src/platform-data.ts)、[原账观察](../core-host/src/postgres-deployment.ts)与[物理读取](../platform-core-host/src/postgres-physical.ts)；公共表、迁移原文及当前结构分别核定，Core 外键由所选宿主供给 |
 | 身份存储 | [仓储](src/modules/platform/platform-identity.repository.ts)、[认证来源](src/modules/platform/platform-authentication.source.ts)、[窄存储端口](src/modules/platform/platform-auth-data-store.ts)；平台账号、角色和会话，业务表不进入端口 |
 | 公共管理 | [模块导读](src/modules/platform/README.md)、[应用服务](src/modules/platform/platform-management.service.ts)、[仓储](src/modules/platform/platform-management.repository.ts)、[存储端口](src/modules/platform/platform-management.store.ts)、[主体围栏](src/modules/platform/platform-principal.authority.ts)；SaaS与租户管理分开，当前原会话 / 角色在同事务复验 |
 | 部署初始化 | [公共初始化](src/modules/platform/platform-initialization.ts)；首次创建SaaS主体，重复执行不重置账号，不运行Core初始化 |

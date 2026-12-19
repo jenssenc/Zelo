@@ -34,9 +34,11 @@ import type { GatewayCapacityPort } from '../gateway-capacity.ports';
  * accepts a client-supplied bound. */
 export class CountTokensGatewayPricingEvidenceSource implements GatewayPricingEvidenceSource {
   private readonly receipts;
-  constructor(private readonly db: CountTokensReceiptDb, private readonly priceDelegate?: Pick<GatewayPricingEvidenceSource, 'readPrice'>) {
+  constructor(private readonly db: CountTokensReceiptDb, private readonly priceDelegate?: Pick<GatewayPricingEvidenceSource, 'readPrice'>,
+    private readonly certifiedBounds?: Pick<GatewayPricingEvidenceSource, 'readInputBound'>) {
     this.receipts = new PrismaCountTokensReceipts(db);
     if (priceDelegate !== undefined && typeof priceDelegate.readPrice !== 'function') throw new BudgetError('UNAVAILABLE');
+    if (certifiedBounds !== undefined && typeof certifiedBounds?.readInputBound !== 'function') throw new BudgetError('UNAVAILABLE');
   }
   readPrice(reference: string, context: Readonly<AiExecutionContext>) {
     if (!this.priceDelegate) throw new BudgetError('UNAVAILABLE');
@@ -71,11 +73,26 @@ export class CountTokensGatewayPricingEvidenceSource implements GatewayPricingEv
       // below is the durable content binding, not a mutable revision counter.
       provenance: { reference, revision: '1', documentHash: countTokensReceiptDocumentHash(receipt) }
     });
-    return evidence;
+    if (!this.certifiedBounds) return evidence;
+    // Only independent server evidence can convert a counted input into a
+    // monetary bound. Never synthesize a multiplier or reuse another version.
+    const verified = gatewayInputBoundEvidenceSchema.safeParse(await this.certifiedBounds.readInputBound(
+      reference, structuredClone(context), structuredClone(binding)));
+    if (!verified.success) throw new BudgetError('UNAVAILABLE');
+    const bound = verified.data;
+    if (bound.method !== 'certified_tokenizer_bound' || bound.provenance.reference !== reference
+      || bound.countRequestHash !== evidence.countRequestHash || bound.maxInputTokens < evidence.maxInputTokens
+      || Object.entries(binding).some(([key, value]) => bound[key as keyof GatewayInputBoundEvidence] !== value)
+      || Date.parse(bound.validFrom) >= Date.parse(evidence.expiresAt)
+      || Date.parse(evidence.validFrom) >= Date.parse(bound.expiresAt)) throw new BudgetError('FORBIDDEN');
+    return { ...bound, validFrom: new Date(Math.max(Date.parse(evidence.validFrom), Date.parse(bound.validFrom))).toISOString(),
+      expiresAt: new Date(Math.min(Date.parse(evidence.expiresAt), Date.parse(bound.expiresAt))).toISOString() };
   }
 }
 
 export interface InputCountTokensCompositionDependencies extends PersistedTaskAuthorizationDependencies {
+  responsesCounting?: boolean;
+  certifiedBounds?: Pick<GatewayPricingEvidenceSource, 'readInputBound'>;
   guard: Pick<ApiAuthGuard, 'canActivate'>;
   frozen?: CountTokensFrozenInputSource;
   resolvers?: { platform: GatewayConnectionResolver; tenant: GatewayConnectionResolver };
@@ -113,11 +130,13 @@ export function composeInputCountTokensService(input: InputCountTokensCompositio
     transport: input.transport ?? (input.resolvers ? createNativeModelEgressTransport() : undefined),
     policyOptions: input.policyOptions ?? (input.frozen ? { orderExplainTool: { name: 'rental_order_explain', version: AI_TOOL_DRAFT_VERSION } } : undefined),
     sceneCode: input.sceneCode, countingPriceVersion: input.countingPriceVersion,
+    responsesCounting: input.responsesCounting, certifiedBounds: input.certifiedBounds,
     ...(input.nativeToolResults ? { nativeToolResults: input.nativeToolResults } : {}),
     ...(input.taskExecution ? { taskExecution: input.taskExecution } : {}),
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}), clock });
-  const pricingEvidence = new CountTokensGatewayPricingEvidenceSource(input.db, input.priceDelegate);
-  return Object.freeze({ service, pricingEvidence, authorization, budget, support: countTokensSupport,
+  const pricingEvidence = new CountTokensGatewayPricingEvidenceSource(input.db, input.priceDelegate, input.certifiedBounds);
+  const responses = input.responsesCounting === true;
+  return Object.freeze({ service, pricingEvidence, authorization, budget, support: (protocol: string) => countTokensSupport(protocol, responses),
     admissionScene: input.sceneCode !== undefined ? countTokensAdmissionScene(input.sceneCode) : null });
 }
 function countTokensAdmissionScene(sceneCode: string) {
@@ -168,7 +187,8 @@ export function composeTaskInputCountingChain(input: TaskInputCountingChainDepen
     taskExecution: input.taskExecution, evidence: counting.pricingEvidence,
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     ...(input.clock !== undefined ? { clock: input.clock } : {}) });
-  const chain = { taskCount: (command: unknown, signal?: AbortSignal) => counting.service.taskCount(command, signal),
+  const chain = { preflight: (id: string, signal?: AbortSignal) => counting.service.preflightTaskCount(id, signal),
+    taskCount: (command: unknown, signal?: AbortSignal) => counting.service.taskCount(command, signal),
     publish: (command: unknown, signal?: AbortSignal) => publisher.publish(command, signal) };
   return Object.freeze({ ...counting, publisher, chain,
     /** Registration stays separate from the budgeted count → publish stage.

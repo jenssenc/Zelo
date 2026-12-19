@@ -146,6 +146,8 @@ export class TaskInputBoundPublisher {
         const parsed = gatewayInputBoundEvidenceSchema.safeParse(structuredClone(await this.input.evidence.readInputBound(reference,
           structuredClone(gate.current.context), structuredClone(bound))));
         if (!parsed.success) throw new BudgetError('UNAVAILABLE');
+        if (price.evidence.billing.unit === 'money' && parsed.data.method !== 'certified_tokenizer_bound')
+          throw new BudgetError('UNAVAILABLE');
         if (Object.entries(bound).some(([name, expected]) => parsed.data[name as keyof typeof parsed.data] !== expected)
           || parsed.data.provenance.reference !== reference) throw new BudgetError('FORBIDDEN');
         active(parsed.data);
@@ -206,6 +208,7 @@ export class TaskInputBoundPublisher {
 export class CountingTaskModelInvocationPreparation implements AiTaskModelInvocationPreparation {
   constructor(private readonly inner: AiTaskModelInvocationPreparation,
     private readonly chain: { taskCount(command: unknown, signal?: AbortSignal): Promise<CountTokensResult>;
+      preflight?(id: string, signal?: AbortSignal): Promise<void>;
       publish: (command: unknown, signal?: AbortSignal) => Promise<unknown> }) {
     if (typeof inner?.prepare !== 'function' || typeof chain?.taskCount !== 'function'
       || typeof chain?.publish !== 'function') throw new BudgetError('UNAVAILABLE');
@@ -223,6 +226,7 @@ export class CountingTaskModelInvocationPreparation implements AiTaskModelInvoca
       stepId: request.target.stepId, actionId: request.target.actionId, stepFingerprint: request.target.stepFingerprint,
       gatewayInvocationId: request.target.gatewayInvocationId });
     const charge = { ...request, chargeId: id };
+    await this.chain.preflight?.(request.target.gatewayInvocationId, signal);
     let attempted = false;
     try {
       if (signal?.aborted) throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
@@ -234,6 +238,8 @@ export class CountingTaskModelInvocationPreparation implements AiTaskModelInvoca
       if (counted.state === 'unknown') throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
       await budget.record({ taskId: request.taskId, lease: request.lease, chargeId: id,
         evidenceRef: `count:${request.target.gatewayInvocationId}` });
+      // Later publication failure does not erase a recorded counting outcome.
+      attempted = false;
       if (counted.state !== 'observed') throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
       if (signal?.aborted) throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
       await this.chain.publish({ invocationId: request.target.gatewayInvocationId }, signal);

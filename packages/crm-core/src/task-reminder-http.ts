@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { CrmIdSchema } from "./contract-values";
-import { CrmTaskReminderQuerySchema, CrmTaskReminderPageSchema, CrmTaskReminderSchema, CrmTaskScheduleContextSchema } from "./task-reminder-contracts";
+import { CrmTaskReminderQuerySchema, CrmTaskReminderPageSchema, CrmTaskReminderSchema, CrmTaskScheduleContextSchema,
+  CrmPendingTaskQuerySchema, CrmPendingTaskPageSchema } from "./task-reminder-contracts";
 
 const route = { method: "POST", resource: "task", permission: "read", purpose: "business", startsNewBusiness: false } as const;
 export const CRM_TASK_REMINDER_HTTP = {
+  pendingTaskList: { ...route, path: "tasks/mine/query", body: CrmPendingTaskQuerySchema,
+    response: CrmPendingTaskPageSchema, summary: "读取当前获权的本人未完客户和商机待办" },
   taskScheduleContext: { ...route, method: "GET", path: "task-reminders/schedule-context",
     response: CrmTaskScheduleContextSchema, summary: "读取待办排期使用的 CRM 时区" },
   taskReminderList: { ...route, path: "task-reminders/query", body: CrmTaskReminderQuerySchema,

@@ -59,8 +59,8 @@ export function createCrmRenewalInputParticipant(input: {
   async function location(native: Tx, taskId: string, value: CrmRenewalSourceManifest, purpose: 'read' | 'work') {
     const context = await current(native, taskId, value, purpose), db = reader(native);
     // 与原预算/计划共享scope→根锁序；旧计划可作受权历史读取，不授权新派发。
-    await native.$queryRaw`SELECT id FROM ai_scopes WHERE id=${value.scopeId} FOR UPDATE`;
-    await native.$queryRaw`SELECT id FROM ai_collaborations WHERE scopeId=${value.scopeId} AND id=${value.collaborationId} FOR UPDATE`;
+    await native.$queryRaw`SELECT "id" FROM "ai_scopes" WHERE "id" = ${value.scopeId} FOR UPDATE`;
+    await native.$queryRaw`SELECT "id" FROM "ai_collaborations" WHERE "scopeId" = ${value.scopeId} AND "id" = ${value.collaborationId} FOR UPDATE`;
     const root = await db.aiCollaboration.findUnique({ where: { scopeId_id: { scopeId: value.scopeId, id: value.collaborationId } } });
     const task = await db.aiTask.findFirst({ where: { scopeId: value.scopeId, id: taskId } });
     const saved = await db.aiCollaborationPlan.findUnique({ where: { scopeId_collaborationId_revision: {

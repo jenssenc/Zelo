@@ -1,7 +1,7 @@
 /** Rental附件私有表视图与原事实/客户ACL参加者。公共文件存储不读取这些业务模型。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { RentalCoreFactRepository } from "./mysql-core-facts";
-import type { RentalBusinessFactRepository } from "./mysql-business-facts";
+import type { RentalCoreFactRepository } from "./postgres-core-facts";
+import type { RentalBusinessFactRepository } from "./postgres-business-facts";
 
 export type RentalFileAccessStorage = Pick<PrismaClient,
   "fileAsset" | "customerProfile" | "businessWorkspace" | "rentalItemGroup" | "customerMembershipReview" |

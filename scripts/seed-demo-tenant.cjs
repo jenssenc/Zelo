@@ -5,7 +5,7 @@
  * 真实 HTTP 接口，会员与订单也走真实业务链路；仅用 Prisma 补建跨空间的企业
  * 主档关系，因为当前运营端没有“把已有企业加入另一个空间”的写入口。
  *
- * 安全边界：必须是本机 MySQL 的 rental_os 库，且只能操作固定 tenant_001/demo。
+ * 安全边界：必须是本机 PostgreSQL 的 rental_os 库，且只能操作固定 tenant_001/demo。
  */
 // 历史 CLI 无库出口：直调退出 1；误作库导入时抛同一提示，不执行原正文。
 const { LEGACY_CHECKOUT_MESSAGE, stopLegacyCommand } = require("./ops/legacy-checkout.cjs");
@@ -30,16 +30,16 @@ const DEMO_END = "2026-10-17T10:00:00+08:00";
 
 function assertLocalDatabase() {
   // RENTAL_OS_DATA_SOURCE / PLATFORM_DATA_SOURCE 在应用配置里是“驱动标识”时，
-  // 真正的连接串仍由 DATABASE_URL 提供；只有拿到 mysql:// URL 才进入守卫。
+  // 真正的连接串仍由 DATABASE_URL 提供；只有拿到 postgresql:// / postgres:// URL 才进入守卫。
   const raw = [process.env.RENTAL_OS_DATA_SOURCE, process.env.DATABASE_URL]
-    .find((value) => typeof value === "string" && /^mysql:\/\//u.test(value));
+    .find((value) => typeof value === "string" && /^postgres(?:ql)?:\/\//u.test(value));
   if (!raw) throw new Error("缺少 RENTAL_OS_DATA_SOURCE/DATABASE_URL，拒绝执行演示数据脚本");
   let parsed;
   try { parsed = new URL(raw); } catch { throw new Error("数据库连接串无效，拒绝执行演示数据脚本"); }
   const database = parsed.pathname.replace(/^\//u, "");
   const host = parsed.hostname.toLowerCase();
-  if (parsed.protocol !== "mysql:" || !["localhost", "127.0.0.1", "::1"].includes(host) || database !== "rental_os") {
-    throw new Error("演示数据脚本只允许写本机 MySQL rental_os 数据库");
+  if (!["postgresql:", "postgres:"].includes(parsed.protocol) || !["localhost", "127.0.0.1", "::1"].includes(host) || database !== "rental_os") {
+    throw new Error("演示数据脚本只允许写本机 PostgreSQL rental_os 数据库");
   }
 }
 

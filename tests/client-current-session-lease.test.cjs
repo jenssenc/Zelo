@@ -5,7 +5,7 @@ const { createHmac } = require("node:crypto");
 require("ts-node").register({ transpileOnly: true, compilerOptions: {
   target: "ES2022", module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true
 } });
-const { ClientAuthService } = require("../packages/rental-core/src/mysql-client-auth");
+const { ClientAuthService } = require("../packages/rental-core/src/postgres-client-auth");
 const { createRentalAuthorization } = require("../packages/rental-core/src/http-auth");
 const { runWithRequestIdentity, enterRequestIdentity, getRequestIdentity } = require("@rental-os/platform-server/request-identity");
 const { hashOpaqueToken } = require("@rental-os/platform-server/password");

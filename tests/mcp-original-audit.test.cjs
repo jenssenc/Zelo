@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual original OperationLog service + OAuth audit callbacks. Native Prisma
  * create/query and DB commit are explicit fixtures, not production durability,
  * full API/Prisma type proof or authorization granted by the act of logging. */
@@ -12,7 +13,7 @@ function fixture() {
   f.logs = new OperationLogService({ operationLog: { create() { f.globalCalls++; throw new Error('Unexpected global audit'); } } });
   f.tx = { operationLog: { async create(input) { assert.deepEqual(input.select, { id: true }); if (f.fail) throw new Error('private DB failure'); f.rows.push(structuredClone(input.data));
     const row = { id: 'original-audit-' + f.rows.length }; return f.resultHook ? f.resultHook(row) : row; } },
-    async $queryRaw(parts, ...values) { const sql = parts.join('?').replace(/\s+/g, ' ').trim(); assert.equal(sql, 'SELECT id, userId, tenantId, workspaceId, recordJson FROM mcp_oauth_grants WHERE id = ? FOR UPDATE');
+    async $queryRaw(parts, ...values) { const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); assert.equal(sql, 'SELECT id, userId, tenantId, workspaceId, recordJson FROM mcp_oauth_grants WHERE id = ? FOR UPDATE');
       assert.deepEqual(values, ['grant-a']); f.queries.push({ sql, values }); return f.grantRows; } };
   f.grant = { id: 'grant-a', userId: 'user-a', tenantId: 'tenant-a', workspaceId: 'workspace-a', consentRef: 'original-consent', consentRevision: 2 };
   f.grantRows = [{ id: 'grant-a', userId: 'user-a', tenantId: 'tenant-a', workspaceId: 'workspace-a', recordJson: JSON.stringify(f.grant) }];

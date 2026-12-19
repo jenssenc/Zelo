@@ -4,4 +4,4 @@
 
 这个包不依赖 Rental、混合 shared 或混合 AI Native 服务。Rental 历史会话的业务结果以及报价、选单、提案和订单由独立 Rental MCP 参加者供给；这些结果不能当作公共工作中心的文本诊断结果。报价原收据仍需明确登记、同一原键和当前善后权限。
 
-`data-contribution.json`、`data-capability` 与 `mysql-data` 对应同一套五份原 SQL 和原迁移身份。宿主须核固定归档来源、物理结构和原账后才能启用；包或清单存在不代表已经迁移。分类率桶仍使用宿主原表 `client_api_rate_buckets`。
+`data-contribution.json`、`data-capability` 与 `postgres-data` 对应同一套 PostgreSQL 17 数据 0.2.0 的五份原 SQL 和固定迁移身份。宿主须核固定归档来源、物理结构和原账后才能启用；包或清单存在不代表已经迁移。分类率桶仍使用宿主原表 `client_api_rate_buckets`。

@@ -1,5 +1,9 @@
 /** 治理界面沿原宿主词条，宿主将本资源并入同一个 LocaleProvider。 */
 export const rentalGovernanceMessages = {
+  "品类模板": "Category template",
+  "场地与空间租赁": "Venue and space rental",
+  "会展与活动设备租赁": "Event equipment rental",
+  "服饰与礼服租赁": "Apparel and formalwear rental",
   "YYYY-MM-DD": "YYYY-MM-DD",
   "YYYY-MM-DD HH:mm": "YYYY-MM-DD HH:mm",
   "{year} 年全年日历": "{year} year calendar",

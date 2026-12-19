@@ -16,10 +16,11 @@ import { AI_QUOTE_GOAL_LIMITS } from '@rental-os/shared';
 import { AiChat } from "./archive/ai-chat/AiChat";
 import { NATIVE_GATEWAY_MODEL } from "./OperatorContext";
 import { NativeOperatorWorkspace } from "./NativeOperatorWorkspace";
+import { QuoteDeliverableControl } from './QuoteDeliverableControl';
 import { ResizablePanels, ResizablePanel } from "@/registry/components/resizable-panels/resizable-panels";
 import { Card } from "@/registry/components/card/card";
 import { useOperator } from "./OperatorContext";
-import { resolveAdminBrandName } from "@rental-os/platform-admin/shell";
+import { resolveAdminBrandName, usePageDocumentTitle } from "@rental-os/platform-admin/shell";
 
 import "./ai-operator.css";
 import "./archive-adapter.css";
@@ -47,11 +48,12 @@ export function AiOperatorPage() {
       && ['quote_clarification', 'order_explanation', 'opening_diagnosis'].includes(incoming.capabilityCode)) {
       if (operator.view !== 'chat') { operator.setView('chat'); return; }
       handledNavigation.current = navigation;
-      void operator.openNative(incoming.conversationId, incoming.capabilityCode as 'quote_clarification' | 'order_explanation' | 'opening_diagnosis');
+      void operator.openNative(incoming.conversationId, incoming.capabilityCode as 'quote_clarification' | 'order_explanation' | 'opening_diagnosis').catch(() => undefined);
     }
   }, [location.key, owner, operator.view]);
-  const title = operator.view === "chat" ? operator.capability.name : operator.view === "plugins" ? "插件" : "自动化任务";
-  useEffect(() => { document.title = `${t(title)} · ${t("Agent工作台")} · ${resolveAdminBrandName(tenant, user)}`; }, [title, tenant, user, t]);
+  const titles = { home: "工作台", tasks: "我的任务", attention: "待我处理", recent: "最近任务", plugins: "插件", automations: "自动化任务" };
+  const title = operator.view === "chat" ? operator.capability.name : titles[operator.view];
+  usePageDocumentTitle(`${t(title)} · ${t("Agent工作台")}`, resolveAdminBrandName(tenant, user));
   return <ArcLocale><ContentTransition value={operator.view} className="operator-page">
     <WorkspacePageTitle><span className="workspace-page-title">{t(title)}</span></WorkspacePageTitle>
     {operator.view === "chat" ? <VisibleObservationHost surface="server_conversation"
@@ -88,7 +90,8 @@ function OperatorChat() {
             host={{ scope: '原任务', notice: operator.notice || (operator.enabled ? '发送将使用当前受权模型并记录用量，业务动作仍须另行确认。' : '此能力尚未接入，可在工作区打开原业务页面。'),
               maxInputLength: operator.capability.nativeScene === 'quote_clarification' ? AI_QUOTE_GOAL_LIMITS.goalCharacters : undefined,
               preserveInput: operator.capability.nativeScene === 'quote_clarification',
-              modelMenu: '服务端当前路由', modelLocked: true, attachments: false, canSend: operator.canSend, onHistory: () => void operator.history(), onRetry: operator.retryOriginal, onReplyStarted: operator.registerReply,
+              composerControls: <QuoteDeliverableControl />,
+              modelMenu: '服务端当前路由', modelLocked: true, attachments: false, canSend: operator.canSend, sendAvailable: operator.sendAvailable, onHistory: () => void operator.history(), onRetry: operator.retryOriginal, onReplyStarted: operator.registerReply,
               renderText: (message, body) => {
                 const reference = operator.visibleReference(message);
                 return reference ? <VisibleObservationBoundary reference={reference} kind="text"
@@ -120,7 +123,7 @@ function WorkArea({ visible = true, drawer = false, onClose }: { visible?: boole
   const actions = <div className="operator-work-header-actions"><span className="operator-demo-tag">{t("原任务")}</span>
     <Button size="small" type="text" className="operator-work-toggle" title={t("读取原结果")} aria-label={t("读取原结果")}
       disabled={!visible || operator.active.running || (!operator.active.native && !operator.active.hasOriginal)}
-      icon={<AnimatedIcon name="messages" style={{ fontSize: 16 }} />} onClick={() => { observation?.invalidate(); void operator.readOriginal(); }} />
+      icon={<AnimatedIcon name="messages" style={{ fontSize: 16 }} />} onClick={() => { observation?.invalidate(); void operator.readOriginal().catch(() => undefined); }} />
   </div>;
   const content = <section className="operator-work-area" aria-label={t("Agent工作区")}>
     {!drawer && <header className="operator-panel-header">{title}{actions}</header>}

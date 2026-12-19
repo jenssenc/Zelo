@@ -208,7 +208,7 @@ export class TaskLifecycleObservationReader {
             type: { in: ['task.transition', 'step.registered', 'step.changed'] } }, orderBy: { cursor: 'asc' }, take: 1001 }),
           this.db.operationLog.findMany({ where: { tenantId: initial.scope.kind === 'workspace' ? initial.scope.tenantId : '',
             workspaceId: initial.scope.kind === 'workspace' ? initial.scope.workspaceId : '', userId: access.actorId,
-            action: 'ai_task_run_takeover', detail: { path: '$.taskId', equals: task.id }, createdAt: { lte: window } },
+            action: 'ai_task_run_takeover', detail: { path: ["taskId"], equals: task.id }, createdAt: { lte: window } },
             orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21 })
         ]);
         const resultSteps = steps.slice(0, 200).filter(step => step.resultRef),

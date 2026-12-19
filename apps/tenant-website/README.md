@@ -1,8 +1,8 @@
 # 租户消费者官网宿主
 
-> 本文件按独立仓源码布局导航；公共底座链接固定到已核 Zelo 提交。原组合调用链与历史验证记录保留拆分前 `322c9d43` 的源码链接，不能据此调用现行已退场入口。当前宿主与合同以 [Core 接入指南](../../../CORE_GUIDE.md) 和本仓正式出口为准。
+> 本文件按当前同仓源码布局导航；公共底座链接固定到已核 Zelo 提交。原组合调用链与历史验证记录保留拆分前 `322c9d43` 的源码链接，不能据此调用现行已退场入口。当前宿主与合同以 [Core 接入指南](../../packages/core-contracts/README.md) 和本仓正式出口为准。
 
-React、TypeScript 与 Vite 的 Rental 客户网站。完整页面与业务消费链在 [Rental 网站前端](../../../clients/website-ui/README.md)，本应用供给浏览器寿命、公开构建参数、同一客户会话／运输、可靠原引用存储及资产。
+React、TypeScript 与 Vite 的 Rental 客户网站。完整页面与业务消费链在 [Rental 网站前端](../../packages/rental-core/clients/website-ui/README.md)，本应用供给浏览器寿命、公开构建参数、同一客户会话／运输、可靠原引用存储及资产。
 
 ## 入口
 
@@ -11,7 +11,7 @@ React、TypeScript 与 Vite 的 Rental 客户网站。完整页面与业务消�
 - [styles.css](src/styles.css)导入正式网站样式，声明原 Manrope 字体。
 - [vite.config.ts](vite.config.ts)沿原环境白名单、代理和端口配置构建。
 
-原 src 页面、组件、数据和 AI 业务适配路径均转发到正式 source 出口，直接消费者继续使用同一实现。路由、主题、语言、样式及真实／演示隔离见 [前端导读](../../../clients/website-ui/README.md)，设计依据保留在 [DESIGN.md](DESIGN.md)。
+原 src 页面、组件、数据和 AI 业务适配路径均转发到正式 source 出口，直接消费者继续使用同一实现。路由、主题、语言、样式及真实／演示隔离见 [前端导读](../../packages/rental-core/clients/website-ui/README.md)，设计依据保留在 [DESIGN.md](DESIGN.md)。
 
 ## 宿主输入
 

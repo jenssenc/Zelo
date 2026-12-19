@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AiExecutionContext } from '@rental-os/shared';
+import { AI_QUOTE_DELIVERABLES, type AiExecutionContext } from '@rental-os/shared';
 import type { AiOrderRouteContextAuthority } from '../order-route-context.authority';
 import type { AiDiagnosticReadAuthority } from '../tools/diagnostic-read-facts.service';
 import type { AiOrderExplanationPreparationService } from '../tools/order-explanation-preparation.service';
@@ -20,7 +20,8 @@ const orderRequest = z.object({ requestKey: key, orderId: resourceId,
 const openingRequest = z.object({ requestKey: key,
   sections: z.array(z.string().min(1).max(191)).min(1).max(9)
 }).strict().refine(value => new Set(value.sections).size === value.sections.length);
-const quoteRequest = z.union([z.object({ requestKey: key, candidate: aiQuoteCandidateInputSchema }).strict(),
+const quoteRequest = z.union([z.object({ requestKey: key, candidate: aiQuoteCandidateInputSchema,
+  deliverable: z.enum(AI_QUOTE_DELIVERABLES).optional() }).strict(),
   originalQuoteGoalInputSchema.extend({ requestKey: key })]);
 
 /** Internal application preflight, NOT a public DTO or creation authority.
@@ -57,7 +58,8 @@ export class AiBusinessScenePreparationService {
     const input = parsed.data, expected = expectedContext && structuredClone(expectedContext);
     return this.dependencies.quoteAuthority.withRead('quote_context', {}, async context => {
       assertAiReadContextBinding(context, expected);
-      const goal = 'kind' in input ? { kind: input.kind, draftVersion: input.draftVersion, goalText: input.goalText } : undefined;
+      const goal = 'kind' in input ? { kind: input.kind, draftVersion: input.draftVersion, goalText: input.goalText,
+        ...(input.deliverable === undefined ? {} : { deliverable: input.deliverable }) } : undefined;
       if (goal && !this.dependencies.quote.prepareGoalInput) throw new ModelGatewayError('CONFIG_INVALID');
       const materials = goal ? await this.dependencies.quote.prepareGoalInput!(goal, context)
         : await this.dependencies.quote.prepareInput('candidate' in input ? input.candidate : undefined, 'not_requested', context);

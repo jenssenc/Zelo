@@ -5,7 +5,9 @@ import { RENTAL_FULFILLMENT_MODES, RENTAL_PRICING_UNIT_CODES } from './core';
 import { AI_TASK_INPUT_DRAFT_SCHEMAS } from './ai-task-input-draft-schemas';
 import { AI_QUOTE_SELECTION_DRAFT_SCHEMAS } from './ai-quote-selection-draft-schemas';
 import { AI_APPROVED_SETTINGS_DRAFT_SCHEMAS } from './ai-approved-settings-draft-schemas';
-import { AI_QUOTE_GOAL_SCHEMAS } from './ai-quote-goal-draft';
+import { AI_QUOTE_DELIVERABLES, AI_QUOTE_GOAL_SCHEMAS } from './ai-quote-goal-draft';
+import { AI_GATEWAY_MODEL_SELECTION_SCHEMA } from '@rental-os/platform-contracts/ai-gateway';
+import { AI_TASK_ATTACHMENT_REFERENCES_SCHEMA } from '@rental-os/platform-contracts/ai-original-result';
 import { leafClosed as object, leafEnum as choice, leafId as id, leafText as text, leafInt as integer, leafList as list, leafTime, type AiLeafSchemaDraft } from './ai-gateway-draft-schemas';
 
 const uuid = { type: 'string', format: 'uuid' };
@@ -21,7 +23,7 @@ const candidate = object({ customerType: choice('personal', 'corporate'), custom
 const inputs = [
   { sceneCode: choice('order_explanation'), input: object({ orderId: id(), question: choice('status', 'fees', 'payments', 'next_steps') }) },
   { sceneCode: choice('opening_diagnosis'), input: object({ sections: { ...list(id(), 9, 1), uniqueItems: true } }) },
-  { sceneCode: choice('quote_clarification'), input: { oneOf: [object({ candidate }), AI_QUOTE_GOAL_SCHEMAS.AiQuoteGoalInputDraft] } }
+  { sceneCode: choice('quote_clarification'), input: { oneOf: [object({ candidate, deliverable: choice(...AI_QUOTE_DELIVERABLES) }, ['candidate']), AI_QUOTE_GOAL_SCHEMAS.AiQuoteGoalInputDraft] } }
 ];
 const base = { draftVersion: choice(AI_SCENE_REQUEST_DRAFT_VERSION), requestKey: { ...id(), maxLength: 128 } };
 const originalReference = object({ draftVersion: base.draftVersion, inputRef: uuid });
@@ -44,7 +46,11 @@ const budgetSummary = { taskId: text(36), observedAt: leafTime, invocationLimit:
   basis: choice('persisted_budget_records_not_provider_invoice'), absenceSemantics: choice('no_record_is_not_proof_of_no_consumption'),
   businessExecution: choice('not_inferred_from_usage'), admission: choice('not_granted') };
 export const AI_SCENE_REQUEST_DRAFT_SCHEMAS: Record<string, AiLeafSchemaDraft> = {
-  AiSceneRequestBodyDraft: { oneOf: inputs.map(input => object(input)) },
+  AiSceneRequestBodyDraft: { oneOf: inputs.map(input => object({ ...input, modelSelection: AI_GATEWAY_MODEL_SELECTION_SCHEMA }, ['sceneCode', 'input'])) },
+  AiConversationRequestBodyDraft: { oneOf: inputs.flatMap(input => [
+    object({ ...input, modelSelection: AI_GATEWAY_MODEL_SELECTION_SCHEMA }, ['sceneCode', 'input']),
+    object({ ...input, modelSelection: AI_GATEWAY_MODEL_SELECTION_SCHEMA, attachments: AI_TASK_ATTACHMENT_REFERENCES_SCHEMA }),
+  ]) },
   AiSceneCreatedTaskDraft: object({ taskId: uuid, runId: uuid, status: choice(...AI_TASK_STATUSES_DRAFT),
     revision: integer(1, 4294967295), replayed: { type: 'boolean' } }),
   AiSceneRequestCreationResponseDraft: { oneOf: [
@@ -153,8 +159,9 @@ export const AI_SCENE_REQUEST_DRAFT_SCHEMAS: Record<string, AiLeafSchemaDraft> =
   AiSceneModelSourceReadDraft: object({ original: originalReference, resultId: id(), sourceIndex: integer(0, 4),
     sourceKind: choice('order', 'knowledge') }, ['original', 'resultId', 'sourceIndex']),
   ...AI_ORIGINAL_TASK_RECOVERY_SCHEMAS,
-  AiSceneRequestCreateDraft: { oneOf: inputs.map(input => object({ ...base, ...input })) },
-  AiSceneRequestReissueDraft: { oneOf: inputs.map(input => object({ ...base, ...input, previousInputRef: uuid })) },
+  AiSceneRequestCreateDraft: { oneOf: inputs.map(input => object({ ...base, ...input, modelSelection: AI_GATEWAY_MODEL_SELECTION_SCHEMA }, [...Object.keys(base), 'sceneCode', 'input'])) },
+  AiSceneRequestReissueDraft: { oneOf: inputs.map(input => object({ ...base, ...input, previousInputRef: uuid,
+    modelSelection: AI_GATEWAY_MODEL_SELECTION_SCHEMA }, [...Object.keys(base), 'sceneCode', 'input', 'previousInputRef'])) },
   AiSceneRequestReadDraft: AI_ORIGINAL_RESULT_LOCATOR_SCHEMAS.AiSceneRequestReadDraft,
   AiSceneRequestReceiptDraft: object({ draftVersion: base.draftVersion, inputRef: uuid, revision: integer(1, 4294967294), contentHash: hash,
     sceneCode: choice(...AI_SCENE_CODES), sceneVersion: { ...id(), maxLength: 64 }, requestKey: base.requestKey,

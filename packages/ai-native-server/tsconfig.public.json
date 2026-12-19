@@ -50,7 +50,13 @@
     "src/runtime/public-rental-adapter-ports.ts",
     "src/runtime/platform-retention-http.ts",
     "src/collaboration-policy.ts",
-    "src/collaboration-settings.ts"
+    "src/collaboration-settings.ts",
+    "src/runtime/cross-core-candidate-link.ts",
+    "src/runtime/plan-graph-replan.ts",
+    "src/runtime/gui-takeover-fence.ts",
+    "src/runtime/capability-execution-channel.ts",
+    "src/runtime/goal-delivery-coordinator.ts",
+    "src/delegation.ts"
   ],
   "include": []
 }

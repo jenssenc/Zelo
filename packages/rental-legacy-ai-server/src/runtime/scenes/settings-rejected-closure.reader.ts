@@ -78,11 +78,11 @@ export async function readSettingsRejectedClosure(d: ApprovedSettingsApplication
   const db = settingsTransactionDb(d.db, tx), tasks = new AiTaskRepository(db, d.originalReadAuthority, clock);
   const history = await new PrismaTaskConfirmationHistoryReader(db, tasks).read({ taskId, runId, stepId: step.id });
   const resumed = await tx.aiTaskEvent.findMany({ where: { ...key, type: 'task.transition',
-    payload: { path: '$.confirmation.checkpointRef', equals: step.resultRef } }, take: 3 });
+    payload: { path: ["confirmation", "checkpointRef"], equals: step.resultRef } }, take: 3 });
   const continued = resumed.map(event => ({ event, parsed: aiTaskResumedConfirmationSchema.safeParse(event.payload) }))
     .filter(value => value.parsed.success && value.parsed.data.confirmation.decision === 'rejected');
   const changes = await tx.aiTaskEvent.findMany({ where: { ...key, type: 'step.changed',
-    payload: { path: '$.data.stepId', equals: step.id } }, take: 3 });
+    payload: { path: ["data", "stepId"], equals: step.id } }, take: 3 });
   const settled = changes.map(event => ({ event, parsed: terminalSchema.safeParse(event.payload) })).filter(value => value.parsed.success);
   const resume = continued[0], terminal = settled[0];
   if (continued.length !== 1 || settled.length !== 1 || !resume || !terminal || !resume.parsed.success || !terminal.parsed.success)

@@ -10,15 +10,15 @@ import { SubscriptionService } from "@rental-os/platform-server/subscription";
 import type { SubscriptionTransaction } from "@rental-os/platform-server/subscription-store";
 import { OfficialCalendarSourceService } from "@rental-os/platform-server/official-calendar-source";
 import { createRentalDomainFoundation, type RentalDomainDatabase, type RentalDomainFoundation } from "./application-domain";
-import { createRentalPrimaryApplications } from "./mysql-primary-application";
-import { RentalMysqlAuthenticationRepository, type RentalMysqlAuthenticationDatabase } from "./mysql-auth-source";
+import { createRentalPrimaryApplications } from "./postgres-primary-application";
+import { RentalPostgresAuthenticationRepository, type RentalPostgresAuthenticationDatabase } from "./postgres-auth-source";
 import { RentalAuthService } from "./auth-service";
 import { createRentalCustomerApplications, type RentalCustomerApplicationDatabase } from "./application-customers";
 import { createRentalIntegrationFoundation, createRentalIntegrationApplications, createRentalExchangeInspectionMedia,
   type RentalIntegrationFoundationDependencies } from "./application-integrations";
 import { createRentalApplicationParticipants, type RentalApplicationParticipantDependencies } from "./application-participants";
-import { RentalOrderConfirmationService } from "./mysql-order-confirmation";
-import { RentalExchangePreviewService } from "./mysql-exchange-preview";
+import { RentalOrderConfirmationService } from "./postgres-order-confirmation";
+import { RentalExchangePreviewService } from "./postgres-exchange-preview";
 import { createRentalClientApplications, type RentalClientApplicationDatabase } from "./application-client";
 import { createRentalEnterpriseApplications, type RentalEnterpriseApplicationDatabase } from "./application-enterprise";
 import { createRentalAiApplicationSources } from "./application-ai-sources";
@@ -27,11 +27,12 @@ import type { RentalNotificationDraftRetention } from "./notification-draft";
 import { createRentalCategoryApplications, type RentalCategoryApplicationDependencies } from "./application-category";
 import { assertPublishedRentalCategoryIdentities, rentalCategoryIdentityOptions,
   type RentalCategoryIdentityReader } from "./category-identity";
+import { createRentalIndustryEntitlement } from "./industry-entitlements";
 
 type Transaction = Prisma.TransactionClient;
 type IntegrationInput = RentalIntegrationFoundationDependencies;
 type ParticipantInput = RentalApplicationParticipantDependencies<Transaction>;
-export type RentalApplicationDatabase = RentalDomainDatabase<Transaction> & RentalMysqlAuthenticationDatabase
+export type RentalApplicationDatabase = RentalDomainDatabase<Transaction> & RentalPostgresAuthenticationDatabase
   & RentalCustomerApplicationDatabase & IntegrationInput["database"] & ParticipantInput["database"]
   & RentalClientApplicationDatabase & RentalEnterpriseApplicationDatabase
   & ConstructorParameters<typeof TenantAppearanceProfileService>[0]
@@ -65,7 +66,7 @@ export interface RentalApplication {
   readonly database: RentalApplicationDatabase;
   readonly configuration: ConfigService;
   readonly foundation: RentalDomainFoundation<Transaction>;
-  readonly authSource: RentalMysqlAuthenticationRepository;
+  readonly authSource: RentalPostgresAuthenticationRepository;
   readonly auth: RentalAuthService;
   readonly tenantAppearance: TenantAppearanceProfileService;
   readonly accountAppearance: AccountAppearanceService;
@@ -98,7 +99,7 @@ export function createRentalApplication(input: {
   /** 普通业务原收据的可靠交接独立于AI，未装配时不启用跨Core事件。 */
   receiptCommitted?: Parameters<typeof createRentalDomainFoundation<Transaction>>[0]["receiptCommitted"];
   /** 原Auth事务内的可选会话参加者；由受信宿主同实例注入。 */
-  authSessionExtension?: ConstructorParameters<typeof RentalMysqlAuthenticationRepository>[1];
+  authSessionExtension?: ConstructorParameters<typeof RentalPostgresAuthenticationRepository>[1];
 }): RentalApplication {
   if (!input.participants || typeof input.participants.readInspectionMedia !== "function"
     || typeof input.fileCleanupAuthority?.assert !== "function"
@@ -120,10 +121,7 @@ export function createRentalApplication(input: {
     throw new Error("启用 AI 的 Rental 应用缺少原出箱、事务事件或通知草稿读取器");
   }
   const { database, configuration, participants } = input;
-  const foundation = createRentalDomainFoundation<Transaction>({ database, configuration, events: participants.events,
-    receiptCommitted: input.receiptCommitted });
-  const workerAuthority = typeof input.workerAuthority === "function" ? input.workerAuthority(foundation) : input.workerAuthority;
-  const authSource = new RentalMysqlAuthenticationRepository(database, input.authSessionExtension);
+  const authSource = new RentalPostgresAuthenticationRepository(database, input.authSessionExtension);
   const tenantAppearance = new TenantAppearanceProfileService(database);
   const accountAppearance = new AccountAppearanceService(database);
   const subscriptions = new SubscriptionService(database, {
@@ -133,6 +131,10 @@ export function createRentalApplication(input: {
     },
     labels: tenantId => rentalCategoryIdentityOptions(database, tenantId)
   });
+  const foundation = createRentalDomainFoundation<Transaction>({ database, configuration, events: participants.events,
+    receiptCommitted: input.receiptCommitted,
+    industryEntitlement: createRentalIndustryEntitlement<Transaction>(subscriptions) });
+  const workerAuthority = typeof input.workerAuthority === "function" ? input.workerAuthority(foundation) : input.workerAuthority;
   const officialCalendarSources = new OfficialCalendarSourceService(database);
   const auth = new RentalAuthService(authSource, configuration, foundation.capabilities,
     tenantAppearance, accountAppearance, database);

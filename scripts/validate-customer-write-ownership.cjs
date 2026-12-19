@@ -5,7 +5,7 @@
  * 客户模型曾同时被多个文件直接 create / update / upsert，每处都各自复制一遍脱敏、
  * 状态与幂等规则——同一条不变量（会员状态不能被注册重试改写、证件号只存掩码）
  * 要在多处各守一次，漏一处就是静默偏差。现在写入口只有
- * `packages/rental-core/src/mysql-customer-master.ts` 一个；其余文件只能经它的方法写。
+ * `packages/rental-core/src/postgres-customer-master.ts` 一个；其余文件只能经它的方法写。
  *
  * 本脚本静态扫描显式选择的宿主及 Rental 源码下所有 .ts，匹配
  * `.<model>.(create|update|upsert|delete|createMany|updateMany|deleteMany)(`，
@@ -95,7 +95,7 @@ if (!fs.existsSync(OWNER)) {
 if (ownerWrites === 0) throw new Error("所选客户唯一写入口没有原客户模型写调用，不能以空扫描通过");
 
 if (violations.length > 0) {
-  console.error("[customer-write-ownership] 以下客户模型写调用不在 mysql-customer-master.ts 内：");
+  console.error("[customer-write-ownership] 以下客户模型写调用不在 postgres-customer-master.ts 内：");
   for (const item of violations) {
     console.error(`  ${item.file}:${item.line}  ${item.call}`);
   }
@@ -104,5 +104,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `[customer-write-ownership] 扫描 ${scanned} 个文件，${MODELS.length} 个客户模型的 ${ownerWrites} 处写调用全部位于 mysql-customer-master.ts。`
+  `[customer-write-ownership] 扫描 ${scanned} 个文件，${MODELS.length} 个客户模型的 ${ownerWrites} 处写调用全部位于 postgres-customer-master.ts。`
 );

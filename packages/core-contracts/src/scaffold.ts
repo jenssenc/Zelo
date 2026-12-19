@@ -192,7 +192,7 @@ function prepareCoreProject(input: CoreScaffoldOptions) {
   const namespaces = { api: `/api/cores/${coreId}`, permission: `${coreId}:item:read`,
     schema: `${coreId}.`, migration: `core.${coreId}.items.initial`, table: `${tablePrefix}_items` };
   if (`${tablePrefix}_operation_item`.length > 64)
-    return fail("namespace_invalid", "create", "coreId", "派生 MySQL 表/约束名超过 64 字符，请缩短 Core ID（最多 44 字符）");
+    return fail("namespace_invalid", "create", "coreId", "派生 PostgreSQL 表/约束名超过 63 字符，请缩短 Core ID（最多 44 字符）");
   checkConflicts(workspace, target, coreId, packageName);
   const materials = platformMaterials(workspace, platformSource);
   const files = templateFiles({ CORE_ID: coreId, PACKAGE_NAME: packageName, TABLE: namespaces.table, TABLE_PREFIX: tablePrefix,

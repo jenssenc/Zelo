@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.rental-collaboration.json",
+  "compilerOptions": { "outDir": "dist-collaboration-ai" },
+  "include": ["src/rental-collaboration-ai-main.ts", "src/crm-collaboration-core.ts", "src/multimodal-core.ts"],
+  "exclude": ["dist", "dist-collaboration", "dist-collaboration-ai"]
+}

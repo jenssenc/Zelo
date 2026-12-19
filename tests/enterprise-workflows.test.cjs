@@ -1,6 +1,6 @@
 'use strict';
 // Behavioral tests execute the real services, command receipts, ALS and repository.
-// The in-memory DB models tenant-lock serialization/rollback, not MySQL or external proof verification.
+// The in-memory DB models tenant-lock serialization/rollback, not PostgreSQL or external proof verification.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const { Prisma } = require('@prisma/client');
 const root = path.resolve(__dirname, '..');
-assert.equal(process.env.DATABASE_URL, 'mysql://offline:offline@127.0.0.1:1/rental_os_offline');
+assert.equal(process.env.DATABASE_URL, 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline');
 assert.equal(path.resolve(process.env.AI_OFFLINE_WRITE_ROOT), path.join(root, 'output', '.tmp', 'enterprise-workflows'));
 let clock = Date.parse('2026-11-01T12:00:00Z');
 class ClockDate extends Date {
@@ -26,20 +26,20 @@ function load(relative, deps = {}) {
   // Follow each migrated implementation while keeping the fixture's original clock and ALS.
   const sources = {
     'apps/api/src/common/request-identity.ts': 'packages/platform-server/src/common/request-identity.ts',
-    'apps/api/src/modules/enterprise/enterprise-command.service.ts': 'packages/rental-core/src/mysql-enterprise-command.ts',
-    'apps/api/src/modules/enterprise/enterprise-policy.service.ts': 'packages/rental-core/src/mysql-enterprise-policy.ts',
-    'apps/api/src/modules/enterprise/enterprise-members.service.ts': 'packages/rental-core/src/mysql-enterprise-members.ts',
+    'apps/api/src/modules/enterprise/enterprise-command.service.ts': 'packages/rental-core/src/postgres-enterprise-command.ts',
+    'apps/api/src/modules/enterprise/enterprise-policy.service.ts': 'packages/rental-core/src/postgres-enterprise-policy.ts',
+    'apps/api/src/modules/enterprise/enterprise-members.service.ts': 'packages/rental-core/src/postgres-enterprise-members.ts',
     'apps/api/src/modules/enterprise/enterprise-administrator-continuity.ts': 'packages/rental-core/src/enterprise-administrator-continuity.ts',
     'apps/api/src/modules/enterprise/enterprise-order-delegation-source.ts': 'packages/rental-core/src/enterprise-order-delegation-source.ts',
-    'apps/api/src/modules/enterprise/enterprise-application.service.ts': 'packages/rental-core/src/mysql-enterprise-application.ts',
-    'apps/api/src/modules/enterprise/enterprise-management-request.service.ts': 'packages/rental-core/src/mysql-enterprise-management-request.ts',
-    'apps/api/src/modules/enterprise/enterprise-task-center.service.ts': 'packages/rental-core/src/mysql-enterprise-task-center.ts',
-    'apps/api/src/modules/enterprise/enterprise-rental-handoff.service.ts': 'packages/rental-core/src/mysql-enterprise-rental-handoff.ts',
-    'apps/api/src/modules/enterprise/enterprise-membership-audit.service.ts': 'packages/rental-core/src/mysql-enterprise-membership-audit.ts',
+    'apps/api/src/modules/enterprise/enterprise-application.service.ts': 'packages/rental-core/src/postgres-enterprise-application.ts',
+    'apps/api/src/modules/enterprise/enterprise-management-request.service.ts': 'packages/rental-core/src/postgres-enterprise-management-request.ts',
+    'apps/api/src/modules/enterprise/enterprise-task-center.service.ts': 'packages/rental-core/src/postgres-enterprise-task-center.ts',
+    'apps/api/src/modules/enterprise/enterprise-rental-handoff.service.ts': 'packages/rental-core/src/postgres-enterprise-rental-handoff.ts',
+    'apps/api/src/modules/enterprise/enterprise-membership-audit.service.ts': 'packages/rental-core/src/postgres-enterprise-membership-audit.ts',
     'apps/api/src/modules/enterprise/enterprise-payment-proof-source.ts': 'packages/rental-core/src/enterprise-payment-proof-source.ts',
     'apps/api/src/modules/enterprise/enterprise-transfer-receipt-projection.ts': 'packages/rental-core/src/enterprise-transfer-receipt-projection.ts',
-    'apps/api/src/modules/platform/shared-customer.repository.ts': 'packages/rental-core/src/mysql-customer-master.ts',
-    'apps/api/src/modules/client/enterprise-access.service.ts': 'packages/rental-core/src/mysql-enterprise-access.ts',
+    'apps/api/src/modules/platform/shared-customer.repository.ts': 'packages/rental-core/src/postgres-customer-master.ts',
+    'apps/api/src/modules/client/enterprise-access.service.ts': 'packages/rental-core/src/postgres-enterprise-access.ts',
     'apps/api/src/modules/rental-core/rental-idempotency.repository.ts': 'packages/platform-contracts/src/request-fingerprint.ts',
     'packages/shared/src/enterprise.ts': 'packages/rental-core/src/enterprise.ts',
     'packages/shared/src/enterprise-transfer-decision.ts': 'packages/rental-core/src/enterprise-transfer-decision.ts',
@@ -69,13 +69,13 @@ function load(relative, deps = {}) {
     if (name === '../../common/request-identity') return identity;
     if (name === './enterprise-payment-proof-source') return load('apps/api/src/modules/enterprise/enterprise-payment-proof-source.ts', {
       '../../common/request-identity': identity, './enterprise-command.service': commandModule,
-      './enterprise-order-reader.service': load('packages/rental-core/src/mysql-enterprise-orders.ts', { '@rental-os/platform-server/request-identity': identity }),
+      './enterprise-order-reader.service': load('packages/rental-core/src/postgres-enterprise-orders.ts', { '@rental-os/platform-server/request-identity': identity }),
     });
     if (name === '@nestjs/common') return common;
     if (name === '@prisma/client') return { Prisma };
     if (name === '../rental-core/rental-idempotency.repository') return load('apps/api/src/modules/rental-core/rental-idempotency.repository.ts', { './workspace-scope': { resolveScopeWorkspaceId: () => { throw new Error('Audit must not invoke Core scope resolution'); } } });
     if (name === './enterprise-transfer-receipt-projection') return load('apps/api/src/modules/enterprise/enterprise-transfer-receipt-projection.ts', { '@rental-os/shared': require('@rental-os/shared'), './enterprise-command.service': commandModule });
-    if (name === './enterprise-reader-audit.service') return load('packages/rental-core/src/mysql-enterprise-reader-audit.ts', { '@rental-os/platform-server/request-identity': identity });
+    if (name === './enterprise-reader-audit.service') return load('packages/rental-core/src/postgres-enterprise-reader-audit.ts', { '@rental-os/platform-server/request-identity': identity });
     if (name === 'class-validator') return require(name); // Real ISO calendar validation, no business adapter.
     throw new Error(`Unexpected runtime dependency: ${name}`);
   }, Date: ClockDate, Map, Set, JSON }, { filename: file });
@@ -499,7 +499,7 @@ test('handoff request smoke: dedicated request and receipt commit, original repl
     f.input=key=>change(key,0,{confirm:true,materialKey:JSON.stringify(f.material)});return f;
   };
   const f=setup(),input=f.input('handoff-K'),created=await f.as(()=>f.api.create(f.client,'order-1',input));assert.equal(f.state.handoffs.length,1);assert.equal(f.state.receipts.length,1);assert.equal(f.state.relations.length,1);
-  // MySQL JSON reorders properties: canonical projection retains the same key.
+  // PostgreSQL JSON reorders properties: canonical projection retains the same key.
   const row=f.state.handoffs[0],parsed=JSON.parse(row.material);row.material=JSON.stringify(Object.fromEntries(Object.entries(parsed).reverse()));row.material=JSON.stringify({...JSON.parse(row.material),privateField:'must-not-leak'});
   const view=await f.as(()=>f.api.detail(f.client,created.id));assert.equal(view.material.privateField,undefined);assert.deepEqual(plain(view.material),f.material);
   const duplicate=await f.as(()=>f.api.create(f.client,'order-1',f.input('second-K')));assert.equal(duplicate.id,created.id);assert.equal(f.state.handoffs.length,1);

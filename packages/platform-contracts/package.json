@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./client-session": { "types": "./dist/client-session.d.ts", "default": "./dist/client-session.js" },
     "./commerce": {
       "types": "./dist/commerce.d.ts",
       "default": "./dist/commerce.js"
@@ -77,10 +78,16 @@
       "types": "./dist/ai-task.d.ts",
       "default": "./dist/ai-task.js"
     },
-    "./ai-collaboration": {
-      "types": "./dist/ai-collaboration.d.ts",
-      "default": "./dist/ai-collaboration.js"
+    "./ai-task-plan": {
+      "types": "./dist/ai-task-plan-observation.d.ts",
+      "default": "./dist/ai-task-plan-observation.js"
     },
+    "./ai-goal-plan": { "types": "./dist/ai-goal-plan.d.ts", "default": "./dist/ai-goal-plan.js" },
+    "./ai-goal-verification": { "types": "./dist/ai-goal-verification.d.ts", "default": "./dist/ai-goal-verification.js" },
+    "./ai-task-control-fence": { "types": "./dist/ai-task-control-fence.d.ts", "default": "./dist/ai-task-control-fence.js" },
+    "./ai-collaboration": { "types": "./dist/ai-collaboration.d.ts", "default": "./dist/ai-collaboration.js" },
+    "./ai-candidate-link": { "types": "./dist/ai-candidate-link.d.ts", "default": "./dist/ai-candidate-link.js" },
+    "./ai-delegation-mandate": { "types": "./dist/ai-delegation-mandate.d.ts", "default": "./dist/ai-delegation-mandate.js" },
     "./ai-gateway": {
       "types": "./dist/ai-gateway.d.ts",
       "default": "./dist/ai-gateway.js"
@@ -120,6 +127,7 @@
   },
   "typesVersions": {
     "*": {
+      "client-session": ["dist/client-session.d.ts"],
       "commerce": ["dist/commerce.d.ts"],
       "external-webhooks": ["dist/external-webhooks.d.ts"],
       "connectors": ["dist/connectors.d.ts"],
@@ -170,9 +178,15 @@
       "ai-task": [
         "dist/ai-task.d.ts"
       ],
-      "ai-collaboration": [
-        "dist/ai-collaboration.d.ts"
+      "ai-task-plan": [
+        "dist/ai-task-plan-observation.d.ts"
       ],
+      "ai-goal-plan": ["dist/ai-goal-plan.d.ts"],
+      "ai-goal-verification": ["dist/ai-goal-verification.d.ts"],
+      "ai-task-control-fence": ["dist/ai-task-control-fence.d.ts"],
+      "ai-collaboration": ["dist/ai-collaboration.d.ts"],
+      "ai-candidate-link": ["dist/ai-candidate-link.d.ts"],
+      "ai-delegation-mandate": ["dist/ai-delegation-mandate.d.ts"],
       "ai-gateway": [
         "dist/ai-gateway.d.ts"
       ],

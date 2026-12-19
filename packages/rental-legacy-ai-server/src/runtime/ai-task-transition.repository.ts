@@ -140,7 +140,7 @@ export class AiTaskTransitionRepository {
               // today's lease, status or browser fields cannot supply that proof.
               requestRows = structuredClone(await tx.aiTaskEvent.findMany({ where: { scopeId: task.scopeId, taskId: task.id,
                 type: 'task.transition', occurredAt: task.cancelRequestedAt, taskRevision: { lte: input.expectedRevision },
-                payload: { path: '$.data.to', equals: 'cancel_requested' } }, take: 2, orderBy: { cursor: 'asc' },
+                payload: { path: ["data", "to"], equals: 'cancel_requested' } }, take: 2, orderBy: { cursor: 'asc' },
                 select: { scopeId: true, taskId: true, taskRevision: true, cursor: true, type: true, payload: true, occurredAt: true } }));
               if (!requestRows.length) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
               if (requestRows.length !== 1) throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');

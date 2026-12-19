@@ -1,5 +1,6 @@
 /** 自动化沿唯一数据库与原 AsyncJob 保存状态/尝试/结果。新表只持有事件、不可变规则和领取/原键关联。
  * 所有SQL均为固定参数化语句；不得把此事务端口暴露给HTTP或用内存台账回退。 */
+import { randomUUID } from "node:crypto";
 import type { AutomationEventEnvelope } from "@rental-os/core-contracts/platform-events";
 import type { AutomationRuleDefinition } from "@rental-os/core-contracts/automation";
 import type { AutomationExecutionReason, AutomationExecutionState } from "@rental-os/platform-contracts/automation";
@@ -60,35 +61,54 @@ export class AutomationTenantUnavailableError extends Error {
 export async function lockAutomationTenant(transaction: AutomationTransaction, tenantId: string, requireActive = true): Promise<void> {
   assertAutomationTransaction(transaction);
   const rows = await transaction.$queryRaw<Array<{ id: string; status: string }>>`
-    SELECT id,status FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
+    SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE`;
   if (rows.length !== 1 || requireActive && rows[0].status.toLowerCase() !== "active") throw new AutomationTenantUnavailableError();
-  await transaction.$executeRaw`INSERT IGNORE INTO automation_tenants (tenantId,lastClaimedAt,paused)
-    VALUES (${tenantId},'1970-01-01 00:00:01.000',FALSE)`;
+  await transaction.$executeRaw`INSERT INTO automation_tenants ("tenantId", "lastClaimedAt", "paused")
+    VALUES (${tenantId}, TIMESTAMP '1970-01-01 00:00:01.000', FALSE)
+    ON CONFLICT ("tenantId") DO NOTHING`;
 }
 export async function readAutomationExecution(transaction: AutomationTransaction, tenantId: string, id: string,
   lock = false): Promise<StoredAutomationExecution | null> {
   // 两条固定语句避免把调用者输入插成SQL；领取/最终写入仍核同一fence/token。
   const rows = lock ? await transaction.$queryRaw<StoredAutomationExecution[]>`
-    SELECT e.*, j.status,j.attempt,j.maxAttempts,j.scheduledAt,j.startedAt,j.finishedAt,j.createdAt,j.result
-    FROM automation_executions e JOIN AsyncJob j ON j.id=e.id AND j.tenantId=e.tenantId
-    WHERE e.tenantId=${tenantId} AND e.id=${id} AND j.jobType='automation.execute' FOR UPDATE`
+    SELECT e.*, j."status", j."attempt", j."maxAttempts", j."scheduledAt", j."startedAt", j."finishedAt", j."createdAt", j."result"
+    FROM automation_executions e JOIN "AsyncJob" j ON j."id" = e."id" AND j."tenantId" = e."tenantId"
+    WHERE e."tenantId" = ${tenantId} AND e."id" = ${id} AND j."jobType" = 'automation.execute' FOR UPDATE`
     : await transaction.$queryRaw<StoredAutomationExecution[]>`
-    SELECT e.*, j.status,j.attempt,j.maxAttempts,j.scheduledAt,j.startedAt,j.finishedAt,j.createdAt,j.result
-    FROM automation_executions e JOIN AsyncJob j ON j.id=e.id AND j.tenantId=e.tenantId
-    WHERE e.tenantId=${tenantId} AND e.id=${id} AND j.jobType='automation.execute'`;
+    SELECT e.*, j."status", j."attempt", j."maxAttempts", j."scheduledAt", j."startedAt", j."finishedAt", j."createdAt", j."result"
+    FROM automation_executions e JOIN "AsyncJob" j ON j."id" = e."id" AND j."tenantId" = e."tenantId"
+    WHERE e."tenantId" = ${tenantId} AND e."id" = ${id} AND j."jobType" = 'automation.execute'`;
   return rows[0] ?? null;
 }
 export async function readAutomationVersion(transaction: AutomationTransaction, tenantId: string, ruleId: string,
   version: number): Promise<StoredAutomationRuleVersion> {
   const rows = await transaction.$queryRaw<StoredAutomationRuleVersion[]>`
-    SELECT * FROM automation_rule_versions WHERE tenantId=${tenantId} AND ruleId=${ruleId} AND version=${version}`;
+    SELECT * FROM automation_rule_versions WHERE "tenantId" = ${tenantId} AND "ruleId" = ${ruleId} AND "version" = ${version}`;
   if (rows.length !== 1) throw new Error("automation_rule_version_missing");
   return rows[0];
+}
+/** 平台自动化事件信封唯一只读入口；Core 不得在自身事务直接拼接 automation_events 原始 SQL。 */
+export async function readAutomationEventEnvelope<T = unknown>(transaction: AutomationTransaction, tenantId: string,
+  id: string): Promise<T | null> {
+  assertAutomationTransaction(transaction);
+  const rows = await transaction.$queryRaw<Array<{ envelope: unknown }>>`
+    SELECT "envelope" FROM automation_events WHERE "tenantId" = ${tenantId} AND "id" = ${id}`;
+  if (rows.length !== 1) return null;
+  return parseAutomationJson<T>(rows[0].envelope);
+}
+/** 平台自动化事件信封与指纹唯一只读入口；宿主与协同适配器禁止在模块内裸写 automation_events SQL。 */
+export async function readAutomationEventRecord<T = unknown>(transaction: AutomationTransaction, tenantId: string,
+  id: string): Promise<{ envelope: T; fingerprint: string } | null> {
+  assertAutomationTransaction(transaction);
+  const rows = await transaction.$queryRaw<Array<{ envelope: unknown; fingerprint: string }>>`
+    SELECT "envelope", "fingerprint" FROM automation_events WHERE "tenantId" = ${tenantId} AND "id" = ${id}`;
+  if (rows.length !== 1) return null;
+  return { envelope: parseAutomationJson<T>(rows[0].envelope), fingerprint: rows[0].fingerprint };
 }
 export async function writeAutomationAudit(transaction: AutomationTransaction, tenantId: string, userId: string | null,
   action: string, id: string, detail: Record<string, string | number | boolean | null>): Promise<void> {
   // 不记录事件payload、动作输入、Token、原错误消息或完整业务正文。
   const json = JSON.stringify({ targetType: "automation", targetId: id, ...detail });
-  await transaction.$executeRaw`INSERT INTO OperationLog (id,tenantId,userId,action,detail,createdAt)
-    VALUES (UUID(),${tenantId},${userId},${action},${json},UTC_TIMESTAMP(3))`;
+  await transaction.$executeRaw`INSERT INTO "OperationLog" ("id", "tenantId", "userId", "action", "detail", "createdAt")
+    VALUES (${randomUUID()}, ${tenantId}, ${userId}, ${action}, CAST(${json} AS JSONB), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
 }

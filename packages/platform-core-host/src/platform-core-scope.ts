@@ -1,5 +1,5 @@
 /** 原会话和Core使用权包围真实范围/就绪读取；Core自持事务，宿主不在外层持锁调用它。 */
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy } from "./ports";
 import { CORE_SCOPE_HTTP, CoreScopeResolutionSchema, CoreReadinessSchema, isCoreVersionSupported, matchesCoreScope,
   type CoreScopeObservation, type CoreScopeReference } from "@rental-os/core-contracts";
@@ -24,8 +24,8 @@ export function composePlatformCoreScopeReader<Tx extends PlatformCoreTransactio
     if (!matchesCoreScope(registration.manifest.scope, scope.container))
       throw new CoreAccessError("denied", "范围与当前Core声明不一致");
     const currentBinding = () => input.database.$transaction(async (transaction: Tx) => {
-      const lease = await principals.lock(transaction, actor, actor.tenantId);
-      await access.requireMember(transaction, lease.user, scope.coreId);
+      const lease = await principals.lockRead(transaction, actor);
+      await access.requireMemberRead(transaction, lease.user, scope.coreId);
       await access.requireBusinessAdmission(transaction, scope.coreId);
       const binding = await access.binding(transaction, scope);
       await lease.revalidate();

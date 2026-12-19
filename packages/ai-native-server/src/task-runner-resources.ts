@@ -24,7 +24,7 @@ export function createPublicAiTaskRunnerResources(input: {
   tasks: Pick<TaskPersistenceRepository, 'readMetadata'>;
   transactions: AiTaskTransactionBoundary<Prisma.TransactionClient>;
   collaborationBudget?: object;
-  planAuthority: Required<TaskRunPlanAuthority>;
+  planAuthority: TaskRunPlanAuthority & Required<Pick<TaskRunPlanAuthority, 'authorizePreparation'>>;
   toolCatalog: AiTaskToolResourceCatalog;
   invocations?: AiTaskModelInvocationPreparation;
   /** The measured effect adapter uses this same clock observer and reads

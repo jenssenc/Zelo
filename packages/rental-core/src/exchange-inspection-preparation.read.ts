@@ -53,13 +53,13 @@ export async function acceptPreparedExchangeInspectionMedia(tx: RentalExchangeIn
       if (!template.fields.some(field => field.code === ref.fieldCode && field.type === "photo") || inspection.results?.[ref.fieldCode] !== ref.fileAssetId
         || acceptedMedia.some(row => row.sourceId === ref.sourceId || row.fileAssetId === ref.fileAssetId)) throw new BadRequestException("照片不属于当前检查字段或已重复使用");
       const rows = await tx.$queryRaw<ExchangeInspectionMediaRow[]>`SELECT * FROM rental_exchange_inspection_media
-        WHERE tenantId=${scope.tenantId} AND workspaceId=${scope.workspaceId} AND actorUserId=${scope.actorUserId}
-          AND orderId=${requirements.orderId} AND id=${ref.sourceId} AND operationKey=${ref.operationKey} FOR UPDATE`;
+        WHERE "tenantId"=${scope.tenantId} AND "workspaceId"=${scope.workspaceId} AND "actorUserId"=${scope.actorUserId}
+          AND "orderId"=${requirements.orderId} AND id=${ref.sourceId} AND "operationKey"=${ref.operationKey} FOR UPDATE`;
       const row = rows[0];
       if (rows.length !== 1 || row.tenantId !== scope.tenantId || row.workspaceId !== scope.workspaceId || row.actorUserId !== scope.actorUserId
         || row.id !== ref.sourceId || row.operationKey !== ref.operationKey) throw new ConflictException("原检查影像来源缺失或范围不一致");
       // File removal/completion must not change beneath the evidence read.
-      await tx.$queryRaw`SELECT id FROM FileAsset WHERE tenantId=${scope.tenantId} AND id=${ref.fileAssetId} LOCK IN SHARE MODE`;
+      await tx.$queryRaw`SELECT id FROM "FileAsset" WHERE "tenantId"=${scope.tenantId} AND id=${ref.fileAssetId} FOR SHARE`;
       const source = await readExchangeInspectionMedia(row, requirements.orderId, tx);
       // A completed legacy source retains its original key/hash. Compare its
       // frozen requirements under the current contract instead of re-uploading.
@@ -82,10 +82,10 @@ export async function acceptPreparedExchangeInspectionMedia(tx: RentalExchangeIn
 
 export async function recordPreparedExchangeInspectionMedia(tx: RentalExchangeInspectionTransaction, tenantId: string, value: RentalExchangeInspectionPreparation) {
   for (const media of value.acceptedMedia ?? []) {
-    const uses = await tx.$queryRaw<Array<{ preparationId: string }>>`SELECT preparationId FROM rental_exchange_inspection_media_uses
-      WHERE tenantId=${tenantId} AND workspaceId=${value.workspaceId} AND sourceId=${media.sourceId} FOR UPDATE`;
+    const uses = await tx.$queryRaw<Array<{ preparationId: string }>>`SELECT "preparationId" FROM rental_exchange_inspection_media_uses
+      WHERE "tenantId"=${tenantId} AND "workspaceId"=${value.workspaceId} AND "sourceId"=${media.sourceId} FOR UPDATE`;
     if (uses.length) throw new ConflictException("原检查影像已接受到另一准备，不能再次消费");
-    await tx.$executeRaw`INSERT INTO rental_exchange_inspection_media_uses (tenantId,workspaceId,sourceId,preparationId,evidenceHash)
+    await tx.$executeRaw`INSERT INTO rental_exchange_inspection_media_uses ("tenantId","workspaceId","sourceId","preparationId","evidenceHash")
       VALUES (${tenantId},${value.workspaceId},${media.sourceId},${value.id},${requestFingerprint(media)})`;
   }
 }
@@ -94,8 +94,8 @@ export async function verifyPreparedExchangeInspectionMedia(tx: RentalExchangeIn
   const actual = await acceptPreparedExchangeInspectionMedia(tx, { tenantId, workspaceId: value.workspaceId, actorUserId: value.actorUserId }, value, value.inspections);
   if (requestFingerprint(actual.acceptedMedia) !== requestFingerprint(value.acceptedMedia ?? [])) throw new ConflictException("原检查已接受影像证据发生变化");
   for (const media of actual.acceptedMedia) {
-    const uses = await tx.$queryRaw<Array<{ preparationId: string; evidenceHash: string }>>`SELECT preparationId,evidenceHash FROM rental_exchange_inspection_media_uses
-      WHERE tenantId=${tenantId} AND workspaceId=${value.workspaceId} AND sourceId=${media.sourceId} LOCK IN SHARE MODE`;
+    const uses = await tx.$queryRaw<Array<{ preparationId: string; evidenceHash: string }>>`SELECT "preparationId","evidenceHash" FROM rental_exchange_inspection_media_uses
+      WHERE "tenantId"=${tenantId} AND "workspaceId"=${value.workspaceId} AND "sourceId"=${media.sourceId} FOR SHARE`;
     if (uses.length !== 1 || uses[0].preparationId !== value.id || uses[0].evidenceHash !== requestFingerprint(media)) throw new ConflictException("原检查照片消费关联缺失或不一致");
   }
 }

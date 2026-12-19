@@ -9,22 +9,28 @@ import { getRequestIdentity } from '@rental-os/platform-server/request-identity'
 import { createRentalAuthorization } from '@rental-os/rental-core/http-auth';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
 import { assertQuoteReadAccess } from '@rental-os/rental-core/server-quote-access';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import type { RentalAuthService } from '@rental-os/rental-core/auth-service';
-import type { RentalCoreFactRepository } from '@rental-os/rental-core/mysql-core-facts';
-import type { RentalBusinessFactRepository } from '@rental-os/rental-core/mysql-business-facts';
+import type { RentalCoreFactRepository } from '@rental-os/rental-core/postgres-core-facts';
+import type { RentalBusinessFactRepository } from '@rental-os/rental-core/postgres-business-facts';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import type { AiTaskCredentialSource } from './task-current-action.authority';
 import { readOriginalTaskModelProvenance } from './task-request/prisma-original-request.repository';
 import { originalIdentityHash } from './task-request/original-request.authority';
-import { originalBody, parseOriginalRequest } from './task-request/original-request.validation';
+import { originalBody, parseStoredOriginalRequest } from './task-request/original-request.validation';
 import { holdAiTaskDeploymentAdmission, withAiTaskTransactionAuthority, type AiTaskTransactionReference } from './task-transaction-authority';
+import { requireOriginalConversationBindingIn, requireOriginalConversationToolBindingIn,
+  type AiCoreConversationBindings } from './core-conversation-bindings';
+import { assertCoreConversationToolPolicyIn } from './core-conversation-tool-policy';
 
 export interface TaskCenterTransactionDependencies {
   auth: Pick<RentalAuthService, 'lockRequestWorkspaceAccess'>;
   orders: Pick<RentalCoreFactRepository<Prisma.TransactionClient>, 'lockOrder' | 'findOrder'>;
   quotes?: Pick<RentalBusinessFactRepository<Prisma.TransactionClient>, 'findQuote'>;
+  /** Same participant for conversation admission and Task/Step/Gateway new work.
+   * No selected host may enable it without matching data and original policy consumers. */
+  coreConversationBindings?: AiCoreConversationBindings;
 }
 export type TaskCenterTransactionDb = Pick<PrismaClient, 'aiTask' | 'aiScope' | 'aiStep' | 'aiRun' | 'aiGatewayInvocation'
   | 'aiTaskOriginalRequest' | 'aiTaskActionInput' | 'aiTaskRunPlan' | 'rentalApprovedSettingsChange'>;
@@ -92,8 +98,7 @@ export async function withTaskCenterTransactions<T>(dependencies: TaskCenterTran
       ownerKind: 'USER', ownerId, audience: 'OPERATOR' } });
     if (original) {
       const provenance = await readOriginalTaskModelProvenance(reader, task);
-      const body = originalBody(parseOriginalRequest({ draftVersion: original.contractVersion, requestKey: original.requestKey,
-        sceneCode: original.sceneCode, input: original.payload }));
+      const body = originalBody(parseStoredOriginalRequest(original));
       return { kind: 'scene' as const, body, binding: provenance.bindingHash, authorizationHash: provenance.authorizationHash, expiresAt: original.expiresAt.getTime() };
     }
     // The original settings creator stores a frozen Core change as task input,
@@ -213,7 +218,7 @@ export async function withTaskCenterTransactions<T>(dependencies: TaskCenterTran
     }
     // Configuration/quote readers use the original workspace aggregate. All
     // existing Order locks precede it; no task/run lock has been acquired here.
-    const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE tenantId = ${tenantId} AND id = ${workspaceId} AND status = 'active' FOR UPDATE`);
+    const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE "tenantId" = ${tenantId} AND id = ${workspaceId} AND status = 'active' FOR UPDATE`);
     if (spaces.length !== 1 || spaces[0].id !== workspaceId) throw denied();
     for (const quoteId of [...new Set(business.map(row => row.quoteId).filter((value): value is string => Boolean(value)))].sort()) {
       if (!dependencies.quotes) throw unavailable();
@@ -237,7 +242,13 @@ export async function withTaskCenterTransactions<T>(dependencies: TaskCenterTran
         deploymentAdmission.requireNewWork();
         needsExecutionSource = true;
       }
-      if (needsExecutionSource) assertExecutionSource();
+      if (needsExecutionSource) {
+        assertExecutionSource();
+        if (source?.kind === 'scene' && task.inputRef) await requireOriginalConversationBindingIn(tx,
+          { scopeId: task.scopeId, ownerId, tenantId, workspaceId, originalRequestId: task.inputRef,
+            sceneCode: task.sceneCode, sceneVersion: task.sceneVersion }, dependencies.coreConversationBindings);
+        else if (dependencies.coreConversationBindings) throw unavailable();
+      }
       if (key.kind === 'task' || key.kind === 'task_control') { if (key.taskId !== taskId) throw denied(); }
       else if (key.kind === 'step') {
         const step = await tx.aiStep.findFirst({ where: { id: key.stepId, scopeId: task.scopeId, taskId } });
@@ -245,6 +256,7 @@ export async function withTaskCenterTransactions<T>(dependencies: TaskCenterTran
         const run = await tx.aiRun.findFirst({ where: { id: step.runId, scopeId: task.scopeId, taskId, actorKind: 'USER', actorId: ownerId } });
         if (!run || run.id !== step.runId || run.scopeId !== task.scopeId || run.taskId !== taskId || run.actorKind !== 'USER' || run.actorId !== ownerId) throw denied();
         if (['rental.order.commit', 'tenant.notifications.commit'].includes(step.toolCode) && !business.some(row => row.stepId === step.id)) throw denied();
+        await verifyTool(step);
       } else {
         const invocation = await tx.aiGatewayInvocation.findFirst({ where: { callId: key.callId, scopeId: task.scopeId, taskId, actorId: ownerId } });
         if (!invocation || invocation.callId !== key.callId || invocation.scopeId !== task.scopeId || invocation.taskId !== taskId || invocation.actorId !== ownerId) throw denied();
@@ -253,8 +265,23 @@ export async function withTaskCenterTransactions<T>(dependencies: TaskCenterTran
           || step.actionId !== invocation.actionId || step.requestFingerprint !== invocation.stepFingerprint) throw denied();
         const run = await tx.aiRun.findFirst({ where: { id: step.runId, scopeId: task.scopeId, taskId, actorKind: 'USER', actorId: ownerId } });
         if (!run || run.id !== step.runId || run.scopeId !== task.scopeId || run.taskId !== taskId || run.actorKind !== 'USER' || run.actorId !== ownerId) throw denied();
+        await verifyTool(step);
       }
       await verifyTarget();
+    };
+    const verifyTool = async (step: Pick<Prisma.AiStepGetPayload<{}>, 'id' | 'scopeId' | 'taskId' | 'runId' | 'toolCode' | 'toolVersion'>) => {
+      // Only new-work references reach this gate. Terminal evidence, original
+      // dispatch completion and task_control keep their independent authority.
+      if (!needsExecutionSource) return;
+      if (source?.kind !== 'scene' || !task.inputRef) {
+        if (dependencies.coreConversationBindings) throw unavailable();
+        return;
+      }
+      const selection = await requireOriginalConversationToolBindingIn(tx,
+        { scopeId: task.scopeId, ownerId, tenantId, workspaceId, originalRequestId: task.inputRef,
+          sceneCode: task.sceneCode, sceneVersion: task.sceneVersion },
+        { code: step.toolCode, version: step.toolVersion, stepId: step.id }, dependencies.coreConversationBindings);
+      if (selection) await assertCoreConversationToolPolicyIn(tx, step, selection);
     };
     await verifyReference(reference);
     return { verifyReference, revalidate: async () => { await current(await lease.revalidate()); await verifyReference(reference); } };

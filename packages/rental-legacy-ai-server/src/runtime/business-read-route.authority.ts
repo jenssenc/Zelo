@@ -14,7 +14,7 @@ import { BoundCalendarDraftUnknownError } from '@rental-os/rental-core/bound-cal
 import { BoundRuleDraftUnknownError } from '@rental-os/rental-core/bound-rule-draft';
 import { OriginalDraftRejectedError, OriginalDraftRejectionUnknownError } from './original-draft-rejection.store';
 import type { RentalQuoteRequest, RentalOrderExtensionRequest, PreviewRentalCalendarRangeOverrideRequest, ApplyRentalCalendarRangeOverrideRequest, SystemUserRow } from '@rental-os/shared';
-import type { EnterpriseMerchantDelegationActorAuth } from '@rental-os/rental-core/mysql-enterprise-merchant-delegation';
+import type { EnterpriseMerchantDelegationActorAuth } from '@rental-os/rental-core/postgres-enterprise-merchant-delegation';
 import { z } from 'zod';
 
 export type AiBusinessReadKind = 'catalog' | 'order_candidates' | 'availability' | 'membership_candidates' | 'booking_identity_options' | 'booking_delivery_addresses' | 'opening' | 'rule_versions' | 'rule_version' | 'calendar_version' | 'risk' | 'quote_context' | 'payment_intents' | 'payment_refunds';
@@ -86,8 +86,11 @@ export class AiBusinessReadRouteAuthority implements AiBusinessReadAuthority {
       if (!('access' in context)) throw new ModelGatewayError('FORBIDDEN');
       const locations = [parsed.data.fulfillmentLocationId, parsed.data.returnLocationId,
         ...(parsed.data.services?.map(row => row.serviceLocationId) ?? [])].filter((id): id is string => Boolean(id));
-      if (context.access.locationScope?.mode === 'selected'
-        && locations.some(id => !context.access.locationScope!.locationIds.includes(id))) throw new ModelGatewayError('FORBIDDEN');
+      const locationScope = context.access.locationScope;
+      if (locationScope?.mode === 'selected') {
+        const allowedLocations: readonly string[] = locationScope.locationIds;
+        if (locations.some(id => !allowedLocations.includes(id))) throw new ModelGatewayError('FORBIDDEN');
+      }
       return consume(context);
     });
   }
@@ -100,8 +103,11 @@ export class AiBusinessReadRouteAuthority implements AiBusinessReadAuthority {
     return this.withRoute('extension_preview', { ...command, orderId }, async (context, request) => {
       if (!request || !('access' in context)) throw new ModelGatewayError('FORBIDDEN');
       const locations = command.services?.map(row => row.serviceLocationId).filter((id): id is string => Boolean(id)) ?? [];
-      if (context.access.locationScope?.mode === 'selected'
-        && locations.some(id => !context.access.locationScope!.locationIds.includes(id))) throw new ModelGatewayError('FORBIDDEN');
+      const locationScope = context.access.locationScope;
+      if (locationScope?.mode === 'selected') {
+        const allowedLocations: readonly string[] = locationScope.locationIds;
+        if (locations.some(id => !allowedLocations.includes(id))) throw new ModelGatewayError('FORBIDDEN');
+      }
       return consume(context, request);
     });
   }

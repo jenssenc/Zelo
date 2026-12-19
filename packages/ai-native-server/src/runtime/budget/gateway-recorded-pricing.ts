@@ -53,12 +53,21 @@ export class GatewayRecordedPricing implements BudgetQuotePort, GatewayActualUsa
   }
   async quote(value: Readonly<BudgetReserveCommand>, grantValue: Readonly<BudgetGrant>) {
     const command = structuredClone(value), grant = structuredClone(grantValue), current = await this.current();
-    if (!grant.entitled || identity(grant.context) !== identity(current.context) || command.callId !== command.association.requestId
-      || !(grant.expiresAt instanceof Date) || grant.expiresAt <= this.clock()) throw new BudgetError('FORBIDDEN');
+    const issued = this.clock();
+    if (grant.entitled !== true || identity(grant.context) !== identity(current.context) || command.callId !== command.association.requestId
+      || !(grant.expiresAt instanceof Date && grant.expiresAt > issued)
+      || !(command.expiresAt instanceof Date && command.expiresAt > issued)) throw new BudgetError('FORBIDDEN');
     const original = await this.evidence(current, command.callId), { invocation, proof, quantity } = original;
-    // Old receipts remain readable/accountable, but cannot admit generation
-    // without proof of the actual adapter serialization's counted material.
-    if (proof.evidence.method === 'provider_count_tokens_receipt'
+    if (proof.price.reviewedScene !== undefined && proof.price.reviewedScene !== command.sceneCode)
+      throw new BudgetError('FORBIDDEN');
+    // An estimate cannot cap spend. Apply this only on new admission, never
+    // to recovery, actual usage or settlement of earlier reservations.
+    if (quantity.unit === 'money' && (proof.evidence.method !== 'certified_tokenizer_bound'
+      || !proof.evidence.countRequestHash || !command.countRequestHash || proof.evidence.maxInputTokens < 1))
+      throw new BudgetError('UNAVAILABLE');
+    // The intent describes the task, not the adapter's final input. A price
+    // may only cover the material for which the bound was actually issued.
+    if ((proof.evidence.method === 'provider_count_tokens_receipt' || proof.evidence.countRequestHash !== undefined)
       && (!proof.evidence.countRequestHash || command.countRequestHash !== proof.evidence.countRequestHash))
       throw new BudgetError('FORBIDDEN');
     const now = this.clock().getTime();
@@ -67,7 +76,9 @@ export class GatewayRecordedPricing implements BudgetQuotePort, GatewayActualUsa
     }
     const binding = await this.bindings.resolveForReserve(current.gateway, { callId: invocation.callId,
       intentHash: invocation.intentHash, model: command.association.config.model, maxOutputTokens: invocation.maxOutputTokens });
-    if (hash(binding.association) !== hash(command.association) || invocation.sceneCode !== command.sceneCode) throw new BudgetError('FORBIDDEN');
+    if (hash(binding.association) !== hash(command.association) || invocation.sceneCode !== command.sceneCode
+      || binding.actorId !== invocation.actorId || binding.sceneCode !== invocation.sceneCode
+      || !(binding.expiresAt instanceof Date && binding.expiresAt > this.clock())) throw new BudgetError('FORBIDDEN');
     const policies = [];
     const tenant = { kind: 'tenant' as const, tenantId: current.gateway.tenantId };
     for (const scope of [{ kind: 'platform' as const }, tenant, ...(current.context.scope.kind === 'workspace' ? [current.context.scope] : [])]) {
@@ -92,7 +103,9 @@ export class GatewayRecordedPricing implements BudgetQuotePort, GatewayActualUsa
     if (again.proof.hash !== proof.hash || again.proof.price.hash !== proof.price.hash
       || again.invocation.registrationHash !== invocation.registrationHash) throw new BudgetError('FORBIDDEN');
     await this.recheck(current);
-    if (expiresAt <= this.clock() || grant.expiresAt <= this.clock()) throw new BudgetError('FORBIDDEN');
+    // Keep the renewable authorization out of the original quote fingerprint.
+    const completed = this.clock();
+    if (!(expiresAt > completed && grant.expiresAt > completed) || completed.getTime() < now) throw new BudgetError('FORBIDDEN');
     return { association: binding.association, callId: command.callId, sceneCode: command.sceneCode,
       model: command.association.config.model, actorId: binding.actorId, quantity, policies, consumerScope: policies[policies.length - 1], expiresAt,
       evidenceHash: hash({ kind: 'recorded-gateway-quote-1', invocationId: invocation.id, registrationHash: invocation.registrationHash,

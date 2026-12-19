@@ -273,7 +273,7 @@ export class PrismaBudgetLedgerRepository implements BudgetTransactionRepository
       await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${scopeId} FOR UPDATE`);
     } else {
       const { scopeKey } = aiPersistenceScopeColumns({ kind: 'tenant', tenantId });
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE scopeKey = ${scopeKey} AND kind = 'TENANT' FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE "scopeKey" = ${scopeKey} AND kind = 'tenant' FOR UPDATE`);
     }
   }
 
@@ -289,7 +289,7 @@ export class PrismaBudgetLedgerRepository implements BudgetTransactionRepository
     for (const key of ordered) {
       const supplemental = optional.includes(key);
       if (supplemental) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_budget_policies
-        WHERE scopeId = ${key.scopeId} AND scopeKind = ${key.scopeKind} AND sceneCode = ${key.sceneCode} FOR UPDATE`);
+        WHERE "scopeId" = ${key.scopeId} AND "scopeKind"::text = ${key.scopeKind.toLowerCase()} AND "sceneCode" = ${key.sceneCode} FOR UPDATE`);
       const found = structuredClone(await tx.aiBudgetPolicy.findUnique({ where: { scopeId_scopeKind_sceneCode: policyWhere(key) }, select: { id: true, scopeId: true, scopeKind: true, sceneCode: true, configRevision: true, settingsJson: true } }));
       if (!found && supplemental) continue;
       if (!found) throw new BudgetError('UNAVAILABLE');

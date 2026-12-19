@@ -145,7 +145,7 @@ test('SaaS workspace management reads the tenant through public management befor
       return workspace;
     }
   };
-  const platform = new PlatformService({ get: () => 'mysql' }, repository, { async onApplicationBootstrap() {} });
+  const platform = new PlatformService({ get: () => 'postgresql' }, repository, { async onApplicationBootstrap() {} });
   platform.publicManagement = current.service;
   const user = current.operators.saas;
   const createInput = { code: 'CAMERA', name: 'Camera', categoryCode: 'camera' };
@@ -174,7 +174,7 @@ test('SaaS workspace management reads the tenant through public management befor
   for (const operation of operations) await assert.rejects(current.as('saas', operation), error => error?.status === 404);
   assert.equal(workspaceCalls.length, 3, 'a missing tenant fails before every Core workspace delegate');
 
-  const unavailable = new PlatformService({ get: () => 'mysql' }, repository);
+  const unavailable = new PlatformService({ get: () => 'postgresql' }, repository);
   await assert.rejects(unavailable.listTenantBusinessWorkspaces(tenantId, user), error => error?.status === 503);
   const memory = new PlatformService({ get: () => 'memory' }, undefined);
   await assert.rejects(memory.listTenantBusinessWorkspaces(tenantId, user), invalid, 'memory construction keeps its original data-source refusal');

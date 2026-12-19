@@ -18,7 +18,8 @@
 | [原上传回执](file-upload-receipt.ts) | 原会话及同一暂存键续签，保持原有效期，终态、过期和未知冻结只返回原回执 |
 | [文件删除与按租户清理](file-cleanup.ts) | 同一排队、占用和原键恢复处理单文件删除及原未完成过期、已完成暂存清理，专用保留场景由宿主提供 |
 | [清理事务与占用收据](file-cleanup-transactions.ts) | 核原文件/会话锁与完整日期快照，提交确认后登记本次调用的派发收据；所属主体、Core 和配置锁由宿主按原顺序供给 |
-| [受保护下载](file-download.ts) | 实际业务 ACL、原绑定复核及成功审计完成后释放短时 GET 引用 |
+| [受保护下载](file-download.ts) | 实际业务 ACL、原绑定复核及成功审计完成后释放短时 GET 引用；调用方可缩短默认五分钟的签名窗口 |
+| [原冻结文件内部读取](original-file-content.ts) | 读取同工作空间、同业务绑定、已完成原上传的精确字节；有界读取、摘要和当前证据复验，不返回对象地址 |
 | [文件仓储](file-storage.repository.ts) | 原租户内元数据查询、原幂等键/会话 ID 读取、同事务建立文件及上传会话；原运行时与 IntegrationsRepository 委托 |
 | [公共文件台账](file-ledger.ts) | `FileLedgerApplication` 共用原列表过滤、租户模拟元数据和创建日志回调，业务可读范围由实际权威提供；原 IntegrationsService 委托 |
 | [私有存储端口](file-storage.store.ts) | 原 FileAsset 与 FileUploadSession 字段以及本片实际使用的表操作 |
@@ -62,6 +63,10 @@ await files.downloadUrl(tenantId, fileAssetId, owner);
 
 `s3ObjectReadRequest(config, storageKey, at)` 使用服务端实际配置生成同一 S3 GET 和请求头签名。[Rental 检查对象读取](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/src/inspection-object-reader.ts)沿原文件/会话、订单空间、MIME、精确长度及冻结摘要读取，返回流前和流末复验同一持久事实与配置。[知识正文读取](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/knowledge-object-reader.ts)消费同一签名函数，知识 ACL、正文绑定和受控运输继续由原消费者维护。原[检查对象入口](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/inspection-object-reader.ts)再导出同一实现，检查媒体、员工文件与既有 AI 消费者沿原调用链使用。
 
+正式 `/files` 出口的 `readWorkspaceFrozenFileContent` 用于服务端材料读取。所属业务从已核权的原业务对象取得文件定位，提供活跃文件、已完成上传会话、当前配置及绑定版本；端口不接受用户传入的对象地址。只有 MIME、字节数、冻结摘要和读后证据都一致时才向调用方交付正文。原[知识资料读取](../../../../rental-legacy-ai-server/src/runtime/integrations/knowledge-object-reader.ts)已复用这个入口，仍在真实 GET 前复核原知识 ACL，返回前保留原读取审计和当前状态复验。暂存上传仅用于原完成流程，不符合正式读取门槛。业务读取或下载资格并不授予给模型外发的权限。
+
+需要文本时使用同一出口的 [readWorkspaceFrozenFileText](original-file-text.ts)，继续提供原绑定、当前权威、受控运输及用途对应的 `maxBytes`。它在打开对象前核定 `text/plain` 或 `text/markdown`，仅接受省略 charset 或明确 UTF-8；响应也须满足相同类型和编码限制。UTF-8 解码失败、空白材料或二进制控制字符分别拒绝，返回原冻结摘要、实际字节数、类型和未渲染文本；不返回存储地址，不把 Markdown 当 HTML。`OriginalFileTextError.reason` 区分不支持的类型、无效 UTF-8 和无效文本；权限、取消、冻结证据及运输失败保持原读口的失败语义。[原会话附件](../../../../rental-legacy-ai-server/src/runtime/conversation-attachment-text.ts)已消费这个公共入口，并在整组选中附件上继续执行 32 KiB 总量限制与原受理引用复验。文本读取成功不代表模型已读取，模型外发仍须另核当前政策。
+
 `persistUploadFacts(tx, tenantId, facts, metadata)` 仅接调用方已经使用的原事务，先创建 `pending_upload` 文件，再以同一文件 ID 创建原上传会话。metadata 由原编排过滤客户端保留字段并补入可信操作者、空间、配置和专用证据，仓储保持原内容。`findUploadSession(tenantId, reference)` 只读取当前租户下指定原会话 ID 或原幂等键。
 
 公共应用与 Rental 兼容入口共同调用 `createOriginalFileUploadSession`，先核同一租户/幂等键的既有回执、请求描述及业务归属，再授权首建并调用 `createOriginalFileUploadFacts`。事实内核创建原标识与有效期，读取原默认配置，在原同一事务锁住配置并调用所属来源的授权/引用复验和事实写入。重放来源、普通业务引用及知识写入尝试标记由原参加者解释，知识提交失应答使用写入前固定的原错误工厂。模拟模式由宿主显式允许，公共内核缺此许可时保持配置不可用。
@@ -90,7 +95,7 @@ Rental 的清理事务通过 `createOriginalFileCleanupTransactions` 共用 Sess
 
 ## 数据与装配
 
-独立公共 [schema](../../../../../apps/platform-api/prisma/schema.prisma) 持有原 FileAsset 与 `file_upload_sessions` 两模型及 Tenant 反向关系，当前公共版本与迁移链由 [数据计划](../../../../../apps/platform-api/src/platform-data.ts) 固定。文件字段、默认、原 ID、字符串状态和历史 JSON 保留，`fileAssetId` 唯一、原幂等唯一键、会话状态索引及 FileAsset 两个租户索引均沿原来源。组合 schema 的 AI 检查反向关系仍由其所属模块装配。[公共文件迁移](../../../../../apps/platform-api/prisma/migrations/20261118010000_public_files/migration.sql) 用于独立公共库，原组合链不覆盖。
+独立公共 [schema](../../../../../apps/platform-api/prisma/schema.prisma) 持有原 FileAsset 与 `file_upload_sessions` 两模型及 Tenant 反向关系，当前公共版本与迁移链由 [数据计划](../../../../../apps/platform-api/src/platform-data.ts) 固定。文件字段、默认、原 ID、字符串状态和历史 JSON 保留，`fileAssetId` 唯一、原幂等唯一键、会话状态索引及 FileAsset 两个租户索引均沿原来源。组合 schema 的 AI 检查反向关系仍由其所属模块装配。[公共 PostgreSQL 17 初始迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) 用于独立公共库，原组合链不覆盖。
 
 正式包出口 `@rental-os/platform-server/files` 暴露本模块入口。原运行时与仓储使用同一 Prisma 实例，Staff 五组固定场景通过公共应用处理，其他旧合法输入和历史记录由 Rental 的正式 `/file-application-runtime` 选择原兼容分支，并共用公共上传、激活及清理恢复流程。根存储仅要求公共文件能力，业务回调仍接调用方的完整原事务。Staff 的原主体权威由 `RENTAL_FILE_AUTHORITY` 窄 token 提供，组合宿主在实际调用时延迟取得同一 AuthService，避免原 Auth→Platform→Rental→文件构造链回环。缺原 Auth 或文件 ACL 时拒绝受控 Staff 场景。Rental ACL 从 `@rental-os/rental-core/file-access` 消费单源业务规则。组合模块/独立宿主的 Provider、Controller、schema 和迁移由装配负责人统一维护。
 

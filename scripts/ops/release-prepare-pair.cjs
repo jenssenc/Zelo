@@ -106,7 +106,7 @@ function buildWeb({ repo, task, workspace, apiFiles, inputDir, npmLockSha256, de
   const mcpData = selectedMcp ? path.join(inputDir, "api", "packages/mcp-server") : "";
   execFileSync(process.execPath, ["--require", guard, __filename, "--bundle-web", webSource, webDir], {
     cwd: path.join(webSource, "apps/rental-admin"), timeout: 300000, stdio: ["ignore", process.stderr, process.stderr],
-    env: { ...process.env, DATABASE_URL: "mysql://offline:offline@127.0.0.1:1/rental_os_offline", AI_OFFLINE_WRITE_ROOT: task,
+    env: { ...process.env, DATABASE_URL: "postgresql://offline:offline@127.0.0.1:1/rental_os_offline", AI_OFFLINE_WRITE_ROOT: task,
       AI_OFFLINE_AUDIT: audit, TEMP: temp, TMP: temp, TMPDIR: temp, XDG_CACHE_HOME: temp, CORE_DEPLOYMENT_LOCK: lock,
       RENTAL_PUBLIC_AI_DATA_PACKAGE_DIR: publicAiData, RENTAL_MCP_DATA_PACKAGE_DIR: mcpData },
   });

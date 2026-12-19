@@ -127,7 +127,7 @@ export class ReviewedGatewayPriceService {
       await this.db.$transaction(async tx => {
         // Fixed order: tenant configuration -> its profile -> immutable rate /
         // receipt. Re-read AFTER locking, never continue with a stale profile.
-        await tx.$queryRaw(prismaRuntime.sql`SELECT tenantId FROM ai_tenant_model_configurations WHERE tenantId = ${before.principal.tenantId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT "tenantId" FROM ai_tenant_model_configurations WHERE "tenantId" = ${before.principal.tenantId} FOR UPDATE`);
         await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_provider_profiles WHERE id = ${command.configId} FOR UPDATE`);
         if (!isDeepStrictEqual(await this.configuration(tx, before.principal.tenantId, command.configId, command.expectedConfigRevision), snapshot))
           throw new BudgetError('REVISION_CONFLICT');

@@ -1,6 +1,6 @@
 # {{CORE_ID}}
 
-`{{PACKAGE_NAME}}` 是租户范围的“本人条目”Core，包含真实 MySQL 读写、列表/详情/新建/编辑/归档页面、同源 HTTP/OpenAPI、标准包命令和可启动的 API/后台宿主。底座依赖固定于[提交 {{PLATFORM_SHA}}]({{PLATFORM_URL}}/packages/core-contracts/README.md)，精确版本、公开手册摘要与命名空间保存在 [core.scaffold.json](core.scaffold.json)。使用者不需要维护者的私有资料。
+`{{PACKAGE_NAME}}` 是租户范围的“本人条目”Core，包含真实 PostgreSQL 读写、列表/详情/新建/编辑/归档页面、同源 HTTP/OpenAPI、标准包命令和可启动的 API/后台宿主。底座依赖固定于[提交 {{PLATFORM_SHA}}]({{PLATFORM_URL}}/packages/core-contracts/README.md)，精确版本、公开手册摘要与命名空间保存在 [core.scaffold.json](core.scaffold.json)。使用者不需要维护者的私有资料。
 
 条目只属于创建它的当前租户成员；角色中的四项精确权限决定能读、创建、编辑或归档。SaaS 管理员不取得业务身份。包内没有账号、密钥、业务 Seed、默认角色授权、AI 工具或第二套认证实现。
 
@@ -30,7 +30,7 @@ node packages/core-contracts/dist/capabilities.js --repo {{TARGET}} --query Item
 | --- | --- |
 | 字段、状态与输入 | [contracts](src/contracts.ts)，所有请求严格校验，不接受客户端 tenantId/createdBy |
 | 业务与幂等 | [service](src/service.ts)，本人范围、修订条件、归档后不可编辑；同键同输入读取原结果 |
-| 持久化与审计 | [mysql](src/mysql.ts)，原身份锁后取得租户业务锁；条目、回执、平台审计同事务 |
+| 持久化与审计 | [postgres](src/postgres.ts)，原身份锁后取得租户业务锁；条目、回执、平台审计同事务 |
 | 原平台接入 | [platform-host](src/platform-host.ts)，原身份/权限/Core准入/成员/订阅/绑定，不实现新 Guard |
 | 数据就绪和移除 | [data-plan](src/data-plan.ts)、[server](src/server.ts)，原迁移摘要、公共结构观察器及移除依赖读取 |
 | HTTP 与接口资料 | [http](src/http.ts) 的方法、路径和 schema 同时供 [Nest](src/nest.ts)、[OpenAPI](src/openapi.ts) 使用 |
@@ -114,10 +114,10 @@ Core 已提供真实历史与未归档依赖检查。完整移除还需要平台
 description: z.string().trim().max(160).optional(),
 ```
 
-再在 [mysql](src/mysql.ts) 的 `visible_items` CTE 中，紧跟已有标题筛选加一段参数化条件：
+再在 [postgres](src/postgres.ts) 的 `visible_items` CTE 中，紧跟已有标题筛选加一段参数化条件：
 
 ```ts
-${query.description ? sql`AND LOCATE(${query.description}, description) > 0` : empty}
+${query.description ? sql`AND STRPOS("description", ${query.description}) > 0` : empty}
 ```
 
 最后在 [列表页面](admin/index.tsx) 增加 `description` 输入状态、把 `description.trim()` 加入 `listKey`，请求 `params` 加 `description: description.trim() || undefined`，并在 `controls` 加同款带 `aria-label` 的 Input。输入变化同标题一样执行 `setOffset(0)`，保持原页大小、本人范围和当前请求代次。OpenAPI 与 Nest 自动沿同一个 ListQuerySchema 接收字段，不另外抄 DTO。

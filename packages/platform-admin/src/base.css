@@ -10,6 +10,9 @@
   --rental-ui-radius-sm: 6px;
   --rental-ui-radius-lg: 12px;
   --rental-ui-radius-pill: 9999px;
+  --ux-brand-tile: #2563eb;
+  --ux-brand-shadow: 0 2px 4px rgb(0 0 0 / 10%), inset 0 1px 2px #fff5;
+  --ux-panel-shadow: 0 1px 2px rgb(0 0 0 / 3%);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -66,6 +69,7 @@ button, input, textarea, select { font: inherit; }
 /* Both tenant workspaces fill the browser; their content panel keeps the shared radius. */
 .app-frame-stage[data-tenant-console] {
   --rental-workspace-inset: var(--rental-shell-panel-inset);
+  --rental-layout-page-top-gap: var(--rental-tenant-page-top, 16px);
   padding: 0;
   background: var(--rental-sidebar-surface);
 }
@@ -525,6 +529,7 @@ main.app-workspace { background: transparent; }
 .app-frame-stage[data-tenant-console] .app-workspace > .workspace-panel-host > .workspace-panel-content > .workspace-main-panel,
 .app-frame-stage[data-tenant-console] .app-workspace > .copilot-host > .asp-page-column {
   background: var(--rental-shell-panel);
+  border-radius: 16px;
   border-color: var(--rental-shell-border);
 }
 /* The shared content panel owns the edge in both tenant modes. */
@@ -547,7 +552,7 @@ main.app-workspace { background: transparent; }
 }
 .workspace-context-location { display: flex; flex: 1; min-width: 0; align-items: center; gap: var(--space-3); }
 .native-workspace-context { height: var(--rental-layout-context-height); padding-block-start: var(--rental-layout-context-optical-inset); }
-/* Time, utilities, the current page's main action and the panel toggle follow one reading order. */
+/* Keep persistent workspace controls together at the trailing edge. */
 .native-workspace-context.workspace-header { position:relative; height:auto; min-height:var(--rental-layout-context-height); flex:none; display:grid; grid-template-columns:minmax(0, 1fr) auto; grid-template-rows:minmax(var(--rental-layout-context-height), auto); align-items:center; column-gap:var(--space-2); padding:0 var(--rental-layout-context-inline-end) 0 var(--rental-layout-context-inline-start); }
 .workspace-header-location { display:flex; align-items:center; min-width:0; gap:var(--space-2); }
 .workspace-header-commands { display:flex; align-items:center; justify-content:flex-end; gap:var(--space-2); min-width:0; max-width:100%; }
@@ -638,6 +643,13 @@ main.app-workspace { background: transparent; }
 .app-content { min-height: 0; padding: var(--rental-layout-page-top-gap) var(--space-6) var(--space-6); overflow: auto; background: transparent; }
 /* A scrollbar must not repeatedly change the width used to fit list controls. */
 .app-content:not(.ai-operator-host) { scrollbar-gutter: stable; }
+.app-frame-stage[data-tenant-console] .app-content:not(.ai-operator-host) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--rental-shell-muted) 26%, transparent) transparent;
+}
+@media (forced-colors: active) {
+  .app-frame-stage[data-tenant-console] .app-content:not(.ai-operator-host) { scrollbar-color: auto; }
+}
 .content-canvas { width: 100%; container: admin-content / inline-size; }
 
 .page-header { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rental-layout-header-content-gap); min-width: 0; margin-block-end: var(--rental-layout-header-content-gap); }
@@ -1100,6 +1112,11 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 }
 
 .password-change-panel .ant-alert { margin: 20px 0; }
+.app-content .password-change-panel {
+  width: min(100%, 520px); padding: var(--rental-insight-panel-padding);
+  border-color: var(--border); box-shadow: none; background: var(--surface);
+}
+.app-content .password-change-panel .ant-alert:first-child { margin-top: 0; }
 
 /* Login follows the reference's full-page split: illustration left, unframed form right. */
 .login-stage { height: 100dvh; min-height: 0; padding: 0; background: var(--rental-color-bg-container); }
@@ -1117,7 +1134,13 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 /* Keep the small header wordmark bounded before theme tokens are injected. */
 .login-brand img { display: block; width: auto; max-width: 100%; height: var(--rental-login-brand-height, 24px); max-height: var(--rental-login-brand-height, 24px); object-fit: contain; object-position: left center; }
 .login-brand--compact { display: flex; flex: none; margin-bottom: 0; padding-right: 90px; min-height: 36px; }
+.login-brand--platform { gap: 10px; }
 .login-brand--compact.login-brand--platform img { filter: none; }
+.login-brand .zelo-brand-tile {
+  display: grid; place-items: center; width: 35px; height: 35px; flex: none;
+  background: var(--ux-brand-tile); border-radius: 11px; box-shadow: var(--ux-brand-shadow);
+}
+.login-brand .zelo-brand-tile img { width: 29px; height: 29px; max-height: none; }
 .login-form-content { width: min(100%, 400px); align-self: center; margin-block: 0; padding-block: clamp(12px, calc(50dvh - 360px), 220px) 12px; }
 .login-panel-heading h2 { margin: 0 0 10px !important; font-size: var(--rental-login-title-size, 40px) !important; font-weight: var(--rental-login-title-weight, 400) !important; line-height: var(--rental-login-title-line-height, 44px) !important; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .login-card-form .arc-password-field button svg { width: var(--rental-icon-control-size, 16px); height: var(--rental-icon-control-size, 16px); }
@@ -1234,3 +1257,98 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 /* SPACE-05：经营空间切换器的下拉项样式在 .sider-workspace 一节，此处不再重复。 */
 
 /* 圆角形状固定为标准圆弧（border-radius 原生）——用户偏好干净大圆角，不用 corner-shape squircle 的外鼓感。 */
+
+/* A single view strip aligns scoped actions and summary with navigation tabs. */
+@container record-screen (min-width: 840px) {
+  .app-frame-stage[data-tenant-console] .page-header-compact:has(> .page-toolbar-view > .rental-tabs-navigation):has(> .page-context-row):not(:has(> .page-context-row > :is(.page-context,.page-context-tools))) {
+    display: flex; align-items: center; gap: var(--space-3); border-bottom: 1px solid var(--rental-shell-border);
+    & .page-toolbar-view { flex: 1; order: -1; }
+    & .page-context-row { max-width: 45%; }
+  }
+}
+.workspace-home-title {
+  display: flex; align-items: center; gap: 10px; color: var(--rental-shell-muted); white-space: nowrap;
+}
+.workspace-home-title strong, .workspace-header .workspace-breadcrumb-current {
+  color: var(--rental-shell-foreground); font-size: 15px; font-weight: 550; line-height: 22px;
+}
+.workspace-breadcrumb-fallback { overflow: hidden; text-overflow: ellipsis; }
+.workspace-header .ant-breadcrumb { color: var(--text-muted); }
+.workspace-header .breadcrumb-section { gap: 10px; }
+.workspace-header .breadcrumb-section > :is(svg,.rental-animated-icon) { font-size: 18px; width: 18px; height: 18px; }
+.workspace-calendar { margin-inline-start: 12px; padding-inline-start: 12px; border-inline-start: 1px solid var(--rental-shell-border); font-size: 13px; }
+.workspace-header :is(.workspace-ask-assistant,.workspace-copilot-entry[data-companion][aria-expanded="false"]) {
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+  width: auto; height: 31px; padding: 0 11px; gap: 6px; cursor: pointer;
+  border: none; border-radius: var(--rental-ui-radius-button); background: var(--ux-violet-soft);
+  color: var(--ux-violet); font-family: inherit; font-size: 13px; font-weight: 500;
+}
+.workspace-header :is(.workspace-ask-assistant,.workspace-copilot-entry[data-companion]):hover { box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--ux-violet) 25%,transparent); }
+.workspace-ask-assistant:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Workspace controls stay independent of page commands and any business session. */
+.workspace-tools { display: flex; align-items: center; gap: 4px; color: var(--text-secondary); }
+.workspace-tools button, .workspace-view-menu > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer;
+}
+.workspace-tools button { width: 32px; height: 32px; }
+.workspace-tools button:hover, .workspace-view-menu > button:hover { background: var(--surface-muted); color: var(--foreground); }
+.workspace-tools button:focus-visible, .workspace-view-menu > button:focus-visible { outline: 2px solid var(--accent); }
+.workspace-tools button:not(.workspace-view-options) svg, .workspace-view-menu > button svg { width: 17px; height: 17px; stroke-width: 1.65; }
+.workspace-tools .workspace-view-options { width: auto; height: 28px; padding: 0 8px; gap: 5px; color: var(--text-muted); font-size: 12px; }
+.workspace-view-options span:first-child { width: 6px; height: 6px; border-radius: 50%; background: #50bfa1; }
+.workspace-tools i, .workspace-header:has(.workspace-tools) .workspace-header-panel-control::before {
+  content: ""; width: 1px; height: 16px; background: var(--border); margin-inline: 6px;
+}
+.workspace-header:has(.workspace-tools) .workspace-header-panel-control::before { margin-inline: 2px 10px; }
+.native-workspace-context.workspace-header:has(.workspace-tools) { padding-inline: var(--space-6); grid-template-columns: minmax(160px,1fr) fit-content(76%); }
+.workspace-view-menu { min-width: 185px; padding: 6px; color: var(--text-secondary); background: var(--surface-raised); }
+.workspace-view-menu > button, .workspace-view-menu > div { display: flex; width: 100%; justify-content: start; gap: 10px; padding: 9px; font-size: 13px; }
+.workspace-view-menu > div { align-items: center; justify-content: space-between; border-top: 1px solid var(--border); }
+.app-frame-stage:has(.workspace-in-focus) { --rental-workspace-inset: 0px; padding: 0; }
+.app-frame-stage:has(.workspace-in-focus) [data-slot="sidebar"] { display: none; }
+.app-frame-stage:has(.workspace-in-focus) :is(.app-shell, .workspace-main-panel,.asp-page-column) { border: 0; border-radius: 0; }
+.app-frame-stage:has(.workspace-in-focus) .app-workspace { margin: 0; }
+/* Let the form use a full second row on smaller workspaces. Keep the global controls anchored. */
+@container record-screen (max-width: 920px) {
+  .workspace-calendar { display: none; }
+  .native-workspace-context.workspace-header:has(.workspace-tools) {
+    grid-template-columns: minmax(0,1fr) auto auto; column-gap: 4px;
+    & .workspace-header-location { padding-inline-end: 0; }
+    & .workspace-header-commands { display: contents; }
+    & .workspace-header-actions { grid-area: 2 / 1 / 3 / -1; padding-block-end: var(--space-2); }
+    & .workspace-header-utilities { grid-area: 1 / 2; }
+    & .workspace-header-panel-control { position: static; grid-area: 1 / 3; }
+    & .workspace-header-panel-control::before { margin-inline: 6px 10px; }
+  }
+}
+@container record-screen (max-width: 720px) {
+  .native-workspace-context.workspace-header:has(.workspace-tools) { padding-inline: var(--space-4); }
+  .workspace-tools .workspace-focus-toggle:not([aria-pressed="true"]), .workspace-home-title > svg,
+  .workspace-header .ant-breadcrumb ol > li:not(:last-child) { display: none; }
+  .workspace-header :is(.workspace-copilot-entry[data-companion][aria-expanded="false"],.workspace-ask-assistant) { width: 32px; padding: 0; }
+  .companion-label { display: none; }
+}
+@container record-screen (max-width: 540px) {
+  .native-workspace-context.workspace-header:has(.workspace-tools) {
+    padding-inline: 12px 10px;
+    & .workspace-header-panel-control::before { margin-inline: 1px 4px; }
+    & .workspace-header-location { gap: var(--space-2); }
+    & [data-sidebar="trigger"] svg { width: 20px; height: 20px; }
+    & .workspace-home-title strong, & .workspace-breadcrumb-current { font-size: 13px; }
+  }
+  .workspace-tools { gap: 3px; }
+  .workspace-tools i { margin-inline: 1px; }
+  .workspace-tools .workspace-view-options { font-size: 11px; gap: 4px; padding-inline: 4px; }
+}
+@container record-screen (max-width: 359px) {
+  .workspace-tools .workspace-view-options span:nth-child(2), .workspace-tools i, .workspace-header:has(.workspace-tools) .workspace-header-panel-control::before { display: none; }
+}
+.uxd-symbol {
+  display: inline-grid; flex: none; place-items: center; width: 36px; height: 36px;
+  color: var(--rental-status-info-ink); background: var(--rental-status-info-surface);
+  border-radius: var(--rental-ui-radius-button);
+}
+.uxd-symbol[data-tone="success"] { color: var(--rental-status-success-ink); background: var(--rental-status-success-surface); }
+.uxd-symbol[data-tone="warning"] { color: var(--rental-status-warning-ink); background: var(--rental-status-warning-surface); }
+.uxd-symbol[data-tone="violet"] { color: var(--ux-violet); background: var(--ux-violet-soft); }

@@ -57,13 +57,13 @@ export class TaskApprovalAdmissionAuthority implements AiTaskActionPolicyMutatio
         const targets = [this.reference.target, ...(this.reference.replacement ? [this.reference.replacement] : [])]
           .sort((left, right) => left.taskId.localeCompare(right.taskId));
         for (const target of targets) {
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${target.scopeId} AND id = ${target.taskId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${target.scopeId} AND taskId = ${target.taskId} AND id = ${target.runId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_steps WHERE scopeId = ${target.scopeId} AND taskId = ${target.taskId} AND id = ${target.stepId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_quote_selections WHERE scopeId = ${target.scopeId} AND id = ${target.selection.selectionId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_proposals WHERE scopeId = ${target.scopeId} AND taskId = ${target.taskId} AND id = ${target.proposal.proposalId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${target.scopeId}
-            AND sceneCode = ${target.sceneCode} AND sceneVersion = ${target.sceneVersion} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${target.scopeId} AND id = ${target.taskId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${target.scopeId} AND "taskId" = ${target.taskId} AND id = ${target.runId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_steps WHERE "scopeId" = ${target.scopeId} AND "taskId" = ${target.taskId} AND id = ${target.stepId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_quote_selections WHERE "scopeId" = ${target.scopeId} AND id = ${target.selection.selectionId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_proposals WHERE "scopeId" = ${target.scopeId} AND "taskId" = ${target.taskId} AND id = ${target.proposal.proposalId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${target.scopeId}
+            AND "sceneCode" = ${target.sceneCode} AND "sceneVersion" = ${target.sceneVersion} FOR UPDATE`);
         }
         return this.transactions.run(tx, async () => {
           await this.resolve(this.reference.target.taskId, 'configure_action_policy');

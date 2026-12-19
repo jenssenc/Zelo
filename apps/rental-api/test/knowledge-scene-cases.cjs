@@ -16,14 +16,15 @@ function prepareFixture(f) {
   const transaction = f.db.$transaction;
   f.db.$transaction = (consume, options) => transaction(async tx => {
     const query = tx.$queryRaw;
-    tx.$queryRaw = async value => {
+    tx.$queryRaw = async (value, ...values) => {
+      if (Array.isArray(value)) value = require('@rental-os/platform-server/prisma-runtime').prismaRuntime.sql(value, ...values);
       const sql = value.sql.replace(/\s+/gu, ' ').trim();
       state.knowledgeAuditTrace.push(sql);
       await state.knowledgePhase?.(sql);
-      if (sql.includes('FROM `User`')) return [{ id: state.user.id, roleId: null }];
+      if (sql.includes('FROM "User"')) return [{ id: state.user.id, roleId: null }];
       if (sql.includes('FROM auth_sessions')) return state.active ? [{ id: 'session-a' }] : [];
       if (sql.includes('FROM workspace_members')) return state.active ? [{ roleId: null }] : [];
-      if (sql.includes('FROM `UserRole`')) return [];
+      if (sql.includes('FROM "UserRole"')) return [];
       return query(value);
     };
     tx.authSession = { findFirst: async ({ where }) => {
@@ -257,7 +258,7 @@ module.exports = async function knowledgeSceneCases({ t, knowledgeFixture }) {
       }
       const trace = f.state.knowledgeAuditTrace;
       const write = trace.indexOf('operationLog.create');
-      assert(write > trace.findIndex(sql => sql.includes('FROM Tenant') && sql.includes('FOR UPDATE')));
+      assert(write > trace.findIndex(sql => sql.includes('FROM "Tenant"') && sql.includes('FOR UPDATE')));
       assert(write > trace.findIndex(sql => sql.includes('FROM auth_sessions')));
       assert(write > trace.findIndex(sql => sql.includes('FROM platform_core_access_locks')));
       assert(!JSON.stringify(f.state.committedLogs).includes(f.chunk.text));
@@ -271,7 +272,7 @@ module.exports = async function knowledgeSceneCases({ t, knowledgeFixture }) {
       await f.invoke(req => f.binding.withRequest(req, async () => {
         const api = f.scene(req), snapshot = await f.collect(api), before = f.state.committedLogs.length;
         f.state.knowledgePhase = sql => {
-          if (!sql.includes('FROM Tenant') || !sql.includes('FOR UPDATE')) return;
+          if (!sql.includes('FROM "Tenant"') || !sql.includes('FOR UPDATE')) return;
           if (change === 'core') f.state.grant = 'disabled';
           if (change === 'assignment') f.state.assigned = 'unassigned';
           if (change === 'deployment') f.state.available = false;

@@ -3,7 +3,7 @@
  * the current session are checked before delivering any facts to a consumer. */
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
-import { AI_CATEGORY_DRAFT_HTTP_CONTRACTS, AI_CATEGORY_DRAFT_HTTP_SCHEMAS, isRentalCategoryCode,
+import { RENTAL_CATEGORY_TEMPLATE_IDS, AI_CATEGORY_DRAFT_HTTP_CONTRACTS, AI_CATEGORY_DRAFT_HTTP_SCHEMAS, isRentalCategoryCode,
   AI_CATEGORY_PROPOSAL_HTTP, AI_CATEGORY_PROPOSAL_CONTRACTS, AI_CATEGORY_PROPOSAL_SCHEMAS,
   type AiCategoryProposalSource, type AiCategoryProposalReference, type AiCategoryProposalRead,
   type AiCategoryDraftHttpRequests, type AiCategoryDraftHttpResponses, type ApiResult,
@@ -179,7 +179,7 @@ const aiCategoryDraftApi = Object.freeze({
     const value = await original('get', '/platform/rental-categories/capability-catalog', signal);
     if (!object(value) || typeof value.dynamicCreationEnabled !== 'boolean' || !Array.isArray(value.templates)
       || !Array.isArray(value.capabilities) || !Array.isArray(value.pricingStrategies)
-      || value.templates.some(row => !object(row) || !['serialized', 'quantity', 'kit'].includes(String(row.id))
+      || value.templates.some(row => !object(row) || !RENTAL_CATEGORY_TEMPLATE_IDS.some(id => id === row.id)
         || !identifier(row.revision) || !liveDefinition(row.definition))
       || value.capabilities.some(row => !object(row) || !identifier(row.code) || typeof row.label !== 'string'
         || typeof row.implemented !== 'boolean' || row.applicableCategories !== 'all' && !strings(row.applicableCategories))

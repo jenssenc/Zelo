@@ -5,6 +5,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { ApprovedSettingsResultUnknownError, type ApprovedSettingsParticipant, type ApprovedSettingsBinding, type ApprovedSettingsOperationReceipt } from '../rental-adapters/approved-settings-change.ports';
 import { settingsContract } from './approved-settings-contracts';
 import { ApprovedSettingsTaskAuthority, settingsConflict, settingsDenied, type ApprovedSettingsExecutionLease } from './approved-settings-task.authority';
+import { assertOriginalGuiStepDispatchIn } from '../task-gui-step-guard';
 
 export class PrismaApprovedSettingsParticipant implements ApprovedSettingsParticipant {
   private readonly executionLease?: ApprovedSettingsExecutionLease;
@@ -79,6 +80,8 @@ export class PrismaApprovedSettingsParticipant implements ApprovedSettingsPartic
   async authorize(binding: Readonly<ApprovedSettingsBinding>, tx: Prisma.TransactionClient) {
     const current = await this.verify(binding, 'execute', tx), { scopeId, taskId, actionId } = current.consumption;
     if (await tx.aiApprovalConsumption.findUnique({ where: { scopeId_taskId_actionId: { scopeId, taskId, actionId } } })) throw new ApprovedSettingsResultUnknownError();
+    const { task, access, actor } = current.grant;
+    if (access.audience === 'OPERATOR') await assertOriginalGuiStepDispatchIn(tx, task, actor.tenantId, actor.actorId);
   }
 
   private async operation(binding: Readonly<ApprovedSettingsBinding>, expected: Readonly<ApprovedSettingsOperationReceipt>, tx?: Prisma.TransactionClient) {

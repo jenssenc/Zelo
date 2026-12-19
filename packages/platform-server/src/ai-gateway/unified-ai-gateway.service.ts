@@ -10,6 +10,7 @@ import { nativeToolCallSchema, type ResolvedNativeToolResult } from './model-inp
 import type { GatewayAccountingCall } from './gateway-accounting.ports';
 import type { AiDispatchBinding } from './invocation-dispatch.service';
 import type { AiProfileCapability, AiProfileScope } from './provider-profile.ports';
+import type { ProviderRouteDecision } from './provider-router.ports';
 import { GatewayDeadline } from './gateway-deadline';
 import { ModelGatewayError, modelProtocolRequestSchema, modelRequestSchema, modelUsageSchema, modelReasoningEvidenceSchema, modelEmbeddingEvidenceSchema, type GatewayContext, type ModelProtocolRequest, type ModelRequest, type ModelUsage } from './model-gateway.ports';
 import type { UnifiedGatewayPorts, GatewayInvocationResult, GatewayStreamEvent } from './unified-ai-gateway.ports';
@@ -22,8 +23,9 @@ import { retainGatewayCapacityPromise, retainGatewayCapacityIterator } from './g
 type UnresolvedRequest = Omit<ModelRequest, 'model'> & { model?: string };
 type UnresolvedProtocolRequest = Omit<ModelProtocolRequest, 'model'> & { model?: string };
 type IntentExecutionBinding = GatewayTextIntentBinding & { intentHash: string };
+type CompletionAttempt = { budgetStarted: boolean; finishStarted: boolean };
 const textResultSchema = z.object({
-  text: z.string(), usage: modelUsageSchema.optional(),
+  text: z.string().max(128000), usage: modelUsageSchema.optional(),
   toolRequests: z.array(z.never()).max(0).optional()
 }).strict();
 
@@ -158,9 +160,46 @@ export class UnifiedAiGatewayService {
       .some(method => typeof method !== 'function')) throw new ModelGatewayError('CONFIG_INVALID');
   }
 
-  private async reserveBudget(call: GatewayAccountingCall, signal: AbortSignal) {
-    try { return await this.ports.budget.reserve(structuredClone(call)); }
+  private inputBinding(request: ModelProtocolRequest, route: ProviderRouteDecision, streaming: boolean, native?: ResolvedNativeToolResult) {
+    const transport = this.ports.transport;
+    if (!transport || typeof transport[native ? 'invokeNativeToolResult' : streaming ? 'stream' : 'invoke'] !== 'function')
+      throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
+    const value = native
+      ? transport.nativeInputBoundHash?.(structuredClone(request), structuredClone(route), structuredClone(native))
+      : transport.inputBoundHash?.(structuredClone(request), structuredClone(route), streaming);
+    // A protocol without counting can return undefined. A malformed assertion
+    // must never degrade into an unbound reservation or consume a dispatch ID.
+    if (value !== undefined && (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)))
+      throw new ModelGatewayError('CONFIG_INVALID');
+    return value;
+  }
+
+  private async reserveBudget(call: GatewayAccountingCall, life: GatewayDeadline, capture: (id: string) => void) {
+    const signal = life.controller.signal;
+    let pending = false, stopped = false;
+    try {
+      return await life.wait(async () => {
+        // Start tracking only inside the deadline. A timeout before this point has no budget effect.
+        pending = true;
+        let id: string | undefined;
+        try { id = (await this.ports.budget.reserve(structuredClone(call)))?.id; }
+        catch (error) {
+          if (error instanceof ModelGatewayError && ['BUDGET_UNAVAILABLE', 'FORBIDDEN', 'INVALID_REQUEST', 'CONFIG_INVALID'].includes(error.code))
+            pending = false;
+          throw error;
+        }
+        if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,35}$/u.test(id))
+          throw new ModelGatewayError('ACCOUNTING_PENDING');
+        pending = false;
+        if (stopped) {
+          // The caller's cleanup window may already have ended. Observe this one late release independently.
+          await this.ports.budget.abandon(structuredClone(call), id, 'LATE_RESERVATION');
+        } else capture(id);
+        return { id };
+      });
+    }
     catch (error) {
+      if (pending) throw new ModelGatewayError('ACCOUNTING_PENDING');
       const observer = this.ports.observation?.budgetDenied ? this.ports.observation : this.ports.audit;
       if (error instanceof ModelGatewayError && error.code === 'BUDGET_UNAVAILABLE' && observer.budgetDenied && !signal.aborted) {
         // Observation is optional and bounded. Its absence/failure must not
@@ -171,7 +210,41 @@ export class UnifiedAiGatewayService {
         finally { wait.close(); }
       }
       throw error;
+    } finally { stopped = true; }
+  }
+  private async completeCall(life: GatewayDeadline, mode: 'invoke' | 'stream', call: GatewayAccountingCall,
+    reservationId: string, usage: ModelUsage | undefined, attempt: CompletionAttempt) {
+    // Start ownership inside wait: expiry before the callback leaves cleanup
+    // responsible. Once submitted, a lost reply cannot authorize another write.
+    await life.wait(() => {
+      attempt.budgetStarted = true;
+      return usage
+        ? this.ports.budget.settle(structuredClone(call), reservationId, `${mode}:${call.request.callId}`, structuredClone(usage))
+        : this.ports.budget.abandon(structuredClone(call), reservationId, 'USAGE_UNAVAILABLE');
+    });
+    await life.wait(() => {
+      attempt.finishStarted = true;
+      return this.ports.dispatch.finish(structuredClone(call.binding), 'completed');
+    });
+  }
+
+  private async failedCall(life: GatewayDeadline, failure: ModelGatewayError, dispatchStarted: boolean, dispatched: boolean,
+    attempt: CompletionAttempt, completed: boolean,
+    binding?: AiDispatchBinding, call?: GatewayAccountingCall, reservationId?: string) {
+    // A budget dispatch can commit before the final authority check and before transport is entered.
+    let pending = failure.code === 'ACCOUNTING_PENDING' || (dispatchStarted && !dispatched)
+      || (attempt.budgetStarted && !completed);
+    if (call && reservationId && !attempt.budgetStarted) {
+      try {
+        await life.cleanup(() => this.ports.budget.abandon(structuredClone(call), reservationId,
+          dispatchStarted ? 'DISPATCH_UNKNOWN' : 'DISPATCH_NOT_STARTED'));
+      } catch { pending = true; }
     }
+    if (binding && !attempt.finishStarted) {
+      try { await life.cleanup(() => this.ports.dispatch.finish(structuredClone(binding), pending || dispatched ? 'unknown' : 'cancelled')); }
+      catch { pending = true; }
+    }
+    return pending ? new ModelGatewayError('ACCOUNTING_PENDING') : failure;
   }
   private async capacity(context: GatewayContext, profile: import('./provider-profile.ports').AiProviderProfileRecord,
     callId: string, life: GatewayDeadline, capture: (lease: GatewayCapacityLease) => void) {
@@ -286,7 +359,8 @@ export class UnifiedAiGatewayService {
     let scope!: AiProfileScope;
     let binding: AiDispatchBinding | undefined;
     let budgetCall: GatewayAccountingCall | undefined;
-    let admissionId: string | undefined, reservationId: string | undefined, dispatched = false, accounted = false, settled = false, closed = false;
+    let admissionId: string | undefined, reservationId: string | undefined, dispatchStarted = false, dispatched = false, settled = false, closed = false;
+    const completion = { budgetStarted: false, finishStarted: false };
     let capacityLease: GatewayCapacityLease | undefined, capacityTransferred = false;
     try {
       const resolution = structuredClone(await life.wait(() => this.ports.routing.resolve(context, this.required(request))));
@@ -297,6 +371,7 @@ export class UnifiedAiGatewayService {
       const transportRequest = parsedTransportRequest.data;
       request = transportRequest;
       await life.wait(assertNativeCurrent);
+      const countRequestHash = this.inputBinding(transportRequest, route, false, nativeResult);
       const hash = requestFingerprint({ request, routing: gatewayRoutingBinding(resolution), ...(intentBinding ? { intentBinding } : {}),
         ...(nativeResult ? { nativeResult } : {}) });
       if (!this.ports.dispatch || typeof this.ports.dispatch.claim !== 'function' || typeof this.ports.dispatch.finish !== 'function') throw new ModelGatewayError('CONFIG_INVALID');
@@ -327,30 +402,24 @@ export class UnifiedAiGatewayService {
       }
       budgetCall = { context: structuredClone(context), binding: structuredClone(binding), expiresAt: life.expiresAt,
         request: { callId: request.callId, model: transportRequest.model, maxOutputTokens: request.maxOutputTokens, intentHash: intentBinding?.intentHash ?? hash,
-          countRequestHash: nativeResult
-            ? this.ports.transport.nativeInputBoundHash?.(structuredClone(transportRequest), structuredClone(route), structuredClone(nativeResult))
-            : this.ports.transport.inputBoundHash?.(structuredClone(transportRequest), structuredClone(route), false) } };
+          countRequestHash } };
       const call = structuredClone(budgetCall);
-      if (nativeResult && call.request.countRequestHash !== undefined
-        && !/^[a-f0-9]{64}$/u.test(call.request.countRequestHash)) throw new ModelGatewayError('CONFIG_INVALID');
-      const usage = await life.wait(() => this.reserveBudget(call, life.controller.signal).then(record => {
-        if (closed) { void life.cleanup(() => this.ports.budget.abandon(structuredClone(call), record.id, 'LATE_RESERVATION')).catch(() => {}); }
-        else reservationId = record.id;
-        return record;
-      })); reservationId = usage.id;
+      const usage = await this.reserveBudget(call, life, id => { reservationId = id; });
       await life.wait(() => this.ports.audit.append({ callId: request.callId, ...this.attribution(context), event: 'ai.invoke.admitted', status: 'accepted' }));
       await life.wait(() => this.ports.routing.assertCurrent(context, structuredClone(resolution)));
       await life.wait(() => this.assertMediaCurrent(context, transportRequest, life.controller.signal));
       await life.wait(assertNativeCurrent);
-      await life.wait(() => this.ports.budget.dispatch(structuredClone(call), usage.id));
+      await life.wait(() => {
+        dispatchStarted = true;
+        return this.ports.budget.dispatch(structuredClone(call), usage.id);
+      });
       await life.wait(() => this.ports.routing.assertCurrent(context, structuredClone(resolution)));
       await life.wait(() => this.assertMediaCurrent(context, transportRequest, life.controller.signal));
       await life.wait(assertNativeCurrent);
-      dispatched = true;
       const recordUsage = this.usageRecorder(call, usage.id);
       const transportStarted = performance.now();
       const beforeDispatch = () => {
-        if (life.controller.signal.aborted) throw new ModelGatewayError(life.reason() ?? 'CANCELLED');
+        life.assertOpen();
         capacityLease?.assertCurrent?.();
       };
       const invoke = () => nativeResult ? this.ports.transport.invokeNativeToolResult!(structuredClone(context),
@@ -358,17 +427,20 @@ export class UnifiedAiGatewayService {
         : this.ports.transport.invoke(structuredClone(context), structuredClone(transportRequest), structuredClone(route), life.controller.signal, recordUsage, call.request.countRequestHash, beforeDispatch);
       const rawResult = structuredClone(await life.wait(() => {
         capacityLease?.assertCurrent?.();
+        dispatched = true;
         capacityTransferred = true;
         return retainGatewayCapacityPromise(capacityLease, invoke)
           .then(async value => {
             // Pin the returned payload before receipt persistence yields to its owner.
             const result = structuredClone(value);
-            if (result.usage) await recordUsage(result.usage);
+            if (result?.usage) await recordUsage(result.usage);
             return result;
           });
       }));
       await life.wait(() => this.ports.routing.assertCurrent(context, structuredClone(resolution)));
       await life.wait(assertNativeCurrent);
+      if (!rawResult || typeof rawResult.text !== 'string' || rawResult.text.length > 128000)
+        throw new ModelGatewayError('INVALID_RESPONSE');
       const result = intentBinding ? this.textResult(rawResult,
         intentBinding.structuredOutput === true && transportRequest.features?.includes('structuredOutput') === true,
         intentBinding.orderExplainTool === true && transportRequest.features?.includes('tools') === true,
@@ -380,10 +452,7 @@ export class UnifiedAiGatewayService {
           delivery: { mode: 'invoke' as const } })));
       }
       if (life.controller.signal.aborted) throw new ModelGatewayError(life.reason() ?? 'CANCELLED');
-      const reported = result.usage;
-      if (reported) { await life.wait(() => this.ports.budget.settle(structuredClone(call), usage.id, `invoke:${request.callId}`, reported)); accounted = true; }
-      else { await life.wait(() => this.ports.budget.abandon(structuredClone(call), usage.id, 'USAGE_UNAVAILABLE')); accounted = true; }
-      await life.wait(() => this.ports.dispatch.finish(structuredClone(binding!), 'completed'));
+      await this.completeCall(life, 'invoke', call, usage.id, result.usage, completion);
       settled = true;
       await life.wait(() => this.ports.routing.assertCurrent(context, structuredClone(resolution)));
       return { ...result, usageState: result.usage ? 'reported' : 'reconciliation_required' };
@@ -392,16 +461,15 @@ export class UnifiedAiGatewayService {
       const terminalCommitted = settled;
       closed = true;
       settled = true;
-      if (reservationId && !accounted) { const pendingId = reservationId; try { await life.cleanup(() => this.ports.budget.abandon(structuredClone(budgetCall!), pendingId, dispatched ? 'DISPATCH_UNKNOWN' : 'DISPATCH_NOT_STARTED')); accounted = true; } catch { /* durable reconciliation remains pending */ } }
-      if (admissionId && !terminalCommitted) { try { await life.cleanup(() => this.ports.dispatch.finish(structuredClone(binding!), dispatched ? 'unknown' : 'cancelled')); } catch { /* durable state is authoritative */ } }
-      throw failure;
+      throw await this.failedCall(life, failure, dispatchStarted, dispatched, completion, terminalCommitted,
+        admissionId ? binding : undefined, budgetCall, reservationId);
     } finally {
       if (!capacityTransferred) capacityLease?.release();
       closed = true;
       life.close();
       if (!settled && (reservationId || admissionId)) {
-        if (reservationId && !accounted) { const pendingId = reservationId; try { await life.cleanup(() => this.ports.budget.abandon(structuredClone(budgetCall!), pendingId, 'DISPATCH_UNKNOWN')); } catch { /* durable reconciliation remains pending */ } }
-        if (admissionId) { try { await life.cleanup(() => this.ports.dispatch.finish(structuredClone(binding!), dispatched ? 'unknown' : 'cancelled')); } catch { /* durable state is authoritative */ } }
+        if (reservationId && !completion.budgetStarted) { const pendingId = reservationId; try { await life.cleanup(() => this.ports.budget.abandon(structuredClone(budgetCall!), pendingId, 'DISPATCH_UNKNOWN')); } catch { /* durable reconciliation remains pending */ } }
+        if (admissionId && !completion.finishStarted) { try { await life.cleanup(() => this.ports.dispatch.finish(structuredClone(binding!), dispatched ? 'unknown' : 'cancelled')); } catch { /* durable state is authoritative */ } }
       }
     }
   }
@@ -421,7 +489,8 @@ export class UnifiedAiGatewayService {
     let scope!: AiProfileScope;
     let binding: AiDispatchBinding | undefined;
     let budgetCall: GatewayAccountingCall | undefined;
-    let admissionId: string | undefined, reservationId: string | undefined, dispatched = false, accounted = false, settled = false, closed = false;
+    let admissionId: string | undefined, reservationId: string | undefined, dispatchStarted = false, dispatched = false, settled = false, closed = false;
+    const completion = { budgetStarted: false, finishStarted: false };
     let capacityLease: GatewayCapacityLease | undefined, capacityTransferred = false;
     let iterator: AsyncIterator<GatewayStreamEvent> | undefined;
     let sourceDone = false;
@@ -438,6 +507,7 @@ export class UnifiedAiGatewayService {
       if (!parsedTransportRequest.success) throw new ModelGatewayError('INVALID_REQUEST');
       const transportRequest = parsedTransportRequest.data;
       request = transportRequest;
+      const countRequestHash = this.inputBinding(transportRequest, route, true);
       const hash = requestFingerprint({ request, routing: gatewayRoutingBinding(resolution), ...(intentBinding ? { intentBinding } : {}) });
       if (!this.ports.dispatch || typeof this.ports.dispatch.claim !== 'function' || typeof this.ports.dispatch.finish !== 'function') throw new ModelGatewayError('CONFIG_INVALID');
       // Persist readiness before admission/claim/reserve. No presence-only gate.
@@ -463,30 +533,29 @@ export class UnifiedAiGatewayService {
       }
       budgetCall = { context: structuredClone(context), binding: structuredClone(binding), expiresAt: life.expiresAt,
         request: { callId: request.callId, model: transportRequest.model, maxOutputTokens: request.maxOutputTokens, intentHash: intentBinding?.intentHash ?? hash,
-          countRequestHash: this.ports.transport.inputBoundHash?.(structuredClone(transportRequest), structuredClone(route), true) } };
+          countRequestHash } };
       const call = structuredClone(budgetCall);
-      const usage = await life.wait(() => this.reserveBudget(call, life.controller.signal).then(record => {
-        if (closed) { void life.cleanup(() => this.ports.budget.abandon(structuredClone(call), record.id, 'LATE_RESERVATION')).catch(() => {}); }
-        else reservationId = record.id;
-        return record;
-      })); reservationId = usage.id;
+      const usage = await this.reserveBudget(call, life, id => { reservationId = id; });
       await life.wait(() => this.ports.audit.append({ callId: request.callId, ...this.attribution(context), event: 'ai.stream.admitted', status: 'accepted' }));
       await life.wait(() => this.ports.routing.assertCurrent(context, structuredClone(resolution)));
       await life.wait(() => this.assertMediaCurrent(context, transportRequest, life.controller.signal));
-      await life.wait(() => this.ports.budget.dispatch(structuredClone(call), usage.id));
+      await life.wait(() => {
+        dispatchStarted = true;
+        return this.ports.budget.dispatch(structuredClone(call), usage.id);
+      });
       await life.wait(() => this.ports.routing.assertCurrent(context, structuredClone(resolution)));
       await life.wait(() => this.assertMediaCurrent(context, transportRequest, life.controller.signal));
       if (life.controller.signal.aborted) throw new ModelGatewayError(life.reason() ?? 'CANCELLED');
-      dispatched = true;
       const recordUsage = this.usageRecorder(call, usage.id);
       const transportStarted = performance.now();
       let firstText: number | null = null;
       let result: GatewayInvocationResult | undefined;
       const beforeDispatch = () => {
-        if (life.controller.signal.aborted) throw new ModelGatewayError(life.reason() ?? 'CANCELLED');
+        life.assertOpen();
         capacityLease?.assertCurrent?.();
       };
-      capacityLease?.assertCurrent?.();
+      beforeDispatch();
+      dispatched = true;
       iterator = retainGatewayCapacityIterator(this.ports.transport.stream(structuredClone(context), structuredClone(transportRequest), structuredClone(route),
         life.controller.signal, recordUsage, call.request.countRequestHash, beforeDispatch)[Symbol.asyncIterator](), capacityLease);
       capacityTransferred = true;
@@ -524,11 +593,7 @@ export class UnifiedAiGatewayService {
           delivery: { mode: 'stream' as const, eventCount, deltaCount, deltaBytes, deltaHash: deltaDigest.digest('hex') } })));
       }
       if (life.controller.signal.aborted) throw new ModelGatewayError(life.reason() ?? 'CANCELLED');
-      const reported = result.usage;
-      if (reported) { await life.wait(() => this.ports.budget.settle(structuredClone(call), usage.id, `stream:${request.callId}`, reported)); accounted = true; }
-      else { await life.wait(() => this.ports.budget.abandon(structuredClone(call), usage.id, 'USAGE_UNAVAILABLE')); accounted = true; }
-      if (life.controller.signal.aborted) throw new ModelGatewayError(life.reason() ?? 'CANCELLED');
-      await life.wait(() => this.ports.dispatch.finish(structuredClone(binding!), 'completed'));
+      await this.completeCall(life, 'stream', call, usage.id, result.usage, completion);
       settled = true;
       await life.wait(() => this.ports.routing.assertCurrent(context, structuredClone(resolution)));
       if (life.controller.signal.aborted) throw new ModelGatewayError(life.reason() ?? 'CANCELLED');
@@ -538,17 +603,16 @@ export class UnifiedAiGatewayService {
       const terminalCommitted = settled;
       closed = true;
       settled = true;
-      if (reservationId && !accounted) { const pendingId = reservationId; try { await life.cleanup(() => this.ports.budget.abandon(structuredClone(budgetCall!), pendingId, dispatched ? 'DISPATCH_UNKNOWN' : 'DISPATCH_NOT_STARTED')); accounted = true; } catch { /* durable reconciliation remains pending */ } }
-      if (admissionId && !terminalCommitted) { try { await life.cleanup(() => this.ports.dispatch.finish(structuredClone(binding!), dispatched ? 'unknown' : 'cancelled')); } catch { /* durable state is authoritative */ } }
-      throw failure;
+      throw await this.failedCall(life, failure, dispatchStarted, dispatched, completion, terminalCommitted,
+        admissionId ? binding : undefined, budgetCall, reservationId);
     } finally {
       if (!capacityTransferred) capacityLease?.release();
       life.controller.abort();
       closed = true;
       life.close();
       if (!settled) {
-        if (reservationId && !accounted) { const pendingId = reservationId; try { await life.cleanup(() => this.ports.budget.abandon(structuredClone(budgetCall!), pendingId, 'CONSUMER_STOPPED')); } catch { /* durable reconciliation remains pending */ } }
-        if (admissionId) { try { await life.cleanup(() => this.ports.dispatch.finish(structuredClone(binding!), dispatched ? 'unknown' : 'cancelled')); } catch { /* durable state is authoritative */ } }
+        if (reservationId && !completion.budgetStarted) { const pendingId = reservationId; try { await life.cleanup(() => this.ports.budget.abandon(structuredClone(budgetCall!), pendingId, 'CONSUMER_STOPPED')); } catch { /* durable reconciliation remains pending */ } }
+        if (admissionId && !completion.finishStarted) { try { await life.cleanup(() => this.ports.dispatch.finish(structuredClone(binding!), dispatched ? 'unknown' : 'cancelled')); } catch { /* durable state is authoritative */ } }
       }
       if (iterator?.return && !sourceDone) {
         try { await life.cleanup(() => iterator!.return!()); } catch { /* bounded abandonment; durable state remains pending */ }

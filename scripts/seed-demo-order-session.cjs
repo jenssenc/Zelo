@@ -7,7 +7,7 @@ const { PrismaClient } = require("@prisma/client");
 
 async function provision(config) {
   const db = new URL(config.DATABASE_URL);
-  if (db.protocol !== "mysql:" || !["localhost", "127.0.0.1", "[::1]"].includes(db.hostname) || db.pathname !== "/rental_os") throw new Error("Temporary identity is restricted to local rental_os");
+  if (!["postgresql:", "postgres:"].includes(db.protocol) || !["localhost", "127.0.0.1", "[::1]"].includes(db.hostname) || db.pathname !== "/rental_os") throw new Error("Temporary identity is restricted to local rental_os");
   const prisma = new PrismaClient({ datasources: { db: { url: config.DATABASE_URL } } });
   const tenantId = "tenant_001";
   const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { code: true, status: true } });

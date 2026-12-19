@@ -1,6 +1,6 @@
 # 轻量工单 Core 示范
 
-`@rental-os/example-tickets-core`示范一条非租赁业务链，使用租户范围，不需要经营空间、品类、金额或库存。它已有业务服务、清单/API文档生成、MySQL/Nest适配、标准平台宿主及首次设置/列表/新建/详情四页贡献；[独立示范宿主](../../apps/example-tickets-api/README.md)已接授权/HTTP与部署准备，独立标准包安装、MySQL原迁移、授权与业务HTTP、停用重开及持久重启已有实际冒烟，完整工单后台与双Core继续核收。
+`@rental-os/example-tickets-core`示范一条非租赁业务链，使用租户范围，不需要经营空间、品类、金额或库存。它已有业务服务、清单/API文档生成、PostgreSQL/Nest适配、标准平台宿主及首次设置/列表/新建/详情四页贡献；[独立示范宿主](../../apps/example-tickets-api/README.md)已接授权/HTTP与部署准备，固定旧版本的独立标准包安装、原迁移、授权与业务HTTP、停用重开及持久重启已有实际冒烟，完整工单后台与双Core继续核收。
 
 工单创建、分派、开始和关闭显式关闭认证自动重发（`retryAuthentication: false`），一次操作只发送一次写请求。失败继续保留原操作键和输入，结果不明沿原收据读取；列表及详情等只读请求仍可按公共认证规则刷新。[页面与原收据恢复](admin/index.tsx)
 
@@ -36,7 +36,7 @@
 
 兼容更新保留原绑定的 `bindingId/revision/dataVersion`。清单、服务端就绪读取和原业务适配共用 [TICKETS_DATA_READABLE](src/contracts.ts) 核对原绑定版本，不要求它等于当前实现的数据版本。当前物理数据仍须符合所选发行的版本和完整迁移账；可读范围不替代这一检查。重新开通或设置已有绑定不会再次初始化，原操作收据继续保留当时的绑定和执行版本。
 
-需要移除检查时，向 `authority.assessRemoval`传入MySQL正式出口 `readTicketsRemoval`的只读绑定。它先核真实结构，再查询未关闭工单、历史工单和原操作收据是否存在；部署移除检查全Core，可选tenantId仅缩小观察范围。未关闭返回in_flight，保留历史/收据返回history，缺结构返回unknown。全部不存在也只表示Core数据没有阻碍，平台仍须确认已停止新准入、没有在途任务/回调和完整历史依赖。停用不要求清空历史，检查不关闭工单、不删数据，也不批准删除代码。[实际检查](src/mysql.ts) · [平台汇合](../core-host/README.md#移除代码前读取依赖)
+需要移除检查时，向 `authority.assessRemoval`传入PostgreSQL正式出口 `readTicketsRemoval`的只读绑定。它先核真实结构，再查询未关闭工单、历史工单和原操作收据是否存在；部署移除检查全Core，可选tenantId仅缩小观察范围。未关闭返回in_flight，保留历史/收据返回history，缺结构返回unknown。全部不存在也只表示Core数据没有阻碍，平台仍须确认已停止新准入、没有在途任务/回调和完整历史依赖。停用不要求清空历史，检查不关闭工单、不删数据，也不批准删除代码。[实际检查](src/postgres.ts) · [平台汇合](../core-host/README.md#移除代码前读取依赖)
 
 后台直接调用 `createTicketsAdmin()`取得四页贡献并按平台标准注册。默认详情从 `useCorePageHost().params.ticketId`读取框架匹配的登记参数；已有宿主仍可提供自己的受控详情组件。Core不需要自己写React Router适配或修改平台导航，[工单Web宿主](../../apps/example-tickets-admin/README.md)已将注册表交给正式公共应用工厂；原Rental主应用仍沿自己的组合。[页面源码](admin/index.tsx)
 
@@ -56,17 +56,17 @@
 
 本Core的业务权限由同一清单生成，包含分类动作的精确 `categorize` 权限。部署者通过[显式权限登记命令](../../apps/example-tickets-api/README.md)写入公共权限目录，原角色接口即可选择这些精确权限；登记不分配角色或Core。Core作者只维护清单，不另外手写Permission Seed或让页面自行注册权限。
 
-MySQL入口单独从 `@rental-os/example-tickets-core/mysql` 导入 `createMysqlTicketsExecution(client, authority)`，接受实际Prisma交互事务的窄接口。适配只依赖Prisma5的SQL模板/Runtime，不要求生成Rental模型；SQL值全部参数化，查询和写入都含租户条件。`authority.authorize`和`authority.audit`是必须由宿主提供的真实适配，前者取得人员/授权锁并返回受权范围，后者沿原平台审计写同一事务。
+PostgreSQL入口单独从 `@rental-os/example-tickets-core/postgres` 导入 `createPostgresTicketsExecution(client, authority)`，接受实际Prisma交互事务的窄接口。适配只依赖Prisma5的SQL模板/Runtime，不要求生成Rental模型；SQL值全部参数化，查询和写入都含租户条件。`authority.authorize`和`authority.audit`是必须由宿主提供的真实适配，前者取得人员/授权锁并返回受权范围，后者沿原平台审计写同一事务。
 
 锁顺序为人员/当前Core授权与受派成员 → 本租户工单锁行 → 原操作回执/工单变更 → 平台审计。受派成员必须在工单锁之前核定，不能由Core在领域回调中倒序申请人员锁。小样例使用每租户一条工单写锁，保证原操作幂等与收据一起提交；审计、回执或业务失败均抛错回滚。ReadCommitted加原修订条件避免覆盖别人的更新，领域服务不取得整个Prisma client。
 
 authority返回的`revalidate()`在提交前复核同一原会话/订阅等期限。锁定行不会阻止时间流逝，等待后失效必须回滚；不能重新借用平台身份或另一会话使原操作继续。
 
-需要加入原批准事务的宿主调用 `composeTicketsPlatformHost(...).withTransaction(native, consume, before?)`。`native`须为该宿主已开启的交互事务；回调取得同一`TicketsService`，内部不另开事务、不提交或回滚。`before`可固定可信主体和精确动作，在批准消费前先按原顺序取得人员/授权与工单锁，防止将并发出现的旧收据当作本次提交。异常由外层owner回滚；每次调用及参加者退出前复核当前授权，服务/仓储不能逃出回调复用，也不允许未等待的业务调用。底层同名入口由`/mysql`提供，仍须真实授权与审计。可选示例见[AI与业务接入](examples/ai-integration/README.md)。
+需要加入原批准事务的宿主调用 `composeTicketsPlatformHost(...).withTransaction(native, consume, before?)`。`native`须为该宿主已开启的交互事务；回调取得同一`TicketsService`，内部不另开事务、不提交或回滚。`before`可固定可信主体和精确动作，在批准消费前先按原顺序取得人员/授权与工单锁，防止将并发出现的旧收据当作本次提交。异常由外层owner回滚；每次调用及参加者退出前复核当前授权，服务/仓储不能逃出回调复用，也不允许未等待的业务调用。底层同名入口由`/postgres`提供，仍须真实授权与审计。可选示例见[AI与业务接入](examples/ai-integration/README.md)。
 
 `migrations/001-tickets.sql`只创建这个Core的三张表。仅在目标组合选择本Core并完成部署授权后应用；无Core宿主不执行，停用也不删表或清收据。迁移SHA-256在清单生成器固定，本包局部gitattributes保证LF；已发布迁移不可改写。
 
-`readTicketsPhysicalData(reader)`由同一MySQL正式出口提供，读取三表的真实列类型/空值/排序规则、InnoDB、复合主键和查询索引、受执行的状态/修订CHECK及原操作外键。只有本版所需结构全部满足才返回数据版本、观察时间与结构摘要，缺项返回undefined；不读业务数据或执行DDL。MySQL的冗余括号、字符引入符及原CHECK包装按表达式结构核对，不能只删字符后误把不同约束当等价。额外非唯一索引可用于调优，额外唯一/业务约束须按数据版本处理。[检查源码](src/mysql.ts)
+`readTicketsPhysicalData(reader)`由同一PostgreSQL正式出口提供，读取三表的真实列类型、空值、默认值、复合主键和查询索引、受执行的状态/修订CHECK及原操作外键。只有本版所需结构全部满足才返回数据版本、观察时间与结构摘要，缺项返回undefined；不读业务数据或执行DDL。PostgreSQL的原CHECK包装按表达式结构核对，不能只删字符后误把不同约束当等价。额外非唯一索引可用于调优，额外唯一/业务约束须按数据版本处理。[检查源码](src/postgres.ts)
 
 宿主把该函数传给[原迁移账读取器](../core-host/README.md#读取原迁移账与实际结构)的本Core `readPhysical`，同时提供已登记的Prisma迁移名称。独立工单及双Core宿主消费这一适配，完成收据与物理观察分别核对；未完/缺失/错误迁移都不能据此开放业务，包校验不代替真实数据库观察。
 
@@ -76,7 +76,7 @@ authority返回的`revalidate()`在提交前复核同一原会话/订阅等期�
 
 当前包候选 `0.3.0` 用“工单分类”演示完整扩展；此前发行及 SQL 原字节保持。普通/内置 AI 数据候选为 `0.2.0`，MCP 数据候选为 `0.2.1`。迁移链分别为 `001 → 003` 与 `001 → 002 → 003`；所选宿主仍沿原完整包/锁和迁移账验证，不能只改数据库版本字符串。旧绑定的可读范围只声明兼容，不代替新物理结构就绪。
 
-1. 从完整固定公开 Zelo 提交读取[合同](src/contracts.ts)、[HTTP](src/http.ts)、[业务服务](src/service.ts)、[MySQL参加者](src/mysql.ts)、[后台](admin/index.tsx)和[清单](src/manifest.ts)。不需要私有资料或维护者环境。先用[同源能力索引和变更计划](../core-contracts/README.md#编程-agent-的同源变更计划和-ai-输入校验)列出来源、受影响消费者及缺项；计划不代表运行兼容或授权。
+1. 从完整固定公开 Zelo 提交读取[合同](src/contracts.ts)、[HTTP](src/http.ts)、[业务服务](src/service.ts)、[PostgreSQL参加者](src/postgres.ts)、[后台](admin/index.tsx)和[清单](src/manifest.ts)。不需要私有资料或维护者环境。先用[同源能力索引和变更计划](../core-contracts/README.md#编程-agent-的同源变更计划和-ai-输入校验)列出来源、受影响消费者及缺项；计划不代表运行兼容或授权。
 2. `TicketCategorySchema` 为字段唯一来源，`CategorizeTicketSchema` 复用原操作键、对象 ID 和修订。当前记录明确 `null` 表示未分类；旧收据未带字段时仍保持缺失。`categorize` 仅改变 open 工单，精确权限 `example-tickets:ticket:categorize` 必须显式给当前角色，不授予默认角色或通配符。没有该权限时服务端拒绝，页面不提供保存。
 3. 仅追加 [003-ticket-category.sql](migrations/003-ticket-category.sql)，稳定迁移ID为`tickets.schema-003-category`，使Prisma目录顺序保持在原`initial`和选装`mcp-tenant`之后。原001/002及账名不改，历史包和来源摘要不扩写。通过正式部署准备器组合所选包，按[宿主步骤](../../apps/example-tickets-api/README.md)在获准的独占数据库迁移，再重新绑定/读回原版本；不要在生产库手工补列。新实现需要category真实列，未迁移时保持不可用。新候选回退须先核旧实现能否接受新结构，不能删除迁移账冒充回滚。
 4. 页面复用 `useCoreForm`、`SaveButton` 与原操作恢复。分类修改走同源HTTP，写请求不自动重发，结果不明先读原收据；字段保存、刷新与后续详情均读实际持久值。公共数据、根宿主和其他Core不需要理解分类枚举。
@@ -154,7 +154,7 @@ npm run pack:core -w @rental-os/example-tickets-core -- <Core仓库HTTPS地址> 
 
 [生成器](src/openapi.ts)从相同Zod/HTTP合同生成OpenAPI贡献，复用公共`coreOpenApiSchema`，不手工维护另一套字段。输出可给平台`composeCoreOpenApi`组合，也可随包离线阅读；标准包检查会核路径/schema命名空间和本地引用。单工单宿主已通过真实Controller装配、授权/成员分配、普通业务、原收据及跨租户拒绝冒烟；其他宿主按自己的组合核验。
 
-分页实现使用单条MySQL8 CTE，正文和COUNT共用可见集合及语句快照；成员读取和总数均限定创建者/受派者，read.all只扩大到本租户。LEFT JOIN保留空末页的真实总数，total单独解析，不混入严格工单对象。读取不创建Core锁行、工单、收据或审计。[分页合同](src/contracts.ts) · [仓储](src/mysql.ts)
+分页实现使用单条PostgreSQL 17 CTE，正文和COUNT共用可见集合及语句快照；成员读取和总数均限定创建者/受派者，read.all只扩大到本租户。LEFT JOIN保留空末页的真实总数，total单独解析，不混入严格工单对象。读取不创建Core锁行、工单、收据或审计。[分页合同](src/contracts.ts) · [仓储](src/postgres.ts)
 
 分派筛选使用原工单的 `assigneeId`：`assignment=assigned` 只读取已有受派成员的工单，`assignment=unassigned` 只读取尚未分派的工单。省略此项读取全部当前可见范围，清除或切换筛选回到首页。分派条件与标题、状态一起作用于同一分页正文和总数，顶部状态汇总仍读取当前可见全部工单。查询不接收租户或成员范围，不改变原 `read / read.all` 权限与创建者/受派者可见条件。
 
@@ -176,6 +176,6 @@ npm run pack:core -w @rental-os/example-tickets-core -- <Core仓库HTTPS地址> 
 
 ## 源码与验证入口
 
-[index](src/index.ts) → [业务schema](src/contracts.ts)/[服务](src/service.ts)/[服务端注册](src/server.ts)/[发行清单](src/manifest.ts)。[Nest入口](src/nest.ts) → 同一[HTTP合同](src/http.ts)与服务，[OpenAPI](src/openapi.ts)及[元数据命令](src/metadata.ts)供离线资料。[MySQL私有适配](src/mysql.ts) → [独立迁移](migrations/001-tickets.sql)。公开领域出口不依赖Rental/Nest/Prisma；私有mysql/nest出口才读取对应依赖。
+[index](src/index.ts) → [业务schema](src/contracts.ts)/[服务](src/service.ts)/[服务端注册](src/server.ts)/[发行清单](src/manifest.ts)。[Nest入口](src/nest.ts) → 同一[HTTP合同](src/http.ts)与服务，[OpenAPI](src/openapi.ts)及[元数据命令](src/metadata.ts)供离线资料。[PostgreSQL私有适配](src/postgres.ts) → [独立迁移](migrations/001-tickets.sql)。公开领域出口不依赖Rental/Nest/Prisma；私有postgres/nest出口才读取对应依赖。
 
-类型与反向依赖检查、原SQL事务定向验证覆盖完整业务链、当前权限/租户拒绝、修订/同键收据、审计失败回滚及参数化。早期0.1.1标准包已在独立Windows宿主安装，使用真实MySQL8.4和公共40模型Client完成授权、绑定、创建/分派/开始/关闭、跨租户拒绝、撤权及停用重开。API和数据库重启后原业务、绑定及原操作收据保持，重读或复用原键不递增修订、不再次初始化。完整工单Web、同宿主Rental并存、独立更新和Linux镜像另按对应组合核验。验证复用必要类型和定向冒烟。
+类型与反向依赖检查、原SQL事务定向验证覆盖完整业务链、当前权限/租户拒绝、修订/同键收据、审计失败回滚及参数化。早期0.1.1标准包的[固定历史验收](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/packages/example-tickets-core/README.md#源码与验证入口)已在独立Windows宿主安装，使用原MySQL8.4（已归档，不能作为当前PostgreSQL 17证据）和公共40模型Client完成授权、绑定、创建/分派/开始/关闭、跨租户拒绝、撤权及停用重开。API和数据库重启后原业务、绑定及原操作收据保持，重读或复用原键不递增修订、不再次初始化。完整工单Web、同宿主Rental并存、独立更新和Linux镜像另按对应组合核验。验证复用必要类型和定向冒烟。

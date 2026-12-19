@@ -6,17 +6,16 @@
     "package.json",
     "package.public.json",
     "prisma-public/.gitattributes",
-    "prisma-public/20261126000000-initial.sql",
-    "prisma-public/20261204000000-collaboration.sql",
+    "prisma-public/20261219000000-pg-initial.sql",
+    "prisma-public/20261220000000-pg-collaboration.sql",
     "prisma-public/provenance.json",
     "prisma-public/schema.prisma",
     "public-source-files.json",
     "src/public-data-admission.ts",
     "src/public-data-package.ts",
     "src/public-data.ts",
-    "src/public-mysql-data.ts",
+    "src/public-postgres-data.ts",
     "tsconfig.json",
-    "tsconfig.public.json",
-    "prisma-public/20261204010000-collaboration-policy.sql"
+    "tsconfig.public.json"
   ]
 }

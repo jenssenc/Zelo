@@ -9,11 +9,11 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
 import { canManagePublicResource } from "../../application-access";
-import { InsightMetrics } from "../../components/InsightMetrics";
+import { ContentTransition } from "../../components/workspace/ContentTransition";
 import { QueryState } from "../../components/QueryState";
 import { SettingsWorkspace } from "../../components/settings/SettingsWorkspace";
 import { Alert, App, Button, ConfirmAction, DataTableText, Drawer, Form, FormSection, Input,
-  ListFilters, ListSection, Result, SaveButton, Segmented, Select, Switch, Table, useListFilter } from "../../components/ui";
+  ListFilters, ListSection, Result, SaveButton, Tabs, Select, Switch, Table, useListFilter } from "../../components/ui";
 import { EditOutlined, PlusOutlined } from "../../components/ui/icons";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { ManagementPageHeading, usePublicManagementCoreAdapter, type ManagementHeading, type ManagementRoleDefaults } from "./management-adapter";
@@ -194,11 +194,11 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
   if ((routeEdit || routeAction) && id && roles.data && !roles.data.some(role => role.id === id)) return <Result status="404" title="404" />;
 
   return <>
-    <Heading title={t("角色权限管理")} summary={<InsightMetrics items={[{ label: t("角色"), value: roleView === "matrix" ? roles.data?.length : roleFilter.rows.length }, { label: t("权限模块"), value: permissions.data?.length }]} />}
-      view={<Segmented aria-label={t("角色视图")} value={roleView} onChange={value => setRoleView(String(value))} options={[{ value: "matrix", label: t("权限对照") }, { value: "list", label: t("角色列表") }]} />}
-      extra={<Button type="primary" icon={<PlusOutlined />} disabled={save.isPending || !roles.data || !permissions.data || Boolean(roles.error || permissions.error)} onClick={() => openEditor()}>{t("新增角色")}</Button>} />
+    <Heading title={t("角色权限")} toolsPlacement="view"
+      view={<Tabs aria-label={t("角色视图")} activeKey={roleView} onChange={setRoleView} items={[{ key: "matrix", label: t("权限对照") }, { key: "list", label: t("角色列表") }]} />}
+      tools={<Button type="primary" icon={<PlusOutlined />} disabled={save.isPending || !roles.data || !permissions.data || Boolean(roles.error || permissions.error)} onClick={() => openEditor()}>{t("新增角色")}</Button>} />
     <QueryState loading={roles.isLoading || permissions.isLoading} error={roles.error ?? permissions.error}>
-      <p className={accessStyles.scopeNotice}><Info size={14} aria-hidden="true" />{t("决定操作获准后可访问的数据边界。当前空间隔离已强制生效；组织/本人范围仍需各业务模块逐项接入。")}</p>
+      <ContentTransition value={roleView}>
       <div hidden={roleView !== "matrix"}><PermissionMatrix roles={roles.data ?? []} modules={permissions.data ?? []} onEdit={openEditor} draft={permissionDraft} onDraftChange={setPermissionDraft}
         busy={roles.isFetching || permissions.isFetching || save.isPending} onRefresh={() => Promise.all([roles.refetch({ throwOnError: true }), permissions.refetch({ throwOnError: true })])} /></div>
       {roleView === "list" && <ListSection controls={<ListFilters filter={roleFilter} placeholder="角色名称或编码" options={[{ value: "active", label: "已启用" }, { value: "disabled", label: "已停用" }]} />}>
@@ -211,6 +211,8 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
           { title: t("操作"), fixed: "right", width: 170, render: (_, record) => record.fixedAllPermissions ? <Tag>{t("系统预设")}</Tag> : <Space size={0}><Button type="link" icon={<EditOutlined />} onClick={() => openEditor(record)}>{t("编辑")}</Button><ConfirmAction label={t("删除")} disabled={remove.isPending} prompt={<>{`${t("删除角色")} ${record.name}？`} {t("已分配给账号或空间的角色不能删除。")}</>} onConfirm={() => remove.mutateAsync(record.id)} /></Space> }
         ]} />
       </ListSection>}
+      </ContentTransition>
+      <p className={accessStyles.scopeNotice}><Info size={14} aria-hidden="true" />{t("决定操作获准后可访问的数据边界。当前空间隔离已强制生效；组织/本人范围仍需各业务模块逐项接入。")}</p>
     </QueryState>
 
     <Drawer title={readOnlyRole ? t("查看角色") : editing ? t("编辑角色") : t("新增角色")} open={open} size="large" destroyOnHidden

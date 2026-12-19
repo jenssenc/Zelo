@@ -1,6 +1,6 @@
 # Rental 养护工单页面
 
-本模块提供养护工单列表、看板、详情、历史、归还处置及原操作表单。页面通过公共 `CorePage` 声明主操作，表单通过 `useCoreForm` 共用确认与原生提交。HTTP、权限和经营空间来自宿主当前会话。前端入口的同伴依赖按原宿主版本声明为可选，领域总出口不会加载 React、后台或 MySQL 适配。
+本模块提供养护工单列表、看板、详情、历史、归还处置及原操作表单。页面通过公共 `CorePage` 声明主操作，表单通过 `useCoreForm` 共用确认与原生提交。HTTP、权限和经营空间来自宿主当前会话。前端入口的同伴依赖按原宿主版本声明为可选，领域总出口不会加载 React、后台或 PostgreSQL 适配。
 
 ## 接入
 
@@ -30,7 +30,7 @@
 | [MaintenanceWorkOrdersPage.tsx](<MaintenanceWorkOrdersPage.tsx>) | 原列表、详情、归还处置及六类表单，供标准贡献和原宿主共同消费 |
 | [WorkOrderBoard.tsx](<WorkOrderBoard.tsx>)、[看板策略](<workOrderBoardPolicy.ts>) | 将受权工单映射到公共看板，手势请求原派工、开始、提交、验收或取消动作 |
 | [client.ts](<client.ts>) | 工单及关联库存处置的十二个原 HTTP 方法，原 [rentalCoreApi](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/admin/src/api/rentalCore.ts>) 转接同一工厂 |
-| [HTTP 入口](<../../src/http-core.controller.ts>) → [应用接点](<../../src/http-applications.ts>) → [原核心服务](<../../src/mysql-core-runtime.ts>) → [事实仓储](<../../src/mysql-core-facts.ts>) | 原 Guard/ALS 身份、租户/空间/地点与资料范围、工单状态和库存事务 |
+| [HTTP 入口](<../../src/http-core.controller.ts>) → [应用接点](<../../src/http-applications.ts>) → [原核心服务](<../../src/postgres-core-runtime.ts>) → [事实仓储](<../../src/postgres-core-facts.ts>) | 原 Guard/ALS 身份、租户/空间/地点与资料范围、工单状态和库存事务 |
 
 公共 [UI 出口](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/components/ui/index.ts>) 提供原列表、详情栈、表单、浮层及看板。[CorePage](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/core/CorePage.tsx>)负责当前页操作，[useCoreForm](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/core/useCoreForm.ts>)负责真实提交、等待、失败及草稿快照。看板素材与构建适配的来源见[公共看板说明](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/components/kanban-board/SOURCE.md>)。
 
@@ -62,3 +62,13 @@ node --no-compilation-cache --test tests/admin-work-order-board.test.cjs
 ```
 
 [既有冒烟](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/tests/admin-work-order-board.test.cjs>)覆盖原流转门槛、筛选后个人排序、旧宿主薄适配、弹窗退出与提交、重复提交、迟到校验，以及保留看板的实际键盘处理。浏览器、真实 HTTP/数据库与标准组合验收按实际环境核对；公共接入步骤见[Core接入手册](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/core-contracts/README.md#%E4%BA%94%E6%AD%A5%E5%BF%AB%E9%80%9F%E6%8E%A5%E5%85%A5>)。
+
+## 已验收工单成本
+
+已开通资产生命周期 Pro 的经营空间可在已完成工单详情登记结算成本。每份工单保存原币种、签发方、凭证号、行号、含税金额、其中税额、服务期间和分类依据。操作员可按权限保存、提交、退回、确认或追加更正。分类合计必须等于凭证行合计。确认后，原签发方、凭证号和行号的组合保留在原工单，其他工单不能重复消费。页面按营业时区展示服务期间，可查看最近 50 次修订及前后记录。
+
+普通查询与提交同时核验工单读取权、成本权限和当前工单与资产范围。付款由财务流程办理。响应丢失可在工单页核对本人原操作号，商户停用该 Pro 方向后仍可按当前权限核原收据。[成本存储](../../prisma/README.md#养护工单成本)
+
+同一笔结算涉及多件单件资产时，在一张成本记录中选择受益工单，包含当前工单。每件资产对应一张已验收工单。可按资产件数均分，也可逐件填写实际服务分钟数。系统以稳定的资产标识顺序分配尾差，逐件保存权重、总额、资本化及日常费用。比如 100 元按 2 比 1 分配为 66.67 和 33.33 元。更正可重新分摊，历史修订与原操作恢复继续检查当时参与的工单和资产是否在当前可见范围内。
+
+在成本详情选择截至时点可查看当时已确认的修订及逐件分摊。查询依据实际登记时间，同一毫秒按修订先后选最后一次记录，后续更正保留在当前视图。历史结果按当前工单、资产及参与分摊的对象范围核验。

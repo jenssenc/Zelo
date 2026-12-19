@@ -159,12 +159,19 @@ export class TaskRecoverySession {
   private request: AbortController | null = null;
   private held: string | null = null;
   private state = initial();
+  private reviewSourceKey: string | null = null;
+  private observationOrigin: 'review' | 'original' | null = null;
   private readonly listeners = new Set<() => void>();
   constructor(private readonly input: { taskId: string; locate: TaskRecoveryLocator | null; port: TaskRecoveryPort;
-    store: TaskRecoveryStore; current(): boolean; onAccessDenied?(): void }) {
+    store: TaskRecoveryStore; current(): boolean; onAccessDenied?(): void;
+    /** Optional current-view restrictions only narrow the original server's
+     * actions. A task observation is not a recovery or execution grant. */
+    sourceKey?(): string; canExecute?(): boolean }) {
     if (!id(input.taskId)) throw Error('AI_INVALID_INPUT');
   }
   snapshot = () => this.state;
+  reviewCurrent = () => this.reviewSourceKey !== null && this.reviewSourceKey === (this.input.sourceKey?.() ?? '');
+  observationCurrent = () => this.observationOrigin === 'original' || this.observationOrigin === 'review' && this.reviewCurrent();
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish(patch: Partial<TaskRecoveryState>) { this.state = { ...this.state, ...patch }; this.listeners.forEach(listener => listener()); }
   private check(signal?: AbortSignal, generation = this.generation) {
@@ -193,6 +200,8 @@ export class TaskRecoverySession {
   }
   activate() { this.active = true; try { this.restore(); } catch { /* The invalid journal is shown and blocks writes. */ } }
   suspend() { this.generation++; this.request?.abort(); this.request = null;
+    this.reviewSourceKey = null;
+    this.observationOrigin = null;
     this.publish({ busy: null, review: null, observation: null, outcome: null, takeoverReceipt: null, error: null }); }
   dispose() { this.active = false; this.suspend(); }
   private async perform(kind: NonNullable<TaskRecoveryState['busy']>, work: (signal: AbortSignal) => Promise<void>) {
@@ -213,29 +222,36 @@ export class TaskRecoverySession {
   }
   async inspect() {
     return this.perform('inspect', async signal => {
+      this.reviewSourceKey = null;
+      this.observationOrigin = null;
+      const sourceKey = this.input.sourceKey?.() ?? '';
       this.restore();
       if (this.state.invalid || this.state.original && !this.state.resolved) throw Error('AI_RESULT_UNKNOWN');
       if (!this.input.locate) throw Error('AI_RESOURCE_UNAVAILABLE');
       this.publish({ review: null, observation: null, outcome: this.state.resolved && this.state.outcome?.kind === 'not_started'
         ? this.state.outcome : null, takeoverReceipt: null });
       const review = target(await this.input.locate(this.input.taskId, signal), this.input.taskId); this.check(signal); this.restore();
+      if ((this.input.sourceKey?.() ?? '') !== sourceKey) throw Error('AI_REVISION_CONFLICT');
       if (this.state.invalid || this.state.original && !this.state.resolved) throw Error('AI_RESULT_UNKNOWN');
+      this.reviewSourceKey = sourceKey;
+      this.observationOrigin = 'review';
       this.publish({ review, observation: review.snapshot });
     });
   }
   async execute(action: TaskRecoveryAction) {
     return this.perform(action, async signal => {
       const review = this.state.review; this.restore();
-      if (!review || !this.input.locate || this.state.invalid || this.state.original && !this.state.resolved
+      if (!review || !this.reviewCurrent() || this.input.canExecute?.() === false || !this.input.locate || this.state.invalid || this.state.original && !this.state.resolved
         || !review.actions.includes(action)) throw Error('AI_RESOURCE_UNAVAILABLE');
       const fresh = target(await this.input.locate(this.input.taskId, signal), this.input.taskId); this.check(signal);
-      if (!sameTaskRecovery(review, fresh) || !fresh.actions.includes(action) || !fresh.snapshot.plan)
+      if (!this.reviewCurrent() || this.input.canExecute?.() === false || !sameTaskRecovery(review, fresh) || !fresh.actions.includes(action) || !fresh.snapshot.plan)
         throw Error('AI_REVISION_CONFLICT');
       const operation = parseTaskRecoveryOperation({ taskId: this.input.taskId, runId: fresh.snapshot.run.runId,
         planHash: fresh.snapshot.plan.planHash, original: fresh.original, action, expectedTaskRevision: fresh.snapshot.task.revision,
         expectedRunRevision: fresh.snapshot.run.revision, expectedFencingToken: fresh.snapshot.run.fencingToken }, this.input.taskId);
       await this.input.store.exclusive(() => {
         this.check(signal); this.restore();
+        if (!this.reviewCurrent() || this.input.canExecute?.() === false) throw Error('AI_REVISION_CONFLICT');
         const sameOriginal = this.state.original && sameTaskRecovery(this.state.original, operation);
         const knownUnstarted = sameOriginal && this.state.resolved && this.state.outcome?.kind === 'not_started';
         if (this.state.invalid || this.state.original && (!this.state.resolved || sameOriginal && !knownUnstarted))
@@ -257,6 +273,7 @@ export class TaskRecoverySession {
         this.held = raw; this.publish({ invalid: false });
       });
       this.check(signal); this.unchanged();
+      if (!this.reviewCurrent() || this.input.canExecute?.() === false) throw Error('AI_REVISION_CONFLICT');
       const outcome = parseTaskRecoveryOutcome(await this.input.port.execute(action, fresh, signal)); this.check(signal);
       this.unchanged();
       this.publish({ outcome, resolved: outcome.kind === 'not_started' || !['unknown', 'unavailable'].includes(outcome.outcome.status) });
@@ -270,6 +287,7 @@ export class TaskRecoverySession {
     return this.perform('read', async signal => {
       const original = this.restore();
       if (!original) throw Error('AI_OPERATION_LOCATOR_UNAVAILABLE');
+      this.observationOrigin = null;
       this.publish({ review: null, observation: null, takeoverReceipt: null });
       const receipt = original.action === 'takeover' ? parseTaskTakeoverReceipt(
         await this.input.port.takeoverReceipt(structuredClone(original), signal), original) : null;
@@ -278,6 +296,7 @@ export class TaskRecoverySession {
       const observation = parseTaskRecoverySnapshot(await this.input.port.snapshot(original.original, original.taskId, original.runId, signal),
         original.taskId, original.runId); this.check(signal);
       const resolved = terminalObservation(observation) || this.state.resolved;
+      this.observationOrigin = 'original';
       this.publish({ observation, takeoverReceipt: receipt, resolved });
       // Reading the held original remains legal after a competing journal
       // change. That change never grants dispatch or removes the other tab's key.

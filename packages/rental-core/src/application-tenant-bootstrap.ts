@@ -8,11 +8,11 @@ import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
-import { createMysqlCoreDeploymentAdmission } from "@rental-os/core-host/mysql-deployment-admission";
+import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import { RENTAL_CATEGORY_DEFINITIONS, isRentalCategoryCode } from "./contracts";
 import { RENTAL_CORE_ID } from "./core-identity";
-import type { RentalCoreService } from "./mysql-core-runtime";
-import type { RentalWorkspaceManagementDatabase, RentalWorkspaceManagementRepository } from "./mysql-workspace-management";
+import type { RentalCoreService } from "./postgres-core-runtime";
+import type { RentalWorkspaceManagementDatabase, RentalWorkspaceManagementRepository } from "./postgres-workspace-management";
 import { createRentalTenantBootstrapPreview, type createRentalTenantBootstrapSeed } from "./tenant-bootstrap-defaults";
 import type { TenantBootstrapPreview, TenantBootstrapRequest, TenantBootstrapResult } from "./tenant-bootstrap-contracts";
 
@@ -113,7 +113,7 @@ export class RentalTenantBootstrapApplication {
         throw new ForbiddenException("当前SaaS租户初始化权限或会话已变化");
       }
       await this.input.deploymentForTransaction(transaction).requireAvailable(RENTAL_CORE_ID, user.tenantId);
-      await createMysqlCoreDeploymentAdmission(transaction).requireAccepting(RENTAL_CORE_ID);
+      await createPostgresCoreDeploymentAdmission(transaction).requireAccepting(RENTAL_CORE_ID);
     };
     await verify(lease.user);
     return async () => verify(await lease.revalidate());

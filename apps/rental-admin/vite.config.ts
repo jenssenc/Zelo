@@ -102,6 +102,9 @@ export default defineConfig(({ mode }) => {
     ],
     css: { postcss: { plugins: platform.postcss } },
     resolve: { alias: platform.alias, extensions: platform.extensions },
+    // The linked Core's declared AI metadata export is CommonJS. Prebundle
+    // this browser consumer, without copying its TS or loading the Runtime.
+    optimizeDeps: { include: ["@rental-os/rental-core/ai"] },
     server: {
       port: Number(process.env.PORT ?? 5178),
       proxy: { "/api": { target: apiProxyTarget(env), changeOrigin: true } },

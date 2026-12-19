@@ -7,19 +7,20 @@ import {
 import { getRentalHumanRequestIdentity as getRequestIdentity } from "./server-fact-context";
 import { enabledOrganizationSubtreeIds } from "@rental-os/platform-server/organization-location-scope";
 import { RentalCoreConfigRepository, type RentalCoreConfigurationStorage,
-  type RentalCoreConfigurationTransaction, type RentalCoreConfigurationContacts } from "./mysql-core-configuration";
+  type RentalCoreConfigurationTransaction, type RentalCoreConfigurationContacts } from "./postgres-core-configuration";
 import { RentalBusinessConfigRepository, type RentalBusinessConfigurationStorage,
-  type RentalBusinessConfigurationTransaction } from "./mysql-business-configuration";
-import { RentalCoreFactRepository, requestRentalOrderVisibilityWhere } from "./mysql-core-facts";
+  type RentalBusinessConfigurationTransaction } from "./postgres-business-configuration";
+import { RentalCoreFactRepository, requestRentalOrderVisibilityWhere } from "./postgres-core-facts";
 import type { RentalCoreFactStorage, RentalCoreFactTransaction, RentalCoreFactContacts } from "./core-fact-storage";
-import { RentalBusinessFactRepository, createRentalQuoteConfigurationReader } from "./mysql-business-facts";
+import { RentalBusinessFactRepository, createRentalQuoteConfigurationReader } from "./postgres-business-facts";
 import type { RentalBusinessFactStorage, RentalBusinessFactTransaction, RentalBusinessFactContacts } from "./business-fact-storage";
 import { RentalStateRepository, type RentalSnapshotStore, type RentalSnapshotConfig,
-  type RentalSnapshotTransaction } from "./mysql-state";
-import { RentalIdempotencyRepository, type RentalIdempotencyTransaction, type RentalReceiptCommitted } from "./mysql-idempotency";
-import { RentalIdempotentActionService, type RentalActionTransactionStore } from "./mysql-idempotent-actions";
-import { assertScopedWrite, resolveScopeWorkspaceId } from "./mysql-workspace-scope";
-import { lockActiveCategoryBinding } from "./mysql-category-write";
+  type RentalSnapshotTransaction } from "./postgres-state";
+import { RentalIdempotencyRepository, type RentalIdempotencyTransaction, type RentalReceiptCommitted } from "./postgres-idempotency";
+import { RentalIdempotentActionService, type RentalActionTransactionStore } from "./postgres-idempotent-actions";
+import { assertScopedWrite, resolveScopeWorkspaceId } from "./postgres-workspace-scope";
+import { lockActiveCategoryBinding } from "./postgres-category-write";
+import type { RentalIndustryEntitlement } from "./industry-entitlements";
 
 export type RentalRepositoryTransaction = RentalCoreConfigurationTransaction & RentalBusinessConfigurationTransaction
   & RentalCoreFactTransaction & RentalBusinessFactTransaction & RentalSnapshotTransaction & RentalIdempotencyTransaction;
@@ -40,6 +41,7 @@ export function createRentalApplicationRepositories<Tx extends RentalRepositoryT
   configuration: RentalSnapshotConfig;
   events?: RentalRepositoryEvents<Tx>;
   receiptCommitted?: RentalReceiptCommitted<Tx>;
+  industryEntitlement?: RentalIndustryEntitlement<Tx>;
 }) {
   if (!input.database || !input.configuration || typeof input.configuration.get !== "function") {
     throw new Error("Rental 仓储装配需要同一真实数据库与配置读取器");
@@ -65,6 +67,7 @@ export function createRentalApplicationRepositories<Tx extends RentalRepositoryT
   const coreFacts = new RentalCoreFactRepository<Tx>(database, {
     getRequestDataScope, getRequestIdentity, getRequestLocationIds, getRequestUserId, getRequestWorkspaceId,
     resolveWorkspaceId: resolveScopeWorkspaceId, enabledOrganizationSubtreeIds,
+    industryEntitlement: input.industryEntitlement,
     ...(inspection ? { events: { inspection } } : {})
   });
   const businessFacts = new RentalBusinessFactRepository<Tx>(database, {

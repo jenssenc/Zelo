@@ -4,6 +4,7 @@ import { CoreRegisteredSummarySchema } from "./management-http";
 import { MemberCoreAssignmentSchema, TenantCoreGrantSchema, CoreDeploymentAdmissionObservationSchema } from "./lifecycle";
 import { coreOpenApiSchema } from "./schema";
 import type { CoreOpenApiContribution } from "./openapi";
+import type { CoreRegisteredPage } from "./admin";
 
 export const CoreSessionSummarySchema = CoreRegisteredSummarySchema.pick({ id: true, name: true, description: true, version: true, scope: true });
 export const CoreSessionEntrySchema = z.object({
@@ -49,6 +50,18 @@ export function canUseCorePage(context: CoreSessionContext, coreId: string, perm
   const entry = context.cores.find(item => item.core.id === coreId);
   return Boolean(entry?.admission.state === "accepting"
     && permissions.every(permission => entry.permissions.includes(`${coreId}:${permission.resource}:${permission.action}`)));
+}
+
+/** 独立原记录读页只放开已确认的停新状态。目录不是对象读权，原服务端读口仍须逐次核对
+ * 当前绑定/数据范围和精确权限；缺授权、撤权或unknown均拒绝，不能将此函数用于执行。 */
+export function canReadCorePage(context: CoreSessionContext, page: CoreRegisteredPage<unknown>): boolean {
+  const entry = context.cores.find(item => item.core.id === page.coreId);
+  return Boolean(page.definition.purpose === "original_read" && !page.definition.originalReadPage && !page.definition.workEntry
+    && entry && entry.grant.state === "enabled" && entry.assignment.state === "assigned"
+    && entry.grant.tenantId === context.tenantId && entry.assignment.tenantId === context.tenantId
+    && entry.assignment.userId === context.subjectId && entry.grant.coreId === page.coreId && entry.assignment.coreId === page.coreId
+    && entry.admission.coreId === page.coreId && (entry.admission.state === "accepting" || entry.admission.state === "stopped")
+    && page.definition.permissions.every(permission => entry.permissions.includes(`${page.coreId}:${permission.resource}:${permission.action}`)));
 }
 
 export function createCoreSessionOpenApi(): CoreOpenApiContribution {

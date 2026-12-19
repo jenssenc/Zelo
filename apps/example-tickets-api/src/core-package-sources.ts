@@ -14,7 +14,7 @@ import {
   readCorePackageOrdinaryFile
 } from "@rental-os/platform-core-host/core-package-preflight";
 import type { CorePackageDeploymentSource } from "@rental-os/platform-core-host/core-package-ports";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { CorePackagePreparationMaterialsSource } from "@rental-os/platform-core-host/core-package-preparation";
 import { requireTicketsDeploymentPackage } from "./deployment-package";
 import { requirePlatformDataCapabilityFiles } from "@rental-os/core-contracts/platform-data-package";

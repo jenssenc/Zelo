@@ -32,6 +32,8 @@ import { rentalAdminMessages } from "@rental-os/rental-core/admin/messages";
 import { OrderFactsEntry } from "@rental-os/rental-core/admin/ai/order-facts";
 import { createPlatformModelSettingsPage } from "@rental-os/rental-legacy-ai-admin/platform-model-settings/application";
 import manifests from "virtual:core-manifests";
+import { TicketsAiObservationPage } from "../../example-tickets-admin/src/tickets-ai-observation";
+import { createTicketsAgentTaskSource, ticketsAgentTaskSource } from "../../example-tickets-admin/src/tickets-agent-task-source";
 import { createMultiCoreShell } from "./MultiCoreShell";
 
 const session = createRentalBrowserAdminSession({ baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
@@ -75,9 +77,23 @@ const rentalHost = createRentalAssistantBrowserHost({
     footerText: ADMIN_BRAND_NAME,
   },
 });
+const rentalAiSelected = Boolean(manifests.rental.entries.ai);
+const ticketsAiSelected = manifests.tickets.entries.ai === "dist-ai/index.mjs";
+const ticketsContribution = createTicketsAdmin();
+if (ticketsAiSelected) {
+  ticketsContribution.pages = [...ticketsContribution.pages, {
+    id: ticketsAgentTaskSource.pageId,
+    path: "/ai-tasks",
+    purpose: "original_read",
+    title: { default: "AI 任务观察", translations: { "en-US": "AI task observation" } },
+    menu: { order: 21 },
+    permissions: [{ resource: "ticket", action: "read" }],
+    component: TicketsAiObservationPage,
+  }];
+}
 const registered = registerCoreAdminPages([
   { manifest: manifests.rental, contribution: createRentalAdminContribution(manifests.rental.version, rentalHost.contexts, [notifications.page, ...createRentalAssistantAdminContribution(manifests.rental.version, { assistant: rentalHost.assistant }).pages]) },
-  { manifest: manifests.tickets, contribution: createTicketsAdmin() },
+  { manifest: manifests.tickets, contribution: ticketsContribution },
 ]);
 if (!registered.ok) {
   session.dispose();
@@ -91,7 +107,7 @@ function useNavigationPresentation() {
   const cores = useCoreSession();
   const profile = useQuery({
     queryKey: ["rental-core", "profile"],
-    queryFn: ({ signal }) => profileApi.profile({ signal }),
+    queryFn: ({ signal }) => profileApi.profile({ signal }), meta: { liveRefresh: false },
     enabled: Boolean(auth.sessionVerified && auth.user && !auth.user.isSaasAdmin && auth.currentWorkspaceId
       && cores.canAccess("rental", []) && (auth.hasPermission("rental-os:order:view")
         || auth.hasPermission("rental-core:catalog:view") || auth.hasPermission("rental-core:asset:view"))),
@@ -137,6 +153,11 @@ const App = createPlatformAdminApplication({
   brand: <AdminBrandMark />,
   session,
   pages,
+  agentContributions: [
+    rentalHost.assistant.agentContribution(rentalAiSelected),
+    ...(ticketsAiSelected ? [{ version: 1 as const, coreId: manifests.tickets.id,
+      taskSources: [createTicketsAgentTaskSource(session.runtime)] }] : []),
+  ],
   saasPages: rentalHost.saasPages,
   getCorePageIcon: rentalCorePageIcon,
   coreRouteAliases: navigation.aliases,

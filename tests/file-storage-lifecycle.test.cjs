@@ -756,7 +756,7 @@ async function knowledgeUploadRenewalBoundaries() {
 /** 普通Controller和原Runtime的同键续签，当前Core权威与仓储使用明确的离线夹具。 */
 async function ordinaryUploadRenewalBoundaries() {
   const { FilesController } = require("@rental-os/rental-core/http-files");
-  const { createRentalBusinessTenantFence } = require("@rental-os/rental-core/mysql-business-fence");
+  const { createRentalBusinessTenantFence } = require("@rental-os/rental-core/postgres-business-fence");
   const { requestFingerprint } = require("@rental-os/platform-contracts/request-fingerprint");
   const { fileStorageLocationHash } = require("@rental-os/platform-contracts/file-content-binding");
   const savedAssets = [...assets], savedSessions = [...sessions];
@@ -1340,7 +1340,7 @@ void runWithRequestIdentity(operatorIdentity, async () => {
   assert.deepEqual((await access.filterReadable(tenantId, candidates)).map(file => file.id), [genericFile.id]);
   assert.deepEqual(await inScope({ permissions: ['system:integration:manage'] }, () => access.filterReadable(tenantId, candidates)), []);
   assert.equal((await access.filterReadable(tenantId, [{ ...summary(genericFile), businessId: 'order-another-owner' }])).length, 0, 'a stale or forged summary cannot replace the original binding');
-  const ledger = new IntegrationsService({ get: () => 'mysql' }, new IntegrationsRepository(prisma), access);
+  const ledger = new IntegrationsService({ get: () => 'postgresql' }, new IntegrationsRepository(prisma), access);
   const listed = await ledger.listFiles({ businessType: 'rental_order' });
   assert.equal(listed.some(file => file.id === foreignFile.id), false);
   assert.equal(listed.some(file => 'storageKey' in file || 'publicUrl' in file), false);
@@ -1349,7 +1349,7 @@ void runWithRequestIdentity(operatorIdentity, async () => {
   const memoryLedger = new IntegrationsService({ get: () => 'memory' }, {}, access);
   memoryLedger.filesByTenant.set(tenantId, candidates);
   assert.deepEqual((await memoryLedger.listFiles()).map(file => file.id), [genericFile.id], 'memory listings do not have an allow-all fallback');
-  await assert.rejects(() => new IntegrationsService({ get: () => 'mysql' }, {}).listFiles(), /权威未配置/);
+  await assert.rejects(() => new IntegrationsService({ get: () => 'postgresql' }, {}).listFiles(), /权威未配置/);
   const missingAuthority = new FileStorageRuntimeService(prisma, integrations);
   await assert.rejects(() => missingAuthority.downloadUrl(tenantId, genericFile.id), /读取权威或访问审计未配置/);
 

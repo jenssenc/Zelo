@@ -52,6 +52,14 @@ function compileRentalPlatformSource(input) {
   const virtual = new Map([...platformFiles].map(([file, bytes]) => [workspace + '/' + file, Buffer.from(bytes).toString('utf8')]));
   virtual.set(clientDirectory + '/index.d.ts', selection.declarations);
   virtual.set(clientDirectory + '/schema.prisma', selection.schema);
+  const companionFiles = selection.files === undefined ? undefined : new Map();
+  if (companionFiles) {
+    if (!(selection.files instanceof Map)) throw Error('底座 Client 配套文件必须来自同一受控文件集');
+    for (const [file, bytes] of selection.files) if (/^(?:runtime\/)?[\w.-]+\.(?:d\.ts|json)$/u.test(file)) {
+      if (!(bytes instanceof Uint8Array)) throw Error('底座 Client 配套文件字节无效：' + file);
+      companionFiles.set(clientDirectory + '/' + file, Buffer.from(bytes));
+    }
+  }
   const outputs = new Map(), dependencies = new Map(), clientFiles = new Map();
   const packages = new Map(publicDirectories.map(directory => {
     const metadata = JSON.parse(readSource(directory + '/package.json'));
@@ -110,8 +118,8 @@ function compileRentalPlatformSource(input) {
     }
   }
   // Client 伴随声明与 index/schema 使用同一文件运输，不能混用编译器的磁盘探测。
-  const clientFileExists = file => inside(clientDirectory, file) && /\.(?:d\.ts|json)$/u.test(file)
-    && fs.existsSync(file) && fs.statSync(file).isFile();
+  const clientFileExists = file => companionFiles ? companionFiles.has(file)
+    : inside(clientDirectory, file) && /\.(?:d\.ts|json)$/u.test(file) && fs.existsSync(file) && fs.statSync(file).isFile();
   const fileExists = file => {
     file = mapped(file);
     return outputs.has(file) || virtual.has(file) || canReadDependency(file) && ts.sys.fileExists(file)
@@ -123,7 +131,8 @@ function compileRentalPlatformSource(input) {
     if (virtual.has(file)) return virtual.get(file);
     if (canReadDependency(file) && ts.sys.fileExists(file)) return readDependency(file);
     if (clientFileExists(file)) {
-      const bytes = fs.readFileSync(file); clientFiles.set(file.slice(workspace.length + 1), bytes); return bytes.toString('utf8');
+      const bytes = companionFiles ? companionFiles.get(file) : fs.readFileSync(file);
+      clientFiles.set(file.slice(workspace.length + 1), bytes); return bytes.toString('utf8');
     }
     return undefined;
   };
@@ -131,7 +140,8 @@ function compileRentalPlatformSource(input) {
     file = mapped(file);
     return file === modules || file === modules + '/@rental-os' || hasDirectory(file)
       || (dependencyParents.has(file) || canReadDependency(file)) && ts.sys.directoryExists(file)
-      || inside(clientDirectory, file) && fs.existsSync(file) && fs.statSync(file).isDirectory();
+      || inside(clientDirectory, file) && (companionFiles ? [...companionFiles.keys()].some(name => name.startsWith(file + '/'))
+        : fs.existsSync(file) && fs.statSync(file).isDirectory());
   };
   function entries(directory) {
     const files = new Set(), directories = new Set(), prefix = mapped(directory) + '/';

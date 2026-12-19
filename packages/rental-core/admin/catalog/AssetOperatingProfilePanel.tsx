@@ -1,6 +1,7 @@
 /** 当前资产经营登记与追加修订；同原资产详情范围，未知保存结果持久留原键，历史内容独立展示。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
 import { QueryState, useCorePageHost } from "@rental-os/platform-admin/core";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { ActionButton, Alert, App, Button, Checkbox, DatePicker, Drawer, Form, Input, ListSection, RecordDetailStack,
@@ -11,6 +12,9 @@ import { useOrderEditor } from "../orders/useOrderEditor";
 import { businessDateBinding, businessInstantValid } from "../business-date";
 import type { RentalCatalogPageContext } from "./page-context";
 import { createAssetProfileRecovery } from "./asset-profile-operation";
+import { RENTAL_CATALOG_PAGES } from "./pages";
+import { SerializedAcquisitionCostPanel } from "./SerializedAcquisitionCostPanel";
+import { AssetRentalLineagePanel } from "./AssetRentalLineagePanel";
 const sources = { purchased: "自购", entrusted: "托管", leased: "租入", other: "其他来源", unknown: "来源待核" };
 const owners = { tenant: "本租户", external: "外部所有权人", unknown: "权属待核" };
 type Values = RentalAssetOperatingProfileFields & { reason: string; confirmed?: boolean };
@@ -25,6 +29,8 @@ export function AssetOperatingProfilePanel(context: RentalCatalogPageContext & {
   const canWrite = () => canRead() && live.current.host.canAccess("rental", [{ resource: "asset.profile", action: "manage" }]);
   const assertRead = () => { if (!active.current || !canRead()) throw new DOMException(t("当前经营档案页面已失效"), "AbortError"); };
   const assertWrite = () => { assertRead(); if (!canWrite()) throw new Error(t("经营档案修订受限")); };
+  const canReadCost = () => canRead() && live.current.host.canAccess("rental", [{resource:"asset.cost",action:"view"}])
+    && live.current.host.canAccess("rental", RENTAL_CATALOG_PAGES.acquisitions.permissions);
   const currentRead = useRef(assertRead); currentRead.current = assertRead;
   const [, redraw] = useState(0), [form] = Form.useForm<Values>(), [editor, setEditor] = useState<{ revision: number; timeZone: string; key: number }>();
   const [historyRevision, setHistoryRevision] = useState<number>(), sequence = useRef(0);
@@ -41,7 +47,8 @@ export function AssetOperatingProfilePanel(context: RentalCatalogPageContext & {
     queryFn: async ({ signal }) => { assertRead(); const value = await api.assetOperatingProfile(assetId, { signal }); assertRead();
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
       if (value.assetId !== assetId || value.profile && value.profile.assetId !== assetId
-        || value.history.some(row => row.after.assetId !== assetId)) throw new Error(t("经营档案与当前资产不一致"));
+        || value.history.some(row => row.after.assetId !== assetId)
+        || value.registration?.status === "recorded" && value.registration.assetId !== assetId) throw new Error(t("经营档案与当前资产不一致"));
       return value; } });
   const data = canRead() && !query.isError ? query.data : undefined, snapshot = useRef(data); snapshot.current = query.isFetching ? undefined : data;
   const refresh = async () => { assertRead(); await query.refetch({ throwOnError: true }); assertRead(); };
@@ -97,7 +104,31 @@ export function AssetOperatingProfilePanel(context: RentalCatalogPageContext & {
         {canWrite() && <Button disabled={blocked || query.isFetching} onClick={open}>{t(data.profile ? "修订经营档案" : "登记经营档案")}</Button>}</>}>
         <p className="muted">{t("当前保管地点")}：{data.custody.locationName} · {data.timeZone}</p>
         {data.profile ? <RecordFacts items={facts(data.profile)} /> : <Alert type="info" title={t("尚未登记经营档案，来源与权属待核")} />}
-      </ListSection><ListSection title={t("经营档案修订履历")}><Table<RentalAssetOperatingProfileEvent> rowKey={row => row.after.revision}
+      </ListSection><ListSection title={t("原始单件登记来源")}>
+        {data.registration?.status === "recorded" ? <><RecordFacts items={[
+          { key: "event", label: t("原登记事件号"), value: data.registration.eventId },
+          { key: "number", label: t("登记时资产编号"), value: data.registration.assetNoAtRegistration },
+          { key: "recorded", label: t("原记录时间"), value: format(data.registration.recordedAt) },
+          { key: "quantity", label: t("登记数量"), value: data.registration.quantity }
+        ]} /><p className="muted">{t("原登记事件没有历史型号或地点，不能用当前资料补填；登记时间不等于采购、取得或付款时间。")}</p>
+          {host.canAccess("rental", RENTAL_CATALOG_PAGES.acquisitions.permissions) && <Button disabled={query.isFetching} onClick={() => {
+            assertRead(); if (snapshot.current !== data || data.registration?.status !== "recorded") return;
+            const target = { coreId: "rental", pageId: RENTAL_CATALOG_PAGES.acquisitions.id }, page = live.current.host.pages.get(corePageKey(target.coreId, target.pageId));
+            if (!page || !live.current.host.canAccess(target.coreId, page.definition.permissions)) return;
+            live.current.host.navigate(`${resolveCorePageLocation(live.current.host.pages, target)}?${new URLSearchParams({ sourceType: "asset_onboarding", sourceId: data.registration.eventId })}`);
+          }}>{t("查看关联取得凭证")}</Button>}</>
+          : <Alert type={data.registration?.status === "missing" ? "info" : "warning"} title={t(data.registration?.status === "missing"
+            ? "未找到原单件登记事件，历史来源待核。" : data.registration?.status === "conflict"
+              ? "原单件登记来源冲突，请先核对历史记录。" : "原单件登记来源尚未提供，请核对服务端版本。")} />}
+      </ListSection>
+      {canReadCost() && !query.isFetching && data.registration?.status === "recorded" &&
+        <SerializedAcquisitionCostPanel api={api} assetId={assetId} scopeKey={scopeKey} registrationId={data.registration.eventId}
+          formatTime={format} assertCurrent={() => {
+            assertRead();
+            if (!canReadCost() || snapshot.current !== data) throw new DOMException("Aborted", "AbortError");
+          }}/>}
+      <AssetRentalLineagePanel key={`${scopeKey}:${assetId}`} {...context} timeZone={data.timeZone} />
+      <ListSection title={t("经营档案修订履历")}><Table<RentalAssetOperatingProfileEvent> rowKey={row => row.after.revision}
         dataSource={data.history} pagination={{ pageSize: 10 }} locale={{ emptyText: t("暂无经营档案修订") }} columns={[
           { title: t("修订"), render: (_value, row) => row.after.revision }, { title: t("实际登记时间"), render: (_value, row) => format(row.after.recordedAt) },
           { title: t("资料生效时间"), render: (_value, row) => format(row.after.effectiveFrom) }, { title: t("修订原因"), dataIndex: "reason" },

@@ -201,7 +201,7 @@ export class PrismaKnowledgeFileAccess implements KnowledgeFileAccess {
           await check();
           let result;
           try { result = await this.objects.read({ tenantId, workspaceId: target.workspaceId,
-            documentId: target.documentId, fileAssetId }, maxBytes, signal); }
+            documentId: target.documentId, fileAssetId }, maxBytes, signal, check); }
           catch { return unavailable(); }
           this.byteEvidence(result.bytes, result.contentHash);
           if (result.contentHash !== originalHash || result.bytes.byteLength !== asset.sizeBytes) return unavailable();

@@ -1,5 +1,5 @@
 /** Rental凭证的私有快照存储及受权事实读端口。只读本订单的原事实，快照只追加；
- * 生成模型仅在MySQL适配内使用，公共凭证合同和纯渲染入口不加载它。 */
+ * 生成模型仅在PostgreSQL适配内使用，公共凭证合同和纯渲染入口不加载它。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalOrder, RentalInspectionRecord, RentalInspectionTemplate, RentalFundingBalance, TenantRentalBusinessSettings } from "./contracts";
 

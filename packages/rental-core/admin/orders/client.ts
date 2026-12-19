@@ -7,10 +7,19 @@ import type {
   CreateRentalOrderRequest,
   ApplyRentalOrderChangeRequest,
   CorrectRentalInspectionUsageRequest,
+  ConfirmedRent,
+  ConfirmedRentCash,
   CreateRentalCarrierShipmentEventRequest,
   CreateRentalInspectionRequest,
   InitiateRentalFundingRequest,
   ManageRentalAllocationRequest,
+  OrderRentBasis,
+  OrderExchangeRentAdjustments,
+  ConfirmedExchangeRentAttribution,
+  ExchangeRentAttributionPreview,
+  OrderExtensionRentSources,
+  ConfirmedExtensionRentAttribution,
+  ExtensionRentAttributionPreview,
   PartialReturnRentalOrderRequest,
   PreviewRentalOrderChangeRequest,
   RecordRentalInspectionExceptionCustomerResponseRequest,
@@ -104,6 +113,24 @@ orderPage: (params: RentalOrderListQuery = {}, options?: ReadOptions) => request
     params: { ...params, page: params.page ?? 1 }
 }),
     order: (id: string, options?: ReadOptions) => request<RentalOrder>(`/rental/v1/orders/${id}`, readOptions(options)),
+    orderRentBasis: (id: string, options?: ReadOptions) => request<OrderRentBasis>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-basis`, readOptions(options)),
+    confirmedOriginalRent: (id: string, options?: ReadOptions) => request<ConfirmedRent[]>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-attribution`, readOptions(options)),
+    originalExchangeRentAdjustments: (id: string, options?: ReadOptions) => request<OrderExchangeRentAdjustments>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-attribution/exchange-adjustments`, readOptions(options)),
+    confirmedExchangeRentAttributions: (id: string, options?: ReadOptions) => request<ConfirmedExchangeRentAttribution[]>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-attribution/exchange-attributions`, readOptions(options)),
+    previewExchangeRentAttribution: (id: string, exchangeId: string, options?: ReadOptions) => request<ExchangeRentAttributionPreview>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-attribution/exchange-attributions/${encodeURIComponent(exchangeId)}/preview`, readOptions(options)),
+    originalExtensionRentSources: (id: string, options?: ReadOptions) => request<OrderExtensionRentSources>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-attribution/extension-attributions/sources`, readOptions(options)),
+    confirmedExtensionRentAttributions: (id: string, options?: ReadOptions) => request<ConfirmedExtensionRentAttribution[]>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-attribution/extension-attributions`, readOptions(options)),
+    previewExtensionRentAttribution: (id: string, extensionId: string, options?: ReadOptions) => request<ExtensionRentAttributionPreview>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-attribution/extension-attributions/${encodeURIComponent(extensionId)}/preview`, readOptions(options)),
+    confirmedOriginalRentCash: (id: string, options?: ReadOptions) => request<ConfirmedRentCash>(
+      `/rental/v1/orders/${encodeURIComponent(id)}/original-rent-attribution/cash`, readOptions(options)),
     carrierShipmentEvents: (id: string, options?: ReadOptions) => request<RentalCarrierShipmentEvent[]>(`/rental/v1/orders/${id}/carrier-shipment/events`, readOptions(options)),
     createCarrierShipmentEvent: (id: string, data: CreateRentalCarrierShipmentEventRequest, idempotencyKey: string) => request<RentalCarrierShipmentEvent>(
     `/rental/v1/orders/${id}/carrier-shipment/events`, { method: "post", data, headers: { "Idempotency-Key": idempotencyKey } }

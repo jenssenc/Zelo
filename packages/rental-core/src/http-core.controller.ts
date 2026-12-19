@@ -1,4 +1,5 @@
 /** 所选Rental的核心履约HTTP入口。原Guard/ALS形成可信身份，业务、事务和原收据由同一应用实例裁定。 */
+import { RENTAL_CARRIER_SHIPMENT_EVENT_TYPES } from "./contracts";
 import { prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { RENTAL_HTTP_CORE, RENTAL_HTTP_ALLOCATION, RENTAL_HTTP_BUSINESS, RENTAL_HTTP_ORDER_CONFIRMATION, RENTAL_HTTP_IDEMPOTENT, RENTAL_HTTP_REPORTS, RENTAL_HTTP_DATABASE, RENTAL_HTTP_SERVICE_CAPACITIES, RENTAL_HTTP_FUNDING, RENTAL_HTTP_DOCUMENTS, RENTAL_HTTP_OPERATION_LOGS, RENTAL_HTTP_CORPORATE_SETTLEMENT, RENTAL_HTTP_MEMBERSHIPS, RENTAL_HTTP_FAILURE_EVENTS, RENTAL_HTTP_EXCHANGE_PREVIEW, RENTAL_HTTP_EXCHANGE_INSPECTIONS, RENTAL_HTTP_EXCHANGE_INSPECTION_MEDIA, type RentalHttpApplications } from "./http-applications";
@@ -82,16 +83,16 @@ import {
   SaveTenantRentalBusinessSettingsDto,
 } from "./config-request.dto";
 import { renderOperationReportCsv } from "./report-csv";
-import { RENTAL_PENDING_PAYMENT_TIMEOUT_REASON } from "./mysql-core-runtime";
+import { RENTAL_PENDING_PAYMENT_TIMEOUT_REASON } from "./postgres-core-runtime";
 import { PrepareRentalExchangeInspectionDto, RentalExchangeInspectionRequirementsDto, CreateRentalExchangeInspectionMediaDto } from "./exchange-inspection-preparation.dto";
 import type { RentalBusinessContext as BusinessContext } from "./configuration-basis";
-import { requestFingerprint } from "./mysql-idempotency";
+import { requestFingerprint } from "./postgres-idempotency";
 import { roundMoney } from "./money";
-import { resolveScopeWorkspaceId } from "./mysql-workspace-scope";
+import { resolveScopeWorkspaceId } from "./postgres-workspace-scope";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { extensionRequestKey } from "./service-occurrence";
 import { exchangeServiceConfirmationHash } from "./service-catalog";
-import { parseRentalOfflinePaymentMethod } from "./mysql-offline-payment-method";
+import { parseRentalOfflinePaymentMethod } from "./postgres-offline-payment-method";
 import { buildRentalWorkbenchTodos, canIncludeWorkbenchOrderTodos, canIncludeWorkbenchWorkOrders } from "./workbench";
 import { inspectionClosureError, validateInspectionCustomerResponse } from "./inspection-customer-response";
 import { inspectionEvidenceIds, inspectionEvidenceRequiredError } from "./inspection-evidence";
@@ -101,9 +102,22 @@ import { canRecordCarrierShipmentEventDirectly, carrierBillableWindow, carrierSh
 import { returnPricingSlices } from "./return-pricing";
 import { exchangePickupInspectionRequirements } from "./exchange-inspection";
 import { PlatformOperationLogService } from "@rental-os/platform-server/operation-log";
-import { lockRentalBusinessTenant } from "./mysql-business-fence";
+import { lockRentalBusinessTenant } from "./postgres-business-fence";
 import { rentalNativeResponse } from "./http-native-response";
 import { RentalAssetOperatingProfileApplication } from "./asset-operating-profile-application";
+import { RentalWorkOrderCostApplication } from "./work-order-cost-application";
+import { RentalOrderRentConfirmationApplication } from "./order-rent-confirmation-application";
+import { RentalExchangeRentAttributionApplication } from "./exchange-rent-attribution-application";
+import { RentalExtensionRentAttributionApplication } from "./extension-rent-attribution-application";
+import { RentalRentCashReconciliationApplication } from "./rent-cash-reconciliation-application";
+import { RentalReceiptCostApplication } from "./receipt-cost-application";
+import type { ReceiptCostAction } from "./receipt-costs";
+import { RentalAssetAcquisitionApplication } from "./asset-acquisition-application";
+import { RentalOperatingLotApplication } from "./operating-lot-application";
+import { RentalFixedCompositionApplication } from "./fixed-composition-application";
+import type { CompositionAction, CompositionMemberRef } from "./fixed-compositions";
+import type { LotAction } from "./operating-lots";
+import type { AcquisitionAction } from "./asset-acquisitions";
 import { RentalAssetTransferApplication } from "./asset-transfer-application";
 import type { AssetTransferAction } from "./asset-transfers";
 import { AssetTransferCommandDto, DispatchAssetTransferDto } from "./asset-transfer.dto";
@@ -704,6 +718,89 @@ export class RentalCoreController {
     if (limit !== undefined && (parsedLimit === undefined || !Number.isInteger(parsedLimit) || parsedLimit < 1)) throw new BadRequestException("流水条数必须是正整数");
     return this.service.listStockLedger(req.user.tenantId, { itemGroupId, locationId, batchNo, sourceDocumentNo, limit: parsedLimit });
   }
+  @Get("stock-receiving-sources") stockReceivingSources(@Req() req: AuthenticatedRequest, @Query() query: Record<string, unknown>) {
+    return this.service.stockReceivingSources(req.user.tenantId, query);
+  }
+  @Get("operating-lots") operatingLots(@Req() req: AuthenticatedRequest, @Query("after") after?: string, @Query("acquisitionId") acquisitionId?: string) {
+    return this.service.operatingLots(req.user.tenantId, after, acquisitionId);
+  }
+  @Get("fixed-compositions") fixedCompositions(@Req() req: AuthenticatedRequest, @Query("after") after?: string) { return this.service.fixedCompositions(req.user.tenantId, after); }
+  @Get("fixed-composition-members/:kind/:id") fixedCompositionMember(@Req() req: AuthenticatedRequest, @Param("kind") kind: CompositionMemberRef["kind"], @Param("id") id: string) {
+    return this.service.fixedCompositionMember(req.user.tenantId, kind, id);
+  }
+  @Get("fixed-compositions/:id") fixedComposition(@Req() req: AuthenticatedRequest, @Param("id") id: string) { return this.service.fixedComposition(req.user.tenantId, id); }
+  @Post("fixed-compositions/:id/commands/:action") commandFixedComposition(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("action") action: CompositionAction, @Body() body: unknown) {
+    return new RentalFixedCompositionApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, action, body);
+  }
+  @Get("fixed-compositions/:id/operations/:operationId") fixedCompositionReceipt(@Req() req: AuthenticatedRequest, @Param("id") id: string,
+    @Param("operationId") operationId: string, @Query("action") action: CompositionAction) {
+    return new RentalFixedCompositionApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, action, operationId);
+  }
+  @Get("operating-lots/:id") operatingLot(@Req() req: AuthenticatedRequest, @Param("id") id: string) { return this.service.operatingLot(req.user.tenantId, id); }
+  @Post("operating-lots/:id/commands/:action") commandOperatingLot(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("action") action: LotAction, @Body() body: unknown) {
+    return new RentalOperatingLotApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, action, body);
+  }
+  @Get("operating-lots/:id/operations/:operationId") operatingLotReceipt(@Req() req: AuthenticatedRequest, @Param("id") id: string,
+    @Param("operationId") operationId: string, @Query("action") action: LotAction) {
+    return new RentalOperatingLotApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, action, operationId);
+  }
+  @Get("asset-acquisitions") assetAcquisitions(@Req() req: AuthenticatedRequest, @Query("offset") offset?: string, @Query("sourceType") sourceType?: string, @Query("sourceId") sourceId?: string) {
+    if (offset !== undefined && !/^\d{1,6}$/u.test(offset)) throw new BadRequestException("取得凭证分页无效");
+    return this.service.assetAcquisitions(req.user.tenantId, offset === undefined ? 0 : Number(offset), sourceType, sourceId);
+  }
+  @Get("operating-lots/:id/acquisition-costs")
+  operatingLotCosts(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Query("revision") revision?: string) {
+    return this.service.operatingLotCosts(req.user.tenantId, id, Number(revision));
+  }
+  @Get("receipt-costs/:id/confirmed-at")
+  receiptCostAt(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Query("knownAt") knownAt: string) {
+    return this.service.receiptCostAt(req.user.tenantId, id, knownAt);
+  }
+  @Get("receipt-costs/:id")
+  receiptCost(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.receiptCost(req.user.tenantId, id);
+  }
+  @Post("receipt-costs/:id/commands/:action")
+  commandReceiptCost(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("action") action: ReceiptCostAction, @Body() body: unknown) {
+    return new RentalReceiptCostApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, action, body);
+  }
+  @Get("receipt-costs/:id/operations/:operationId")
+  receiptCostReceipt(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("operationId") operationId: string, @Query("action") action: ReceiptCostAction) {
+    return new RentalReceiptCostApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, action, operationId);
+  }
+  @Get("work-order-costs/:id/confirmed-at")
+  workOrderCostAt(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Query("knownAt") knownAt: string) {
+    return this.service.workOrderCostAt(req.user.tenantId, id, knownAt);
+  }
+  @Get("work-order-costs/:id")
+  workOrderCost(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.workOrderCost(req.user.tenantId, id);
+  }
+  @Post("work-order-costs/:id/commands/:action")
+  commandWorkOrderCost(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("action") action: ReceiptCostAction, @Body() body: unknown) {
+    return new RentalWorkOrderCostApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, action, body);
+  }
+  @Get("work-order-costs/:id/operations/:operationId")
+  workOrderCostReceipt(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("operationId") operationId: string, @Query("action") action: ReceiptCostAction) {
+    return new RentalWorkOrderCostApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, action, operationId);
+  }
+  @Get("asset-acquisitions/:id/cost-basis")
+  acquisitionCostBasis(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Query("revision") revision?: string) {
+    return this.service.acquisitionCostBasis(req.user.tenantId, id, Number(revision));
+  }
+  @Get("asset-acquisition-options") assetAcquisitionOptions(@Req() req: AuthenticatedRequest, @Query("itemGroupId") itemGroupId?: string, @Query("locationId") locationId?: string, @Query("sourceOffset") sourceOffset?: string) {
+    if (sourceOffset !== undefined && !/^\d{1,6}$/u.test(sourceOffset)) throw new BadRequestException("原接收来源分页无效");
+    return this.service.assetAcquisitionOptions(req.user.tenantId, itemGroupId, locationId, sourceOffset === undefined ? 0 : Number(sourceOffset));
+  }
+  @Get("asset-acquisitions/:id") assetAcquisition(@Req() req: AuthenticatedRequest, @Param("id") id: string) { return this.service.assetAcquisition(req.user.tenantId, id); }
+  @Post("asset-acquisitions/:id/commands/:action") commandAssetAcquisition(@Req() req: AuthenticatedRequest,
+    @Param("id") id: string, @Param("action") action: AcquisitionAction, @Body() body: unknown) {
+    return new RentalAssetAcquisitionApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, action, body);
+  }
+  @Get("asset-acquisitions/:id/operations/:operationId") assetAcquisitionReceipt(@Req() req: AuthenticatedRequest,
+    @Param("id") id: string, @Param("operationId") operationId: string, @Query("action") action: AcquisitionAction) {
+    return new RentalAssetAcquisitionApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, action, operationId);
+  }
 
   /**
    * ORDER-CHANGE-01E：取货后换货试算。
@@ -970,6 +1067,14 @@ export class RentalCoreController {
   @Get("assets/:assetId/operating-profile") assetOperatingProfile(@Req() req: AuthenticatedRequest, @Param("assetId") assetId: string) {
     return this.service.assetOperatingProfile(req.user.tenantId, assetId);
   }
+  @Get("assets/:assetId/operating-profile/acquisition-cost")
+  serializedAcquisitionCost(@Req() req: AuthenticatedRequest, @Param("assetId") id: string) {
+    return this.service.serializedAcquisitionCost(req.user.tenantId, id);
+  }
+  @Get("assets/:assetId/operating-profile/rental-lineage") assetRentalLineage(@Req() req: AuthenticatedRequest,
+    @Param("assetId") assetId: string, @Query() query: import("./asset-rental-lineage").RentalAssetRentalLineageQuery) {
+    return this.service.assetRentalLineage(req.user.tenantId, assetId, query);
+  }
   @Post("assets/:assetId/operating-profile") saveAssetOperatingProfile(@Req() req: AuthenticatedRequest, @Param("assetId") assetId: string, @Body() body: unknown) {
     return new RentalAssetOperatingProfileApplication(this.service, this.idempotent).save(req.user.tenantId, req.user.id, assetId, body);
   }
@@ -1189,7 +1294,19 @@ export class RentalCoreController {
    */
   @Get("orders") async orders(@Req() req: AuthenticatedRequest, @Query() query: ListRentalOrdersQueryDto) {
     const result = await this.service.queryOrders(req.user.tenantId, { ...query, locationId: rentalClientLocationId(req) });
-    return query.page !== undefined || query.pageSize !== undefined ? result : result.items;
+    if (query.page === undefined && query.pageSize === undefined) return result.items;
+    if (!query.shipment) return result;
+    // Only project milestones for the visible page. Never release evidence or internal event keys.
+    const tenantId = req.user.tenantId;
+    const ids = result.items.filter(order => order.fulfillmentMode === "carrier_shipping").map(order => order.id);
+    const rows = ids.length ? await this.prisma.rentalCarrierShipmentEvent.findMany({
+      where: { tenantId, workspaceId: this.service.resolveWorkspaceId(tenantId), orderId: { in: ids },
+        type: { in: query.shipment === "outbound" ? ["outbound_dispatched", "customer_signed"]
+          : query.shipment === "return" ? ["customer_handoff", "warehouse_received"] : [...RENTAL_CARRIER_SHIPMENT_EVENT_TYPES] } },
+      select: { orderId: true, type: true, occurredAt: true, trackingNumber: true, carrierName: true },
+      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }, { id: "desc" }]
+    }) : [];
+    return { ...result, shipments: rows.map(event => ({ ...event, occurredAt: event.occurredAt.toISOString() })) };
   }
   /**
    * DOC-PRINT-01：订单详情页与 APP 统一读取同一份服务端客户凭证快照。
@@ -1236,6 +1353,74 @@ export class RentalCoreController {
       });
     }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.ReadCommitted });
     return snapshot;
+  }
+  @Get("orders/:id/original-rent-basis")
+  orderRentBasis(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.orderRentBasis(req.user.tenantId, id);
+  }
+  @Get("orders/:id/original-rent-attribution")
+  confirmedOriginalRent(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.confirmedOriginalRent(req.user.tenantId, id);
+  }
+  @Get("orders/:id/original-rent-attribution/cash")
+  confirmedOriginalRentCash(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.confirmedOriginalRentCash(req.user.tenantId, id);
+  }
+  @Get("orders/:id/original-rent-attribution/extension-attributions/sources")
+  originalExtensionRentSources(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.originalExtensionRentSources(req.user.tenantId, id);
+  }
+  @Get("orders/:id/original-rent-attribution/extension-attributions")
+  confirmedExtensionRentAttributions(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.confirmedExtensionRentAttributions(req.user.tenantId, id);
+  }
+  @Get("orders/:id/original-rent-attribution/extension-attributions/:extensionId/preview")
+  previewExtensionRentAttribution(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("extensionId") extensionId: string) {
+    return this.service.previewExtensionRentAttribution(req.user.tenantId, id, extensionId);
+  }
+  @Post("orders/:id/original-rent-attribution/extension-attributions/:extensionId/confirm")
+  confirmExtensionRentAttribution(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("extensionId") extensionId: string, @Body() body: unknown) {
+    return new RentalExtensionRentAttributionApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, extensionId, body);
+  }
+  @Get("orders/:id/original-rent-attribution/extension-attributions/operations/:operationId")
+  extensionRentAttributionReceipt(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("operationId") operationId: string) {
+    return new RentalExtensionRentAttributionApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, operationId);
+  }
+  @Get("orders/:id/original-rent-attribution/exchange-adjustments")
+  originalExchangeRentAdjustments(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.originalExchangeRentAdjustments(req.user.tenantId, id);
+  }
+  @Get("orders/:id/original-rent-attribution/exchange-attributions")
+  confirmedExchangeRentAttributions(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.service.confirmedExchangeRentAttributions(req.user.tenantId, id);
+  }
+  @Get("orders/:id/original-rent-attribution/exchange-attributions/:exchangeId/preview")
+  previewExchangeRentAttribution(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("exchangeId") exchangeId: string) {
+    return this.service.previewExchangeRentAttribution(req.user.tenantId, id, exchangeId);
+  }
+  @Post("orders/:id/original-rent-attribution/exchange-attributions/:exchangeId/confirm")
+  confirmExchangeRentAttribution(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("exchangeId") exchangeId: string, @Body() body: unknown) {
+    return new RentalExchangeRentAttributionApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, exchangeId, body);
+  }
+  @Get("orders/:id/original-rent-attribution/exchange-attributions/operations/:operationId")
+  exchangeRentAttributionReceipt(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("operationId") operationId: string) {
+    return new RentalExchangeRentAttributionApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, operationId);
+  }
+  @Post("orders/:id/original-rent-attribution/cash/commands")
+  reconcileOriginalRentCash(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Body() body: unknown) {
+    return new RentalRentCashReconciliationApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, body);
+  }
+  @Get("orders/:id/original-rent-attribution/cash/operations/:operationId")
+  rentCashReconciliationReceipt(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("operationId") operationId: string) {
+    return new RentalRentCashReconciliationApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, operationId);
+  }
+  @Post("orders/:id/original-rent-attribution/confirm")
+  confirmOriginalRent(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Body() body: unknown) {
+    return new RentalOrderRentConfirmationApplication(this.service, this.idempotent).execute(req.user.tenantId, req.user.id, id, body);
+  }
+  @Get("orders/:id/original-rent-attribution/operations/:operationId")
+  rentConfirmationReceipt(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Param("operationId") operationId: string) {
+    return new RentalOrderRentConfirmationApplication(this.service, this.idempotent).read(req.user.tenantId, req.user.id, id, operationId);
   }
   @Get("orders/:id") async order(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
     const order = await this.service.getOrder(req.user.tenantId, id);

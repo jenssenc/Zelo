@@ -28,7 +28,7 @@ for (const relative of ['', 'output', 'output/.tmp']) {
 process.once('exit', cleanup);
 for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => { process.exitCode = code; cleanup(); process.exit(); });
 fs.mkdirSync(temporary, { recursive: true }); ownsTemporary = true;
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'audit.log'), TEMP: temporary, TMP: temporary });
 require(path.join(root, 'tests/fixtures/ai-native/prisma-offline-preload.cjs'));
 const rd = Module.createRequire(path.join(deps, 'offline.cjs')), ts = rd('typescript'), aliases = new Map(), loaded = new Map();
@@ -62,7 +62,7 @@ function load(file) {
 const sourceModule = name => load(path.join(root, 'packages/rental-core/src', name + '.ts'));
 const { createRentalLegacyAccessPreparation } = sourceModule('legacy-access-preparation');
 const { createRentalLegacyAccessAdoption } = sourceModule('legacy-access-adoption');
-const { RentalMysqlAuthenticationRepository } = sourceModule('mysql-auth-source');
+const { RentalPostgresAuthenticationRepository } = sourceModule('postgres-auth-source');
 const { composeRentalPlatformHost } = sourceModule('platform-host');
 const { createRentalManifest } = sourceModule('manifest');
 const { coreBindingScopeKey, createCoreDeployedCatalogue } = load(aliases.get('@rental-os/core-host'));
@@ -172,10 +172,10 @@ function fixture() {
         assert(Array.isArray(strings)); const sql = strings.join('?').replace(/\s+/gu, ' ').trim();
         mark('sql', sql);
         if (controls.beforeQuery) await controls.beforeQuery(snapshot, tx, sql, values);
-        if (sql.includes('FROM SystemParameterSet')) {
+        if (sql.includes('FROM "SystemParameterSet"')) {
           assert.equal(options.isolationLevel, 'ReadCommitted');
-          assert.equal(sql, 'SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet '
-            + 'WHERE tenantId = ? AND module = ? AND versionNo = 1 LOCK IN SHARE MODE');
+          assert.equal(sql, 'SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet" '
+            + 'WHERE "tenantId" = ? AND "module" = ? AND "versionNo" = 1 FOR SHARE');
           assert.equal(values.length, 2); assert.equal(values[0], 'tenant_platform');
           assert(['core-deployment-admission:rental', 'core-deployment-admission:example-tickets'].includes(values[1]));
           const found = snapshot.parameters.filter(row => row.tenantId === values[0] && row.module === values[1] && row.versionNo === 1);
@@ -183,12 +183,12 @@ function fixture() {
           mark('admission', values[1]);
           return copy(found);
         }
-        if (/FROM Tenant /u.test(sql)) {
+        if (/FROM "Tenant" /u.test(sql)) {
           const tenant = snapshot.tenants.find(row => row.id === values[0]);
           if (tenant) held.add('tenant:' + tenant.id);
           return tenant ? [{ id: tenant.id, status: tenant.status.toLowerCase() }] : [];
         }
-        if (sql.includes('FROM `User`')) {
+        if (sql.includes('FROM "User"')) {
           if (sql.includes('NOWAIT')) {
             assert(held.has('tenant:' + values[0])); assert(held.has('core')); mark('source-lock');
             if (controls.userBusy) throw Error('ER_LOCK_NOWAIT');
@@ -208,10 +208,10 @@ function fixture() {
           assert(held.has('tenant:' + values[0]) && held.has('user:' + values[2]));
           return copy(snapshot.members.filter(row => row.tenantId === values[0] && row.workspaceId === values[1] && row.userId === values[2]));
         }
-        if (sql.includes('FROM `UserRole`')) return copy(snapshot.users.find(row => row.id === values[0])?.roleAssignments ?? []);
-        if (sql.includes('FROM `Role`')) return copy(snapshot.roles.filter(row => row.id === values[0] && row.tenantId === values[1]));
-        if (sql.includes('FROM `RolePermission`')) return (role(values[0])?.permissions ?? []).map(row => ({ permissionId: row.permission.id }));
-        if (sql.includes('FROM `Permission`')) return [{ id: values[0] }];
+        if (sql.includes('FROM "UserRole"')) return copy(snapshot.users.find(row => row.id === values[0])?.roleAssignments ?? []);
+        if (sql.includes('FROM "Role"')) return copy(snapshot.roles.filter(row => row.id === values[0] && row.tenantId === values[1]));
+        if (sql.includes('FROM "RolePermission"')) return (role(values[0])?.permissions ?? []).map(row => ({ permissionId: row.permission.id }));
+        if (sql.includes('FROM "Permission"')) return values.map(id => ({ id }));
         if (sql.includes('FROM platform_core_access_locks')) { assert(held.has('tenant:' + values[0])); held.add('core'); return [{ tenant_id: values[0] }]; }
         if (sql.includes('FROM platform_core_management_operations')) {
           mark('receipt:access'); return copy(snapshot.accessReceipts.filter(row => row.tenantId === values[0] && row.coreId === values[1] && row.operationId === values[2]));
@@ -265,7 +265,7 @@ function fixture() {
       return result;
     } catch (error) { mark('error', error.message); throw error; } finally { active = undefined; }
   } };
-  const authentication = new RentalMysqlAuthenticationRepository({}), audit = createPlatformCoreAudit();
+  const authentication = new RentalPostgresAuthenticationRepository({}), audit = createPlatformCoreAudit();
   const term = { async requireNewBusiness(tx, tenantId) {
     assert(active); trace.push({ id: active, event: 'term' });
     if (!(await readPublicSubscriptionTerm(tx, tenantId)).newBusinessAllowed) throw Error('原订阅已到期');

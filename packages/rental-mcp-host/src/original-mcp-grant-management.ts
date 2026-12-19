@@ -66,7 +66,7 @@ export function createOriginalMcpGrantManagement(
           || typeof v.operationKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(v.operationKey) || typeof v.revision !== 'number' || !Number.isSafeInteger(v.revision) || v.revision < 2 || v.revision > 2147483647) throw unavailable();
         const grant = await read(tx, v.grantId, abort); live(); if (!grant || grant.enabled || grant.revision !== v.revision) throw unavailable();
         const before = await authorize(tx, { action: 'revoke', grant }, abort); live(); if (!before || before.actorId !== v.actorId) throw unavailable();
-        const rows = await tx.$queryRaw<unknown[]>`SELECT actorId, grantId, resource, tenantId, workspaceId, payloadHash, resultJson FROM mcp_oauth_grant_operations WHERE operationKey = ${v.operationKey} FOR UPDATE`; live();
+        const rows = await tx.$queryRaw<unknown[]>`SELECT "actorId", "grantId", resource, "tenantId", "workspaceId", "payloadHash", "resultJson" FROM mcp_oauth_grant_operations WHERE "operationKey" = ${v.operationKey} FOR UPDATE`; live();
         if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length !== 1) throw unavailable(); const item = Object.getOwnPropertyDescriptor(rows, '0'); if (!item?.enumerable || !Object.hasOwn(item, 'value')) throw unavailable();
         const row = fields(item.value, ['actorId', 'grantId', 'resource', 'tenantId', 'workspaceId', 'payloadHash', 'resultJson'], false); if (typeof row.payloadHash !== 'string') throw unavailable(); const saved = receipt(row.resultJson, row.payloadHash);
         if (row.actorId !== before.actorId || row.grantId !== grant.id || row.resource !== resource || row.tenantId !== grant.tenantId || row.workspaceId !== grant.workspaceId

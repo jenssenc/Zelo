@@ -2,21 +2,21 @@
  * 原应用继续核验本人会话、业务资格和操作收据；构造不启限流计时器或外部连接，HTTP Guard 由宿主供给。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalCustomerApplications } from "./application-customers";
-import { ClientApiService } from "./mysql-client-application";
-import { ClientAuthService } from "./mysql-client-auth";
-import { ClientApiRateLimitService } from "./mysql-client-rate-limit";
-import { ClientWechatAuthService } from "./mysql-client-wechat-auth";
-import { ClientDeliveryAddressService } from "./mysql-client-delivery-address";
-import { ClientAccountClosureService } from "./mysql-client-account-closure";
-import { WebsiteAssetService } from "./mysql-client-website-assets";
-import { ClientChannelProfileService } from "./mysql-client-channel-profile";
-import { WebsiteChannelProfileService } from "./mysql-website-channel-profile";
-import { MiniProgramChannelService } from "./mysql-mini-program-channel";
+import { ClientApiService } from "./postgres-client-application";
+import { ClientAuthService } from "./postgres-client-auth";
+import { ClientApiRateLimitService } from "./postgres-client-rate-limit";
+import { ClientWechatAuthService } from "./postgres-client-wechat-auth";
+import { ClientDeliveryAddressService } from "./postgres-client-delivery-address";
+import { ClientAccountClosureService } from "./postgres-client-account-closure";
+import { WebsiteAssetService } from "./postgres-client-website-assets";
+import { ClientChannelProfileService } from "./postgres-client-channel-profile";
+import { WebsiteChannelProfileService } from "./postgres-website-channel-profile";
+import { MiniProgramChannelService } from "./postgres-mini-program-channel";
 
 type ClientApiDependencies = ConstructorParameters<typeof ClientApiService>;
 type ClientClosureDependencies = ConstructorParameters<typeof ClientAccountClosureService<Prisma.TransactionClient>>;
 
-/** 仅此 MySQL 应用适配使用生成模型；公共 Core 契约不依赖这些存储类型。 */
+/** 仅此 PostgreSQL 应用适配使用生成模型；公共 Core 契约不依赖这些存储类型。 */
 export type RentalClientApplicationDatabase = ClientApiDependencies[0]
   & ConstructorParameters<typeof ClientAuthService>[0]
   & ConstructorParameters<typeof ClientApiRateLimitService>[0]

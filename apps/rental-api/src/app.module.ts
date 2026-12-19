@@ -97,7 +97,7 @@ export function createRentalHostModule<Host extends RentalHostAssembly>(input: {
   const legacy = input.legacyAccess ? RentalLegacyAccessModule.register({ imports: [assembly], inject: [RENTAL_HOST_ASSEMBLY],
     useFactory: (host: Host) => { if (!host.legacyAccess) throw new Error("存量管理模块缺少同宿主旧账选择"); return host.legacyAccess; } }) : undefined;
   const installation = input.installationStatus ? RentalInstallationStatusModule.register({ imports: [assembly], inject: [RENTAL_HOST_ASSEMBLY],
-    useFactory: (host: Host) => { if (!host.installation) throw new Error("安装观察缺少同宿主完整 v2 选择"); return host.installation; } }) : undefined;
+    useFactory: (host: Host) => { if (!host.installation) throw new Error("安装观察缺少同宿主完整安装选择"); return host.installation; } }) : undefined;
   const document = input.openApi(input.lock, policy);
   const openApiDocument = input.legacyAccess ? withRentalLegacyOpenApi(document)
     : input.installationStatus ? withRentalInstallationOpenApi(document) : document;

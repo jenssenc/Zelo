@@ -14,10 +14,6 @@
       "types": "./dist/data-capability.d.ts",
       "import": "./dist/data-capability.js"
     },
-    "./mysql-data": {
-      "types": "./dist/mysql-data.d.ts",
-      "import": "./dist/mysql-data.js"
-    },
     "./host-router": {
       "types": "./dist/host-router.d.ts",
       "import": "./dist/host-router.js"
@@ -223,17 +219,21 @@
     "./http-host": {
       "types": "./dist/http-host.d.ts",
       "import": "./dist/http-host.js"
+    },
+    "./postgres-data": {
+      "types": "./dist/postgres-data.d.ts",
+      "import": "./dist/postgres-data.js"
     }
   },
   "files": [
     "dist",
     "prisma/schema.prisma",
     "data-contribution.json",
-    "mysql-oauth-schema.sql",
-    "mysql-read-budget-schema.sql",
-    "mysql-catalog-goal-schema.sql",
-    "mysql-catalog-goal-intent-schema.sql",
-    "mysql-catalog-goal-adoption-schema.sql"
+    "postgres-oauth-schema.sql",
+    "postgres-read-budget-schema.sql",
+    "postgres-catalog-goal-schema.sql",
+    "postgres-catalog-goal-intent-schema.sql",
+    "postgres-catalog-goal-adoption-schema.sql"
   ],
   "scripts": {
     "prebuild": "npm run build -w @rental-os/platform-core-host",
@@ -270,9 +270,6 @@
     "*": {
       "data-capability": [
         "dist/data-capability.d.ts"
-      ],
-      "mysql-data": [
-        "dist/mysql-data.d.ts"
       ],
       "host-router": [
         "dist/host-router.d.ts"
@@ -426,6 +423,9 @@
       ],
       "http-host": [
         "dist/http-host.d.ts"
+      ],
+      "postgres-data": [
+        "dist/postgres-data.d.ts"
       ]
     }
   }

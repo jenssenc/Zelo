@@ -5,7 +5,7 @@
 import { ForbiddenException, Module, type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import { isAbsolute, join } from "node:path";
 import { CoreAccessError, type CoreDeployedCatalogue } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { SecretBox } from "@rental-os/platform-server/secret-box";

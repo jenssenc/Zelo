@@ -1,9 +1,11 @@
-/** Short original-order policies for an explicit decision, continuation or
- * reprepare. Reads never sign. The original wait, proposal, quote, approval,
- * runner and Core retain their deadlines, transactions and execution checks. */
+/** Original-order proof for decision, continuation, reprepare and GUI resume.
+ * Resume observes the frozen material under the control transaction. It never
+ * issues a policy or replaces the original runner and Core commit checks. */
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { isDeepStrictEqual } from 'node:util';
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
+import { assertQuoteReadAccess } from '@rental-os/rental-core/server-quote-access';
 import { z } from 'zod';
 import { AI_TASK_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION, AI_PROPOSAL_DRAFT_VERSION,
   AI_QUOTE_SELECTION_DRAFT_VERSION, AI_SCENE_REQUEST_DRAFT_VERSION,
@@ -16,7 +18,7 @@ import { AiBusinessReadRouteAuthority } from './business-read-route.authority';
 import { fingerprintAiProposalDraft } from './proposal-binding-draft';
 import { originalIdentityHash } from './task-request/original-request.authority';
 import { originalRequestReferenceSchema } from './task-request/original-request.validation';
-import { PrismaQuoteSelectionRepository, type HumanQuoteSelectionDependencies } from './task-request/prisma-quote-selection.repository';
+import { fingerprintAiQuoteSelection, PrismaQuoteSelectionRepository, type HumanQuoteSelectionDependencies } from './task-request/prisma-quote-selection.repository';
 import { parseQuoteSelectionProof } from './task-request/quote-selection.validation';
 import { PrismaApprovedOrderSnapshotSource } from './approval-execution/prisma-approved-order-snapshot.source';
 import { AiApprovedOrderRouteAuthority } from './approval-execution/approved-order-route.authority';
@@ -77,6 +79,7 @@ export interface TaskApprovalAdmissionReceipt {
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+class OriginalQuoteResumeStale extends Error {}
 const operationsFor = (value: TaskApprovalAdmissionIntent, state: z.infer<typeof boundTarget>['state']): readonly AiTaskActionPolicyOperation[] => value === 'explicit_decide'
   ? decideOperations : value === 'explicit_continue' ? continueOperations : state === 'recorded_rejection' ? rejectedReprepareOperations : reprepareOperations;
 const snapshotHash = (value: unknown) => requestFingerprint(JSON.parse(JSON.stringify(value,
@@ -151,10 +154,12 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
     } }, clock);
     return { ...initial, authorize, tasks, db };
   };
-  const stage = async (query: z.infer<typeof targetQuery>, mode: 'decide' | 'continue' | 'original_reprepare' | 'replacement',
+  const stage = async (query: z.infer<typeof targetQuery>, mode: 'decide' | 'continue' | 'original_reprepare' | 'replacement' | 'gui_resume',
     tx?: Prisma.TransactionClient, signal?: AbortSignal, reprepareReason?: z.infer<typeof reason>) => {
     const source = await metadata(query.taskId, tx, signal), { task, access, context, db } = source;
     if (!('access' in context) || !hasEffectivePermission(context.access.permissions, 'rental-os:order:create')) throw denied();
+    const resume = mode === 'gui_resume';
+    if (resume && (!tx || task.status !== 'WAITING_CONFIRMATION' || task.cancelRequestedAt !== null)) throw unavailable();
     const key = { scopeId: task.scopeId, taskId: task.id, runId: query.runId };
     const run = await db.aiRun.findFirst({ where: { scopeId: key.scopeId, taskId: key.taskId, id: key.runId } });
     const step = await db.aiStep.findFirst({ where: { ...key, toolCode: 'rental.order.commit', ...(query.stepId ? { id: query.stepId } : {}) } });
@@ -180,7 +185,22 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
     const proof = parseQuoteSelectionProof({ draftVersion: AI_QUOTE_SELECTION_DRAFT_VERSION, originalInputRef: source.original.inputRef,
       selectionId, taskId: task.id, runId: run.id, inputHash: input.fingerprint });
     const selections = new PrismaQuoteSelectionRepository({ ...d, db });
-    const selected = await read(() => selections.read({ draftVersion: proof.draftVersion,
+    // For resume, prove the frozen selection before reading mutable quote facts.
+    // The usual historical reader also compares today's quote and would mask an
+    // observed change before we can distinguish it from a missing authority.
+    const resumeSelectionKey = { id: proof.selectionId, scopeId: task.scopeId, taskId: task.id, runId: run.id,
+      ownerId: task.ownerId, ownerKind: task.ownerKind, audience: task.audience, originalRequestId: proof.originalInputRef,
+      originalInputHash: task.inputHash!, inputHash: input.fingerprint, contractVersion: proof.draftVersion };
+    const resumeSelection = resume ? await db.aiTaskQuoteSelection.findFirst({ where: resumeSelectionKey }) : null;
+    if (resume && (!resumeSelection
+      || Object.entries(resumeSelectionKey).some(([field, value]) => resumeSelection[field as keyof typeof resumeSelection] !== value)
+      || fingerprintAiQuoteSelection(resumeSelection) !== resumeSelection.selectionFingerprint
+      || requestFingerprint(resumeSelection.payload) !== input.fingerprint
+      || !hash.safeParse(resumeSelection.quoteHash).success || !(resumeSelection.expiresAt instanceof Date)
+      || !Number.isFinite(resumeSelection.expiresAt.getTime()))) throw unavailable();
+    const selected = resumeSelection ? { taskId: resumeSelection.taskId, runId: resumeSelection.runId,
+      inputHash: resumeSelection.inputHash, quoteId: resumeSelection.quoteId, quoteHash: resumeSelection.quoteHash,
+      expiresAt: resumeSelection.expiresAt.toISOString() } : await read(() => selections.read({ draftVersion: proof.draftVersion,
       originalInputRef: proof.originalInputRef, selectionId: proof.selectionId }), signal);
     if (selected.taskId !== task.id || selected.runId !== run.id || selected.inputHash !== input.fingerprint) throw denied();
     const phaseKey = { ...key, stepId: step.id }, store = taskExecutionPhaseStore(db as unknown as Prisma.TransactionClient);
@@ -190,6 +210,7 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
     if (starts.length !== 1 || receipts.length !== 1 || starts[0].sequence !== 1 || receipts[0].kind !== 'confirmation') throw unavailable();
     const start = starts[0], receipt = receipts[0], waiting = waitingPayloadSchema.parse(receipt.payload);
     const reference = proposal.parse(waiting.proposal);
+    if (resume && waiting.version !== 'approved-order-wait-1') throw unavailable();
     if (query.proposal && !isDeepStrictEqual(query.proposal, reference)) throw conflict();
     const artifact = await db.aiTaskResultArtifact.findFirst({ where: { ...phaseKey, id: start.originalArtifactId } });
     const expectedBinding = { ...phaseKey, actionId: step.actionId, inputRef: input.id, fingerprint: input.fingerprint };
@@ -238,11 +259,33 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
       || payload.actions[0].target.resourceId !== selected.quoteId || facts.input.payload.quoteId !== selected.quoteId
       || payload.actions[0].target.version !== facts.preview.payload.pricingPlanVersion) throw denied();
     if (context.scope.kind !== 'workspace') throw denied();
-    const quoteTenantId = context.scope.tenantId;
+    const { tenantId: quoteTenantId, workspaceId } = context.scope;
+    const quoteId = facts.input.payload.quoteId;
+    const expectedQuoteHash = facts.preview.payload.merchantDelegation?.quoteHash ?? facts.preview.contentHash;
+    if (resume && selected.quoteHash !== expectedQuoteHash) throw unavailable();
     const currentQuote = await new AiApprovedOrderRouteAuthority(d.guard, d.credentials, clock).withOrderReview(context,
-      facts.input.payload, () => d.quoteFacts.findQuote(quoteTenantId, facts.input.payload.quoteId, tx));
-    if (!currentQuote || currentQuote.id !== selected.quoteId || currentQuote.tenantId !== context.scope.tenantId
-      || currentQuote.consumedAt || currentQuote.consumedOrderId) throw unavailable();
+      facts.input.payload, async () => {
+        if (resume && tx) {
+          // Task/selection writers already serialize on the Task. Keep the
+          // exact quote stable against manual order consumption through CAS.
+          const rows = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`
+            SELECT id FROM rental_quotes WHERE id = ${quoteId} AND "tenantId" = ${quoteTenantId}
+              AND "workspaceId" = ${workspaceId} FOR SHARE`);
+          if (rows.length !== 1 || rows[0].id !== quoteId) throw unavailable();
+        }
+        const quote = await d.quoteFacts.findQuote(quoteTenantId, quoteId, tx);
+        if (resume && quote) assertQuoteReadAccess(quote);
+        return quote;
+      });
+    if (!currentQuote || currentQuote.id !== selected.quoteId || currentQuote.tenantId !== quoteTenantId) throw unavailable();
+    if (resume) {
+      const { consumedAt, consumedOrderId, ...immutableQuote } = currentQuote;
+      const quoteExpiry = Date.parse(currentQuote.expiresAt);
+      if (!Number.isFinite(quoteExpiry) || !Number.isFinite(version.expiresAt.getTime())) throw unavailable();
+      if (consumedAt || consumedOrderId || quoteExpiry <= now().getTime() || version.expiresAt <= now()
+        || head.status === 'EXPIRED' || resumeSelection?.supersededAt || Date.parse(selected.expiresAt) <= now().getTime()
+        || requestFingerprint(immutableQuote) !== expectedQuoteHash) throw new OriginalQuoteResumeStale();
+    } else if (currentQuote.consumedAt || currentQuote.consumedOrderId) throw unavailable();
     const approvalKey = { scopeId: task.scopeId, taskId: task.id, proposalId: reference.proposalId,
       proposalRevision: reference.proposalRevision, actorKind: 'USER' as const, actorId: access.actorId };
     const approval = await db.aiApproval.findFirst({ where: approvalKey });
@@ -257,7 +300,8 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
     if (context.scope.kind !== 'workspace') throw denied();
     const business = await db.rentalOrderIdempotencyRecord.findUnique({ where: { workspaceId_action_idempotencyKey: {
       workspaceId: context.scope.workspaceId, action: 'rental.order.create',
-      idempotencyKey: `ai-order:${requestFingerprint([task.scopeId, task.id, step.actionId])}` } } });
+      idempotencyKey: (resume ? facts.preview.payload.merchantDelegation?.reference.delegationKey : undefined)
+        ?? `ai-order:${requestFingerprint([task.scopeId, task.id, step.actionId])}` } } });
     if (consumption || business) throw unavailable();
     const expiry = Math.min(version.expiresAt.getTime(), Date.parse(facts.preview.payload.expiresAt),
       Date.parse(selected.expiresAt), input.expiresAt.getTime());
@@ -291,13 +335,16 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
       if (mode === 'continue') {
         if (!approval || !['CONFIRMED', 'CANCELLED'].includes(head.status) || head.currentRevision !== reference.proposalRevision
           || head.status !== (approval.decision === 'APPROVED' ? 'CONFIRMED' : 'CANCELLED')) throw unavailable();
-      } else if (approval || head.status !== 'PENDING_CONFIRMATION' || head.currentRevision !== null) throw unavailable();
+      } else if (!resume && (approval || head.status !== 'PENDING_CONFIRMATION' || head.currentRevision !== null)) throw unavailable();
       const current = await selections.readAuthorized(proof, tx);
       if (current.scopeId !== task.scopeId || current.taskId !== task.id || current.runId !== run.id
-        || requestFingerprint(current.body) !== input.fingerprint || current.quoteHash !== selected.quoteHash) throw denied();
-      const waitingRead = await PrismaTaskApplication.readConfirmation({ db, tasks: source.tasks, clock: d.runnerClock }, { taskId: task.id, runId: run.id, stepId: step.id });
-      if (waitingRead.taskRevision !== task.revision || waitingRead.checkpointRef !== receipt.id
-        || !isDeepStrictEqual(waitingRead.proposal, reference)) throw conflict();
+        || requestFingerprint(current.body) !== input.fingerprint || current.quoteHash !== selected.quoteHash
+        || (resume && requestFingerprint(current.merchantDelegation) !== requestFingerprint(facts.preview.payload.merchantDelegation))) throw denied();
+      if (!resume) {
+        const waitingRead = await PrismaTaskApplication.readConfirmation({ db, tasks: source.tasks, clock: d.runnerClock }, { taskId: task.id, runId: run.id, stepId: step.id });
+        if (waitingRead.taskRevision !== task.revision || waitingRead.checkpointRef !== receipt.id
+          || !isDeepStrictEqual(waitingRead.proposal, reference)) throw conflict();
+      }
     }
     if (!['PENDING_CONFIRMATION', 'CONFIRMED', 'CANCELLED', 'EXPIRED'].includes(head.status)
       || head.status === 'PENDING_CONFIRMATION' && head.currentRevision !== null
@@ -309,7 +356,7 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
       original: source.original, selection: proof, proposal: reference, actionId: step.actionId, inputRef: input.id,
       fingerprint: input.fingerprint, planHash: planRow.planHash, inputPolicyRevision: input.policyRevision,
       checkpointRef: receipt.id, expiresAt: new Date(expiry).toISOString() });
-    await source.authorize(tx);
+    if ((await source.authorize(tx)).task.revision !== task.revision && resume) throw conflict();
     return { task, context, bound, decision: approval ? approval.decision === 'APPROVED' ? 'approve' as const : 'reject' as const : undefined,
       stageHash: snapshotHash({ task, run, step, planRow, input, selected, head, version, proposalAction, starts, receipts, artifact, approval, currentQuote, history }) };
   };
@@ -395,6 +442,19 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
       execution: 'not_started', businessApproval: 'not_granted', automaticRetry: false, waitingBinding: 'not_attested_by_legacy_policy_receipt' };
   };
   return Object.freeze({
+    async verifyGuiResume(value: unknown, tx: Prisma.TransactionClient, signal?: AbortSignal) {
+      const query = targetQuery.required({ stepId: true }).safeParse(structuredClone(value));
+      if (!query.success || !tx || signal?.aborted) throw unavailable();
+      try {
+        const current = await stage(query.data, 'gui_resume', tx, signal);
+        await publication(current.bound, tx);
+        if (signal?.aborted || Date.parse(current.bound.expiresAt) <= now().getTime()) throw unavailable();
+        return 'current' as const;
+      } catch (error) {
+        if (error instanceof OriginalQuoteResumeStale && !signal?.aborted) return 'stale' as const;
+        throw error;
+      }
+    },
     async prepare(value: unknown, signal?: AbortSignal) {
       // Private Root input. Run/step/proposal/material locators come from the
       // existing selection/confirmation readers, never extra front-end fields.

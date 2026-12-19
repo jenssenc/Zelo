@@ -11,8 +11,9 @@ import { ConfigService } from "@nestjs/config";
 import type { SystemUserRow, ResetLocalDemoPasswordResult } from "@rental-os/platform-contracts";
 import type { LoginResponse } from "./auth-contracts";
 import type { RentalCapability } from "./contracts";
-import { AuthSessionService, type AuthAudience } from "@rental-os/platform-server/auth-session";
-export type { AuthAudience } from "@rental-os/platform-server/auth-session";
+import { AuthSessionService, type AuthAudience as PlatformAuthAudience } from "@rental-os/platform-server/auth-session";
+/** Rental运营/员工沿原空间会话；客户仍由其既有ClientAuthService负责。 */
+export type AuthAudience = Exclude<PlatformAuthAudience, "client">;
 import type { RentalAuthenticationSource, RentalAuthenticationDatabase } from "./auth-source";
 import type { TenantBrandingSource, AccountAppearanceSource } from "@rental-os/platform-server/auth-session";
 import { WorkspaceCapabilityService } from "./workspace-capabilities";
@@ -20,7 +21,7 @@ import { resolveUserBusinessLocationScope } from "./business-location-scope";
 import type { OrganizationLocationScope } from "@rental-os/platform-server/organization-location-scope";
 import type { Prisma } from "@prisma/client";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
-import type { RentalWorkspaceAccessTransaction, RentalMemberSessionPrincipal } from "./mysql-workspace-principal";
+import type { RentalWorkspaceAccessTransaction, RentalMemberSessionPrincipal } from "./postgres-workspace-principal";
 
 export interface WorkspaceAccessLease {
   user: SystemUserRow;

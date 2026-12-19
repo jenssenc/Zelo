@@ -18,12 +18,12 @@ export function CategoryCreationDialog({ sourceCode, created, close }: {
   sourceCode?: string; created: (version: CategoryVersionView) => Promise<void>; close: () => void;
 }) {
   const { categoryGovernanceApi, useAuthStore, currentSessionEpoch } = useCategoryGovernance();
-  const { t } = useLocale(), { message, modal } = App.useApp();
+  const { t, locale } = useLocale(), { message, modal } = App.useApp();
   const dismissal = useModalDismissal(true, close);
   const owner = useRef(useAuthStore.getState().user?.id);
   const [form] = Form.useForm<Values>();
   const [sourceType, setSourceType] = useState<"template" | "copy">(sourceCode ? "copy" : "template");
-  const [templateId, setTemplateId] = useState<"serialized" | "quantity" | "kit">("serialized");
+  const [templateId, setTemplateId] = useState<NonNullable<PreviewRentalCategoryCreationRequest["templateId"]>>("serialized");
   const [copyCode, setCopyCode] = useState(sourceCode);
   const [versionId, setVersionId] = useState<string>();
   const [preview, setPreview] = useState<{ result: RentalCategoryCreationPreview; input: PreviewRentalCategoryCreationRequest }>();
@@ -94,7 +94,7 @@ export function CategoryCreationDialog({ sourceCode, created, close }: {
     <QueryState loading={catalog.isLoading} error={catalog.error}>
       <Alert type="info" title={t("先选择来源与能力，核对完整草稿后创建。新建不开放品类，也不复制商户经营数据。")}/>
       <Form form={form} layout="vertical" initialValues={{ versionLabel: "1.0" }} disabled={disabled} onValuesChange={() => { setDirty(true); setPreview(undefined); }}>
-        <Form.Item label={t("创建来源")}><Select aria-label={t("创建来源")} value={sourceType} disabled={disabled} options={[{ value: "template", label: t("通用模板") }, { value: "copy", label: t("已有发布版本") }]}
+        <Form.Item label={t("创建来源")}><Select aria-label={t("创建来源")} value={sourceType} disabled={disabled} options={[{ value: "template", label: t("品类模板") }, { value: "copy", label: t("已有发布版本") }]}
           onChange={type => { setSourceType(type); setPreview(undefined); }}/></Form.Item>
         {sourceType === "template" ? <Form.Item label={t("模板")}><Select aria-label={t("模板")} value={templateId} disabled={disabled} options={catalog.data?.templates.map(template => ({ value: template.id, label: t(template.definition.name) }))}
           onChange={id => { setTemplateId(id); setPreview(undefined); }}/></Form.Item>
@@ -104,6 +104,8 @@ export function CategoryCreationDialog({ sourceCode, created, close }: {
             <Form.Item label={t("来源发布版本")}><Select aria-label={t("来源发布版本")} value={versionId} disabled={disabled} options={detail.data?.versions.filter(version => ["published", "legacy_baseline"].includes(version.status)).map(version => ({ value: version.id, label: version.versionLabel }))}
               onChange={id => { setVersionId(id); setPreview(undefined); }}/></Form.Item>
           </QueryState>}
+        {source && <Alert type="info" title={locale === "en-US" ? source.display?.nameEn ?? t(source.name) : source.name}
+          description={locale === "en-US" ? source.display?.descriptionEn ?? t(source.description) : source.description}/>}
         <Form.Item name="code" label={t("品类编码")} rules={[{ required: true }, { pattern: /^[a-z][a-z0-9_]{1,63}(?![\s\S])/u }]}><Input maxLength={64}/></Form.Item>
         <Form.Item name="name" label={t("品类名称")} rules={[{ required: true, whitespace: true }]}><Input maxLength={100}/></Form.Item>
         <Form.Item name="versionLabel" label={t("新版本号")} rules={[{ required: true }, { pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?![\s\S])/u }]}><Input maxLength={64}/></Form.Item>

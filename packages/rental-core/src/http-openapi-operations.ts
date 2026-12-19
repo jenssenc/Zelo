@@ -3,7 +3,14 @@ import { STAFF_UPLOAD_OBSERVATION_HTTP } from "@rental-os/shared";
 import { RENTAL_EXCHANGE_INSPECTION_OPERATIONS } from "./http-openapi-rental-exchange-inspection-preparation.schemas";
 import { RENTAL_MARKETING_OPERATIONS } from "./http-openapi-marketing-schemas";
 import { RENTAL_INTEGRATION_LEDGER_HTTP_OPERATIONS } from "./http-openapi-integration-operations";
+import { RENTAL_ACQUISITION_OPERATIONS } from "./http-openapi-asset-acquisitions";
+import { RENTAL_LOT_OPERATIONS } from "./http-openapi-operating-lots";
+import { RENTAL_RECEIPT_COST_OPERATIONS } from "./http-openapi-receipt-costs";
+import { ORDER_RENT_BASIS_OPERATION, ORDER_RENT_CONFIRMATION_OPERATIONS } from "./http-openapi-order-rent-basis";
+import { RENTAL_WORK_ORDER_COST_OPERATIONS } from "./http-openapi-work-order-costs";
+import { RENTAL_COMPOSITION_OPERATIONS } from "./http-openapi-fixed-compositions";
 import { RENTAL_ASSET_PROFILE_OPERATIONS } from "./http-openapi-asset-operating-profile";
+import { RENTAL_RECEIVING_SOURCE_OPERATIONS } from "./http-openapi-asset-receiving-sources";
 import { RENTAL_ASSET_TRANSFER_OPERATIONS } from "./http-openapi-asset-transfers";
 import { RENTAL_ASSET_CONTROL_OPERATIONS } from "./http-openapi-asset-controls";
 import { ENTERPRISE_COMPONENT_SCHEMAS } from "./http-openapi-enterprise-schemas";
@@ -780,6 +787,7 @@ export const RENTAL_HTTP_OPERATIONS: ContractOperation[] = [
       queryParam("from", { type: "string", description: "原 DTO 接收 ISO8601 日期或时间，筛选当前归还时点晚于 from 的订单。" }),
       queryParam("to", { type: "string", description: "原 DTO 接收 ISO8601 日期或时间，筛选起租时点早于 to 的订单。" }),
       queryParam("assignment", { type: "string", enum: ["pending", "partial", "unlocked", "locked", "issue"] }),
+      queryParam("shipment", { type: "string", enum: ["all", "outbound", "return"], description: "只查有对应承运记录的订单，分页响应含本页寄送记录。" }),
       queryParam("pendingFeeOnly", { oneOf: [{ type: "boolean" }, { type: "string" }], description: "原 DTO 将 true、字符串 true 或 1 转为 true，其余请求值转为 false。" }),
       queryParam("sort", { type: "string", maxLength: 256, description: "Ordered unique field.asc/field.desc priorities, comma-separated, max 8. Fields: createdAt, orderNo, customerName, startAt, endAt, payableAmount, quoteNo, status. Applied before pagination with an id tie-breaker." })
     ]
@@ -1479,7 +1487,15 @@ export const RENTAL_HTTP_OPERATIONS: ContractOperation[] = [
         versionId: { type: "string", maxLength: 191 }, versionLabel: { type: "string", maxLength: 64 }, recommended: booleanSchema, defaultWorkspaceName: { type: "string", maxLength: 100 } },
       ["categoryCode", "name", "recommended", "defaultWorkspaceName"], false) } }, ["structureVersion", "source", "truncated", "options"], false) },
   ...RENTAL_INTEGRATION_LEDGER_HTTP_OPERATIONS,
+  ...RENTAL_ACQUISITION_OPERATIONS,
+  ...RENTAL_LOT_OPERATIONS,
+  ...RENTAL_RECEIPT_COST_OPERATIONS,
+  ...RENTAL_WORK_ORDER_COST_OPERATIONS,
+  ORDER_RENT_BASIS_OPERATION,
+  ...ORDER_RENT_CONFIRMATION_OPERATIONS,
+  ...RENTAL_COMPOSITION_OPERATIONS,
   ...RENTAL_ASSET_PROFILE_OPERATIONS,
+  ...RENTAL_RECEIVING_SOURCE_OPERATIONS,
   ...RENTAL_ASSET_TRANSFER_OPERATIONS,
   ...RENTAL_ASSET_CONTROL_OPERATIONS
 ];

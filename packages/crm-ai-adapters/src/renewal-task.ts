@@ -74,8 +74,8 @@ export function createCrmRenewalAiParticipant(input: {
         if (!tx || '$transaction' in tx || requestFingerprint(candidate) !== held.actionFingerprint) throw denied();
         const context = await input.authority.resolveOn(tx, binding, purpose);
         // 原scope→根→Task锁序由外层Native开始，根锁防止取消或计划变更穿过业务提交。
-        await tx.$queryRaw`SELECT id FROM ai_scopes WHERE id=${held.scopeId} FOR UPDATE`;
-        await tx.$queryRaw`SELECT id FROM ai_collaborations WHERE scopeId=${held.scopeId} AND id=${action.collaborationId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "ai_scopes" WHERE "id" = ${held.scopeId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "ai_collaborations" WHERE "scopeId" = ${held.scopeId} AND "id" = ${action.collaborationId} FOR UPDATE`;
         const root = await tx.aiCollaboration.findUnique({ where: { scopeId_id: { scopeId: held.scopeId, id: action.collaborationId } } });
         const plan = await tx.aiCollaborationPlan.findUnique({ where: { scopeId_collaborationId_revision: {
           scopeId: held.scopeId, collaborationId: action.collaborationId, revision: action.planRevision } } });

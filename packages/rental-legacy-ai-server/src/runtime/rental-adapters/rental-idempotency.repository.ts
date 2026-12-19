@@ -2,18 +2,18 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import {
-  RentalIdempotencyRepository as RentalMysqlIdempotencyRepository,
+  RentalIdempotencyRepository as RentalPostgresIdempotencyRepository,
   type RentalIdempotencyStore as CoreIdempotencyStore
-} from "@rental-os/rental-core/mysql-idempotency";
+} from "@rental-os/rental-core/postgres-idempotency";
 import { PrismaService } from "./prisma.service";
-import { resolveScopeWorkspaceId } from "@rental-os/rental-core/mysql-workspace-scope";
+import { resolveScopeWorkspaceId } from "@rental-os/rental-core/postgres-workspace-scope";
 
-export { requestFingerprint, assertSameRequest, type IdempotencyHit } from "@rental-os/rental-core/mysql-idempotency";
+export { requestFingerprint, assertSameRequest, type IdempotencyHit } from "@rental-os/rental-core/postgres-idempotency";
 export type RentalIdempotencyTx = Prisma.TransactionClient;
 export type RentalIdempotencyStore = CoreIdempotencyStore<Prisma.TransactionClient>;
 
 @Injectable()
-export class RentalIdempotencyRepository extends RentalMysqlIdempotencyRepository<Prisma.TransactionClient> {
+export class RentalIdempotencyRepository extends RentalPostgresIdempotencyRepository<Prisma.TransactionClient> {
   constructor(prisma: PrismaService) {
     super({
       rentalOrderIdempotencyRecord: {

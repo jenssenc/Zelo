@@ -7,7 +7,8 @@ import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runt
 import { useCoreSession } from "@rental-os/platform-admin/core";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { QueryState } from "@rental-os/platform-admin/shell";
-import { Accordion, DataTableText, Empty, Form, FormSection, Select, Switch } from "@rental-os/platform-admin/ui";
+import { Accordion, DataTableText, Empty, Form, FormSection, Select, Switch, Tooltip } from "@rental-os/platform-admin/ui";
+import { Building2 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Space, Tag, Typography } from "antd";
 import { useMemo, useRef, useState, type ComponentProps } from "react";
@@ -112,7 +113,9 @@ function RentalAccountContents({ assertCore, ...props }: Omit<ComponentProps<typ
     refresh: () => queryClient.invalidateQueries({ queryKey: key }, { throwOnError: true }),
     renderAccess(record) {
       const accessible = memberRows.filter(member => member.userId === record.id && member.isActive);
-      return accessible.length ? <Space size={[4, 4]} wrap>{accessible.map(member => <Tag key={member.workspaceId}>{workspaceMap.get(member.workspaceId)?.name ?? member.workspaceId}</Tag>)}</Space>
+      const names = accessible.map(member => workspaceMap.get(member.workspaceId)?.name ?? member.workspaceId);
+      return names.length ? <Space size={6}><Building2 size={15} aria-hidden="true" />{names[0]}
+        {names.length > 1 && <Tooltip title={names.join("、")}><Tag tabIndex={0} aria-label={names.join("、")}>+{names.length - 1}</Tag></Tooltip>}</Space>
         : <Typography.Text type="secondary">{t("未授权")}</Typography.Text>;
     },
     editorSection({ editing, currentUserId, activeRoles, roles, classNames }) {

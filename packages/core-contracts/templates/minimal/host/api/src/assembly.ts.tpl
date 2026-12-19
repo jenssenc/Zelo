@@ -1,8 +1,8 @@
 /** 只组合本 Core 与固定公共包；实际迁移账、物理结构和包摘要缺失时不进入业务。 */
 import { CoreDeploymentLockSchema, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { createCoreDeployedCatalogue, createCoreTransactionCatalogues, type CoreDeploymentAvailability, type CorePlatformRemovalSource } from "@rental-os/core-host";
-import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { createPostgresCoreDeploymentObservation } from "@rental-os/core-host/postgres-deployment";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { composePlatformCoreApplication } from "@rental-os/platform-core-host";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
@@ -24,7 +24,7 @@ export function composeApplication(database: PlatformDatabaseClient, input: Core
   const { manifest } = requireDeploymentPackage(pin, lock.platform.versions);
   let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
   const http = createHttpContribution();
-  const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) => createMysqlCoreDeploymentObservation({
+  const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) => createPostgresCoreDeploymentObservation({
     database: source, platform: plan, cores: [{ coreId: CORE_ID, data: manifest.data,
       migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(CORE_ID, migration.id)), readPhysical: readPhysicalData }]
   });

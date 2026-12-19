@@ -1,0 +1,101 @@
+/** Frontend observation & control contracts for continuous delegated goals (AGW-07.3).
+ * Keeps single-round execution outcomes separate from long-lived mandate status,
+ * preserves non-mixed calls/tokens/money budget facts, and decouples UI from HTTP transport. */
+import type {
+  AiDelegationMandateDraft,
+  AiDelegationMandateStatus,
+  AiWakeupDispatchOutcomeDraft
+} from '@rental-os/platform-contracts/ai-delegation-mandate';
+
+export type AgentMandateWaitState =
+  | 'waiting_event'
+  | 'waiting_schedule'
+  | 'waiting_human_approval'
+  | 'waiting_external_receipt'
+  | 'running_round'
+  | 'unknown_reconcile_required'
+  | 'stopped';
+
+export interface AgentMandateBudgetUsageView {
+  /** Missing/null means ledger not observed — NEVER display as zero. */
+  observed: boolean;
+  periodCallsUsed: number | null;
+  periodInputTokensUsed: number | null;
+  periodOutputTokensUsed: number | null;
+  periodMoneyMinorUnitsUsed: number | null;
+  currencyCode: string | null;
+}
+
+export interface AgentMandateRoundOutcomeView {
+  runId: string;
+  taskId: string;
+  roundStatus: 'succeeded' | 'partial' | 'waiting_human' | 'failed' | 'unknown';
+  receiptSummary: string;
+  finishedAt: string | null;
+}
+
+export interface AgentMandateWakeupLogItem {
+  wakeupId: string;
+  eventKey: string;
+  occurredAt: string;
+  disposition: AiWakeupDispatchOutcomeDraft['disposition'];
+  dispatchKey?: string;
+  summary: string;
+}
+
+export interface AgentContinuousMandateItem {
+  mandate: AiDelegationMandateDraft;
+  waitState: AgentMandateWaitState;
+  nextWakeupSummary: string;
+  activeRunningCount: number;
+  waitingCount: number;
+  lastRound: AgentMandateRoundOutcomeView | null;
+  budgetUsage: AgentMandateBudgetUsageView;
+  recentWakeups: readonly AgentMandateWakeupLogItem[];
+  pendingUnknownOperation?: {
+    operationId: string;
+    expectedRevision: number;
+    action: 'pause' | 'resume' | 'revoke';
+    submittedAt: string;
+  } | null;
+}
+
+export type AgentMandateMutationOutcome =
+  // Historical receipts are not current state. The panel rereads the list after reconciliation.
+  | { status: 'observed'; tenantId: string; mandateId: string; operationId: string;
+      action: 'pause' | 'resume' | 'revoke'; revision: number; outcome: 'paused' | 'active' | 'revoked' }
+  | { status: 'unknown'; operationId: string; retryable: false; nextAction: 'reconcile' }
+  | { status: 'unavailable' | 'not_observed' }
+  | { status: 'rejected'; tenantId: string; mandateId: string; operationId: string;
+      action: 'pause' | 'resume' | 'revoke'; expectedRevision: number; reason: string };
+
+export interface AgentContinuousMandatesSource {
+  list(input: {
+    statusFilter: 'all' | 'active_waiting' | 'paused' | 'ended';
+    cursor?: string | null;
+    signal: AbortSignal;
+  }): Promise<{
+    items: readonly AgentContinuousMandateItem[];
+    nextCursor: string | null;
+    hostReady: boolean;
+  }>;
+  transition(input: {
+    mandateId: string;
+    expectedRevision: number;
+    operationId: string;
+    action: 'pause' | 'resume' | 'revoke';
+    reason: string;
+    signal: AbortSignal;
+  }): Promise<AgentMandateMutationOutcome>;
+  reconcileOperation(input: {
+    mandateId: string;
+    operationId: string;
+    signal: AbortSignal;
+  }): Promise<AgentMandateMutationOutcome>;
+}
+
+export function mandateStatusBucket(status: AiDelegationMandateStatus): 'active_waiting' | 'paused' | 'ended' {
+  if (status === 'active') return 'active_waiting';
+  if (status === 'paused') return 'paused';
+  return 'ended';
+}

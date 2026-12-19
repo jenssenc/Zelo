@@ -41,7 +41,7 @@ test("generation environment keeps both original preloads and worktree-local cac
     assert.equal(env[key], childTemp); assert.ok(path.isAbsolute(env[key]));
   }
   assert.equal(env.NODE_DISABLE_COMPILE_CACHE, "1"); assert.equal(env.DISABLE_V8_COMPILE_CACHE, "1"); assert.equal(env.TS_NODE_CACHE, "false");
-  assert.equal(env.DATABASE_URL, "mysql://offline:offline@127.0.0.1:1/rental_os_offline");
+  assert.equal(env.DATABASE_URL, "postgresql://offline:offline@127.0.0.1:1/rental_os_offline");
   assert.equal(env.AI_OFFLINE_WRITE_ROOT, temporary); assert.equal(env.AI_OFFLINE_AUDIT, audit);
   const code = 'console.log(JSON.stringify(JSON.parse(process.env.TS_NODE_COMPILER_OPTIONS).paths))';
   const child = spawnSync(process.execPath, ["-e", code], { cwd: temporary, env, encoding: "utf8", timeout: 10000 });
@@ -71,7 +71,7 @@ vm.runInNewContext(fs.readFileSync(${JSON.stringify(script)},'utf8')+'\n;module.
 console.log(JSON.stringify({retained:context.module.exports.cleanup(${JSON.stringify(generated)}),removed:context.module.exports.cleanup(${JSON.stringify(plain)})}));`;
     const result = spawnSync(process.execPath, ["--require", path.join(__dirname, "fixtures/ai-native/prisma-offline-preload.cjs"), "-e", code], {
       cwd: allowed, env: { ...process.env, AI_OFFLINE_AUDIT: audit, AI_OFFLINE_WRITE_ROOT: allowed,
-        DATABASE_URL: "mysql://offline:offline@127.0.0.1:1/rental_os_offline", NODE_DISABLE_COMPILE_CACHE: "1", DISABLE_V8_COMPILE_CACHE: "1" },
+        DATABASE_URL: "postgresql://offline:offline@127.0.0.1:1/rental_os_offline", NODE_DISABLE_COMPILE_CACHE: "1", DISABLE_V8_COMPILE_CACHE: "1" },
       encoding: "utf8", timeout: 10000
     });
     assert.equal(result.status, 0, result.stderr);

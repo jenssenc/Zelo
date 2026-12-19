@@ -1,7 +1,8 @@
 /** Explicit renewal of an owned original Task's three reading policies.
  * Current Auth, full scope and original business/resource Guards remain required;
  * execution settings and the creation deadline do not authorize historical reads.
- * Only enable writes through original CAS/receipts. Observation never dispatches
+ * Enable binds the original Task transaction and its current write admission.
+ * Observation uses the original CAS receipts and never dispatches
  * or retries, and sequential rechecks do not attest an atomic Auth transaction. */
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { Body, Controller, Header, HttpCode, Inject, Post, Req } from '@nestjs/common';
@@ -13,6 +14,7 @@ import {
   aiTaskReadPolicyReference, aiTaskReadPolicyResponse, type AiTaskReadPolicyReference
 } from '@rental-os/shared';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
+import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiScopeRepository } from './ai-scope.repository';
 import { aiTaskAccessFromContext, AiTaskRepositoryError } from './ai-task.repository';
@@ -21,6 +23,7 @@ import { PrismaTaskActionPolicyRepository } from './prisma-task-action-policy.re
 import { AiTaskRunnerError } from '@rental-os/platform-server/ai-runtime';
 import { waitForTaskApplicationDependency } from './runner/prisma-task-application';
 import { composeAiOriginalScenes, type AiOriginalSceneDependencies } from './scenes/original-scenes.composition';
+import { withOriginalSceneTaskTransactions } from './scenes/original-scene-transactions';
 import { respondAiScene } from './scenes/original-scenes.controller';
 import { withRequestAbort } from './scenes/request-abort';
 import { originalIdentityHash } from './task-request/original-request.authority';
@@ -65,7 +68,8 @@ export function composeTaskOriginalReadPolicyRequests(d: Dependencies) {
       return { authorization, audience: 'operator' as const, requestId };
     } };
     try {
-      return await waitForTaskApplicationDependency(() => runWithRequestIdentity({}, async () => {
+      const selected = captureRentalInternalAuthority();
+      const work = async () => {
         const identities = new AiTaskCurrentIdentityAuthority(d.auth, credentials, clock);
         const scopes = new AiScopeRepository(d.db, identities, clock), bound = await scopes.resolveCurrent(), context = bound.context;
         if (context.actor.kind !== 'user' || context.scope.kind !== 'workspace' || context.audience !== 'operator'
@@ -182,30 +186,37 @@ export function composeTaskOriginalReadPolicyRequests(d: Dependencies) {
           || rows.some(row => (row.current?.revision ?? null) !== reference.expected[row.operation])
           || digest(binding, rows.map(row => row.requiredPermissions)) !== reviewHash) throw conflict();
         await verify();
-        let attempted = false;
-        try {
-          for (const row of rows) {
-            let writing = true;
-            const writer = new PrismaTaskActionPolicyRepository(d.db, scopes, { resolve: async (taskId, operation) => {
-              if (!writing || action !== 'enable' || taskId !== task.id || operation !== 'configure_action_policy'
-                || !AI_TASK_READ_POLICY_OPERATIONS.includes(row.operation)
-                || row.requiredPermissions.some(permission => !hasEffectivePermission(context.access.permissions, permission))) throw denied();
-              await verify();
-              return context;
-            } }, clock);
-            try {
-              attempted = true;
-              await writer.put({ taskId: task.id, operation: row.operation as Operation,
-                requiredPermissions: row.requiredPermissions, expiresAt: new Date(reference.expiresAt) }, reference.expected[row.operation], true);
-              await verify();
-            } finally { writing = false; }
+        // Bind the same participant as the original scene writer. Each policy
+        // still uses its own existing CAS transaction and audit receipt.
+        return withOriginalSceneTaskTransactions({ ...d, credentials }, original, async () => {
+          let attempted = false;
+          try {
+            for (const row of rows) {
+              let writing = true;
+              const writer = new PrismaTaskActionPolicyRepository(d.db, scopes, { resolve: async (taskId, operation) => {
+                if (!writing || action !== 'enable' || taskId !== task.id || operation !== 'configure_action_policy'
+                  || !AI_TASK_READ_POLICY_OPERATIONS.includes(row.operation)
+                  || row.requiredPermissions.some(permission => !hasEffectivePermission(context.access.permissions, permission))) throw denied();
+                await verify();
+                return context;
+              } }, clock);
+              try {
+                attempted = true;
+                await writer.put({ taskId: task.id, operation: row.operation as Operation,
+                  requiredPermissions: row.requiredPermissions, expiresAt: new Date(reference.expiresAt) }, reference.expected[row.operation], true);
+                await verify();
+              } finally { writing = false; }
+            }
+            return await observe(reference);
+          } catch (error) {
+            if (attempted) throw new AiTaskRunnerError('AI_RESULT_UNKNOWN');
+            throw error;
           }
-          return await observe(reference);
-        } catch (error) {
-          if (attempted) throw new AiTaskRunnerError('AI_RESULT_UNKNOWN');
-          throw error;
-        }
-      }), action === 'enable', signal);
+        });
+      };
+      // Only a standalone legacy host starts in an isolated identity store.
+      return await waitForTaskApplicationDependency(
+        () => selected ? work() : runWithRequestIdentity({}, work), action === 'enable', signal);
     } finally {
       active = false;
       signal?.removeEventListener('abort', close);

@@ -15,13 +15,19 @@
 
 默认公共 App 同时显式选择[商业运营页面](../../packages/platform-admin/src/features/commerce/index.ts)。SaaS“商业运营”维护不可变沙箱目录、经营者专用配置及目标租户原账；租户“套餐与账单”展示原套餐、席位、用量、预览和原付款结果，路径 `/platform/commerce`。原年费“版本与订阅”仍保持独立。登录页的“申请开通或恢复原申请”进入匿名 `/onboarding`；自助是否开放还须由服务端部署开关和经营配置共同决定。办理步骤、角色权限与付款边界见[经营服务说明](../../packages/platform-server/src/modules/commerce/README.md)。这些入口不依赖 AI 选装。
 
+## 工作台与平台通知
+
+默认公共 App 同时登记原[自动化页面](../../packages/platform-admin/src/features/automation/README.md)，匹配公共 API 已装配的同一模块。具有 `system:integration:manage` 的已验证租户成员可从 `/work` 的“通知与审批”进入“平台 · 我的自动化通知”，读取原本人 inbox，再沿原执行详情核对来源。入口不依赖 Core 或 AI；普通成员、SaaS 和撤权会话不获得自动化管理权限。规则编辑、发布和推进仍是原独立明确操作，打开页面不会启动 worker 或派发任务。
+
+未开通 Core 的成员仍从“常用与最近”访问本人资料、外观和安全设置，工作来源显示真实未接入状态。页头铃铛未供给通知时显示“尚未接入通知来源”，不等同原自动化 inbox 为空，也不制造第二份消息账。
+
 ## 选装公共 AI 管理
 
 如果 API 已在同一部署选择[公共 AI 管理](../platform-api/README.md#选装公共-ai-管理)，在 Web 组合安装同源的公共 AI 后台源码包 `0.3.0`，执行 `npm run build:ai -w @rental-os/platform-admin-app`。产物在 `dist-ai`。原应用、会话、路由及视觉规范保持，通过已有 `/platform/ai` 权限入口提供原模型、费率、预算和额度页面；页面启用不会授予权限。默认 `build` 不需要安装 AI 源码包。[选装接点](src/start-ai.tsx)
 
-租户的“AI 服务设置”仍在“服务与渠道”下，路径 `/settings/ai`，复用原设置编辑器和同一已验证会话。默认不选装时没有该路由；SaaS 账号和缺少原参数权限的成员不能通过直接链接进入编辑器。
+企业管理员在「系统设置 → 供应商与模型」打开 `/settings/ai`，选择「自带密钥」配置供应商地址、协议、模型列表及默认模型。SaaS 管理员在「AI 服务 → 平台 AI 配置」打开 `/platform/ai`。两处都使用原设置编辑器和已验证会话。零 Core 默认不选装时没有这两条路由；直接链接不能代替各自的管理授权。
 
-同一 `start-ai` 入口显式装配[公共工作中心](../../packages/ai-native-admin/README.md)，租户外壳显示 Agent／Admin 模式切换，地址 `/agent`。切换保留同一会话、Router、主题、语言和缓存代次，不调用模型；SaaS 继续使用平台管理入口。当前零 Core 能力是文本校验：读取本人会话和 Task、显式准备／运行、原结果核对。配置或权益缺失不授予默认能力，普通业务仍独立使用。默认未选 AI 的首页提供启用说明，不装配空工作台；选装须配套同源公共 AI API、完整 Client 与已明确部署的数据材料，不能只切 Web 入口。
+同一 `start-ai` 入口显式装配[公共工作中心](../../packages/ai-native-admin/README.md)，租户外壳显示 Agent／Admin 模式切换，地址 `/agent`。切换保留同一会话、Router、主题、语言和缓存代次，不调用模型；SaaS 继续使用平台管理入口。当前零 Core 能力是文本校验：读取本人会话和 Task、显式准备／运行、原结果核对。默认登录先独立读取本人原会话和新工作准备；没有记录且未准备好时回原 GUI，临时读取失败可以重试或继续办理业务。显式进入 `/agent` 仍使用原权限，可查看配置与原记录。原服务端继续核权益及执行许可。默认未选 AI 时不装配工作台；选装须配套同源公共 AI API、完整 Client 与已明确部署的数据材料。
 
 开发时在已完成上述选装前置的源码组合执行 `npm run dev -w @rental-os/platform-admin-app -- --mode public-ai`；独立公共 AI 归档的根 `npm run dev` 已选择该模式。生产构建仍用 `build:ai`，部署 `dist-ai`。这些命令不自动迁移用户现用库。写入结果不明时在原会话使用“核对原操作”；刷新、退出或切换模式都不自动重新提交。
 - 公共应用内置[Core管理目录](../../packages/platform-admin/src/CoreAccessPage.tsx)。SaaS管理员选择租户开通Core，租户管理员选择真实成员分配已开通Core；两层授权分别保存。无Core部署保留目录入口和准确空态。
@@ -67,6 +73,6 @@ dev、build 和 lint 的前置脚本构建 `@rental-os/platform-core-host`，准
 
 ## 验证入口
 
-零 Core 源码发行已在独立依赖根实际构建，并由 headless Chromium 149 连接同根公共 API 和专用 MySQL 验证。真实登录后可见原侧栏、面包屑/页名与空 Core 提示；侧栏收展、Core面板开关、休息时长选择、通知弹层、本人资料保存后刷新、中英文切换及600px英文窄屏面板均通过。浏览器异常与外部请求为零。API/数据库重启后本人、租户、品牌和主题等已保存快照保持；这里只核所列行为，其他公共页面、Core业务主操作与多Core切换另行验证。[服务端组合与前置](../platform-api/README.md#验证入口)
+以下保留 [46db0945 固定版本的历史验收](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/platform-admin/README.md#验证入口)，原 MySQL 8.4 已归档。该零 Core 源码发行曾在独立依赖根实际构建，并由 headless Chromium 149 连接同根公共 API 和专用 MySQL 8.4 验证；本段不作为当前 PostgreSQL 17 浏览器证据。真实登录后可见原侧栏、面包屑/页名与空 Core 提示；侧栏收展、Core面板开关、休息时长选择、通知弹层、本人资料保存后刷新、中英文切换及600px英文窄屏面板均通过。浏览器异常与外部请求为零。API/数据库重启后本人、租户、品牌和主题等已保存快照保持；这里只核所列行为，其他公共页面、Core业务主操作与多Core切换另行验证。[服务端组合与前置](../platform-api/README.md#验证入口)
 
 必要类型沿[现有内存类型入口](../../scripts/check-selected-prisma-types.cjs)，选择 `--mode platform --config apps/platform-admin/tsconfig.json`。公共应用的[同一注册和会话出口](../../packages/platform-admin/README.md)提供默认路由、权限与请求验证路线，运行包证据见[公共 API](../platform-api/README.md#验证入口)。浏览器首次改密、公共保存重读、窄屏与双语验收使用各自真实环境证据。

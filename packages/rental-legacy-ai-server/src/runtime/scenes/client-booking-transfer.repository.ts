@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { AI_BOOKING_DRAFT_STATES } from '@rental-os/shared';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiClientEntryError, entryHash, entryId } from './client-entry-action';
@@ -149,28 +149,28 @@ export class ClientBookingTransferRepository {
     return value;
   }
   private draft(reader: Reader, scope: ClientBookingTransferScope, draftId: string, locked = true) {
-    return this.one(reader, prismaRuntime.sql`SELECT id, tenantId, workspaceId, channel, principalKind, principalHash,
-      materialRef, inputHash, bindingHash, policyHash, state, revision, selectionRevision, selectedAt, createdAt, expiresAt
-      FROM ai_client_booking_drafts WHERE tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId}
-      AND channel = ${scope.channel} AND principalHash = ${scope.principalHash} AND id = ${draftId} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`, draftMetadata, scope);
+    return this.one(reader, prismaRuntime.sql`SELECT id, "tenantId", "workspaceId", channel, "principalKind", "principalHash",
+      "materialRef", "inputHash", "bindingHash", "policyHash", state, revision, "selectionRevision", "selectedAt", "createdAt", "expiresAt"
+      FROM ai_client_booking_drafts WHERE "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId}
+      AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash} AND id = ${draftId} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`, draftMetadata, scope);
   }
   private handoff(reader: Reader, scope: ClientBookingTransferScope, handoffRef: string) {
-    return this.one(reader, prismaRuntime.sql`SELECT id, tenantId, workspaceId, channel, principalKind, principalHash,
-      draftId, inputHash, selectionRevision, createdAt, expiresAt FROM ai_client_booking_handoffs
-      WHERE tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId} AND channel = ${scope.channel}
-      AND principalHash = ${scope.principalHash} AND id = ${handoffRef} LIMIT 1`, handoffMetadata, scope);
+    return this.one(reader, prismaRuntime.sql`SELECT id, "tenantId", "workspaceId", channel, "principalKind", "principalHash",
+      "draftId", "inputHash", "selectionRevision", "createdAt", "expiresAt" FROM ai_client_booking_handoffs
+      WHERE "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId} AND channel = ${scope.channel}
+      AND "principalHash" = ${scope.principalHash} AND id = ${handoffRef} LIMIT 1`, handoffMetadata, scope);
   }
   private material(reader: Reader, scope: ClientBookingTransferScope, materialRef: string) {
-    return this.one(reader, prismaRuntime.sql`SELECT id, tenantId, workspaceId, channel, principalKind, principalHash,
-      operationKey, inputHash, materialHash, bindingHash, publicationHash, createdAt, expiresAt, erasedAt
-      FROM ai_client_scene_materials WHERE tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId}
-      AND channel = ${scope.channel} AND principalHash = ${scope.principalHash} AND id = ${materialRef} LIMIT 1`, materialMetadata, scope);
+    return this.one(reader, prismaRuntime.sql`SELECT id, "tenantId", "workspaceId", channel, "principalKind", "principalHash",
+      "operationKey", "inputHash", "materialHash", "bindingHash", "publicationHash", "createdAt", "expiresAt", "erasedAt"
+      FROM ai_client_scene_materials WHERE "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId}
+      AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash} AND id = ${materialRef} LIMIT 1`, materialMetadata, scope);
   }
   private acceptance(reader: Reader, scope: ClientBookingTransferScope, operationKey: string) {
-    return this.one(reader, prismaRuntime.sql`SELECT id, tenantId, workspaceId, channel, principalKind, principalHash,
-      operationKey, inputHash, materialHash, bindingHash, publicationHash, createdAt, expiresAt, erasedAt
-      FROM ai_client_scene_materials WHERE tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId}
-      AND channel = ${scope.channel} AND principalHash = ${scope.principalHash} AND operationKey = ${operationKey} LIMIT 1`, materialMetadata, scope);
+    return this.one(reader, prismaRuntime.sql`SELECT id, "tenantId", "workspaceId", channel, "principalKind", "principalHash",
+      "operationKey", "inputHash", "materialHash", "bindingHash", "publicationHash", "createdAt", "expiresAt", "erasedAt"
+      FROM ai_client_scene_materials WHERE "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId}
+      AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash} AND "operationKey" = ${operationKey} LIMIT 1`, materialMetadata, scope);
   }
   private assertOriginal(draft: Draft, handoff: Handoff, source: ClientBookingTransferBinding, material: Material, live: boolean) {
     const now = this.now().getTime();

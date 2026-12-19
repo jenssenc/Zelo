@@ -1,4 +1,4 @@
-.workspace { height: min(740px, calc(100dvh - 148px)); min-height: 500px; border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); overflow: hidden; margin-top: var(--space-2); --ss-main: var(--surface); --ss-hover: var(--surface-hover); }
+.workspace { height: min(740px, calc(100dvh - 148px)); min-height: 500px; border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); overflow: hidden; margin-top: var(--space-2); --ss-main: var(--surface); --ss-hover: var(--ux-hover); --ss-active: var(--ux-selected); }
 .listColumn { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
 .listMeta { display: flex; gap: var(--space-3); justify-content: space-between; padding: var(--space-3) var(--space-4); color: var(--text-secondary); font-size: 12px; }
 .mailList { flex: 1; min-height: 0; }

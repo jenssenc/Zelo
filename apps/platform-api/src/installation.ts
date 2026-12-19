@@ -7,8 +7,8 @@ import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { CORE_CONTRACT_VERSION, CoreDeploymentLockSchema, checkPlatformDataCapabilities,
   type CoreDeploymentLock, type CoreDataObservation } from "@rental-os/core-contracts";
-import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import { mysqlStructureFromMigrations, readMysqlPhysicalData } from "@rental-os/platform-core-host";
+import { createPostgresCoreDeploymentObservation, type CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import { postgresStructureFromMigrations, readPostgresPhysicalData } from "@rental-os/platform-core-host";
 import { initializePublicPlatform, PlatformManagementRepository } from "@rental-os/platform-server";
 import { Prisma, PrismaClient } from "../generated/client";
 import { createPublicPlatformDataPlan } from "./platform-data";
@@ -17,14 +17,14 @@ export type InstallationProfile = "platform" | "public-ai";
 type Migration = { name: string; id: string; sha256: string; sql: string };
 export interface InstallationSelection {
   profile: InstallationProfile;
-  platform: CoreMysqlDataPlan;
-  capability?: CoreMysqlDataPlan;
+  platform: CorePostgresDataPlan;
+  capability?: CorePostgresDataPlan;
   lock?: CoreDeploymentLock;
   schema: string;
   migrations: Migration[];
   sha256: string;
 }
-type Receipt = { name: string; checksum: string; finished: Date | null; rolledBack: Date | null; failed: number | bigint };
+type Receipt = { name: string; checksum: string; finished: Date | null; rolledBack: Date | null; failed: boolean | number | bigint };
 export interface InstallationObservation {
   checked: boolean;
   state: "unknown" | "incompatible" | "migration_incomplete" | "empty" | "migration_pending" | "ready";
@@ -39,18 +39,8 @@ export interface InstallationObservation {
 }
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
-function grantCoversDatabase(scope: string, name: string | null | undefined): boolean {
-  if (!name) return false;
-  if (scope === "*.*") return true;
-  // SHOW GRANTS 保留数据库模式的 \_ / \%（官方 MySQL 镜像会转义库名）。
-  // 只接纳还原后恰为当前库的模式，不推测其他通配模式或特殊反斜线库名。
-  const quoted = /^`((?:[^`]|``)+)`\.\*$/.exec(scope);
-  return Boolean(quoted && !name.includes("\\")
-    && quoted[1].replaceAll("``", "`").replace(/\\([_%])/g, "$1") === name);
-}
-
 /** AI 计划由同树正式 AI SDK 解析固定包后提供；公共构建不静态依赖可选 SDK。 */
-export function selectInstallation(input: { profile: InstallationProfile; lock?: unknown; capability?: CoreMysqlDataPlan }): InstallationSelection {
+export function selectInstallation(input: { profile: InstallationProfile; lock?: unknown; capability?: CorePostgresDataPlan }): InstallationSelection {
   const platform = createPublicPlatformDataPlan();
   const lock = input.lock === undefined ? undefined : CoreDeploymentLockSchema.parse(input.lock);
   if (lock && (lock.cores.length || lock.platform.versions.node !== process.versions.node
@@ -120,44 +110,40 @@ async function observeOriginalInstallation(database: PrismaClient, selected: Ins
   let stage = "metadata_visibility";
   try {
     const read = async (tx: Prisma.TransactionClient): Promise<InstallationObservation> => {
-      // information_schema 只显示本账号可见对象。没有库级可见性不能把零行断言为空库。
-      // 不输出 SHOW GRANTS 内容；角色/部分撤权等未覆盖形式保持 unknown。
-      const databases = await tx.$queryRaw<Array<{ name: string | null }>>`SELECT DATABASE() AS name`;
-      const grants = await tx.$queryRaw<Array<Record<string, string>>>`SHOW GRANTS FOR CURRENT_USER`;
-      const name = databases[0]?.name;
-      const permissions = new Set<string>();
-      let routineVisible = false, revoked = false;
-      for (const row of grants) for (const text of Object.values(row)) {
-        if (/^REVOKE\b/.test(text)) revoked = true;
-        const match = /^GRANT (.+) ON (.+) TO /.exec(text);
-        if (!match || !grantCoversDatabase(match[2], name)) continue;
-        const values = match[1].split(", ");
-        if (values.includes("ALL PRIVILEGES")) {
-          for (const permission of ["SELECT", "SHOW VIEW", "TRIGGER", "EVENT"]) permissions.add(permission);
-          // schema ALL 含 CREATE/ALTER ROUTINE，MySQL 对该库原过程提供元数据。
-          routineVisible = true;
-        } else {
-          for (const permission of values) permissions.add(permission);
-          if (match[2] === "*.*" && values.includes("SHOW_ROUTINE")) routineVisible = true;
-          if (values.includes("CREATE ROUTINE") || values.includes("ALTER ROUTINE")) routineVisible = true;
-        }
-      }
-      if (!name || revoked || !routineVisible || ["SELECT", "SHOW VIEW", "TRIGGER", "EVENT"].some(value => !permissions.has(value)))
+      // 核对当前数据库与 schema 的访问权限，缺可见性时保持 unknown，不把零行误判为空库。
+      const visibility = await tx.$queryRaw<Array<{ databaseName: string | null; schemaName: string | null; canUseSchema: boolean | null }>>`
+        SELECT current_database() AS "databaseName", current_schema() AS "schemaName",
+          CASE WHEN current_schema() IS NULL THEN FALSE
+            ELSE pg_catalog.has_schema_privilege(current_user, current_schema(), 'USAGE') END AS "canUseSchema"`;
+      const meta = visibility[0];
+      if (!meta?.databaseName || !meta.schemaName || !meta.canUseSchema)
         return { ...result, reason: "metadata_visibility_unverified" };
       stage = "database_inventory";
       const objects = await tx.$queryRaw<Array<{ name: string; kind: string }>>`
-        SELECT TABLE_NAME AS name, TABLE_TYPE AS kind FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
-        UNION ALL SELECT ROUTINE_NAME, 'ROUTINE' FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()
-        UNION ALL SELECT EVENT_NAME, 'EVENT' FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()
-        UNION ALL SELECT TRIGGER_NAME, 'TRIGGER' FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()`;
+        SELECT c.relname AS "name",
+          CASE c.relkind WHEN 'r' THEN 'BASE TABLE' WHEN 'p' THEN 'BASE TABLE' WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'OTHER' END AS "kind"
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema() AND c.relkind IN ('r','p','v','m','f')
+        UNION ALL
+        SELECT p.proname AS "name", 'ROUTINE' AS "kind"
+        FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = current_schema()
+        UNION ALL
+        SELECT tg.tgname AS "name", 'TRIGGER' AS "kind"
+        FROM pg_catalog.pg_trigger tg
+        JOIN pg_catalog.pg_class c ON c.oid = tg.tgrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema() AND NOT tg.tgisinternal`;
       result.checked = true;
       if (!objects.length) return { ...result, state: "empty", reason: "no_database_objects", applied: 0, pending: selected.migrations.length };
       if (!objects.some(row => row.name === "_prisma_migrations" && row.kind === "BASE TABLE"))
         return { ...result, state: "incompatible", reason: "original_ledger_missing" };
       stage = "original_ledger";
       const receipts = await tx.$queryRaw<Receipt[]>`
-        SELECT migration_name AS name, checksum, finished_at AS finished, rolled_back_at AS rolledBack,
-          (logs IS NOT NULL AND logs <> '') AS failed FROM _prisma_migrations ORDER BY started_at, id
+        SELECT migration_name AS "name", checksum, finished_at AS "finished", rolled_back_at AS "rolledBack",
+          (logs IS NOT NULL AND logs <> '') AS "failed" FROM _prisma_migrations ORDER BY started_at, id
         LIMIT ${selected.migrations.length + 1}`;
       result.applied = 0;
       result.pending = selected.migrations.length;
@@ -165,8 +151,8 @@ async function observeOriginalInstallation(database: PrismaClient, selected: Ins
         const expected = selected.migrations[index];
         if (!expected || row.name !== expected.name || row.checksum !== expected.sha256 || row.rolledBack)
           return { ...result, state: "incompatible", reason: "original_ledger_conflict" };
-        if (!row.finished || Number(row.failed)) return { ...result, state: "migration_incomplete", reason: "original_migration_unfinished",
-          interrupted: { migration: expected.id, sha256: expected.sha256, state: Number(row.failed) ? "failed" : "unknown" } };
+        if (!row.finished || Boolean(Number(row.failed))) return { ...result, state: "migration_incomplete", reason: "original_migration_unfinished",
+          interrupted: { migration: expected.id, sha256: expected.sha256, state: Boolean(Number(row.failed)) ? "failed" : "unknown" } };
         result.applied++;
         result.pending--;
       }
@@ -176,17 +162,17 @@ async function observeOriginalInstallation(database: PrismaClient, selected: Ins
         // 公共 AI 的回填由 AI 数据所有者核定；未完成 AI 链不能用通用 DDL 解析器补出成功。
         if (applied.some(item => !selected.platform.migrationNames.includes(item.name)))
           return { ...result, state: "unknown", reason: "capability_partial_requires_owner" };
-        const expected = applied.length ? mysqlStructureFromMigrations(applied.map(item => item.sql)) : [];
+        const expected = applied.length ? postgresStructureFromMigrations(applied.map(item => item.sql)) : [];
         const names = new Set(["_prisma_migrations", ...expected.map(table => table.name)]);
         if (objects.length !== names.size || objects.some(row => row.kind !== "BASE TABLE" || !names.has(row.name))
-          || expected.length && !await readMysqlPhysicalData(tx, expected, selected.platform.data.version))
+          || expected.length && !await readPostgresPhysicalData(tx, expected, selected.platform.data.version))
           return { ...result, state: "incompatible", reason: "physical_prefix_conflict" };
         return { ...result, state: "migration_pending", reason: "verified_platform_prefix" };
       }
       const names = new Set(["_prisma_migrations", ...Prisma.dmmf.datamodel.models.map(model => model.dbName ?? model.name)]);
       if (objects.length !== names.size || objects.some(row => row.kind !== "BASE TABLE" || !names.has(row.name)))
         return { ...result, state: "incompatible", reason: "unexpected_database_objects" };
-      const data = await createMysqlCoreDeploymentObservation({ database: tx, platform: selected.platform, cores: [],
+      const data = await createPostgresCoreDeploymentObservation({ database: tx, platform: selected.platform, cores: [],
         ...(selected.capability ? { dataCapabilities: [{ ...selected.capability, capabilityId: "ai-native" }] } : {}) }).read();
       if (data.platform.execution?.state !== "ready" || selected.capability && data.dataCapabilities?.[0]?.execution.state !== "ready")
         return { ...result, state: "unknown", reason: "physical_observation_unavailable" };

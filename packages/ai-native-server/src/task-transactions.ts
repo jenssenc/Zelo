@@ -20,6 +20,25 @@ export interface AiTaskTransactionAuthority<Transaction extends object> {
 }
 export type AiTaskTransactionBoundary<Transaction extends object> = ReturnType<typeof createAiTaskTransactionBoundary<Transaction>>;
 const strictBoundaries = new WeakSet<object>();
+const heldBoundaries = new WeakMap<object, (transaction: object) => boolean>();
+
+/** Core delivery must already participate in the original Native. Unlike the
+ * legacy optional wrapper, this never enters late or runs without a lease. */
+export async function withRequiredHeldAiTaskTransaction<Transaction extends object, T>(
+  boundary: AiTaskTransactionBoundary<Transaction>, transaction: Transaction,
+  reference: AiTaskTransactionReference, consume: () => Promise<T>): Promise<T> {
+  const held = heldBoundaries.get(boundary);
+  const check = () => {
+    if (!held?.(transaction) || '$transaction' in transaction) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+  };
+  check();
+  return boundary.withHeldAiTaskTransaction(transaction, reference, async () => {
+    check();
+    const result = await consume();
+    check();
+    return result;
+  });
+}
 
 export function isStrictAiTaskTransactionBoundary(boundary: object | undefined): boolean {
   return boundary !== undefined && strictBoundaries.has(boundary);
@@ -93,6 +112,10 @@ export function createAiTaskTransactionBoundary<Transaction extends object>(
 
   const boundary = Object.freeze({ withAiTaskTransactionAuthority, withAiTaskTransaction, withHeldAiTaskTransaction,
     hasAiTaskTransactionAuthority: () => Boolean(scopes.getStore()) || !selection || selection.isRequired() });
+  heldBoundaries.set(boundary, transaction => {
+    const scope = scopes.getStore();
+    return !!scope?.active && held.get(transaction as Transaction)?.scope === scope;
+  });
   if (!selection) strictBoundaries.add(boundary);
   return boundary;
 }

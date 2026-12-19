@@ -517,7 +517,7 @@ test('native Responses reasoning crosses original HTTP task and single ledger wi
   const { textProbeEvidenceHash } = load('@rental-os/ai-native-server/runtime/text-capability-probe');
   const { capabilityProfileFingerprint } = load('@rental-os/ai-native-server/runtime/capability-verification');
   const { requestFingerprint } = load('@rental-os/platform-contracts/request-fingerprint');
-  // The generic in-memory insert delegate omits nullable DB columns. MySQL/
+  // The generic in-memory insert delegate omits nullable DB columns. PostgreSQL/
   // Prisma returns NULL for these schema-defined columns; model those defaults,
   // not missing usage, quantities or timestamps, before testing the real verifier.
   for (const row of h.state.aiBudgetReservation) for (const field of ['actualTokens', 'actualMoney', 'moneyCurrency'])

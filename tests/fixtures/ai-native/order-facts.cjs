@@ -44,7 +44,7 @@ async function setup(audience = 'operator', tenantId = 'tenant-a') {
     const row = structuredClone(state.order); if (state.afterRead) await state.afterRead(); return row;
   };
   // Explicit persisted leaf for the new projection. It does not simulate SQL,
-  // joins or ACL; real MySQL covers those, while original Guard/ALS stays live.
+  // joins or ACL; real PostgreSQL covers those, while original Guard/ALS stays live.
   facts.readOrderFacts = async (tenant, workspaceId, orderId) => {
     const identity = structuredClone(getRequestIdentity()); state.reads.push({ tenant, orderId, identity });
     if (identity?.tenantId !== tenant || identity?.workspaceId !== workspaceId) return undefined;

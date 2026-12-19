@@ -33,6 +33,8 @@ import { Wallet as HugeWallet } from "./animated-icons/hugeicons/wallet";
 import { FolderOpen } from "./animated-icons/hugeicons/folder-open";
 import { Clock01 } from "./animated-icons/hugeicons/clock-01";
 import { Sparkles } from "./animated-icons/hugeicons/sparkles";
+import { ClipboardCheck } from "./animated-icons/hugeicons/clipboard-check";
+import { Bot } from "./animated-icons/hugeicons/bot";
 import { WorkspaceCamera, WorkspaceVehicle, WorkspaceCamping, WorkspaceConstruction } from "./animated-icons/workspace-categories";
 
 const icons = { house: House, messages: MessageSquare, blocks: Blocks, chart: ChartColumn,
@@ -42,7 +44,7 @@ const icons = { house: House, messages: MessageSquare, blocks: Blocks, chart: Ch
   panelRightOpen: PanelRightOpen, panelRightClose: PanelRightClose, dashboard: LayoutDashboard, report: HugeChart,
   orders: ClipboardList, pricing: CreditCard, inventory: Layers01, customers: HugeUsers,
   rules: Settings02, access: HugeShield, plugins: PlugZap, finance: HugeWallet,
-  folder: FolderOpen, schedule: Clock01, ai: Sparkles,
+  folder: FolderOpen, schedule: Clock01, ai: Sparkles, review: ClipboardCheck, automation: Bot,
   camera: WorkspaceCamera, vehicle: WorkspaceVehicle, camping: WorkspaceCamping, construction: WorkspaceConstruction };
 export type AnimatedIconName = keyof typeof icons;
 

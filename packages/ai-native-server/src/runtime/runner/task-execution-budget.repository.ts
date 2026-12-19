@@ -134,7 +134,7 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
     before: Awaited<ReturnType<AiTaskExecutionScopeSource['resolve']>>,
     operation: Parameters<AiTaskExecutionScopeSource['resolve']>[2] = 'write') {
     await this.collaboration?.lock(tx, before.scopeId, taskId);
-    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${before.scopeId} AND id = ${taskId} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${before.scopeId} AND id = ${taskId} FOR UPDATE`);
     await this.verifyCurrentAccess(tx, taskId, lease, before, operation);
   }
 
@@ -175,7 +175,7 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
   }
 
   private async activeLease(tx: Tx, scopeId: string, lease: AiTaskExecutionLease, settlingRunTime = false) {
-    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${scopeId} AND taskId = ${lease.taskId} AND id = ${lease.runId} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${scopeId} AND "taskId" = ${lease.taskId} AND id = ${lease.runId} FOR UPDATE`);
     // Only original pure Run time can close after the aggregate or release.
     // An absent holder never admits a reservation, step or Gateway invocation.
     const statuses: import('@prisma/client').AiTaskStatus[] = settlingRunTime
@@ -196,7 +196,7 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
   }
 
   private async lockBudget(tx: Tx, scopeId: string, taskId: string) {
-    await tx.$queryRaw(prismaRuntime.sql`SELECT scopeId FROM ai_task_execution_budgets WHERE scopeId = ${scopeId} AND taskId = ${taskId} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT "scopeId" FROM ai_task_execution_budgets WHERE "scopeId" = ${scopeId} AND "taskId" = ${taskId} FOR UPDATE`);
     const row = await tx.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: { scopeId, taskId } } });
     if (!row) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
     return row;

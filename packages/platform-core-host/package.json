@@ -7,6 +7,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./platform-bridge": { "types": "./dist/platform-bridge.d.ts", "default": "./dist/platform-bridge.js" },
+    "./client-access": { "types": "./dist/platform-client-core-http-access.d.ts", "default": "./dist/platform-client-core-http-access.js" },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -71,13 +73,13 @@
       "types": "./dist/platform-core-scope.d.ts",
       "default": "./dist/platform-core-scope.js"
     },
-    "./mysql-structure": {
-      "types": "./dist/mysql-structure.d.ts",
-      "default": "./dist/mysql-structure.js"
+    "./postgres-structure": {
+      "types": "./dist/postgres-structure.d.ts",
+      "default": "./dist/postgres-structure.js"
     },
-    "./mysql-physical": {
-      "types": "./dist/mysql-physical.d.ts",
-      "default": "./dist/mysql-physical.js"
+    "./postgres-physical": {
+      "types": "./dist/postgres-physical.d.ts",
+      "default": "./dist/postgres-physical.js"
     },
     "./platform-core-session": {
       "types": "./dist/platform-core-session.d.ts",
@@ -150,6 +152,8 @@
   },
   "typesVersions": {
     "*": {
+      "platform-bridge": ["dist/platform-bridge.d.ts"],
+      "client-access": ["dist/platform-client-core-http-access.d.ts"],
       "access": [
         "dist/platform-core-access.d.ts"
       ],
@@ -195,11 +199,11 @@
       "platform-core-scope": [
         "dist/platform-core-scope.d.ts"
       ],
-      "mysql-structure": [
-        "dist/mysql-structure.d.ts"
+      "postgres-structure": [
+        "dist/postgres-structure.d.ts"
       ],
-      "mysql-physical": [
-        "dist/mysql-physical.d.ts"
+      "postgres-physical": [
+        "dist/postgres-physical.d.ts"
       ],
       "platform-core-session": [
         "dist/platform-core-session.d.ts"

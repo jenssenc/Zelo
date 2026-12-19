@@ -1,0 +1,13 @@
+# 普通后台Webhook原结果
+
+[createCarrierWebhookManagement](service.ts)在同Native内先核实际operator原会话与[本企业原委托来源](source.ts)，再用正式ServiceIdentitiesApplication.withConnection取得原服务租约并消费冻结的carrier-webhook-results。只读原四引用与原WebhookReceipt；不建立身份、业务收据、队列或网络请求。
+
+[请求](contracts.ts)在原四引用／contractId／fields之外增加当前enterpriseId与原commissionId，作为人类权限定位。两者须与真实合同／委托及持久源事件一致，不能借选企业或填单号自授权。[宿主合同](ports.ts)只接原会话权威、同Native当前Core上下文、原账号读取、MM20 assertEvent、公共withConnection和同一个结果读取器，不提供默认成功来源。
+
+人类使用原PlatformPrincipalAuthority.lock核会话、租户、角色与当前账号，客户端及服务身份拒绝。此锁不要求通用集成管理权限；不选lockRead后再升级为公共服务运行器的排他锁。contextIn每次须沿原Core成员／准入／数据绑定及权限投影提供同Native原仓储；carrier-integrations:read、plans:read、messages:read及当前本企业成员和数据范围全部复核。
+
+原普通消息与计划权限由同一个MultimodalCommunicationService.assertEvent核定，有限字段来自既有communicationEventFields。不调用要求通用自动化管理权的eventFields委托入口，不把服务ownerUserId变成人类Actor。销售方及真实受托方分别沿当前合同、供应商企业、准确委托／计划／段与原版本读取；服务owner更宽的范围不扩大人类范围。
+
+进入withConnection之前已核人类自身与所选原字段；原连接／当前及历史目标版的真实serviceId和字段必须一致。公共运行器按实际连接和历史targetVersion创建服务主体，原owner／Core权威与审计保持。回调内外再核当前人类会话、成员、Core对象／字段及服务租约；源事件或目标变化拒绝。停用连接只沿原original_receipt规则保留已获权历史读取，unknown仍只读同一原四引用，不调用advance或reconcile。
+
+返回仍是冻结的CarrierWebhookOriginalResult，传输、接收回执与源业务状态分开；目标URL／密钥／完整信封不交普通页面。根HTTP／Nest、页面、宿主contextIn及原实例装配、清单由中心接续；本目录不修改冻结来源或公共源码。必要类型及短stdin只证明本参加者原方法，不替代实际登录／SQL／并发／厂商验收或MM20关闭。

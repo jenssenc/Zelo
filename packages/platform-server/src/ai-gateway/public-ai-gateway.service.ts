@@ -35,6 +35,11 @@ function checkedEvent<TToolRequest>(value: unknown, validators: GatewayContractV
   if (!validators.isGatewayEvent(value)) throw new ModelGatewayError('INVALID_RESPONSE');
   return value;
 }
+function publicFailure(error: unknown, life: GatewayDeadline) {
+  // A caller cancellation never resolves a lost accounting acknowledgement.
+  if (error instanceof ModelGatewayError && error.code === 'ACCOUNTING_PENDING') return error;
+  return new ModelGatewayError(life.reason() ?? (error instanceof ModelGatewayError ? error.code : 'PROVIDER_FAILED'));
+}
 function identity(value: AiExecutionContext) {
   const { requestId: _, authorizedAt: __, ...rest } = value;
   return requestFingerprint(rest);
@@ -74,7 +79,7 @@ export class PublicAiGatewayService<TToolRequest = never> implements AiGatewayPo
     if (!isAiExecutionContext(value)) throw new ModelGatewayError('FORBIDDEN');
     const scope = value.scope;
     const platformCall = scope.kind === 'platform' && value.audience === 'operator' && value.actor.kind === 'saas_admin';
-    const tenantCall = this.tenantScope && scope.kind === 'tenant' && value.audience === 'operator' && value.actor.kind === 'user';
+    const tenantCall = this.tenantScope && scope.kind === 'tenant' && ['operator', 'client'].includes(value.audience) && value.actor.kind === 'user';
     const workspaceCall = scope.kind === 'workspace' && ['operator', 'staff', 'client', 'automation'].includes(value.audience)
       && (value.audience === 'client' ? value.actor.kind === 'customer'
         : value.audience === 'automation' ? value.actor.kind === 'automation' : value.actor.kind === 'user');
@@ -173,7 +178,8 @@ export class PublicAiGatewayService<TToolRequest = never> implements AiGatewayPo
         FORBIDDEN: 'authentication_failed', AUTHENTICATION_FAILED: 'authentication_failed', CONFIG_INVALID: 'configuration_changed',
         CAPABILITY_UNSUPPORTED: 'capability_unsupported', INVALID_RESPONSE: 'invalid_response' };
       return { ...base(), status: 'failed', usage: { kind: 'unknown', reason: 'not_returned', nextAction: 'reconcile' },
-        error: { code: codes[code] ?? 'adapter_unavailable', message: 'Invocation was not dispatched.', nextAction: 'manual' } };
+        error: { code: codes[code] ?? 'adapter_unavailable', message: code === 'BUDGET_UNAVAILABLE'
+          ? 'Budget unavailable. Invocation was not dispatched.' : 'Invocation was not dispatched.', nextAction: 'manual' } };
     };
     return { gateway, narrow, life, current, completed, failed, base, hasRoute: () => actual !== undefined };
   }
@@ -191,7 +197,7 @@ export class PublicAiGatewayService<TToolRequest = never> implements AiGatewayPo
       await call.life.wait(call.current);
       return checkedResult(call.completed(result), this.validators);
     } catch (error) {
-      const failure = new ModelGatewayError(call.life.reason() ?? (error instanceof ModelGatewayError ? error.code : 'PROVIDER_FAILED'));
+      const failure = publicFailure(error, call.life);
       if (!call.hasRoute()) throw failure;
       // Revoked callers receive no config/result envelope, even for an outcome that needs reconciliation.
       await call.life.cleanup(call.current);
@@ -221,7 +227,7 @@ export class PublicAiGatewayService<TToolRequest = never> implements AiGatewayPo
         } else yield checkedEvent({ ...header(), kind: 'terminal', result: checkedResult(call.completed(event.result), this.validators) }, this.validators);
       }
     } catch (error) {
-      const failure = new ModelGatewayError(call.life.reason() ?? (error instanceof ModelGatewayError ? error.code : 'PROVIDER_FAILED'));
+      const failure = publicFailure(error, call.life);
       if (!call.hasRoute()) throw failure;
       await call.life.cleanup(call.current);
       if (!started) {

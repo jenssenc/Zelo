@@ -16,6 +16,7 @@ export interface CrmStoredContactReceipt {
 }
 export interface CrmContactRepository {
   customer(id: string, ownerId: string): Promise<CrmCustomer | undefined>;
+  resolveCustomerId?(id: string): Promise<string | undefined>;
   contact(customerId: string, contactId: string): Promise<CrmContactRecord | undefined>;
   list(customerId: string, query: CrmContactQuery): Promise<{ rows: CrmContact[]; total: number }>;
   hasActiveContact(customerId: string, personId: string): Promise<boolean>;
@@ -26,6 +27,11 @@ export interface CrmContactRepository {
 }
 export interface CrmContactExecution {
   run<T>(request: CrmCustomerExecutionRequest, work: (store: CrmContactRepository, access: CrmCustomerAccess) => Promise<T>): Promise<T>;
+}
+
+/** 原关系命令的规范化指纹，后台核对不能另造算法或更换原操作号。 */
+export function crmContactCommandFingerprint(access: Pick<CrmCustomerAccess, "tenantId" | "userId">, action: string, value: unknown) {
+  return createHash("sha256").update(JSON.stringify([access.tenantId, access.userId, action, value])).digest("hex");
 }
 
 export class CrmContactService {
@@ -103,10 +109,11 @@ export class CrmContactService {
       const stored = await store.receipt(operationId);
       if (!stored || stored.actorId !== access.userId) return { status: "unavailable" };
       const { customerId, contactId } = stored.result;
-      const owner = await store.customer(customerId, access.userId);
-      if (!owner || owner.id !== customerId || owner.kind !== "organization"
+      const currentId = store.resolveCustomerId ? await store.resolveCustomerId(customerId) : customerId;
+      const owner = currentId ? await store.customer(currentId, access.userId) : undefined;
+      if (!owner || owner.id !== currentId || owner.kind !== "organization"
         || owner.tenantId !== access.tenantId || owner.ownerId !== access.userId
-        || !await store.contact(customerId, contactId)) return { status: "unavailable" };
+        || !await store.contact(owner.id, contactId)) return { status: "unavailable" };
       return { status: "recorded", receipt: stored.result };
     }, "original_receipt");
   }
@@ -145,7 +152,7 @@ export class CrmContactService {
   }
 
   private fingerprint(access: CrmCustomerAccess, action: string, value: unknown) {
-    return createHash("sha256").update(JSON.stringify([access.tenantId, access.userId, action, value])).digest("hex");
+    return crmContactCommandFingerprint(access, action, value);
   }
 
   private async previous(store: CrmContactRepository, access: CrmCustomerAccess, customerId: string, operationId: string, fingerprint: string) {

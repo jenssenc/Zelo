@@ -1,6 +1,7 @@
 /** 公共Guard只准入受控模块的标准管理/范围/业务HTTP。最终对象及提交点仍由所属服务核验。 */
 import { ForbiddenException, HttpException } from "@nestjs/common";
 import { CoreAccessError } from "@rental-os/core-host";
+import { coreAiConfigurationHttpPolicy, createCoreAiConfigurationOpenApi, CORE_AI_MEMBER_CAPABILITIES_HTTP } from "@rental-os/core-contracts/ai/http";
 import { CORE_SCOPE_HTTP, CORE_SESSION_HTTP, coreManagementHttpPolicy,
   createCoreManagementOpenApi, createCoreScopeOpenApi, createCoreSessionOpenApi, composeCoreOpenApi,
   type CoreOpenApiSource, type PlatformOpenApiDocument } from "@rental-os/core-contracts";
@@ -13,15 +14,22 @@ export function createPlatformCoreHttpAccess(application: CoreHostHttpApplicatio
   const method = (verb: string) => verb.toUpperCase() === "HEAD" ? "GET" : verb.toUpperCase();
   const selfRoute = (verb: string, path: string) => method(verb) === CORE_SESSION_HTTP.method && path === `/${CORE_SESSION_HTTP.path}`
     || method(verb) === CORE_SCOPE_HTTP.method && path === `/${CORE_SCOPE_HTTP.path}`;
+  const memberCapabilities = (verb: string, path: string) => method(verb) === CORE_AI_MEMBER_CAPABILITIES_HTTP.method
+    && path === `/${CORE_AI_MEMBER_CAPABILITIES_HTTP.path}`;
   return {
     registered(verb, path, audience) {
-      return Boolean(coreManagementHttpPolicy(method(verb), path) || selfRoute(verb, path)
+      return Boolean(coreManagementHttpPolicy(method(verb), path) || coreAiConfigurationHttpPolicy(method(verb), path) || selfRoute(verb, path)
+        || audience === "operator" && memberCapabilities(verb, path)
         || application.http.resolve(verb, path, audience));
     },
     async authorize(verb, path) {
       const identity = getRequestIdentity();
       if (!identity?.userId || identity.audience !== "operator") throw new ForbiddenException("缺少当前Core操作身份");
-      const policy = coreManagementHttpPolicy(method(verb), path);
+      if (memberCapabilities(verb, path)) {
+        if (identity.isSaasAdmin) throw new ForbiddenException("平台运营身份不自动取得企业工作能力");
+        return; // 同源服务继续核当前租户/成员、配置和逐项业务权限。
+      }
+      const policy = coreManagementHttpPolicy(method(verb), path) ?? coreAiConfigurationHttpPolicy(method(verb), path);
       if (policy) {
         const permissions = identity.permissions ?? [];
         const canManage = policy.audience === "saas" ? identity.isSaasAdmin && hasEffectivePermission(permissions, policy.permission)
@@ -43,7 +51,7 @@ export function createPlatformCoreHttpAccess(application: CoreHostHttpApplicatio
 export function createPlatformCoreOpenApi(platform: PlatformOpenApiDocument, sources: readonly CoreOpenApiSource[] = []) {
   const document = structuredClone(platform);
   // 标准管理片段属于平台；Core片段仍通过其命名空间和公共schema引用校验。
-  for (const contribution of [createCoreManagementOpenApi(), createCoreSessionOpenApi(), createCoreScopeOpenApi()]) {
+  for (const contribution of [createCoreManagementOpenApi(), createCoreSessionOpenApi(), createCoreScopeOpenApi(), createCoreAiConfigurationOpenApi()]) {
     for (const [path, operations] of Object.entries(contribution.paths)) {
       if (document.paths[path]) throw new Error("公共Core接口文档路径与平台重复");
       document.paths[path] = operations;

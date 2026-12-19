@@ -12,7 +12,8 @@ const categories = { customer: ["客户", "Customer"], activity: ["活动", "Act
 const actions = { created: ["创建", "Created"], corrected: ["修正", "Corrected"], revoked: ["撤销", "Revoked"],
   rescheduled: ["改期", "Rescheduled"], completed: ["完成", "Completed"], cancelled: ["取消", "Cancelled"],
   moved: ["阶段调整", "Stage changed"], migrated: ["流程迁移", "Pipeline migrated"], reopened: ["重新打开", "Reopened"],
-  won: ["赢单", "Won"], lost: ["失单", "Lost"], transferred: ["交接", "Transferred"] } as const;
+  won: ["赢单", "Won"], lost: ["失单", "Lost"], transferred: ["交接", "Transferred"], merged: ["客户合并", "Customer merge"],
+  archived: ["归档", "Archived"], unarchived: ["取消归档", "Restored"] } as const;
 const permissions = [{ resource: "customer", action: "read" }];
 
 function History() {
@@ -22,6 +23,7 @@ function History() {
   const [queryInput, setQueryInput] = useState<Partial<CrmCustomerHistoryQuery>>({});
   const [category, setCategory] = useState<CrmHistoryCategory | "all">("all"), [from, setFrom] = useState(""), [until, setUntil] = useState("");
   const [filterError, setFilterError] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(false);
   const query = useQuery({ queryKey: [...queryKey, "customer-history", customerId, queryInput], retry: false, refetchOnWindowFocus: false,
     meta: { liveRefresh: false }, queryFn: async ({ signal }) => CrmCustomerHistoryPageSchema.parse(await request(
       `/customers/${encodeURIComponent(customerId)}/history/query`, { method: "post", data: { ...queryInput, limit: 30 }, signal, retryAuthentication: false })) });
@@ -29,11 +31,11 @@ function History() {
     try {
       const first = from ? new Date(from).toISOString() : undefined, last = until ? new Date(until).toISOString() : undefined;
       if (first && last && first >= last) throw Error("date_range");
-      setQueryInput({ category: category === "all" ? undefined : category, from: first, until: last }); setFilterError(false);
+      setQueryInput({ category: category === "all" ? undefined : category, from: first, until: last, ...(includeArchived ? { includeArchived: true } : {}) }); setFilterError(false);
     } catch { setFilterError(true); }
   };
   const target = (row: CrmCustomerHistoryEntry) => ({ coreId: CRM_CORE_ID,
-    pageId: row.subject.type === "opportunity" ? "customer-opportunity" : "customer-detail",
+    pageId: row.leadConversionId ? "customer-lead-records" : row.subject.type === "opportunity" ? "customer-opportunity" : "customer-detail",
     params: { customerId, ...(row.subject.type === "opportunity" ? { opportunityId: row.subject.id } : {}) } });
   const canOpen = (row: CrmCustomerHistoryEntry) => {
     const page = host.pages.get(corePageKey(CRM_CORE_ID, target(row).pageId));
@@ -50,6 +52,9 @@ function History() {
         options={[{ value: "all", label: text("全部记录", "All records") }, ...Object.entries(categories).map(([value, names]) => ({ value, label: label(names) }))]} />
       <Input aria-label={text("起始时间（本地时间）", "From (local time)")} type="datetime-local" value={from} onChange={event => setFrom(event.target.value)} />
       <Input aria-label={text("结束时间（本地时间）", "Until (local time)")} type="datetime-local" value={until} onChange={event => setUntil(event.target.value)} />
+      <Select<"current" | "history"> value={includeArchived ? "history" : "current"} aria-label={text("归档范围", "Archive scope")}
+        options={[{ value: "current", label: text("经营中客户", "Active customers") }, { value: "history", label: text("包含归档客户", "Include archived customers") }]}
+        onChange={value => setIncludeArchived(value === "history")} />
       <Button disabled={query.isFetching} onClick={apply}>{text("查询", "Apply")}</Button>
     </ListFilterBar>
     {filterError && <Alert type="error" title={text("请填写有效的起止时间", "Enter a valid time range")} />}
@@ -60,7 +65,7 @@ function History() {
         <ListSection title={text("客户时间线", "Customer history")}>
           <Table<CrmCustomerHistoryEntry> rowKey="key" dataSource={query.data.rows} pagination={false} columns={[
             { title: text("发生时间", "Occurred"), render: (_, row) => <DataTableText primary={time(row.at)}
-              secondary={row.recordedAt !== row.at ? `${text("录入", "Recorded")}: ${time(row.recordedAt)}` : undefined} /> },
+              secondary={row.recordedAt !== row.at ? `${row.leadConversionId ? text("交接", "Handed off") : text("录入", "Recorded")}: ${time(row.recordedAt)}` : undefined} /> },
             { title: text("事件", "Event"), render: (_, row) => <DataTableText primary={`${label(categories[row.category])} · ${label(actions[row.action])}`}
               secondary={row.subject.type === "opportunity" ? text("关联商机", "Linked opportunity") : undefined} /> },
             { title: text("内容", "Details"), render: (_, row) => <DataTableText primary={row.title ?? row.summary ?? label(actions[row.action])}

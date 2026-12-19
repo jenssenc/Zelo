@@ -170,7 +170,7 @@ export function composeApprovedOrderReprepare(d: ControlledApprovedOrderDependen
       submitted = true;
       await d.db.$transaction(async tx => {
         assertActive();
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${current.scopeId} AND id IN (${prismaRuntime.join([command.originalTaskId, command.replacement.taskId].sort())}) ORDER BY id FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${current.scopeId} AND id IN (${prismaRuntime.join([command.originalTaskId, command.replacement.taskId].sort())}) ORDER BY id FOR UPDATE`);
         assertActive();
         if (await ledger.find(current.scopeId, command.operationKey, tx)) return;
         const deps = transactionDependencies(d, tx), app = composeControlledApprovedOrder(deps), authority = new ApprovedOrderHumanAuthority(deps);

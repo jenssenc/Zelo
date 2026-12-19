@@ -3,6 +3,7 @@
  * and financial/unknown recovery never grants a second model execution. */
 import { z } from 'zod';
 import { AI_SCENE_REQUEST_DRAFT_VERSION, isAiTaskInputContractDraft, isAiTaskInputSubmissionDraft,
+  AI_TASK_STORED_RECEIPT, isAiTaskStoredReceipt, type AiTaskStoredAnswerDraft,
   type AiTaskClarificationObservationDraft, type AiTaskClarificationProgressDraft,
   type AiTaskInputSubmissionDraft, type AiTaskInputContractDraft } from '@rental-os/shared';
 import type { PrismaClient } from '@prisma/client';
@@ -11,6 +12,7 @@ import type { AiTaskCredentialSource } from './task-current-action.authority';
 import { readOriginalTaskModelProvenance } from './task-request/prisma-original-request.repository';
 import { waitForTaskApplicationDependency } from './runner/prisma-task-application';
 import { AiTaskRunnerError } from '@rental-os/platform-server/ai-runtime';
+import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { taskInputReceiptReferenceSchema } from './task-input/prisma-task-input.repository';
 
 type Request = { headers: { authorization?: unknown } };
@@ -25,7 +27,9 @@ export interface TaskCenterInputDependencies {
 export const taskCenterInputQuery = z.object({ taskId: z.string().min(1).max(36).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u) }).strict();
 export const taskCenterInputAnswer = z.object({ submission: z.custom<AiTaskInputSubmissionDraft>(isAiTaskInputSubmissionDraft) }).strict();
 export const taskCenterInputReceipt = z.union([taskCenterInputAnswer, z.object({ reference: taskInputReceiptReferenceSchema }).strict()]);
-const id = taskCenterInputQuery.shape.taskId, revision = z.number().int().min(1).max(4294967294);
+const id = taskCenterInputQuery.shape.taskId, revision = z.number().int().min(1).max(AI_TASK_STORED_RECEIPT.revisionMax);
+export const taskCenterStoredAnswerQuery = taskCenterInputQuery.extend({ view: z.literal(AI_TASK_STORED_RECEIPT.answer), requestId: id,
+  expectedRevision: revision }).strict();
 const pending = z.object({ requestId: id, revision, expiresAt: z.string().datetime({ offset: true }),
   contract: z.custom<AiTaskInputContractDraft>(isAiTaskInputContractDraft) }).strict();
 const observed = z.object({ state: z.literal('observed'), taskId: id, requestId: id, receiptId: id,
@@ -41,10 +45,57 @@ const continuation = z.discriminatedUnion('kind', [
 ]);
 const unknown = () => new AiTaskRunnerError('AI_RESULT_UNKNOWN');
 type Action = 'input' | 'resumeInput' | 'inputReceipt' | 'continueInput';
+type ReaderDependencies = { db: Pick<PrismaClient, 'aiTask' | 'aiTaskOriginalRequest'> & Partial<Pick<PrismaClient, 'aiTaskInputReceipt'>>;
+  original: TaskCenterInputDependencies; tasks: Pick<AiTaskRepository, 'resolveAccess'>; credentials: AiTaskCredentialSource };
 
-export async function callTaskCenterInput(d: { db: Pick<PrismaClient, 'aiTask' | 'aiTaskOriginalRequest'>;
-  original: TaskCenterInputDependencies; tasks: Pick<AiTaskRepository, 'resolveAccess'>;
-  credentials: AiTaskCredentialSource }, request: Request, value: unknown, action: Action, signal?: AbortSignal):
+/** Discover one accepted answer without disclosing its replay reference. The
+ * selected row is a locator; the existing receipt reader owns authentication,
+ * original input provenance, source ACL and successor-run verification. */
+export async function readStoredTaskCenterAnswer(d: ReaderDependencies, request: Request, value: unknown,
+  signal?: AbortSignal): Promise<AiTaskStoredAnswerDraft> {
+  const query = taskCenterStoredAnswerQuery.parse(value), { taskId, requestId, expectedRevision } = query;
+  const store = d.db.aiTaskInputReceipt;
+  if (!store || typeof store.findFirst !== 'function') throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+  const assertCurrent = () => { if (signal?.aborted) throw new AiTaskRepositoryError('AI_ACCESS_DENIED'); };
+  const lookup = async () => {
+    assertCurrent();
+    const access = await d.tasks.resolveAccess(taskId, 'read_metadata');
+    const task = await d.db.aiTask.findFirst({ where: access.where, select: { id: true, scopeId: true, revision: true,
+      status: true, sceneCode: true, sceneVersion: true, inputRef: true, inputRevision: true, inputHash: true } });
+    if (!task || task.id !== taskId) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    if (!['order_explanation', 'opening_diagnosis', 'quote_clarification'].includes(task.sceneCode))
+      throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+    // The original transaction advances the question revision exactly once
+    // when accepting its unique answer. Do not choose a different revision.
+    assertCurrent();
+    const row = await store.findFirst({ where: { scopeId: task.scopeId, taskId, requestId, actorKind: access.actorKind,
+      actorId: access.actorId, audience: access.audience, request: { status: 'CONSUMED', revision: expectedRevision + 1 } },
+    select: { id: true, submissionKey: true, consumedTaskRevision: true } });
+    assertCurrent();
+    return { task, binding: access.bindingKey, row };
+  };
+  const before = await lookup();
+  let receipt: AiTaskStoredAnswerDraft['receipt'] = null;
+  if (before.row) {
+    const exact = taskInputReceiptReferenceSchema.safeParse({ taskId, requestId, expectedRevision, submissionKey: before.row.submissionKey });
+    if (!exact.success) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+    const result = await callTaskCenterInput(d, request, { reference: exact.data }, 'inputReceipt', signal);
+    if (!('receipt' in result) || result.taskId !== taskId || result.requestId !== requestId || result.receipt.state !== 'observed'
+      || result.receipt.receiptId !== before.row.id || result.receipt.taskRevision !== before.row.consumedTaskRevision
+      || !result.receipt.runId || result.continuation.kind !== 'not_attempted') throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+    receipt = { receiptId: result.receipt.receiptId, runId: result.receipt.runId, taskRevision: result.receipt.taskRevision };
+  }
+  const after = await lookup();
+  if (before.binding !== after.binding) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+  if (requestFingerprint(before) !== requestFingerprint(after)) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+  await d.credentials.current();
+  assertCurrent();
+  const result = { ...query, receipt };
+  if (!isAiTaskStoredReceipt(result, query)) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+  return result;
+}
+
+export async function callTaskCenterInput(d: ReaderDependencies, request: Request, value: unknown, action: Action, signal?: AbortSignal):
   Promise<AiTaskClarificationObservationDraft | AiTaskClarificationProgressDraft> {
   const command = structuredClone(value);
   const receiptQuery = action === 'inputReceipt' || action === 'continueInput' ? taskCenterInputReceipt.parse(command) : undefined;

@@ -211,28 +211,28 @@ export class TenantIntegrationService {
     if (!definitions.length || definitions.length > 16 || new Set(definitions.map(row => `${row.capability}:${row.provider}`)).size !== definitions.length
       || definitions.some(row => row.fields.length > 32 || new Set(row.fields.map(field => field.key)).size !== row.fields.length
         || row.fields.some(field => !/^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(field.key)))) throw unavailable();
-    const secretMaterial = Prisma.sql`(c.credentialsEncrypted IS NOT NULL AND CHAR_LENGTH(c.credentialsEncrypted) > 0)`;
+    const secretMaterial = Prisma.sql`(c."credentialsEncrypted" IS NOT NULL AND CHAR_LENGTH(c."credentialsEncrypted") > 0)`;
     const present = (field: { key: string; secret: boolean }) => field.secret
-      ? Prisma.sql`COALESCE((${secretMaterial} AND JSON_TYPE(c.secretFields) = 'ARRAY' AND JSON_CONTAINS(c.secretFields, JSON_QUOTE(${field.key}))), 0)`
-      : Prisma.sql`COALESCE((JSON_TYPE(JSON_EXTRACT(c.settings, ${`$."${field.key}"`})) IN ('STRING', 'BOOLEAN', 'INTEGER', 'DOUBLE')
-          AND CHAR_LENGTH(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(c.settings, ${`$."${field.key}"`})), '^[[:space:]]+|[[:space:]]+$', '')) > 0), 0)`;
-    const presenceCases = definitions.map(definition => Prisma.sql`WHEN c.capability = ${definition.capability} AND c.provider = ${definition.provider}
-      THEN JSON_OBJECT(${Prisma.join(definition.fields.flatMap(field => [Prisma.sql`${field.key}`, present(field)]))})`);
+      ? Prisma.sql`COALESCE((${secretMaterial} AND jsonb_typeof(c."secretFields") = 'array' AND c."secretFields" @> jsonb_build_array(${field.key}::text)), FALSE)`
+      : Prisma.sql`COALESCE((jsonb_typeof(c."settings" -> ${field.key}) IN ('string', 'boolean', 'number')
+          AND CHAR_LENGTH(REGEXP_REPLACE(c."settings" ->> ${field.key}, '^[[:space:]]+|[[:space:]]+$', '', 'g')) > 0), FALSE)`;
+    const presenceCases = definitions.map(definition => Prisma.sql`WHEN c."capability" = ${definition.capability} AND c."provider" = ${definition.provider}
+      THEN jsonb_build_object(${Prisma.join(definition.fields.flatMap(field => [Prisma.sql`${field.key}`, present(field)]))})`);
     const pair = (key: string, secret: boolean) => present({ key, secret });
-    const conditional = Prisma.sql`CASE WHEN c.capability = 'payment' AND c.provider = 'wechat_pay' THEN
+    const conditional = Prisma.sql`CASE WHEN c."capability" = 'payment' AND c."provider" = 'wechat_pay' THEN
       (${pair("platformCertificateSerial", false)} = ${pair("wechatPlatformCertificate", true)}
         AND ${pair("platformPublicKeyId", false)} = ${pair("wechatPlatformPublicKey", true)}
         AND (${pair("wechatPlatformCertificate", true)} OR ${pair("wechatPlatformPublicKey", true)})
-        AND (NOT ${pair("wechatPlatformPublicKey", true)} OR JSON_UNQUOTE(JSON_EXTRACT(c.settings, '$.platformPublicKeyId')) REGEXP '^PUB_KEY_ID_[0-9]+$'))
-      ELSE 1 END`;
+        AND (NOT ${pair("wechatPlatformPublicKey", true)} OR (c."settings" ->> 'platformPublicKeyId') ~ '^PUB_KEY_ID_[0-9]+$'))
+      ELSE TRUE END`;
     const rows = await this.prisma.$queryRaw<OpeningObservationRow[]>(Prisma.sql`
-      SELECT c.id, c.tenantId, c.capability, c.provider, c.enabled, c.isDefault, c.updatedAt,
-        c.lastTestStatus, c.lastTestMode, c.lastTestAt, ${secretMaterial} AS credentialMaterialPresent,
-        CASE ${Prisma.join(presenceCases, " ")} ELSE NULL END AS fieldPresence,
-        ${conditional} AS conditionalFieldsValid
+      SELECT c."id", c."tenantId", c."capability", c."provider", c."enabled", c."isDefault", c."updatedAt",
+        c."lastTestStatus", c."lastTestMode", c."lastTestAt", ${secretMaterial} AS "credentialMaterialPresent",
+        CASE ${Prisma.join(presenceCases, " ")} ELSE NULL END AS "fieldPresence",
+        ${conditional} AS "conditionalFieldsValid"
       FROM tenant_integration_configs AS c
-      WHERE c.tenantId = ${tenantId} ${after === undefined ? Prisma.empty : Prisma.sql`AND BINARY c.id > BINARY ${after}`}
-      ORDER BY BINARY c.id ASC LIMIT ${limit + 1}`);
+      WHERE c."tenantId" = ${tenantId} ${after === undefined ? Prisma.empty : Prisma.sql`AND c."id" COLLATE "C" > ${after} COLLATE "C"`}
+      ORDER BY c."id" COLLATE "C" ASC LIMIT ${limit + 1}`);
     if (!isDeepStrictEqual(getRequestIdentity(), identity)) throw new ForbiddenException("第三方配置读取期间身份或范围变化");
     const observed = clock();
     if (!(observed instanceof Date) || !Number.isFinite(observed.getTime()) || !Array.isArray(rows) || rows.length > limit + 1) throw unavailable();
@@ -364,12 +364,12 @@ export class TenantIntegrationService {
     options: TenantIntegrationRuntimeOptions = {}
   ): Promise<void> {
     const rows = await tx.$queryRaw<Array<IntegrationRow>>(Prisma.sql`
-      SELECT id, tenantId, capability, provider, enabled, isDefault, updatedAt, settings, credentialsEncrypted, secretFields, lastTestStatus, lastTestMode
+      SELECT "id", "tenantId", "capability", "provider", "enabled", "isDefault", "updatedAt", "settings", "credentialsEncrypted", "secretFields", "lastTestStatus", "lastTestMode"
         FROM tenant_integration_configs
-       WHERE tenantId = ${tenantId}
-         AND capability = ${capability}
-         AND provider = ${provider}
-         ${options.requireDefault ? Prisma.sql`AND isDefault = 1` : Prisma.empty}
+       WHERE "tenantId" = ${tenantId}
+         AND "capability" = ${capability}
+         AND "provider" = ${provider}
+         ${options.requireDefault ? Prisma.sql`AND "isDefault" = TRUE` : Prisma.empty}
        FOR UPDATE
     `);
     const row = rows[0];
@@ -491,11 +491,11 @@ export class TenantIntegrationService {
       if (existing) {
         // 与运行时创建事务使用同一行锁，避免检查完进行中事实后又被并发创建。
         const locked = await tx.$queryRaw<Array<IntegrationRow>>(Prisma.sql`
-          SELECT id, tenantId, capability, provider, enabled, isDefault, updatedAt, settings, credentialsEncrypted, secretFields
+          SELECT "id", "tenantId", "capability", "provider", "enabled", "isDefault", "updatedAt", "settings", "credentialsEncrypted", "secretFields"
             FROM tenant_integration_configs
-           WHERE tenantId = ${tenantId}
-             AND capability = ${capability}
-             AND provider = ${provider}
+           WHERE "tenantId" = ${tenantId}
+             AND "capability" = ${capability}
+             AND "provider" = ${provider}
            FOR UPDATE
         `);
         const current = locked[0];
@@ -606,8 +606,8 @@ export class TenantIntegrationService {
   /** 公共邮件台账不因缺Core而消失；在原配置事务内核对同一租户/提供方的未决结果。 */
   private async hasPendingEmail(tx: TenantIntegrationTransaction, tenantId: string, provider: TenantIntegrationProvider) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      SELECT id FROM NotificationSendLog WHERE tenantId = ${tenantId} AND provider = ${provider}
-      AND status IN ('queued', 'delivery_uncertain') LIMIT 1
+      SELECT "id" FROM "NotificationSendLog" WHERE "tenantId" = ${tenantId} AND "provider" = ${provider}
+      AND "status" IN ('queued', 'delivery_uncertain') LIMIT 1
     `);
     return rows.length > 0;
   }

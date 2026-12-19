@@ -16,7 +16,7 @@ const rejected = code => error => error.code === code;
 const clone = value => value == null ? value : structuredClone(value);
 
 // Storage substitute executes the actual adapter's generated-Prisma predicates.
-// It is NOT MySQL locking, a transaction engine, or server authentication.
+// It is NOT PostgreSQL locking, a transaction engine, or server authentication.
 function setup() {
   const state = { rows: [], profiles: [], legacy: null, calls: [], authority: true, fail: null, beforeLegacy: null };
   const write = (row, data) => Object.assign(row, Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value === Prisma.DbNull ? null : clone(value)])));

@@ -19,20 +19,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services:
-      mysql:
-        image: mysql:8.4@sha256:b3b90af2a6552ae30c266fdb7d5dd55f3afb72404bb78d37fe8a23eb857fd3fb
+      postgres:
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
-          MYSQL_ROOT_PASSWORD: zelo_ci_root_only
-          MYSQL_DATABASE: zelo_core_starter_ci
-          MYSQL_USER: zelo_ci
-          MYSQL_PASSWORD: zelo_ci_database_only
+          POSTGRES_DB: zelo_core_starter_ci
+          POSTGRES_USER: zelo_ci
+          POSTGRES_PASSWORD: zelo_ci_database_only
+          TZ: UTC
         ports:
-          - 127.0.0.1:3306:3306
+          - 127.0.0.1:5432:5432
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-cmd="pg_isready -h 127.0.0.1 -U zelo_ci -d zelo_core_starter_ci"
           --health-interval=5s --health-timeout=3s --health-retries=30
     env:
-      DATABASE_URL: mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_core_starter_ci?connection_limit=1
+      DATABASE_URL: postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/zelo_core_starter_ci?schema=public&connection_limit=1
       CI_DIR: output/.tmp/zelo-core-starter-ci
     steps:
       - name: 检出固定源码
@@ -90,8 +90,8 @@ jobs:
           }
           edit('src/contracts.ts', 'export const ListQuerySchema = z.object({',
             'export const ListQuerySchema = z.object({ description: z.string().trim().max(160).optional(),');
-          edit('src/mysql.ts', '${query.state ? sql`AND state = ${query.state}` : empty}',
-            '${query.description ? sql`AND LOCATE(${query.description}, description) > 0` : empty} ${query.state ? sql`AND state = ${query.state}` : empty}');
+          edit('src/postgres.ts', '${query.state ? sql`AND state = ${query.state}` : empty}',
+            '${query.description ? sql`AND POSITION(${query.description} IN "description") > 0` : empty} ${query.state ? sql`AND state = ${query.state}` : empty}');
           edit('admin/index.tsx', 'const [title, setTitle] = useState("");',
             'const [title, setTitle] = useState(""); const [description, setDescription] = useState("");');
           edit('admin/index.tsx', 'state, title.trim()]', 'state, title.trim(), description.trim()]');
@@ -334,7 +334,7 @@ jobs:
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
           mkdir "$task/offline-ai" "$task/public-ai"
           (
-            export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+            export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
             export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/offline-ai/audit.log"
             export TEMP="$task/offline-ai" TMP="$task/offline-ai" TMPDIR="$task/offline-ai" XDG_CACHE_HOME="$task/offline-ai"
             node --no-compilation-cache --max-old-space-size=6144 --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs \
@@ -364,7 +364,7 @@ jobs:
           npm run build -w @rental-os/example-tickets-api
           npm run build:ai -w @rental-os/example-tickets-core
           npm run build:ai -w @rental-os/example-tickets-api
-          node packages/example-tickets-core/dist/metadata.js package:ai https://github.com/JinPen-G/Zelo "$GITHUB_SHA" \
+          node packages/example-tickets-core/dist/metadata.js package:ai https://github.com/jenssenc/Zelo "$GITHUB_SHA" \
             "$task/platform-identity.json" "$task/tickets-ai.tgz" > "$task/tickets-ai-package.json"
           node -e 'const fs=require("node:fs"),c=require("@rental-os/core-contracts"); const lock=JSON.parse(fs.readFileSync(process.argv[1])); fs.writeFileSync(process.argv[2],JSON.stringify(c.coreDeploymentHostVersions(lock)),{flag:"wx"});' \
             "$task/public-ai/apps/platform-api/prisma-deployment/core.deployment.lock.json" "$task/ai-host.json"
@@ -405,8 +405,8 @@ jobs:
         run: |
           set -euo pipefail
           task="$GITHUB_WORKSPACE/$CI_DIR"
-          MYSQL_PWD=zelo_ci_root_only mysql -h 127.0.0.1 -u root -e "CREATE DATABASE zelo_tickets_ai_ci; GRANT ALL ON zelo_tickets_ai_ci.* TO 'zelo_ci'@'%';"
-          export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_tickets_ai_ci?connection_limit=1'
+          PGPASSWORD=zelo_ci_database_only psql -X -h 127.0.0.1 -p 5432 -U zelo_ci -d postgres --set=ON_ERROR_STOP=1 -c "CREATE DATABASE zelo_tickets_ai_ci OWNER zelo_ci"
+          export DATABASE_URL='postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/zelo_tickets_ai_ci?schema=public&connection_limit=1'
           runtime="$task/tickets-ai-runtime"
           export CORE_DEPLOYMENT_LOCK="$runtime/apps/platform-api/prisma-deployment/core.deployment.lock.json"
           export PLATFORM_AI_DATA_PACKAGE_DIR="$runtime/data-capabilities/ai-native"
@@ -425,8 +425,11 @@ jobs:
             if [ "$result" -ne 0 ]; then
               node -e 'const fs=require("node:fs"); for(const line of fs.readFileSync(process.argv[1],"utf8").split("\n")){const match=/\{"event":"tickets-ai-(?:storage-)?failure"[^\n]*\}/.exec(line);if(match)console.error(match[0]);}' "$task/tickets-ai-api.log" || true
               # 只读本job原准备/计量状态；不输出正文、身份或原操作引用，不结算或重放unknown。
-              MYSQL_PWD=zelo_ci_database_only mysql -h 127.0.0.1 -u zelo_ci --connect-timeout=5 --database zelo_tickets_ai_ci --batch --raw -e \
-                "SELECT 'tickets-ai-preparation' AS event, prepared, chargeId IS NOT NULL AS chargeBound, completedAt IS NOT NULL AS completed, activeMs FROM ai_task_run_preparations LIMIT 10; SELECT 'tickets-ai-charge' AS event, resource, stepId IS NOT NULL AS stepCharge, status, amount, actualAmount, unknownReason FROM ai_task_execution_charges LIMIT 20; SELECT 'tickets-ai-overhead' AS event, CASE WHEN segment='startup' THEN 'startup' WHEN segment LIKE 'pre:%' THEN 'pre_step' ELSE 'other' END AS intervalKind, completedAt IS NOT NULL AS completed, activeMs FROM ai_task_run_overheads LIMIT 10;" || true
+              PGPASSWORD=zelo_ci_database_only PGCONNECT_TIMEOUT=5 psql -X -h 127.0.0.1 -p 5432 -U zelo_ci -d zelo_tickets_ai_ci --set=ON_ERROR_STOP=1 --csv <<'PG_DIAGNOSTICS' || true
+          SELECT 'tickets-ai-preparation' AS "event", "prepared", "chargeId" IS NOT NULL AS "chargeBound", "completedAt" IS NOT NULL AS "completed", "activeMs" FROM "ai_task_run_preparations" LIMIT 10;
+          SELECT 'tickets-ai-charge' AS "event", "resource", "stepId" IS NOT NULL AS "stepCharge", "status", "amount", "actualAmount", "unknownReason" FROM "ai_task_execution_charges" LIMIT 20;
+          SELECT 'tickets-ai-overhead' AS "event", CASE WHEN "segment"='startup' THEN 'startup' WHEN "segment" LIKE 'pre:%' THEN 'pre_step' ELSE 'other' END AS "intervalKind", "completedAt" IS NOT NULL AS "completed", "activeMs" FROM "ai_task_run_overheads" LIMIT 10;
+          PG_DIAGNOSTICS
             fi
             kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} 2>/dev/null || true
             wait || true
@@ -481,7 +484,7 @@ jobs:
             assert(!role.permissions.includes('*')); assert.equal(role.fixedAllPermissions, false);
             const user = await request('/api/platform/users', admin.token, { account: 'worker', displayName: '测试工单成员', roleIds: [role.id], isPlatformAdmin: false, isActive: true }, 201);
             const actor = await login('ai-tickets-one', 'worker', user.temporaryPassword);
-            // 在同一原CI库核默认ORM与显式MySQL身份投影；不输出账号或权限正文。
+            // 在同一原CI库核默认ORM与显式PostgreSQL 17身份投影；不输出账号或权限正文。
             const { createRequire } = await import('node:module'), { isDeepStrictEqual } = await import('node:util');
             const runtimeRequire = createRequire(resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'tickets-ai-runtime/package.json'));
             const { PrismaClient } = runtimeRequire('./apps/platform-api/generated/client/index.js');
@@ -493,22 +496,22 @@ jobs:
                 let actorSession;
                 for (const id of [tenant.admin.id, user.id]) {
                   const original = await identities.findUserById(id, tx), now = new Date();
-                  assert(isDeepStrictEqual(original, await identities.findUserByIdInMysqlTransaction(id, tx)), '原ORM与MySQL当前身份映射须一致');
+                  assert(isDeepStrictEqual(original, await identities.findUserByIdInPostgresTransaction(id, tx)), '原ORM与PostgreSQL 17当前身份映射须一致');
                   const session = await tx.authSession.findFirst({ where: { userId: id, audience: 'operator', revokedAt: null, expiresAt: { gt: now } },
                     select: { id: true, userId: true, audience: true, currentWorkspaceId: true, expiresAt: true, revokedAt: true } });
                   assert(session, '原测试会话存在');
                   const input = { sessionId: session.id, userId: id, tenantId, audience: 'operator', workspaceId: session.currentWorkspaceId, now };
-                  const observed = await identities.readCurrentIdentityInMysqlTransaction(tx, input);
+                  const observed = await identities.readCurrentIdentityInPostgresTransaction(tx, input);
                   assert(isDeepStrictEqual(observed.user, original) && isDeepStrictEqual(observed.session, session), '联合读取须保留原会话与身份字段');
-                  assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, { ...input, now: session.expiresAt })).session, null);
-                  assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, { ...input, sessionId: randomUUID() })).session, null);
+                  assert.equal((await identities.readCurrentIdentityInPostgresTransaction(tx, { ...input, now: session.expiresAt })).session, null);
+                  assert.equal((await identities.readCurrentIdentityInPostgresTransaction(tx, { ...input, sessionId: randomUUID() })).session, null);
                   if (id === user.id) actorSession = input;
                 }
                 assert(actorSession);
                 await tx.user.update({ where: { id: user.id }, data: { isActive: false } });
-                assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, actorSession)).user, undefined);
+                assert.equal((await identities.readCurrentIdentityInPostgresTransaction(tx, actorSession)).user, undefined);
                 await tx.authSession.update({ where: { id: actorSession.sessionId }, data: { revokedAt: new Date() } });
-                assert.equal((await identities.readCurrentIdentityInMysqlTransaction(tx, actorSession)).session, null);
+                assert.equal((await identities.readCurrentIdentityInPostgresTransaction(tx, actorSession)).session, null);
                 throw rollbackIdentityObservation;
               }); } catch (error) { if (error !== rollbackIdentityObservation) throw error; }
             } finally { await identityDatabase.$disconnect(); }
@@ -759,8 +762,8 @@ jobs:
           # Ubuntu runner没有默认中文字体；实际页面证据须能显示已核的中文文案。
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          MYSQL_PWD=zelo_ci_root_only mysql -h 127.0.0.1 -u root -e "CREATE DATABASE zelo_public_agent_ci; GRANT ALL ON zelo_public_agent_ci.* TO 'zelo_ci'@'%';"
-          export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_public_agent_ci?connection_limit=1'
+          PGPASSWORD=zelo_ci_database_only psql -X -h 127.0.0.1 -p 5432 -U zelo_ci -d postgres --set=ON_ERROR_STOP=1 -c "CREATE DATABASE zelo_public_agent_ci OWNER zelo_ci"
+          export DATABASE_URL='postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/zelo_public_agent_ci?schema=public&connection_limit=1'
           export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" INTEGRATION_ENCRYPTION_KEY="$(openssl rand -hex 32)"
           export SEED_PLATFORM_PASSWORD="PublicAgent9-$(openssl rand -hex 12)" DATABASE_CONNECT_ON_START=true
           export API_PORT=3096 API_PROXY_TARGET=http://127.0.0.1:3095 VITE_API_BASE_URL=/api
@@ -883,6 +886,31 @@ jobs:
               } catch (error) { if (error.code !== 'stale element reference') throw error; }
             }, label);
           }
+          async function navLink(route, label) {
+            await waitFor(async () => {
+              try {
+                const links = await dom('return [...document.querySelectorAll("nav a[data-route]")].filter(e=>e.getAttribute("data-route")===arguments[0]&&!e.closest("[inert],[aria-hidden=true]")&&e.checkVisibility({visibilityProperty:true,opacityProperty:true}))', route);
+                for (const item of links) {
+                  const path = `${session}/element/${item['element-6066-11e4-a52e-4f735466cecf']}`;
+                  if (await driver(path + '/computedlabel') !== label) continue;
+                  await driver(path + '/click', {}); return true;
+                }
+              } catch (error) { if (error.code !== 'stale element reference') throw error; }
+            }, label);
+          }
+          async function openWork(label) {
+            const visible = await dom('return [...document.querySelectorAll("nav a[data-route=\\"/work\\"]")].some(e=>!e.closest("[inert],[aria-hidden=true]")&&e.checkVisibility({visibilityProperty:true,opacityProperty:true}))');
+            if (!visible) await click(label);
+            await navLink('/work', label);
+          }
+          async function selectOnlyConversation(expected) {
+            const history = await waitFor(async () => {
+              const items = await dom('return [...document.querySelectorAll("[data-public-agent] aside button")].filter(e=>e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.disabled)');
+              return items.length === 1 ? items[0] : null;
+            }, '唯一原对话');
+            await driver(`${session}/element/${history['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
+            await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")===arguments[0]', expected), '选择原会话');
+          }
           async function fill(selector, value) { const element = await waitFor(() => dom('return document.querySelector(arguments[0])', selector), selector), id = element['element-6066-11e4-a52e-4f735466cecf'];
             await driver(`${session}/element/${id}/clear`, {}); await driver(`${session}/element/${id}/value`, { text: value }); }
           try {
@@ -899,7 +927,7 @@ jobs:
             session = '/session/' + browser.sessionId;
             stage = 'tenant-login'; await driver(session + '/url', { url: origin + '/login' });
             await fill('#tenantCode', 'public-agent'); await fill('#account', 'admin'); await fill('#password', admin.password); await click('进入工作台');
-            await waitFor(() => dom('return location.pathname === "/"'), '登录完成'); await click('Agent工作台');
+            await waitFor(() => dom('return location.pathname === "/work"'), '登录完成'); await text('业务工作台'); await navLink('/agent', '首页');
             await text('公共能力：文本能力校验');
             stage = 'lost-response-same-key'; await click('新对话'); await text('原操作结果待核对');
             assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });
@@ -910,8 +938,8 @@ jobs:
             assert.equal(listed.items.length, 1); assert.equal(listed.items[0].conversationId, selected);
             const otherList = await api('/ai-native/conversations/list', other.token, { draftVersion: version, status: 'active', limit: 20 }); assert.equal(otherList.items.length, 0);
             await api('/ai-native/conversations/list', saas.token, { draftVersion: version, status: 'active', limit: 20 }, 403);
-            stage = 'mode-and-settings'; await click('管理控制台'); await waitFor(() => dom('return location.pathname === "/"'), '管理模式');
-            await click('Agent工作台'); await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")===arguments[0]', selected), '恢复原会话');
+            stage = 'mode-and-settings'; await openWork('业务工作台'); await waitFor(() => dom('return location.pathname === "/work"'), '管理模式'); await text('业务工作台');
+            await navLink('/agent', '首页'); await selectOnlyConversation(selected);
             await click('AI 服务设置'); await waitFor(() => dom('return location.pathname === "/settings/ai"'), '真实模型设置');
             stage = 'saved-capabilities-and-unsaved-model-change';
             // 合成停用配置通过原保存合同入库；不发现供应商、不运行模型、不授予文本许可或权益。
@@ -938,14 +966,9 @@ jobs:
             await click('读取原模型能力'); await text('以下证据不能证明新模型兼容');
             assert.deepEqual(await unchanged(), beforeObservation, '草稿、兼容审阅和能力读取不得保存配置或创建Task/批准/调用账');
             writeFileSync(root + '/public-agent-model-development.png', Buffer.from(await driver(session + '/screenshot'), 'base64'));
-            await click('Agent工作台'); await waitFor(() => dom('return location.pathname === "/agent"'), '返回公共工作台');
+            await navLink('/agent', '首页'); await waitFor(() => dom('return location.pathname === "/agent"'), '返回公共工作台');
             // 设置页整页刷新会释放外壳的内存定位；从原受权历史选择既有对话，不创建第二个对话。
-            const history = await waitFor(async () => {
-              const items = await dom('return [...document.querySelectorAll("[data-public-agent] aside[aria-label=最近对话] button")].filter(e=>e.checkVisibility({visibilityProperty:true,opacityProperty:true})&&!e.disabled)');
-              return items.length === 1 ? items[0] : null;
-            }, '唯一原对话');
-            await driver(`${session}/element/${history['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
-            await waitFor(() => dom('return new URL(location.href).searchParams.get("conversation")===arguments[0]', selected), '选择原会话');
+            await selectOnlyConversation(selected);
             await text('模型尚未就绪');
             stage = 'controlled-usage-page';
             const conversationRef = { draftVersion: version, conversationId: selected };
@@ -983,10 +1006,10 @@ jobs:
             stage = 'theme-and-layout';
             await click('账号菜单, 公共测试员'); await click('主题'); await click('深色');
             await waitFor(() => dom('return document.documentElement.dataset.theme === "dark"'), '深色主题');
-            await click('管理控制台'); await click('Agent工作台');
+            await openWork('业务工作台'); await navLink('/agent', '首页');
             assert.equal(await dom('return document.documentElement.dataset.theme'), 'dark', '模式切换保留同一主题');
             await click('账号菜单, 公共测试员'); await click('语言'); await click('English'); await text('Public capability: text verification');
-            await click('Admin'); await click('Agent'); await text('Public capability: text verification');
+            await openWork('Business workbench'); await navLink('/agent', 'Home'); await text('Public capability: text verification');
             await click('Account menu, 公共测试员'); await click('Language'); await click('中文'); await text('公共能力：文本能力校验');
             await driver(session + '/actions', { actions: [{ type: 'key', id: 'evidence-menu-close', actions: [
               { type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' },
@@ -1002,7 +1025,7 @@ jobs:
             await waitFor(() => dom('return location.pathname === "/login"'), '退出');
             assert.equal(await dom('return document.querySelector("[data-public-agent]")'), null);
             await fill('#tenantCode', 'other-agent'); await fill('#account', 'admin'); await fill('#password', other.password); await click('进入工作台');
-            await waitFor(() => dom('return location.pathname === "/"'), '第二身份'); await click('Agent工作台'); await text('还没有对话');
+            await waitFor(() => dom('return location.pathname === "/work"'), '第二身份'); await text('业务工作台'); await navLink('/agent', '首页'); await text('还没有对话');
             assert.equal(await dom('return new URL(location.href).searchParams.has("conversation")'), false);
             assert.equal(await dom('return document.body.innerText.includes("原操作结果待核对")'), false);
             assert.deepEqual(JSON.parse(readFileSync(root + '/public-agent-transport.json')), { creates: 1, starts: 0, committed: 1 });
@@ -1058,7 +1081,7 @@ jobs:
           # workspace打包未继承仓库根许可；完整能力材料显式取同一固定Git对象。
           test ! -e "$task/mcp-data/LICENSE"
           git show "$GITHUB_SHA:LICENSE" > "$task/mcp-data/LICENSE"
-          node packages/example-tickets-core/dist/metadata.js package:mcp https://github.com/JinPen-G/Zelo "$GITHUB_SHA" \
+          node packages/example-tickets-core/dist/metadata.js package:mcp https://github.com/jenssenc/Zelo "$GITHUB_SHA" \
             "$task/platform-identity.json" "$task/tickets-mcp.tgz" > "$task/tickets-mcp-package.json"
           node --input-type=module - "$task" <<'NODE'
           import { readFileSync, writeFileSync } from 'node:fs';
@@ -1068,7 +1091,7 @@ jobs:
           import { readCorePackageOrdinaryFile } from '@rental-os/platform-core-host/core-package-preflight';
           import { createMcpDataRelease } from '@rental-os/mcp-server/data-capability';
           const task = process.argv[2], read = name => JSON.parse(readFileSync(join(task, name)));
-          const source = { repository: 'https://github.com/JinPen-G/Zelo', commit: process.env.GITHUB_SHA };
+          const source = { repository: 'https://github.com/jenssenc/Zelo', commit: process.env.GITHUB_SHA };
           const packed = read('mcp-pack.json'), files = new Map(); let total = 0;
           if (packed.length !== 1 || packed[0].files.length > CORE_ARCHIVE_LIMITS.files) throw Error('MCP打包文件集合无效');
           for (const item of packed[0].files) {
@@ -1103,8 +1126,8 @@ jobs:
         run: |
           set -euo pipefail
           task="$GITHUB_WORKSPACE/$CI_DIR"
-          MYSQL_PWD=zelo_ci_root_only mysql -h 127.0.0.1 -u root -e "CREATE DATABASE zelo_tickets_mcp_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL ON zelo_tickets_mcp_ci.* TO 'zelo_ci'@'%';"
-          export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_tickets_mcp_ci?connection_limit=4'
+          PGPASSWORD=zelo_ci_database_only psql -X -h 127.0.0.1 -p 5432 -U zelo_ci -d postgres --set=ON_ERROR_STOP=1 -c "CREATE DATABASE zelo_tickets_mcp_ci OWNER zelo_ci"
+          export DATABASE_URL='postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/zelo_tickets_mcp_ci?schema=public&connection_limit=4'
           export CORE_DEPLOYMENT_LOCK="$PWD/apps/platform-api/prisma-deployment-tickets-mcp/core.deployment.lock.json"
           export PLATFORM_MCP_DATA_PACKAGE_DIR="$task/mcp-data" TICKETS_MCP_CONFIGURATION="$task/tickets-mcp-config.json"
           export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" SEED_PLATFORM_PASSWORD="TicketsMcp9-$(openssl rand -hex 12)"

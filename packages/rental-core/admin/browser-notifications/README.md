@@ -32,6 +32,8 @@ function RentalNotifications({ children }: { children: ReactNode }) {
 
 纯模型通过 `@rental-os/rental-core/admin/browser-notifications/model` 导出。它只处理待办分组和本机元数据，可用于离线调用。
 
+同一消息中心页面声明公共工作台的 `notifications` 入口，读取、已读和归档仍沿本 Provider 与原页面。工作台只负责按当前 Core/空间和页面权限导航，不复制消息、不改个人状态存储，也不将本机已读宣称为跨设备持久通知。
+
 ## 工单操作
 
 工单查看、领取与派工使用原养护权限。提交前重新读取工单、所属空间、状态、修订与可选人员，再沿原客户端单次提交。忙碌锁与结果未知锁保留在同一模块，确认取消、页面卸载和认证变化继续按原操作核对结果。[内联动作](<NoticeActions.tsx>) · [工单客户端](<../work-orders/client.ts>)

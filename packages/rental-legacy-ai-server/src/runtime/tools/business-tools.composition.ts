@@ -2,7 +2,7 @@ import type { ApiAuthGuard } from '../rental-adapters/api-auth.guard';
 import type { AiExecutionContext } from '@rental-os/shared';
 import type { RentalCoreService } from '../rental-adapters/rental-core.service';
 import type { RentalBusinessService } from '../rental-adapters/rental-business.service';
-import type { RentalWorkspaceReportRepository } from '@rental-os/rental-core/mysql-reports';
+import type { RentalWorkspaceReportRepository } from '@rental-os/rental-core/postgres-reports';
 import { AiBusinessReadRouteAuthority } from '../business-read-route.authority';
 import { AiCatalogReadFactsService } from '../catalog-read-facts.service';
 import { AiAvailabilityReadFactsService } from '../availability-read-facts.service';
@@ -44,7 +44,7 @@ import type { TenantIntegrationService } from '@rental-os/platform-server/tenant
 import type { WorkspaceCapabilityService } from '../rental-adapters/workspace-capability.service';
 import { AiOpeningVersionFieldSource, type OpeningVersionFieldDb } from './opening-version-fields.source';
 import { AiTaskRepositoryError } from '../ai-task.repository';
-import type { MembershipService } from '@rental-os/rental-core/mysql-membership';
+import type { MembershipService } from '@rental-os/rental-core/postgres-membership';
 import { composeMemberProfileChangeFlow } from '../scenes/member-profile-change-flow';
 
 /** Server composition only. Guard and current session come from the application
