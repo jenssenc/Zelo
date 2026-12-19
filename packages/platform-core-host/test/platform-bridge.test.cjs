@@ -2,12 +2,22 @@
 /** Protocol tests use explicit transport/identity metadata; the adjacent PostgreSQL test exercises original Auth and pools. */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
 const { createServer } = require('node:http');
 const { once } = require('node:events');
 const { PLATFORM_BRIDGE_PROTOCOL, platformBridgeSha256, PlatformBridgeError, assertPlatformFactObservation } =
   require('@rental-os/core-contracts/platform-bridge');
-const { createRemotePlatformBridge, createInProcessPlatformBridge, createPlatformBridgeEndpoint, createPlatformBridgeHttpHandler } =
+const { createRemotePlatformBridge, createInProcessPlatformBridge, createPlatformBridgeEndpoint, createPlatformBridgeHttpHandler,
+  readPlatformBridgeMigration } =
   require('@rental-os/platform-core-host/platform-bridge');
+
+test('embedded platform bridge migration matches canonical SQL file byte-for-byte without runtime file reads', () => {
+  const expected = readFileSync(resolve(__dirname, '../migrations/001-platform-bridge.sql'));
+  const migration = readPlatformBridgeMigration();
+  assert.deepEqual(migration.sql, expected);
+  assert.equal(migration.sha256, 'e2fc45cbdebf0def7dbb5725e605fc22351225d2ed48368dbaeec6124de4061f');
+});
 
 function fixture(options = {}) {
   let now = Date.now(), reads = 0, authReads = 0;

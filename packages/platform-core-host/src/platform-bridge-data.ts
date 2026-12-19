@@ -1,8 +1,6 @@
 /** 平台连接池上的原身份/准入与短时租约。元数据迁移必须显式锁定，不在请求期建表。
  * 签发与续签在Core事务锁外复权；Core持锁时只核公开签名/数据库时钟/本地水位。 */
 import { createHash, createPublicKey, randomUUID, sign, verify, type KeyObject } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { sqltag as sql } from '@prisma/client/runtime/library';
 import { HttpException } from '@nestjs/common';
 import { CoreDataContractSchema } from '@rental-os/core-contracts';
@@ -30,8 +28,55 @@ import { getPlatformBridgePrincipalContext, withPlatformBridgeAuthorization } fr
 
 // Updated together with the immutable optional material; drift is refused before observation or deployment.
 const migrationSha256 = 'e2fc45cbdebf0def7dbb5725e605fc22351225d2ed48368dbaeec6124de4061f';
+const migrationSql = `-- Optional platform-owned authority metadata. Apply only through an explicitly pinned forward migration.
+CREATE TABLE "platform_execution_leases" (
+  "leaseId" TEXT NOT NULL,
+  "tenantId" TEXT NOT NULL,
+  "subjectId" TEXT NOT NULL,
+  "principalKind" TEXT NOT NULL,
+  "audience" TEXT NOT NULL,
+  "coreId" TEXT NOT NULL,
+  "operationId" TEXT NOT NULL,
+  "itemKey" TEXT NOT NULL,
+  "requestSha256" TEXT NOT NULL,
+  "fencingToken" BIGINT NOT NULL,
+  "request" JSONB NOT NULL,
+  "lease" JSONB NOT NULL,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),
+  "expiresAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "platform_execution_leases_pkey" PRIMARY KEY ("leaseId"),
+  CONSTRAINT "platform_execution_leases_operation_key" UNIQUE ("tenantId", "subjectId", "principalKind", "audience", "coreId", "operationId", "itemKey"),
+  CONSTRAINT "platform_execution_leases_fencing_key" UNIQUE ("tenantId", "coreId", "fencingToken"),
+  CONSTRAINT "platform_execution_leases_fencing_check" CHECK ("fencingToken" > 0),
+  CONSTRAINT "platform_execution_leases_request_check" CHECK (jsonb_typeof("request") = 'object'),
+  CONSTRAINT "platform_execution_leases_lease_check" CHECK (jsonb_typeof("lease") = 'object'),
+  CONSTRAINT "platform_execution_leases_size_check" CHECK (OCTET_LENGTH(CAST("request" AS TEXT)) <= 16384 AND OCTET_LENGTH(CAST("lease" AS TEXT)) <= 16384)
+);
+CREATE INDEX "platform_execution_leases_expires_idx" ON "platform_execution_leases" ("expiresAt");
+
+CREATE TABLE "platform_authority_epochs" (
+  "tenantId" TEXT NOT NULL,
+  "subjectId" TEXT NOT NULL,
+  "principalKind" TEXT NOT NULL,
+  "audience" TEXT NOT NULL,
+  "coreId" TEXT NOT NULL,
+  "authorityRevision" TEXT NOT NULL,
+  "authorityEpoch" BIGINT NOT NULL,
+  "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),
+  CONSTRAINT "platform_authority_epochs_pkey" PRIMARY KEY ("tenantId", "subjectId", "principalKind", "audience", "coreId"),
+  CONSTRAINT "platform_authority_epochs_positive_check" CHECK ("authorityEpoch" > 0)
+);
+
+CREATE TABLE "platform_bridge_nonces" (
+  "nodeId" TEXT NOT NULL,
+  "requestId" TEXT NOT NULL,
+  "expiresAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "platform_bridge_nonces_pkey" PRIMARY KEY ("nodeId", "requestId")
+);
+CREATE INDEX "platform_bridge_nonces_expires_idx" ON "platform_bridge_nonces" ("expiresAt");
+`;
 export function readPlatformBridgeMigration() {
-  const bytes = readFileSync(resolve(__dirname, '../migrations/001-platform-bridge.sql'));
+  const bytes = Buffer.from(migrationSql, 'utf8');
   if (createHash('sha256').update(bytes).digest('hex') !== migrationSha256) throw new Error('platform_bridge_migration_changed');
   return { id: 'platform-bridge.initial', file: 'migrations/001-platform-bridge.sql', sha256: migrationSha256, sql: bytes };
 }

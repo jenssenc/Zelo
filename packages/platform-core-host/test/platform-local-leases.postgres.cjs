@@ -11,12 +11,16 @@ const { CoreExecutionLeaseRequestSchema, CoreExecutionLeaseSchema, CoreOriginalL
 const { createPlatformLocalLeaseVerifier, postgresCoreLeaseWatermarkMigration,
   observeCoreLeaseOriginalForRenewal } = require('@rental-os/platform-core-host/platform-bridge');
 const { createNativeSqlDatabase } = require('../../../tests/helpers/mcp-native-sql.cjs');
-const root = path.resolve(__dirname, '../../..'), temporary = path.join(root, 'output/.tmp/pg-10-dnd-boundaries/local-leases');
+const root = path.resolve(__dirname, '../../..'), temporary = path.join(root, `output/.tmp/pg10-local-leases-${process.pid}`);
 const databaseName = 'zelo_pg_pm_local_leases_' + process.pid + '_' + randomBytes(5).toString('hex');
-const marker = 'local-lease-test:' + randomUUID(), psql = 'psql', role = 'xiaojinpeng';
-const args = ['-X','-w','-h','127.0.0.1','-p','5432','-U',role,'-v','ON_ERROR_STOP=1','-q','-A','-t'];
-const environment = { ...process.env, PGHOST: '127.0.0.1', PGHOSTADDR: '127.0.0.1', PGPORT: '5432', PGUSER: role,
-  PGPASSWORD: '', PGPASSFILE: path.join(temporary, 'no-password'), PGSERVICEFILE: path.join(temporary, 'no-service'),
+const defaultMacPsql = '/Applications/Postgres.app/Contents/Versions/17/bin/psql';
+const marker = 'local-lease-test:' + randomUUID();
+const psql = process.env.ZELO_PG_TEST_PSQL ?? (fs.existsSync(defaultMacPsql) ? defaultMacPsql : 'psql');
+const role = process.env.ZELO_PG_TEST_USER ?? process.env.PGUSER ?? process.env.USER ?? 'postgres';
+const pgHost = process.env.ZELO_PG_TEST_HOST ?? '127.0.0.1', pgPort = process.env.ZELO_PG_TEST_PORT ?? '5432';
+const args = ['-X','-w','-h',pgHost,'-p',pgPort,'-U',role,'-v','ON_ERROR_STOP=1','-q','-A','-t'];
+const environment = { ...process.env, PGHOST: pgHost, PGPORT: pgPort, PGUSER: role,
+  PGPASSWORD: process.env.ZELO_PG_TEST_PASSWORD ?? '', PGPASSFILE: path.join(temporary, 'no-password'), PGSERVICEFILE: path.join(temporary, 'no-service'),
   PGCONNECT_TIMEOUT: '2', PGOPTIONS: '', PGSSLMODE: 'disable' };
 delete environment.PGSERVICE;
 const options = { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 };
@@ -50,7 +54,7 @@ async function run() {
       if (fs.existsSync(at)) assert(fs.lstatSync(at).isDirectory() && !fs.lstatSync(at).isSymbolicLink());
       if (path.dirname(at) === at) break;
     }
-    fs.mkdirSync(temporary); created = fs.lstatSync(temporary);
+    fs.mkdirSync(temporary, { recursive: true }); created = fs.lstatSync(temporary);
     allocationStarted = true; execute(`CREATE DATABASE "${databaseName}" TEMPLATE template0;`); allocated = true;
     databaseOid = execute(`SELECT oid FROM pg_catalog.pg_database WHERE datname=${quote(databaseName)};`);
     assert.match(databaseOid, /^[1-9][0-9]*$/u);
@@ -181,6 +185,9 @@ async function run() {
     if (created) try {
       const current = fs.lstatSync(temporary); assert(!current.isSymbolicLink() && current.dev === created.dev && current.ino === created.ino);
       fs.rmSync(temporary, { recursive: true }); assert(!fs.existsSync(temporary));
+      for (const dir of [path.dirname(temporary), path.dirname(path.dirname(temporary))]) {
+        if (dir !== root && fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+      }
     } catch (error) { errors.push(error); }
     if (errors.length) throw new AggregateError([...(failure ? [failure] : []), ...errors], 'local lease PG cleanup incomplete');
   }

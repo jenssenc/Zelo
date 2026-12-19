@@ -72,7 +72,7 @@ export async function requireCrmCustomerArchiveDependencies<Tx extends CoreHostS
   if (blocked.pendingTask) throw new CrmError("state_conflict", "客户或关联商机仍有未完成待办，转交负责人不会解除归档阻断");
   if (blocked.conversion || blocked.merge) throw new CrmError("state_conflict", "客户仍有有效转化或合并预览，请先核定原操作或等待预览失效");
   if (blocked.pendingWrite) throw new CrmError("state_conflict", "客户仍有处理中或未知导入操作，请先按原键核对");
-  const automated = await crmPlatformData(tx).readPlatformFact8<Array<{ pending: unknown }>>([tenantId, join(origins)]);
+  const automated = await crmPlatformData(tx).readPlatformFact8<Array<{ pending: unknown }>>([tenantId, origins]);
   if (automated.length !== 1 || flag(automated[0].pending))
     throw new CrmError("state_conflict", "客户仍有未结束或未知自动跟进，请先停止并核定原执行结果");
   await requireNoUploads(tx, tenantId, "customer", customerId, origins, uploads);

@@ -11,19 +11,24 @@ const { test } = require("node:test"), { createHash, generateKeyPairSync, random
 const { execFileSync } = require("node:child_process"), { createRequire } = require("node:module");
 const { createServer } = require("node:http"), { once } = require("node:events");
 const root = fs.realpathSync(path.resolve(__dirname, "../../.."));
-const task = path.join(root, "output/.tmp/pg-10-dnd-boundaries/bridge-tests");
-const psql = "/Applications/Postgres.app/Contents/Versions/17/bin/psql", administrator = "xiaojinpeng";
+const task = path.join(root, `output/.tmp/pg10-bridge-${process.pid}`);
+const defaultMacPsql = "/Applications/Postgres.app/Contents/Versions/17/bin/psql";
+const psql = process.env.ZELO_PG_TEST_PSQL ?? (fs.existsSync(defaultMacPsql) ? defaultMacPsql : "psql");
+const administrator = process.env.ZELO_PG_TEST_USER ?? process.env.PGUSER ?? process.env.USER ?? "postgres";
+const pgHost = process.env.ZELO_PG_TEST_HOST ?? "127.0.0.1", pgPort = process.env.ZELO_PG_TEST_PORT ?? "5432";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const base = "403cc53650100c024e0e11ac99e0fb6efbc89988";
 const quote = value => { assert.match(value, /^[a-z][a-z0-9_]{0,62}$/); return '"' + value + '"'; };
 
 test("platform Bridge: actual Auth, original data plans and current lease validation with Prisma 5.22 on PG17", { timeout: 180000 }, async t => {
   assert.equal(process.env.ZELO_BRIDGE_PG_SMOKE, "1", "Explicit ZELO_BRIDGE_PG_SMOKE=1 is required");
-  assert.equal(fs.existsSync(task), false); assert.equal(fs.realpathSync(path.dirname(task)), path.dirname(task));
+  assert.equal(fs.existsSync(task), false);
+  for (let parent = path.dirname(task); parent !== root; parent = path.dirname(parent))
+    if (fs.existsSync(parent)) assert.equal(fs.lstatSync(parent).isSymbolicLink(), false);
   const roles = [], databases = [], clients = [], listeners = []; let directoryCreated = false, cleanupPromise;
   const empty = path.join(task, "no-user-config"), temporary = path.join(task, "tmp");
-  const environment = { PATH: process.env.PATH, PGPASSFILE: empty, PGSERVICEFILE: empty, PGCONNECT_TIMEOUT: "5", PGOPTIONS: "-c TimeZone=UTC" };
-  const adminArgs = ["-X", "-q", "-A", "-t", "-h", "127.0.0.1", "-p", "5432", "-U", administrator, "--set=ON_ERROR_STOP=1"];
+  const environment = { PATH: process.env.PATH, PGPASSWORD: process.env.ZELO_PG_TEST_PASSWORD ?? "", PGPASSFILE: empty, PGSERVICEFILE: empty, PGCONNECT_TIMEOUT: "5", PGOPTIONS: "-c TimeZone=UTC" };
+  const adminArgs = ["-X", "-q", "-A", "-t", "-h", pgHost, "-p", pgPort, "-U", administrator, "--set=ON_ERROR_STOP=1"];
   const sql = (body, database = "postgres", schema = "public") => execFileSync(psql, [...adminArgs, "-d", database], {
     cwd: root, env: { ...environment, PGOPTIONS: "-c TimeZone=UTC -c search_path=" + schema + ",pg_catalog" },
     input: body, encoding: "utf8", timeout: 15000, maxBuffer: 4 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"] }).trim();
@@ -57,13 +62,16 @@ test("platform Bridge: actual Auth, original data plans and current lease valida
     }
     if (directoryCreated) try {
       assert.equal(fs.realpathSync(task), task); fs.rmSync(task, { recursive: true }); assert.equal(fs.existsSync(task), false);
+      for (const dir of [path.dirname(task), path.dirname(path.dirname(task))]) {
+        if (dir !== root && fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+      }
     } catch (error) { failures.push(error); }
     if (failures.length) throw new AggregateError(failures, "Bridge test cleanup failed");
   })();
   const interrupt = () => { void cleanup().finally(() => process.exit(130)); };
   process.once("SIGINT", interrupt); process.once("SIGTERM", interrupt);
   try {
-    fs.mkdirSync(task); directoryCreated = true; fs.mkdirSync(temporary); fs.writeFileSync(empty, "", { mode: 0o600 });
+    fs.mkdirSync(task, { recursive: true }); directoryCreated = true; fs.mkdirSync(temporary); fs.writeFileSync(empty, "", { mode: 0o600 });
     fs.writeFileSync(path.join(task, "lifecycle.json"), JSON.stringify({ creator: "platform-bridge-postgres-test", pid: process.pid,
       scope: task, cleanup: "Disconnect all generated clients; verify markers then DROP only this run's database and roles; remove the client and task." }) + "\n");
     Object.assign(process.env, { TMPDIR: temporary, TEMP: temporary, TMP: temporary });
@@ -125,7 +133,7 @@ test("platform Bridge: actual Auth, original data plans and current lease valida
     assert.notEqual(schemaCopy, schemaOriginal);
     assert.equal(schemaCopy.replace(JSON.stringify(clientDirectory), '"../generated/client"'), schemaOriginal, "Only generator.output may change");
     const schemaFile = path.join(task, "schema.prisma"); fs.writeFileSync(schemaFile, schemaCopy);
-    const roleUrl = (index, schema) => "postgresql://" + roles[index].name + "@127.0.0.1:5432/" + database.name + "?schema=" + schema + "&connection_limit=1&connect_timeout=3";
+    const roleUrl = (index, schema) => "postgresql://" + roles[index].name + "@" + pgHost + ":" + pgPort + "/" + database.name + "?schema=" + schema + "&connection_limit=1&connect_timeout=3";
     execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "generate", "--schema", schemaFile], {
       cwd: task, env: { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS, DATABASE_URL: roleUrl(0, "platform"),
         TMPDIR: temporary, TEMP: temporary, TMP: temporary, XDG_CACHE_HOME: path.join(task, "cache"), CHECKPOINT_DISABLE: "1",

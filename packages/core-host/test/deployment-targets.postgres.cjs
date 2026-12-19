@@ -2,28 +2,31 @@
 /** 显式 PG 17 分目标实证：真实 DDL/pg_catalog 与原 Prisma 账格式夹具。
  * 只创建 zelo_pg_pm_* 独占测试库；不生成 Client、不执行业务或读取环境文件。
  * 不冒充 Prisma CLI 已执行迁移或某个业务 Core 已完成 L2/L3 就绪验收。
- * 产物仅 output/.tmp/pg-10-dnd-boundaries/deployment，成功/失败均 finally DROP 和删除。
+ * 产物仅 output/.tmp/pg10-deployment-<pid>，成功/失败均 finally DROP 和删除。
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { root, hash, compileApis, makeFixture, dataPlans } = require('../../core-contracts/test/deployment-target-fixtures.cjs');
-const temporary = path.join(root, 'output/.tmp/pg-10-dnd-boundaries/deployment');
+const temporary = path.join(root, `output/.tmp/pg10-deployment-${process.pid}`);
 const databaseNames = { platform: `zelo_pg_pm_deployment_platform_${process.pid}`,
   'core:blue': `zelo_pg_pm_deployment_blue_${process.pid}` };
-const ownedDatabases = [], psql = process.env.ZELO_PG_TEST_PSQL ?? 'psql';
-const role = process.env.ZELO_PG_TEST_USER ?? 'xiaojinpeng';
+const defaultMacPsql = '/Applications/Postgres.app/Contents/Versions/17/bin/psql';
+const ownedDatabases = [], psql = process.env.ZELO_PG_TEST_PSQL ?? (fs.existsSync(defaultMacPsql) ? defaultMacPsql : 'psql');
+const role = process.env.ZELO_PG_TEST_USER ?? process.env.PGUSER ?? process.env.USER ?? 'postgres';
+const pgHost = process.env.ZELO_PG_TEST_HOST ?? '127.0.0.1';
+const pgPort = process.env.ZELO_PG_TEST_PORT ?? '5432';
 const quote = value => "'" + value.replaceAll("'", "''") + "'";
 const identifier = value => {
   assert.match(value, /^[a-z][a-z0-9_]{0,62}$/u); return '"' + value + '"';
 };
-const environment = { ...process.env, PGPASSWORD: '', PGPASSFILE: '/dev/null', PGSERVICEFILE: '/dev/null',
-  PGHOST: '127.0.0.1', PGHOSTADDR: '127.0.0.1', PGPORT: '5432', PGUSER: role,
+const environment = { ...process.env, PGPASSWORD: process.env.ZELO_PG_TEST_PASSWORD ?? '', PGPASSFILE: '/dev/null', PGSERVICEFILE: '/dev/null',
+  PGHOST: pgHost, PGPORT: pgPort, PGUSER: role,
   PGOPTIONS: '', PGSSLMODE: 'disable', PGCONNECT_TIMEOUT: '2' };
 delete environment.PGSERVICE;
 function execute(database, sql) {
-  return execFileSync(psql, ['-X', '-w', '-h', '127.0.0.1', '-p', '5432', '-U', role, '-d', database,
+  return execFileSync(psql, ['-X', '-w', '-h', pgHost, '-p', pgPort, '-U', role, '-d', database,
     '-v', 'ON_ERROR_STOP=1', '-q', '-A', '-t'], { input: sql, encoding: 'utf8', env: environment,
     timeout: 15_000, maxBuffer: 4 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 }
@@ -55,7 +58,7 @@ async function run() {
   try {
     const version = execute('postgres', "SELECT current_setting('server_version');"); assert.match(version, /^17\./u);
     assert(!fs.existsSync(temporary), '不能接管已有部署临时目录'); plainAncestors(path.dirname(temporary));
-    fs.mkdirSync(temporary); identity = fs.lstatSync(temporary);
+    fs.mkdirSync(temporary, { recursive: true }); identity = fs.lstatSync(temporary);
     for (const [target, bundle] of bundles) {
       const database = databaseNames[target]; assert.match(database, /^zelo_pg_pm_/u);
       assert.equal(execute('postgres', `SELECT COUNT(*) FROM pg_catalog.pg_database WHERE datname = ${quote(database)};`), '0', '不能删除已有测试库或未知数据');
@@ -147,6 +150,9 @@ async function run() {
     if (identity) try {
       const current = fs.lstatSync(temporary); assert(!current.isSymbolicLink() && current.dev === identity.dev && current.ino === identity.ino);
       fs.rmSync(temporary, { recursive: true }); assert(!fs.existsSync(temporary));
+      for (const dir of [path.dirname(temporary), path.dirname(path.dirname(temporary))]) {
+        if (dir !== root && fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+      }
     } catch (error) { cleanupErrors.push(error); }
     if (cleanupErrors.length) throw new AggregateError([...(failure ? [failure] : []), ...cleanupErrors], 'PG 分目标实证清理未完成');
   }

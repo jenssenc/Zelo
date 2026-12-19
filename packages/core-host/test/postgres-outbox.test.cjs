@@ -9,11 +9,15 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const { test } = require("node:test"), { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { createRequire } = require("node:module"), { execFileSync } = require("node:child_process");
 const root = fs.realpathSync(path.resolve(__dirname, "../../.."));
-const task = path.join(root, "output/.tmp/pg-10-dnd-boundaries/outbox");
+const task = path.join(root, `output/.tmp/pg10-outbox-${process.pid}`);
 const options = { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 };
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
-const psql = "/Applications/Postgres.app/Contents/Versions/17/bin/psql";
-const user = "xiaojinpeng", coreId = "probe", tenantId = "tenant-one";
+const defaultMacPsql = "/Applications/Postgres.app/Contents/Versions/17/bin/psql";
+const psql = process.env.ZELO_PG_TEST_PSQL ?? (fs.existsSync(defaultMacPsql) ? defaultMacPsql : "psql");
+const user = process.env.ZELO_PG_TEST_USER ?? process.env.PGUSER ?? process.env.USER ?? "postgres";
+const pgHost = process.env.ZELO_PG_TEST_HOST ?? "127.0.0.1";
+const pgPort = process.env.ZELO_PG_TEST_PORT ?? "5432";
+const coreId = "probe", tenantId = "tenant-one";
 const sourceFile = path.join(root, "packages/core-host/src/postgres-outbox.ts");
 
 function compile() {
@@ -45,10 +49,10 @@ test("Core outbox: original local transaction, fenced dispatch and receipt-only 
   assert.equal(fs.existsSync(task), false, "Do not overwrite another task directory");
   for (let parent = path.dirname(task); parent !== root; parent = path.dirname(parent))
     if (fs.existsSync(parent)) assert.equal(fs.lstatSync(parent).isSymbolicLink(), false);
-  fs.mkdirSync(task);
+  fs.mkdirSync(task, { recursive: true });
   const empty = path.join(task, "no-user-config"), temporary = path.join(task, "tmp");
-  const environment = { PATH: process.env.PATH, PGPASSFILE: empty, PGSERVICEFILE: empty, PGCONNECT_TIMEOUT: "5", PGOPTIONS: "-c TimeZone=UTC" };
-  const args = ["-X", "-q", "-A", "-t", "-h", "127.0.0.1", "-p", "5432", "-U", user, "--set=ON_ERROR_STOP=1", "--set=VERBOSITY=sqlstate"];
+  const environment = { PATH: process.env.PATH, PGPASSWORD: process.env.ZELO_PG_TEST_PASSWORD ?? "", PGPASSFILE: empty, PGSERVICEFILE: empty, PGCONNECT_TIMEOUT: "5", PGOPTIONS: "-c TimeZone=UTC" };
+  const args = ["-X", "-q", "-A", "-t", "-h", pgHost, "-p", pgPort, "-U", user, "--set=ON_ERROR_STOP=1", "--set=VERBOSITY=sqlstate"];
   const execute = (sql, database = "postgres", schema = "public") => execFileSync(psql, [...args, "-d", database], {
     cwd: root, env: { ...environment, PGOPTIONS: "-c TimeZone=UTC -c search_path=" + schema + ",pg_catalog" },
     input: sql, encoding: "utf8", timeout: 15000, maxBuffer: 1048576 }).trim();
@@ -74,7 +78,13 @@ test("Core outbox: original local transaction, fenced dispatch and receipt-only 
         catch (error) { failures.push(error); }
       }
     } finally {
-      try { assert.equal(fs.realpathSync(task), task); fs.rmSync(task, { recursive: true }); assert.equal(fs.existsSync(task), false); }
+      try {
+        if (fs.existsSync(task)) { assert.equal(fs.realpathSync(task), task); fs.rmSync(task, { recursive: true }); }
+        assert.equal(fs.existsSync(task), false);
+        for (const dir of [path.dirname(task), path.dirname(path.dirname(task))]) {
+          if (dir !== root && fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+        }
+      }
       catch (error) { failures.push(error); }
     }
     if (failures.length) throw new AggregateError(failures, "Outbox test cleanup failed"); cleaned = true;

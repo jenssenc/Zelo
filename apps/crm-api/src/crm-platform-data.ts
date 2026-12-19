@@ -1,7 +1,7 @@
 /** CRM 的平台事实与本地业务读取分别使用正式平台读口和原 Core 事务。
  * 固定 fact 不传 SQL 或执行函数；跨界组合复核版本、摘要和本地范围，不授业务权限。 */
 import { ForbiddenException } from "@nestjs/common";
-import { empty, join, Sql, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty, join, sqltag as sql } from "@prisma/client/runtime/library";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import type { CrmPlatformDataFactory } from "@rental-os/crm-core/platform-host";
@@ -38,21 +38,17 @@ function restored<T>(value: unknown): T {
     return row;
   }) as T;
 }
-// 旧窄端口仅这两处接受官方 Sql；只解码原闭集形状，不能传 SQL 到远程。
 function executionCursor(value: unknown): { createdAt: string; id: string } | null {
-  if (!(value instanceof Sql)) throw unavailable();
-  if (!value.values.length && value.strings.length === 1 && value.strings[0] === "") return null;
-  const expected = `AND (j."createdAt"<(CAST(? AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR (j."createdAt"=(CAST(? AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND e.id<?))`;
-  if (value.values.length !== 3 || value.strings.join("?").replace(/\s+/gu, " ").trim() !== expected
-    || !(value.values[0] instanceof Date) || !(value.values[1] instanceof Date)) throw unavailable();
-  const first = timestamp(value.values[0]), second = timestamp(value.values[1]);
-  if (first.getTime() !== second.getTime()) throw unavailable();
-  return { createdAt: first.toISOString(), id: identifier(value.values[2]) };
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 2
+    || !Object.prototype.hasOwnProperty.call(value, "createdAt") || !Object.prototype.hasOwnProperty.call(value, "id"))
+    throw unavailable();
+  const record = value as { createdAt: unknown; id: unknown };
+  return { createdAt: timestamp(record.createdAt).toISOString(), id: identifier(record.id) };
 }
 function executionIds(value: unknown): string[] {
-  if (!(value instanceof Sql) || !value.values.length || value.strings.length !== value.values.length + 1
-    || value.strings[0] !== "" || value.strings.at(-1) !== "" || value.strings.slice(1, -1).some(part => part !== ",")) throw unavailable();
-  return value.values.map(identifier);
+  if (!Array.isArray(value) || !value.length || value.length > 4096) throw unavailable();
+  return value.map(identifier);
 }
 const fieldIds = (value: unknown, field: string) => rows(value).map(row => identifier(row[field]));
 function batches<T>(values: readonly T[], size = 256): T[][] {

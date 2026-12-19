@@ -173,6 +173,20 @@ jobs:
                 --commit "$GITHUB_SHA" --out "$task/platform.tgz"
               test ! -e "$AI_OFFLINE_AUDIT"
             )
+            npm --ignore-scripts run build -w @rental-os/core-contracts -w @rental-os/platform-contracts \
+              -w @rental-os/core-host -w @rental-os/platform-server -w @rental-os/platform-core-host \
+              -w @rental-os/crm-core -w @rental-os/crm-api -w @rental-os/multimodal-core -w @rental-os/multimodal-api
+            node --test \
+              packages/core-contracts/test/deployment-targets.test.cjs \
+              packages/core-host/test/deployment-targets.test.cjs \
+              packages/platform-core-host/test/platform-local-leases.test.cjs \
+              packages/platform-core-host/test/platform-collaboration-bridge.test.cjs \
+              packages/platform-core-host/test/platform-bridge-authorities.test.cjs \
+              packages/platform-core-host/test/platform-bridge.test.cjs \
+              apps/crm-api/test/platform-data-bridge.test.cjs \
+              apps/multimodal-api/test/platform-facts-bridge.test.cjs \
+              tests/core-split-db-boundary.test.cjs \
+              tests/core-split-db-fault-isolation.test.cjs
           fi
           tar -tzf "$task/platform.tgz" > "$task/archive.list"
           if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|crm-api|crm-admin|multimodal-api|multimodal-admin|multimodal-web|example-multi-core-api|example-multi-core-admin|tenant-website|enterprise-portal|miniprogram|staff-miniprogram|website|website-next)|packages/(rental-core|rental-mcp-host|rental-ai-adapters|rental-legacy-ai-admin|rental-legacy-ai-data|rental-legacy-ai-server|crm-core|multimodal-core|shared|web-client))(/|$)' "$task/archive.list"; then

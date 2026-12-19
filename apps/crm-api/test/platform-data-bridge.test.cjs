@@ -113,8 +113,7 @@ test("CRM 执行列表在 Core 过滤之后补足分页，保留状态、双游�
   } };
   const bridge = factBridge(platform, { read: value => { request = value; requests.push(value); } });
   const port = createCrmPlatformData(() => ({ targetVersion: "crm-0.16.0", bridge }))(core);
-  const at = new Date("2026-12-20T00:00:00.000Z"), before = sql`AND (j."createdAt"<(CAST(${at} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR
-        (j."createdAt"=(CAST(${at} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND e.id<${"execution-10"}))`;
+  const at = new Date("2026-12-20T00:00:00.000Z"), before = { createdAt: at.toISOString(), id: "execution-10" };
   assert.deepEqual(await port.readPlatformFact2(["t1", "owner", "delegate", "owner", false, "pending", "pending", before, 3]),
     [{ id: "execution-8" }, { id: "execution-6" }, { id: "execution-5" }]);
   assert.deepEqual(requests[0].parameters, ["t1", "delegate", ["rule-1"], "pending", at.toISOString(), "execution-10", 3]);
@@ -122,6 +121,7 @@ test("CRM 执行列表在 Core 过滤之后补足分页，保留状态、双游�
   assert.ok(localQueries.some(query => query.values.includes("owner")));
   for (const value of requests.flatMap(row => row.parameters)) assert.equal(value instanceof Date, false);
   await assert.rejects(() => port.readPlatformFact2(["t1", "owner", "delegate", "owner", false, null, null, sql`OR TRUE`, 3]), /平台事实来源不可用/u);
+  await assert.rejects(() => port.readPlatformFact2(["t1", "owner", "delegate", "owner", false, null, null, empty, 3]), /平台事实来源不可用/u);
 });
 
 test("CRM 原事件保留与共享成员分别读本地收据和平台账，缺分配保持左联接的 null", async () => {
@@ -163,7 +163,7 @@ test("CRM 触达待核沿原意图/运行/反馈及规则执行判断，平台�
   await assert.rejects(() => outage.readPlatformFact5(parameters), /ECONNREFUSED platform-db/u);
 });
 
-test("CRM 移除计数覆盖四类本地规则且租户过滤在平台端保持，旧 IN 片段只转换 ID", async () => {
+test("CRM 移除计数覆盖四类本地规则且租户过滤在平台端保持，执行 ID 仅接受原生字符串数组", async () => {
   let request;
   const platform = { $queryRaw: async query => {
     platformOnly(query);
@@ -180,7 +180,8 @@ test("CRM 移除计数覆盖四类本地规则且租户过滤在平台端保持�
   } };
   const bridge = factBridge(platform, { read: value => { request = value; } }), port = createCrmPlatformData(() => ({ targetVersion: "crm-0.16.0", bridge }))(core);
   assert.deepEqual(await port.readPlatformFact7([false, "t1"]), [{ total: 3, unresolved: 2 }]);
-  assert.deepEqual(await port.readPlatformFact8(["t1", join(["customer-1", "customer-2"])]), [{ pending: true }]);
+  assert.deepEqual(await port.readPlatformFact8(["t1", ["customer-1", "customer-2"]]), [{ pending: true }]);
+  assert.throws(() => port.readPlatformFact8(["t1", join(["customer-1", "customer-2"])]), /平台事实来源不可用/u);
   assert.throws(() => port.readPlatformFact8(["t1", sql`SELECT id FROM "User"`]), /平台事实来源不可用/u);
 });
 
@@ -202,8 +203,71 @@ test("CRM 拼接期间平台或本地范围改变会拒绝原结果，L1 五处�
       : query.sql.includes("AS pending") ? [{ pending: false }] : []; }
     coreOnly(query); return query.sql.includes("AS pending") ? [{ pending: false }] : [];
   } });
-  await l1.readPlatformFact2(["t1", "owner", "owner", "owner", false, null, null, empty, 2]);
+  await l1.readPlatformFact2(["t1", "owner", "owner", "owner", false, null, null, null, 2]);
   await l1.readPlatformFact3(["t1", "event"]); await l1.readPlatformFact4(["crm", "t1", "customer", "", null, null, 2]);
   await l1.readPlatformFact5([false, "t1", "customer", false, false, "t1", "customer", true, "t1", "customer", false, "t1", "customer"]);
   await l1.readPlatformFact7([false, "t1"]);
+});
+
+test("crm-core 原生游标与客户标识数组直连 crm-api Bridge，零 Prisma.Sql 转接", async () => {
+  const { attachCrmPlatformData } = require("../../../packages/crm-core/dist/platform-data-port.js");
+  const { requireCrmCustomerArchiveDependencies } = require("../../../packages/crm-core/dist/record-archive-dependencies.js");
+  const { CrmAutomationExecutionService } = require("../../../packages/crm-core/dist/automation-execution-service.js");
+  const observedRequests = [];
+  const platform = {
+    $queryRaw: async query => {
+      platformOnly(query);
+      if (query.sql.includes('AS pending')) return [{ pending: false }];
+      return [];
+    }
+  };
+  const coreTx = {
+    $queryRaw: async query => {
+      const sqlText = Array.isArray(query) ? query.join("?") : query.sql;
+      coreOnly({ sql: sqlText });
+      if (sqlText.includes("WITH RECURSIVE origins")) {
+        return [{ id: "customer-1", value: { id: "customer-1", tenantId: "t1" }, depth: 0 }];
+      }
+      if (sqlText.includes('"crm_opportunities"') && sqlText.includes('"openOpportunity"')) {
+        return [{ openOpportunity: false, pendingTask: false, conversion: false, merge: false, pendingWrite: false }];
+      }
+      if (sqlText.includes('"crm_first_followup_rules"')) return [{ ruleId: "rule-1" }];
+      return [];
+    }
+  };
+  const bridge = factBridge(platform, { read: req => observedRequests.push(req) });
+  attachCrmPlatformData(coreTx, createCrmPlatformData(() => ({ targetVersion: "crm-0.16.0", bridge })));
+  await requireCrmCustomerArchiveDependencies(coreTx, "t1", "customer-1", new Date("2026-12-20T00:00:00.000Z"), async () => []);
+  assert.deepEqual(observedRequests[0].fact, "crm.readPlatformFact8");
+  assert.deepEqual(observedRequests[0].parameters, ["t1", ["customer-1"]]);
+
+  const service = new CrmAutomationExecutionService({
+    database: { $transaction: work => work(coreTx) },
+    principals: {},
+    authority: {
+      management: async () => ({ revalidate: async () => {} }),
+      delegate: async () => ({ revalidate: async () => {} })
+    },
+    audit: {},
+    events: { list: () => [] },
+    actions: { list: () => [] },
+    observe: async () => ({ customerId: "customer-1", customerName: "客户一" })
+  });
+  const page = await service.query(
+    { tenantId: "t1", subjectId: "owner-1", audience: "operator" },
+    { before: { createdAt: "2026-12-20T00:00:00.000Z", id: "auto_00000000-0000-4000-8000-000000000010" }, limit: 2 }
+  );
+  assert.deepEqual(page.rows, []);
+  const executionRequests = observedRequests.filter(req => req.fact === "crm.executionsPage");
+  assert.equal(executionRequests.length, 2);
+  assert.deepEqual(executionRequests[0].parameters, ["t1", "owner-1", ["rule-1"], null, "2026-12-20T00:00:00.000Z", "auto_00000000-0000-4000-8000-000000000010", 3]);
+
+  const firstPage = await service.query(
+    { tenantId: "t1", subjectId: "owner-1", audience: "operator" },
+    { limit: 2 }
+  );
+  assert.deepEqual(firstPage.rows, []);
+  const allExecutionRequests = observedRequests.filter(req => req.fact === "crm.executionsPage");
+  assert.equal(allExecutionRequests.length, 4);
+  assert.deepEqual(allExecutionRequests[2].parameters, ["t1", "owner-1", ["rule-1"], null, null, null, 3]);
 });
