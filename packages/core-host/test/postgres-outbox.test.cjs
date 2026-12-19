@@ -347,6 +347,37 @@ test("Core outbox: original local transaction, fenced dispatch and receipt-only 
       assert.deepEqual(await recovered.reconcile(event, "repeat-observer", signal()), confirmed); assert.equal(bridgeState.sends, sends);
       assert.equal((await target.$queryRaw`SELECT "receipt" FROM target_receipts WHERE "eventId"=${event.eventId}`).length, 1);
     });
+    await t.test("a receipt still settles when an observation claim commits during finalization", async () => {
+      const event = input("receipt.concurrent.observer"); await save(event);
+      const armed = await outbox.startDispatch(await outbox.claim(event, "dispatch-worker"));
+      const prepared = await bridge.prepare(armed); assert.equal(prepared.state, "ready");
+      bridgeState.expireAfterCommit = true;
+      let result;
+      try { result = await bridge.send(armed, prepared.lease); } finally { bridgeState.expireAfterCommit = false; }
+      assert.equal(result.state, "delivered");
+
+      let attempts = 0, observed;
+      const contended = api.createPostgresCoreOutbox({ coreId, kinds: [kind], database: { $transaction(work, transactionOptions) {
+        return source.$transaction(async tx => {
+          if (++attempts === 1) {
+            // Take the receipt writer's snapshot before committing a new observer fence.
+            const snapshot = await tx.$queryRaw`SELECT "state" FROM probe_outbox WHERE "eventId"=${event.eventId}`;
+            assert.deepEqual(snapshot, [{ state: "dispatching" }]);
+            observed = await other.claim(event, "receipt-reader", true);
+            assert.equal(observed.state, "unknown");
+          }
+          return work(tx);
+        }, transactionOptions);
+      } } });
+      const conflicts = source.stats().sqlstates.filter(code => code === "40001").length;
+      const settled = await contended.delivered(armed, result.receipt);
+      assert.equal(source.stats().sqlstates.filter(code => code === "40001").length - conflicts, 1);
+      assert.equal(attempts, 2);
+      assert.equal(settled.state, "delivered");
+      assert.deepEqual(settled.deliveryReceipt, result.receipt);
+      assert.equal(settled.fencingToken, observed.fencingToken);
+      assert.deepEqual(await other.read(event), settled);
+    });
     t.diagnostic(JSON.stringify({ ...compiled, api: undefined, serverVersion, sourceDatabase, targetDatabase, sourceSchema, targetSchema,
       migrationSha256: hash(migration), sourceTransactions: source.stats().transactions, secondTransactions: second.stats().transactions,
       targetTransactions: target.stats().transactions, confirms, sends: bridgeState.sends, observes: bridgeState.observes,

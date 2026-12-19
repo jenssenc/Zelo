@@ -27,7 +27,7 @@ export interface PlatformBridgeAuthoritySnapshot {
 }
 export interface PlatformBridgeLeaseAuthority<Tx> {
   withCurrent<T>(tx: Tx, request: CoreExecutionLeaseRequest, permissionCodes: readonly string[],
-    work: (snapshot: PlatformBridgeAuthoritySnapshot) => Promise<T>): Promise<T>;
+    work: (snapshot: PlatformBridgeAuthoritySnapshot, originalUser?: SystemUserRow) => Promise<T>): Promise<T>;
 }
 type BindingRevisionIn<Tx, Principal> = (tx: Tx, request: CoreExecutionLeaseRequest, principal: Principal) => Promise<number | undefined>;
 type ClientPrincipal<Tx extends PlatformAuthTransaction> = Awaited<ReturnType<PlatformClientPrincipalAuthority<Tx>["lock"]>>["principal"];
@@ -81,7 +81,7 @@ export function createPlatformBridgeClientAuthority<Tx extends PlatformAuthTrans
   bindingRevisionIn: BindingRevisionIn<Tx, ClientPrincipal<Tx>>;
 }): PlatformBridgeLeaseAuthority<Tx> {
   return { async withCurrent<T>(tx: Tx, value: CoreExecutionLeaseRequest, permissionCodes: readonly string[],
-    work: (snapshot: PlatformBridgeAuthoritySnapshot) => Promise<T>): Promise<T> {
+    work: (snapshot: PlatformBridgeAuthoritySnapshot, originalUser?: SystemUserRow) => Promise<T>): Promise<T> {
     const request = boundRequest(tx, value, "client", permissionCodes);
     try {
       const authorization = proof(input.authorization); if (!authorization) throw denied();
@@ -108,7 +108,7 @@ export function createPlatformBridgeClientAuthority<Tx extends PlatformAuthTrans
         const expiration = await expiresAt(), snapshot = Object.freeze({ tenantId: principal.tenantId, subjectId: principal.subjectId,
           principalKind: "client" as const, audience: "client" as const, authorityRevision: originalRevision,
           bindingRevision: originalBinding, expiresAt: expiration });
-        const result = await work(snapshot), current = await lease.revalidate();
+        const result = await work(snapshot, lease.user), current = await lease.revalidate();
         assertUser(current, request, permissionCodes);
         if (userRevision(current) !== originalRevision || await bindingRevision(input.bindingRevisionIn, tx, request, principal) !== originalBinding
           || await expiresAt() !== expiration) throw changed();
@@ -131,7 +131,7 @@ export function createPlatformBridgeServiceAuthority<Tx extends ServiceIdentityT
   bindingRevisionIn: BindingRevisionIn<Tx, ServicePrincipal>;
 }): PlatformBridgeLeaseAuthority<Tx> {
   return { async withCurrent<T>(tx: Tx, value: CoreExecutionLeaseRequest, permissionCodes: readonly string[],
-    work: (snapshot: PlatformBridgeAuthoritySnapshot) => Promise<T>): Promise<T> {
+    work: (snapshot: PlatformBridgeAuthoritySnapshot, originalUser?: SystemUserRow) => Promise<T>): Promise<T> {
     const request = boundRequest(tx, value, "service", permissionCodes);
     try {
       const selected = input.serviceTargetFor(request);
@@ -173,7 +173,7 @@ export function createPlatformBridgeAutomationAuthority<Tx extends AutomationIde
   // CoreDelegation 有原工厂的私有来源标记；同形对象不能取得执行权。
   try { assertCoreAutomationDelegation(input.delegation, input.actions); } catch { throw denied(); }
   return { async withCurrent<T>(tx: Tx, value: CoreExecutionLeaseRequest, permissionCodes: readonly string[],
-    work: (snapshot: PlatformBridgeAuthoritySnapshot) => Promise<T>): Promise<T> {
+    work: (snapshot: PlatformBridgeAuthoritySnapshot, originalUser?: SystemUserRow) => Promise<T>): Promise<T> {
     const request = boundRequest(tx, value, "automation", permissionCodes);
     try {
       const stored = await input.readInvocationIn(tx, request);
@@ -190,7 +190,7 @@ export function createPlatformBridgeAutomationAuthority<Tx extends AutomationIde
         const originalRevision = userRevision(user), originalBinding = await bindingRevision(input.bindingRevisionIn, tx, request, actor);
         const snapshot = Object.freeze({ tenantId: actor.tenantId, subjectId: actor.userId, principalKind: "automation" as const,
           audience: actor.audience, authorityRevision: originalRevision, bindingRevision: originalBinding });
-        const result = await work(snapshot), current = await input.users.findUserByIdInPostgresTransaction(actor.userId, tx);
+        const result = await work(snapshot, user), current = await input.users.findUserByIdInPostgresTransaction(actor.userId, tx);
         assertUser(current, request, permissionCodes);
         await input.delegation.assertCurrent(tx, current, actor, original.purpose);
         const reread = await input.readInvocationIn(tx, request);
