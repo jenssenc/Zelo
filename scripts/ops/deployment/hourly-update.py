@@ -46,7 +46,7 @@ VERSION_ROLES = ("platform", "rental")
 # 固定核收工具随本更新器安装。不能执行下载候选自行提供的验证代码。
 VERIFIER_FILES = {
     "scripts/ops/release-verify.cjs": "125d958dfb95fbac33a0461eff54aadc5ed82ed2a722fc4f32d65c95b288e7f2",
-    "scripts/ops/release-composition.cjs": "4e5300ca18dae0988a10af33b06eee22e88e0ec0dca6ef23420764b1a1b4c0bf",
+    "scripts/ops/release-composition.cjs": "1ab045072028bf89221ebfea52b2fe4694b605b6555299fa6adae047f43f3dba",
     "scripts/ops/release-build-evidence.cjs": "55846235cd96db49a1bcf87d58b742b581be09a4c6ff5bad7def331f1ac922f8",
 }
 
