@@ -174,18 +174,19 @@ jobs:
               test ! -e "$AI_OFFLINE_AUDIT"
             )
             npm --ignore-scripts run build -w @rental-os/core-contracts -w @rental-os/platform-contracts \
-              -w @rental-os/core-host -w @rental-os/platform-server -w @rental-os/platform-core-host \
-              -w @rental-os/multimodal-core -w @rental-os/multimodal-api
+              -w @rental-os/platform-client-contracts -w @rental-os/core-host -w @rental-os/platform-server \
+              -w @rental-os/platform-core-host -w @rental-os/ai-native-data
             node scripts/prepare-selected-prisma-schema.cjs --mode rental-ai-public --output "$PWD/apps/rental-api/prisma-ci-crm-ai"
             node node_modules/@prisma/engines/scripts/postinstall.js
             DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public \
               node node_modules/prisma/build/index.js generate --schema apps/rental-api/prisma-ci-crm-ai/schema.prisma
-            npm --ignore-scripts run build -w @rental-os/ai-native-data
             node scripts/build-selected-prisma.cjs --project packages/ai-native-server/tsconfig.json --mode rental-ai \
               --client "$PWD/apps/rental-api/generated/client/index.d.ts"
             node scripts/build-selected-prisma.cjs --project packages/crm-core/tsconfig.json --mode rental-ai \
               --client "$PWD/apps/rental-api/generated/client/index.d.ts"
-            npm --ignore-scripts run build -w @rental-os/crm-api
+            npm --ignore-scripts run build -w @rental-os/crm-api -w @rental-os/multimodal-core
+            node scripts/build-selected-prisma.cjs --project apps/multimodal-api/tsconfig.json --mode rental-ai \
+              --client "$PWD/apps/rental-api/generated/client/index.d.ts"
             rm -rf -- apps/rental-api/prisma-ci-crm-ai
             node --test \
               packages/core-contracts/test/deployment-targets.test.cjs \

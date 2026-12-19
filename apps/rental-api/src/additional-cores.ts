@@ -114,12 +114,12 @@ function requireTenantData(files: ReadonlyMap<string, Uint8Array>, manifest: Cor
   const statements = manifest.data.migrations.flatMap(migration =>
     postgresMigrationStatements(Buffer.from(files.get(migration.file)!).toString("utf8")));
   const owned = new Set(statements.flatMap(statement => {
-    const name = /^CREATE\s+TABLE\s+`([^`]+)`\s*\(/i.exec(statement)?.[1];
+    const name = /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"([^"]+)"\s*\(/i.exec(statement)?.[1];
     return name ? [name] : [];
   }));
   for (const statement of statements) {
     if (!/^ALTER\s+TABLE\b/i.test(statement) || !/\bFOREIGN\s+KEY\b/i.test(statement)) continue;
-    const name = /^ALTER\s+TABLE\s+`([^`]+)`\s+/i.exec(statement)?.[1];
+    const name = /^ALTER\s+TABLE\s+(?:ONLY\s+)?"([^"]+)"\s+/i.exec(statement)?.[1];
     if (!name || !owned.has(name)) throw new Error("额外 Core 迁移含未接入的公共或外部表外键扩展");
   }
 }
