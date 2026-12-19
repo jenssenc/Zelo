@@ -6,6 +6,7 @@ import { resolveCorePageLocation, type CorePageLocation } from "@rental-os/core-
 import { Alert, Button, CorePage, QueryState, Select, Table, useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
 import { Segmented } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
+import { CrmExportPreparation, crmExportPermissions, useCrmExportAccess } from "./exports";
 import { CRM_CORE_ID } from "@rental-os/crm-core/contracts";
 import { CrmOpportunityBoardSchema } from "@rental-os/crm-core/opportunity-contracts";
 import type { z } from "zod";
@@ -40,6 +41,7 @@ function BoardCard({ row, canMove, open }: { row: BoardRow; canMove: boolean; op
 
 export function CrmOpportunityBoardPage() {
   const { user } = useAdminSession();
+  const canExport = useCrmExportAccess(), [exporting, setExporting] = useState(false);
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest();
   const [view, setView] = useState<View>("board");
   const [version, setVersion] = useState<number>(), [after, setAfter] = useState<string>();
@@ -77,7 +79,11 @@ export function CrmOpportunityBoardPage() {
     open(row, data.pipeline.stages[next].id);
   };
   return <CorePage actions={[{ id: "choose-customer", kind: "navigate", label: "选择客户新建商机",
-    permissions: [{ resource: "opportunity", action: "create" }], to: { coreId: CRM_CORE_ID, pageId: "customers" } }]}>
+    permissions: [{ resource: "opportunity", action: "create" }], to: { coreId: CRM_CORE_ID, pageId: "customers" } },
+    ...(canExport ? [{ id: "export", kind: "open" as const, label: "导出当前流程开放商机", permissions: crmExportPermissions,
+      disabled: query.isFetching || Boolean(query.error) || !data, open: () => setExporting(true) }] : [])]}>
+    {exporting && canExport && data && !query.error && !query.isFetching && <CrmExportPreparation recordType="opportunity"
+      filters={{ pipelineVersion: data.pipeline.version, status: "open", includeArchived: false }} close={() => setExporting(false)} />}
     {message && <Alert type="warning" title={message} />}
     {query.isError && version !== undefined && <Button onClick={() => { setVersion(undefined); setAfter(undefined); }}>
       返回当前流程</Button>}

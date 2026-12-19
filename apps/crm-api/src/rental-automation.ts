@@ -28,8 +28,8 @@ export function createRentalAutomationParticipants(source: ReturnType<typeof cre
       const rule = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
       requireDefinition(rule);
       if (version.delegateUserId !== user.id) throw new ForbiddenException("Rental原通知只向当前原委托人开放");
-      const rows = await tx.$queryRaw<Array<{ envelope: unknown; fingerprint: string }>>`SELECT envelope,fingerprint FROM automation_events
-        WHERE tenantId=${user.tenantId} AND id=${execution.eventId}`;
+      const rows = await tx.$queryRaw<Array<{ envelope: unknown; fingerprint: string }>>`SELECT envelope,fingerprint FROM "automation_events"
+        WHERE "tenantId"=${user.tenantId} AND id=${execution.eventId}`;
       if (rows.length !== 1) throw new ForbiddenException("Rental原事件不可用");
       const event = CoreEventEnvelopeSchema.parse(parseAutomationJson(rows[0].envelope));
       if (event.id !== execution.eventId || event.tenantId !== user.tenantId || rule.trigger.kind !== "event"

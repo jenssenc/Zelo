@@ -1,6 +1,6 @@
 /** 企业联系人是企业客户下的关系。公共响应只投影该关系的资料。 */
 import { z } from "zod";
-import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
+import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmCustomerMergeOriginSchema } from "./contract-values";
 import { CrmCustomerNameSchema } from "./customer-contracts";
 
 const contactFields = z.object({
@@ -12,6 +12,7 @@ const contactFields = z.object({
 export const CrmContactSchema = contactFields.extend({
   id: CrmIdSchema,
   customerId: CrmIdSchema,
+  customerMerge: CrmCustomerMergeOriginSchema.optional(),
   revision: CrmRevisionSchema,
   createdBy: CrmMemberIdSchema,
   updatedBy: CrmMemberIdSchema,

@@ -1,6 +1,7 @@
+import { crmPlatformData } from "./platform-data-port";
 /** 客户基础资料共享由公开成员事实、当前管理权限和 CRM 同事务审计共同约束。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction, PlatformCoreUsers } from "@rental-os/platform-core-host";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
@@ -10,7 +11,7 @@ import {
   CrmCustomerSharesSchema, SetCrmCustomerShareSchema
 } from "./customer-access-contracts";
 import type { CrmCustomerAccess } from "./customer-ports";
-import { MysqlCrmCustomerRepository } from "./customer-mysql";
+import { PostgresCrmCustomerRepository } from "./customer-postgres";
 
 type GrantRow = { ownerId: string; assignmentRevision: number | bigint; enabled: boolean | bigint | number; revision: number | bigint };
 const enabled = (value: GrantRow["enabled"]) => value === true || value === 1 || value === 1n;
@@ -20,7 +21,7 @@ export function createCrmCustomerAccessService<Tx extends PlatformCoreTransactio
   authorize(tx: Tx, principal: CorePrincipal, action: "read" | "update"): Promise<CrmCustomerAccess & { revalidate(): Promise<void> }>;
 }) {
   const currentCustomer = async (tx: Tx, lease: CrmCustomerAccess, customerId: string) => {
-    const store = new MysqlCrmCustomerRepository(tx, lease.tenantId, async () => { throw new Error("Share authorization cannot write customer"); });
+    const store = new PostgresCrmCustomerRepository(tx, lease.tenantId, async () => { throw new Error("Share authorization cannot write customer"); });
     const customer = lease.profileRead === "tenant"
       ? await store.visibleCustomer(customerId, lease.userId, "tenant") : await store.customer(customerId, lease.userId);
     if (!customer || customer.tenantId !== lease.tenantId || customer.id !== customerId)
@@ -50,8 +51,8 @@ export function createCrmCustomerAccessService<Tx extends PlatformCoreTransactio
 
   const original = async (tx: Tx, tenantId: string, operationId: string) => {
     const rows = await tx.$queryRaw<Array<{ actorId: string; fingerprint: string; result: unknown }>>`
-      SELECT actor_id AS actorId,fingerprint,result FROM crm_customer_share_operations
-      WHERE tenant_id=${tenantId} AND operation_id=${operationId}`;
+      SELECT "actor_id" AS "actorId",fingerprint,result FROM "crm_customer_share_operations"
+      WHERE "tenant_id"=${tenantId} AND "operation_id"=${operationId}`;
     const row = rows[0];
     if (!row) return;
     const receipt = CrmCustomerShareReceiptSchema.parse(typeof row.result === "string" ? JSON.parse(row.result) : row.result);
@@ -65,12 +66,7 @@ export function createCrmCustomerAccessService<Tx extends PlatformCoreTransactio
       return withCustomer(principal, customerId, async (tx, ownerId, archived) => {
         if (archived) return CrmCustomerAccessCandidatesSchema.parse({ rows: [] });
         // 游标按已扫描的同租户候选向前移动，即使该批角色复核结果为空。
-        const rows = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT u.id FROM \`User\` u INNER JOIN platform_member_core_assignments m
-            ON m.tenant_id=u.tenantId AND m.user_id=u.id AND m.core_id=${CRM_CORE_ID} AND m.state='assigned'
-          WHERE u.tenantId=${principal.tenantId} AND u.id>${query.after ?? ""} AND u.id<>${ownerId} AND u.id<>${principal.subjectId}
-            AND u.isActive=TRUE AND u.isSaasAdmin=FALSE AND u.mustChangePassword=FALSE
-            AND LOCATE(${query.search ?? ""},u.displayName)>0 ORDER BY u.id LIMIT ${query.limit + 1}`;
+        const rows = await crmPlatformData(tx).readAvailableCrmMembers<Array<{ id: string }>>([CRM_CORE_ID, principal.tenantId, query.after ?? "", ownerId, principal.subjectId, query.search ?? "", query.limit + 1]);
         const eligible = [];
         for (const { id } of rows.slice(0, query.limit)) {
           const user = await eligibleMember(tx, principal.tenantId, id);
@@ -84,14 +80,7 @@ export function createCrmCustomerAccessService<Tx extends PlatformCoreTransactio
       const query = CrmCustomerShareQuerySchema.parse(value);
       return withCustomer(principal, customerId, async (tx, ownerId) => {
         const memberId = query.memberId ?? null;
-        const rows = await tx.$queryRaw<Array<GrantRow & { memberId: string; memberRevision: number | bigint | null }>>`
-          SELECT share.member_id AS memberId,share.owner_id AS ownerId,share.assignment_revision AS assignmentRevision,
-            share.enabled,share.revision,m.revision AS memberRevision
-          FROM crm_customer_shares share LEFT JOIN platform_member_core_assignments m
-            ON m.tenant_id=share.tenant_id AND m.user_id=share.member_id AND m.core_id=${CRM_CORE_ID} AND m.state='assigned'
-          WHERE share.tenant_id=${principal.tenantId} AND share.customer_id=${customerId} AND share.member_id>${query.after ?? ""}
-            AND (${memberId} IS NULL OR share.member_id=${memberId})
-          ORDER BY share.member_id LIMIT ${query.limit + 1}`;
+        const rows = await crmPlatformData(tx).readPlatformFact4<Array<GrantRow & { memberId: string; memberRevision: number | bigint | null }>>([CRM_CORE_ID, principal.tenantId, customerId, query.after ?? "", memberId, memberId, query.limit + 1]);
         const returned = [];
         for (const row of rows.slice(0, query.limit)) {
           const currentShare = enabled(row.enabled) && row.ownerId === ownerId && row.memberRevision !== null
@@ -118,33 +107,31 @@ export function createCrmCustomerAccessService<Tx extends PlatformCoreTransactio
         if (command.enabled && (archived || memberId === ownerId || memberId === actorId))
           throw new CrmError("state_conflict", "不能在此客户或对当前指定成员授权");
         const rows = await tx.$queryRaw<GrantRow[]>`
-          SELECT owner_id AS ownerId,assignment_revision AS assignmentRevision,enabled,revision FROM crm_customer_shares
-          WHERE tenant_id=${tenantId} AND customer_id=${customerId} AND member_id=${memberId} FOR UPDATE`;
+          SELECT "owner_id" AS "ownerId","assignment_revision" AS "assignmentRevision",enabled,revision FROM "crm_customer_shares"
+          WHERE "tenant_id"=${tenantId} AND "customer_id"=${customerId} AND "member_id"=${memberId} FOR UPDATE`;
         const current = rows[0];
         if ((current ? Number(current.revision) : 0) !== expectedRevision || expectedRevision >= Number.MAX_SAFE_INTEGER)
           throw new CrmError("revision_conflict", "客户授权已变化，请刷新");
         if (!current && !command.enabled) throw new CrmError("state_conflict", "该成员暂无可撤回的客户授权");
         let assignmentRevision = current ? Number(current.assignmentRevision) : 0;
         if (command.enabled) {
-          const memberships = await tx.$queryRaw<Array<{ revision: number | bigint }>>`
-            SELECT revision FROM platform_member_core_assignments
-            WHERE tenant_id=${tenantId} AND core_id=${CRM_CORE_ID} AND user_id=${memberId} AND state='assigned' FOR UPDATE`;
+          const memberships = await crmPlatformData(tx).readCrmMemberAssignment3<Array<{ revision: number | bigint }>>([tenantId, CRM_CORE_ID, memberId]);
           assignmentRevision = Number(memberships[0]?.revision);
           if (!Number.isSafeInteger(assignmentRevision) || assignmentRevision < 1 || !await eligibleMember(tx, tenantId, memberId))
             throw new CrmError("denied", "成员当前不能读取该客户");
         }
         const revision = expectedRevision + 1;
         const changed = current ? await tx.$executeRaw`
-          UPDATE crm_customer_shares SET enabled=${command.enabled},owner_id=${ownerId},assignment_revision=${assignmentRevision},revision=${revision}
-          WHERE tenant_id=${tenantId} AND customer_id=${customerId} AND member_id=${memberId} AND revision=${expectedRevision}`
+          UPDATE "crm_customer_shares" SET enabled=${command.enabled},"owner_id"=${ownerId},"assignment_revision"=${assignmentRevision},revision=${revision}
+          WHERE "tenant_id"=${tenantId} AND "customer_id"=${customerId} AND "member_id"=${memberId} AND revision=${expectedRevision}`
           : await tx.$executeRaw`
-          INSERT INTO crm_customer_shares (tenant_id,customer_id,member_id,owner_id,assignment_revision,enabled,revision)
+          INSERT INTO "crm_customer_shares" ("tenant_id","customer_id","member_id","owner_id","assignment_revision",enabled,revision)
           VALUES (${tenantId},${customerId},${memberId},${ownerId},${assignmentRevision},${command.enabled},${revision})`;
         if (changed !== 1) throw new CrmError("revision_conflict", "客户授权已变化，请刷新");
         const receipt = CrmCustomerShareReceiptSchema.parse({ operationId, customerId, memberId, revision, enabled: command.enabled });
         const inserted = await tx.$executeRaw`
-          INSERT INTO crm_customer_share_operations (tenant_id,operation_id,customer_id,member_id,actor_id,fingerprint,result)
-          VALUES (${tenantId},${operationId},${customerId},${memberId},${actorId},${fingerprint},${JSON.stringify(receipt)})`;
+          INSERT INTO "crm_customer_share_operations" ("tenant_id","operation_id","customer_id","member_id","actor_id",fingerprint,result)
+          VALUES (${tenantId},${operationId},${customerId},${memberId},${actorId},${fingerprint},CAST(${JSON.stringify(receipt)} AS JSONB))`;
         if (inserted !== 1) throw new CrmError("state_conflict", "客户授权原收据未保存");
         await input.audit.recordCoreBusinessReceipt(tx, { tenantId, userId: actorId, coreId: CRM_CORE_ID, targetType: "crm-customer-share",
           targetId: customerId, operationId, revision, fingerprint, state: command.enabled ? "granted" : "revoked" });
