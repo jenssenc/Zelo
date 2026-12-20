@@ -27,7 +27,7 @@ export function AiModelSettingsPage({ taskCenterPath }: { taskCenterPath?: strin
     && !auth.user.isSaasAdmin && auth.hasPermission("system:params:manage");
   return <>
     <PageHeader brandName={resolveAdminBrandName(auth.tenant, auth.user)} icon={<AnimatedIcon name="rules" />} title={t("AI 服务设置")} />
-    {allowed ? <Tabs key={workspaceKey} destroyOnHidden={false} items={[
+    {allowed ? <Tabs className="uxd-section-tabs" key={workspaceKey} destroyOnHidden={false} items={[
       { key: 'settings', label: t('服务配置'), children: <>
         <TenantSettingsEditor tenantId={auth.tenant!.tenantId} identity={identity} onModeChange={onModeChange}
           renderConnection={props => <AiConnectionCheck {...props} />} />

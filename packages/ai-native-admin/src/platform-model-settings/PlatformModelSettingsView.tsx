@@ -7,7 +7,7 @@ import { useAiManagementLocale as useLocale } from "../ai-native/management-loca
 import { PageHeading as PageHeader, resolveAdminBrandName } from "@rental-os/platform-admin/shell";
 import { AnimatedIcon } from "@rental-os/platform-admin/ui";
 import { WorkspacePageActions } from "@rental-os/platform-admin/shell";
-import { ActionButton, Alert, FormSection, Input, Segmented, Select, Switch, Tabs } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, DataTableStatus, FormSection, Input, Segmented, Select, Switch, Tabs } from "@rental-os/platform-admin/ui";
 import { PLATFORM_MODEL_CAPABILITIES, PlatformModelSettingsSession } from "./platform-model-settings-session";
 import { safeDisplayText } from '../ai-native/safe-display';
 import { PlatformCapabilityObservation, platformCapabilityLabels } from './PlatformCapabilityObservation';
@@ -135,15 +135,22 @@ function ProfileHost({ profileId, identity, prices }: { profileId: string; ident
   const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   useEffect(() => { session.activate(); return () => session.dispose(); }, [session]);
   return <section className={styles.stack} aria-label={profileId} aria-busy={state.busy}>
-    <p className={styles.help}>{t("当前配置对象")}: <code>{profileId}</code></p>
+    <div className={styles.profileHero}>
+      <div className={styles.profileHeroMeta}>
+        <strong className={styles.profileHeroTitle}>{safeDisplayText(state.summary?.model || profileId, 128)}</strong>
+        <code>{profileId}</code>
+        {state.summary && <DataTableStatus variant="soft" tone={state.summary.enabled ? "success" : "neutral"}>{t(state.summary.enabled ? "配置启用" : "配置停用")}</DataTableStatus>}
+        {state.summary && <span className={styles.help}>{t("配置修订")} {state.summary.revision}</span>}
+      </div>
+      <div className={styles.toolbar}>
+        <ActionButton variant="secondary" label={t("读取当前配置")} successLabel={t("读取已结束")} disabled={state.busy} onAction={() => session.load()} />
+        {canManage && !state.summary && !state.creating && <ActionButton label={t("准备首次配置（修订零）")} successLabel={t("仅准备，尚未保存")}
+          disabled={state.busy || !!state.pending} onAction={async () => { session.prepareInitial(); }} />}
+        {state.pending && <ActionButton label={t("核对原保存收据")} successLabel={t("核对已结束")} disabled={state.busy} onAction={() => session.reconcile()} />}
+      </div>
+    </div>
     <Alert type={state.feedback === "saved" || state.feedback === "recorded" ? "success" : state.feedback === "idle" ? "info" : "warning"}
       title={t(feedback[state.feedback])} />
-    <div className={styles.toolbar}>
-      <ActionButton variant="secondary" label={t("读取当前配置")} successLabel={t("读取已结束")} disabled={state.busy} onAction={() => session.load()} />
-      {canManage && !state.summary && !state.creating && <ActionButton label={t("准备首次配置（修订零）")} successLabel={t("仅准备，尚未保存")}
-        disabled={state.busy || !!state.pending} onAction={async () => { session.prepareInitial(); }} />}
-      {state.pending && <ActionButton label={t("核对原保存收据")} successLabel={t("核对已结束")} disabled={state.busy} onAction={() => session.reconcile()} />}
-    </div>
     {state.pending && <p role="status">{t("原操作编号")}: <code>{state.pending.operationKey}</code></p>}
     {!canManage && <p role="status">{t("仅可读取，当前没有平台 AI 配置管理权限。")}</p>}
     <Tabs className="uxd-section-tabs" aria-label={t("所选配置的管理视图")} items={[

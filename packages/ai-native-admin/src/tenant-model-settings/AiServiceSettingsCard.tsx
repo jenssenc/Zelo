@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ActionButton, Alert, Checkbox, Input, Segmented, Select, Switch } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Checkbox, DataTableStatus, Input, Segmented, Select, Switch } from "@rental-os/platform-admin/ui";
 import type { AiLegacyModelConfigurationReferenceDraft, AiTenantModelSettingsSummaryDraft } from "@rental-os/platform-contracts/ai-usage";
 import { aiProviderDirectoryTarget, type AiProviderDirectoryRequest, type AiProviderDiscoveryInputDraft, type AiProviderDiscoveryResultDraft, type AiProviderDiscoveryProtocol } from "@rental-os/platform-contracts/ai-provider-discovery";
 import { useAiManagementLocale as useLocale } from '../ai-native/management-locale';
@@ -130,7 +130,7 @@ export function AiServiceSettingsCard({ preparationOnly = false, onDirectoryRead
       : preparationOnly ? <Alert type="info" title={t("当前环境未接入模型配置服务")}
       description={t("仅可临时填写非敏感参数，离开页面即清除。暂不支持输入密钥、读取或保存配置。")}/> : <div className={styles.serviceRow}>
       <div className={styles.enable}><label htmlFor={`${fieldId}-enabled`}>{t("启用 AI 服务")}</label> <Switch id={`${fieldId}-enabled`} checked={draft.enabled} disabled={disabled || !!legacySource || draft.secretOperation === "clear"} onChange={value => update({ ...draft, enabled: value })} /></div>
-      <span className={styles.status} role="status">{t(!draft.enabled ? "未启用" : summary?.mode === 'platform_managed' && summary.availability === "ready" && !dirty ? "服务可用" : summary?.mode === 'platform_managed' && summary.availability === "unavailable" && !dirty ? "服务不可用" : "服务未验证")}</span>
+      <span role="status"><DataTableStatus variant="soft" tone={!draft.enabled ? "neutral" : summary?.mode === 'platform_managed' && summary.availability === "ready" && !dirty ? "success" : summary?.mode === 'platform_managed' && summary.availability === "unavailable" && !dirty ? "error" : "neutral"}>{t(!draft.enabled ? "未启用" : summary?.mode === 'platform_managed' && summary.availability === "ready" && !dirty ? "服务可用" : summary?.mode === 'platform_managed' && summary.availability === "unavailable" && !dirty ? "服务不可用" : "服务未验证")}</DataTableStatus></span>
     </div>}
     {mode === "platform_managed" ? <>
       <p className={styles.help}>{t("平台管理员统一管理供应商、模型和平台额度。")}</p>

@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { AiCreditRequest, AiCreditSummary } from '@rental-os/platform-contracts/ai-finance';
 import { useAiManagementLocale as useLocale } from '../ai-native/management-locale';
 import styles from '../ai-native/AiManagement.module.css';
-import { ActionButton, Alert, ConfirmAction, EmptyScene, FormSection, Input, Select } from '@rental-os/platform-admin/ui';
+import { ActionButton, Alert, ConfirmAction, DataTableStatus, EmptyScene, FormSection, Input, Select } from '@rental-os/platform-admin/ui';
 import { readCreditOperationReference, retainCreditOperationReference, clearCreditOperationReference, emptyCreditReference,
   type CreditReferenceState, type CreditReferenceStorage } from './credit-operation-reference';
 
@@ -162,7 +162,7 @@ export function TenantAiCreditSettings({ identity }: { identity: string }) {
       <Select id={`${field}-currency`} value={selectedCurrency || undefined} disabled={pageLocked}
         options={[...new Set([...summary.currencies, ...summary.balances.map(row => row.currency)])].map(value => ({ value, label: value }))}
         onChange={value => { setCurrency(String(value)); setLimits({}); }} /></div>}
-      {balance && <dl className={styles.facts}>
+      {balance && <dl className={styles.creditFacts}>
         <div><dt>{t('平台已批准总额')}</dt><dd>{balance.currency} {money(balance.grantedAmount)}</dd></div>
         <div><dt>{t('已使用')}</dt><dd>{balance.currency} {money(balance.spentAmount)}</dd></div>
         <div><dt>{t('待结算占用')}</dt><dd>{balance.currency} {money(balance.heldAmount)}</dd></div>
@@ -185,10 +185,13 @@ export function TenantAiCreditSettings({ identity }: { identity: string }) {
         </li>)}</ul>
         <ActionButton label={t('保存空间上限')} successLabel={t('空间上限已保存')} disabled={busy || allocationUnknown} onAction={allocate} />
       </>}
-      {!!summary.requests.length && <><h4>{t('近期申请')}</h4><ul>{summary.requests.map(row => <li key={row.id}>
-        {row.currency} {money(row.requestedAmount)} · {t(statusText[row.state])}
-        {row.grantedAmount !== null && ` · ${t('获批')} ${money(row.grantedAmount)}`}
-      </li>)}</ul>{!summary.requestHistoryComplete && <p>{t('这里只显示最近 20 条申请。')}</p>}</>}
+      {!!summary.requests.length && <><h4>{t('近期申请')}</h4><ul className={styles.creditRequestList}>{summary.requests.map(row => <li key={row.id}>
+        <div className={styles.capabilityCopy}>
+          <strong>{row.currency} {money(row.requestedAmount)}</strong>
+          {row.grantedAmount !== null && <span>{t('获批')} {money(row.grantedAmount)}</span>}
+        </div>
+        <DataTableStatus variant="soft" tone={row.state === 'approved' ? 'success' : row.state === 'rejected' ? 'error' : 'warning'}>{t(statusText[row.state])}</DataTableStatus>
+      </li>)}</ul>{!summary.requestHistoryComplete && <p className={styles.help}>{t('这里只显示最近 20 条申请。')}</p>}</>}
     </>}
     {pending && <><p>{t('原申请编号')}：<code>{pending.operationKey}</code></p>
       <ActionButton label={t('核对原申请')} disabled={busy} onAction={observe} /></>}

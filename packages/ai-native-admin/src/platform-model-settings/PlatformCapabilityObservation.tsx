@@ -83,9 +83,9 @@ export function PlatformCapabilityObservation({ profileId, identity }: { profile
     {result && <>
       <p className={styles.help} role="status">{t('配置修订')}: {result.configurationRevision}；{t('观察时间')}: {formatTimestamp(result.observedAt).value}。
         {t('这是该时点的观察，不保证后续配置、证据或授权不变。')}</p>
-      <Table rowKey="capability" dataSource={result.items} pagination={false} columns={[
+      <Table rowKey="capability" scroll={{ x: "max-content" }} dataSource={result.items} pagination={false} columns={[
         { title: t('能力'), dataIndex: 'capability', render: value => t(platformCapabilityLabels[value as keyof typeof platformCapabilityLabels]) },
-        { title: t('当前核验'), render: (_, item) => <DataTableStatus tone={item.readiness === 'verified_supported' ? 'success' : 'neutral'}>
+        { title: t('当前核验'), render: (_, item) => <DataTableStatus variant="soft" tone={item.readiness === 'verified_supported' ? 'success' : 'neutral'}>
           {t(item.readiness === 'verified_supported' ? '已核验支持' : item.readiness === 'configuration_disabled' ? '配置停用，仅历史观察' : '未验证')}
         </DataTableStatus> },
         { title: t('配置白名单'), dataIndex: 'allowed', render: value => t(value ? '允许' : '未允许') },
