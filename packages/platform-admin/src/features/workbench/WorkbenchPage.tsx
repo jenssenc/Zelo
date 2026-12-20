@@ -62,7 +62,7 @@ function WorkbenchContent() {
     {requestedView === null && !cores.isPending && !cores.error && session.sessionVerified &&
       <WorkPages homeScope={chosen} />}
     <PageHeading title={text("业务工作台", "Business workbench")} brandName={options.brandName}
-      view={<Tabs activeKey={view} onChange={setView} items={[
+      view={<Tabs className="uxd-section-tabs" activeKey={view} onChange={setView} items={[
         { key: "tasks", label: text("待处理", "Pending work") }, { key: "entries", label: text("通知与审批", "Notifications & reviews") },
         { key: "search", label: text("搜索", "Search") },
         { key: "pages", label: text("常用与最近", "Favorites & recent") }]} />} />

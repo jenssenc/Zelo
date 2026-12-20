@@ -126,7 +126,7 @@ export function AgentResultWorkspace({ contentRef, hasContent = false }: {
   const selected = tabs.find(tab => tab.key === view)!;
   return <><div ref={contentRef} className={hasContent ? "agent-result-workspace" : undefined} hidden={!hasContent} />
     {!hasContent && <div className="agent-result-workspace">
-    <Tabs activeKey={view} onChange={setView} items={tabs.map(({ key, label }) => ({ key, label }))} />
+    <Tabs className="uxd-section-tabs" activeKey={view} onChange={setView} items={tabs.map(({ key, label }) => ({ key, label }))} />
     <section className="agent-result-empty" aria-label={selected.label}>
       <span className="agent-result-icon">{selected.icon}</span>
       <h2>{selected.title}</h2><p>{selected.detail}</p>

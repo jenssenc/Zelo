@@ -54,6 +54,11 @@ function mandateStatusBadge(status: AgentContinuousMandateItem['mandate']['statu
   }
 }
 
+function budgetBar(used: number | null, max: number): number | null {
+  if (used === null || !Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(max) || max <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((used / max) * 100)));
+}
+
 function formatBudgetSummary(item: AgentContinuousMandateItem, label: (zh: string, en: string) => string): string {
   const { budgetUsage, mandate } = item;
   if (!budgetUsage.observed) return label('原账暂不可观察（不等于 0）', 'Ledger unavailable (not zero)');
@@ -329,33 +334,66 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                         </span>
                       </div>
                       <div className={styles.badges}>
-                        <DataTableStatus tone={status.tone}>{status.text}</DataTableStatus>
-                        <DataTableStatus tone={wait.tone}>{wait.text}</DataTableStatus>
+                        <DataTableStatus variant="soft" tone={status.tone}>{status.text}</DataTableStatus>
+                        <DataTableStatus variant="soft" tone={wait.tone}>{wait.text}</DataTableStatus>
                       </div>
                     </div>
 
-                    <dl className={styles.factsGrid}>
-                      <div>
-                        <dt>{label('上次执行结果', 'Last round')}</dt>
-                        <dd>
-                          {item.lastRound
-                            ? `${item.lastRound.roundStatus} · ${item.lastRound.receiptSummary}`
-                            : label('暂无可核对的执行结果', 'No verified round result available')}
-                        </dd>
+                    <div className={styles.mandateSplit}>
+                      <dl className={styles.factsGrid}>
+                        <div>
+                          <dt>{label('上次执行结果', 'Last round')}</dt>
+                          <dd>
+                            {item.lastRound
+                              ? `${item.lastRound.roundStatus} · ${item.lastRound.receiptSummary}`
+                              : label('暂无可核对的执行结果', 'No verified round result available')}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{label('下次触发条件', 'Next trigger')}</dt>
+                          <dd>{item.nextWakeupSummary}</dd>
+                        </div>
+                        <div>
+                          <dt>{label('执行中 / 并发上限', 'Running / concurrency')}</dt>
+                          <dd>{`${item.activeRunningCount} / ${item.mandate.concurrency.maxActiveRuns}`}</dd>
+                        </div>
+                        <div>
+                          <dt>{label('等待处理', 'Waiting')}</dt>
+                          <dd>{`${item.waitingCount} ${label('项', 'items')}`}</dd>
+                        </div>
+                      </dl>
+
+                      <div className={styles.budgetPanel}>
+                        <span className={styles.budgetHeading}>{label('本期用量与上限', 'Usage and limits this period')}</span>
+                        {!item.budgetUsage.observed ? (
+                          <p className={styles.meta}>{formatBudgetSummary(item, label)}</p>
+                        ) : (
+                          <div className={styles.meterList}>
+                            {[
+                              { key: 'calls', label: label('调用次数', 'Calls'), used: item.budgetUsage.periodCallsUsed, max: item.mandate.budget.period.maxCalls, unit: label('次', ''), tone: 'accent' as const },
+                              { key: 'in', label: label('输入', 'Input'), used: item.budgetUsage.periodInputTokensUsed, max: item.mandate.budget.period.maxInputTokens, unit: 'tokens', tone: 'violet' as const },
+                              { key: 'out', label: label('输出', 'Output'), used: item.budgetUsage.periodOutputTokensUsed, max: item.mandate.budget.period.maxOutputTokens, unit: 'tokens', tone: 'success' as const },
+                              ...(item.mandate.budget.period.maxMoneyMinorUnits !== undefined && item.mandate.budget.period.currencyCode && item.budgetUsage.currencyCode === item.mandate.budget.period.currencyCode
+                                ? [{ key: 'money', label: label('费用', 'Money'), used: item.budgetUsage.periodMoneyMinorUnitsUsed, max: item.mandate.budget.period.maxMoneyMinorUnits, unit: item.mandate.budget.period.currencyCode, tone: 'warning' as const }]
+                                : []),
+                            ].map(meter => {
+                              const pct = budgetBar(meter.used, meter.max);
+                              return (
+                                <div key={meter.key} className={styles.meterRow}>
+                                  <div className={styles.meterLabel}>
+                                    <span>{meter.label}</span>
+                                    <strong>{meter.used !== null ? `${meter.used} / ${meter.max}${meter.unit ? ` ${meter.unit}` : ''}` : label('未观察', 'N/A')}</strong>
+                                  </div>
+                                  <span className={styles.meterTrack} aria-hidden="true">
+                                    <span className={styles.meterFill} data-tone={meter.tone} style={{ width: `${pct ?? 0}%` }} />
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      <div>
-                        <dt>{label('下次触发条件', 'Next trigger')}</dt>
-                        <dd>{item.nextWakeupSummary}</dd>
-                      </div>
-                      <div>
-                        <dt>{label('本期用量与上限', 'Usage and limits this period')}</dt>
-                        <dd>{formatBudgetSummary(item, label)}</dd>
-                      </div>
-                      <div>
-                        <dt>{label('执行中 / 等待处理', 'Running / waiting')}</dt>
-                        <dd>{`${item.activeRunningCount}/${item.mandate.concurrency.maxActiveRuns} · ${label('挂起', 'waiting')} ${item.waitingCount}`}</dd>
-                      </div>
-                    </dl>
+                    </div>
 
                     <div className={styles.actions}>
                       <ActionButton

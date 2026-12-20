@@ -57,12 +57,91 @@
 .mandateCard {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  gap: 16px;
+  padding: 18px 20px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-container, 12px);
-  background: var(--surface-card, transparent);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+  box-shadow: var(--ux-panel-shadow);
   min-width: 0;
+}
+
+.mandateSplit {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(240px, 1fr);
+  gap: 18px 24px;
+  align-items: start;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle, var(--border));
+}
+
+.budgetPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-inline-start: 20px;
+  border-inline-start: 1px solid var(--border-subtle, var(--border));
+  min-width: 0;
+}
+
+.budgetHeading {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.meterList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.meterRow {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.meterLabel {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.meterLabel strong {
+  color: var(--foreground);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.meterTrack {
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.meterFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-solid, var(--accent));
+}
+
+.meterFill[data-tone="violet"] {
+  background: var(--ux-violet);
+}
+
+.meterFill[data-tone="success"] {
+  background: var(--rental-status-success-ink);
+}
+
+.meterFill[data-tone="warning"] {
+  background: var(--rental-status-warning-ink);
 }
 
 .rowBetween {
@@ -147,7 +226,22 @@
   flex-wrap: wrap;
 }
 
+@media (max-width: 820px) {
+  .mandateSplit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .budgetPanel {
+    padding-inline-start: 0;
+    padding-top: 12px;
+    border-inline-start: 0;
+    border-top: 1px solid var(--border-subtle, var(--border));
+  }
+}
+
 @media (max-width: 767px) {
+  .mandateCard {
+    padding: 14px 16px;
+  }
   .factsGrid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -13,6 +13,7 @@ import { CRM_CORE_ID, CrmIdSchema, CrmCustomerSchema, CreateCrmCustomerTaskSchem
   type CrmCustomerTask, type CrmCustomerTaskVersion, type CrmCustomerTaskReceipt,
   type CrmLeadTask, type CrmLeadTaskVersion, type CrmLeadTaskReceipt } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone, taskWallTime, useCrmTaskSchedule } from "./task-schedule-time";
+import "./crm-admin.css";
 
 type Reference = { operationId: string };
 type Values = { title: string; dueAt: string; remindAt: string; reason: string };
@@ -202,34 +203,36 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
                 { value: "completed", label: text("已完成", "Completed") }, { value: "cancelled", label: text("已取消", "Cancelled") },
                 ...(isLead ? [{ value: "transferred" as const, label: text("已转交目标", "Transferred to target") }] : [])]}
               onChange={value => { setState(value); setAfter(undefined); }} /></ListFilterBar>
-            <Table<Task> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false}
+            <Table<Task> rowKey="id" size="small" scroll={{ x: "max-content" }} dataSource={query.data?.rows ?? []} pagination={false}
             columns={[
               { title: text("下一步行动", "Next action"), render: (_, row) => <DataTableText primary={row.title} secondary={row.resolution?.note} /> },
               { title: text("截止时间", "Due"), render: (_, row) => at(row.dueAt) },
               { title: text("状态", "Status"), render: (_, row) => {
                 const overdue = row.state === "pending" && Boolean(query.data?.asOf && row.dueAt < query.data.asOf);
-                return <DataTableStatus tone={row.state === "completed" ? "success" : overdue ? "warning" : "neutral"}>
+                return <DataTableStatus variant="soft" tone={row.state === "completed" ? "success" : overdue ? "warning" : row.state === "pending" ? "info" : "neutral"}>
                   {row.state === "completed" ? text("已完成", "Completed") : row.state === "cancelled" ? text("已取消", "Cancelled")
                     : row.state === "transferred" ? text("已转交目标", "Transferred") : overdue ? text("已逾期", "Overdue") : text("待处理", "Pending")}
                 </DataTableStatus>;
               } },
-              { title: text("操作", "Actions"), render: (_, row) => <>
-                <Button disabled={busy || Boolean(draft)} onClick={() => { setSelected(row.id); setHistoryBefore(undefined); }}>{text("历史", "History")}</Button>
+              { title: text("操作", "Actions"), render: (_, row) => <span className="crm-uxd-row-actions">
+                <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={busy || Boolean(draft)} onClick={() => { setSelected(row.id); setHistoryBefore(undefined); }}>{text("历史", "History")}</Button>
                 {row.state === "pending" && !parent.data?.archived && (!parent.data?.converted || "conversion" in row
                   && row.conversion?.action === "retained" && row.conversion.id === parent.data.conversionId) && <>
-                  {can("update") && parent.data?.active && <Button disabled={disabled || !schedule.isSuccess || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "reschedule", task: row })}>{text("修改与改期", "Edit")}</Button>}
+                  {can("update") && parent.data?.active && <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={disabled || !schedule.isSuccess || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "reschedule", task: row })}>{text("修改与改期", "Edit")}</Button>}
                   {can("process") && <>
-                    <Button disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "complete", task: row })}>{text("记录完成", "Complete")}</Button>
-                    <Button disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "cancel", task: row })}>{text("取消待办", "Cancel task")}</Button>
+                    <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "complete", task: row })}>{text("记录完成", "Complete")}</Button>
+                    <Button type="link" danger size="small" style={{ paddingInline: 0 }} disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "cancel", task: row })}>{text("取消待办", "Cancel task")}</Button>
                   </>}
                 </>}
-              </> }
+              </span> }
             ]} /></ListSection>
-          {after && <Button disabled={busy || Boolean(draft)} onClick={() => setAfter(undefined)}>{text("第一页", "First page")}</Button>}
-          {query.data?.next && <Button disabled={busy || Boolean(draft)} onClick={() => setAfter(query.data?.next)}>{text("下一页", "Next page")}</Button>}
+          {(after || query.data?.next) && <div className="crm-uxd-pager">
+            {after && <Button disabled={busy || Boolean(draft)} onClick={() => setAfter(undefined)}>{text("第一页", "First page")}</Button>}
+            {query.data?.next && <Button disabled={busy || Boolean(draft)} onClick={() => setAfter(query.data?.next)}>{text("下一页", "Next page")}</Button>}
+          </div>}
         </QueryState>
       </QueryState>
-      {draft && <FormSection title={draft.action === "create" ? text("安排下一步行动", "Plan the next action")
+      {draft && <div className="crm-uxd-card" style={{ marginTop: 16 }}><FormSection title={draft.action === "create" ? text("安排下一步行动", "Plan the next action")
         : draft.action === "reschedule" ? text("修改待办", "Edit task") : draft.action === "complete" ? text("记录实际完成", "Record completion") : text("取消待办", "Cancel task")}>
         {(draft.action === "create" || draft.action === "reschedule") && <>
           <Form.Item name="title" label={text("下一步行动", "Next action")} rules={[{ required: true, whitespace: true, max: 160 }]}>
@@ -251,7 +254,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
         {draft.action !== "create" && <Form.Item name="reason" label={draft.action === "complete" ? text("实际完成情况", "Completion note")
           : draft.action === "cancel" ? text("取消原因", "Cancellation reason") : text("修改原因", "Change reason")} rules={[{ required: true, whitespace: true, max: 240 }]}>
           <Input maxLength={240} disabled={disabled || editor.busy} /></Form.Item>}
-      </FormSection>}
+      </FormSection></div>}
       {selected && <QueryState loading={history.isPending} error={history.error} onRetry={() => history.refetch()}>
         <ListSection title={text("待办历史", "Task history")}><Table<Version> rowKey={row => String(row.task.revision)} dataSource={history.data?.entries ?? []} pagination={false}
           columns={[
