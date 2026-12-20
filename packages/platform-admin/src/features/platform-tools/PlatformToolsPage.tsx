@@ -5,36 +5,74 @@ import type { GeneratePlatformNumberResult, PlatformNumberRule,
   CreateFileAssetRequest, CreatePrintJobRequest, PlatformFilterPreset, SavePlatformFilterPresetRequest,
   FileAssetSummary, PrintJobSummary, AsyncJobSummary, NotificationSendLogSummary
 } from "@rental-os/platform-contracts";
-import { Col, InputNumber, Row, Space, Tag, Typography } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Col, InputNumber, Row, Space, Typography } from "antd";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, BookOpen, Calendar, Cpu, FileBox, Filter, Hash, Lock, Printer, Shield, SlidersHorizontal, Workflow } from "lucide-react";
+import {
+  AlertCircle, ArrowRight, Bell, BookOpen, Calendar, Cpu, FileBox, FileSpreadsheet, FileText,
+  Filter, Hash, Info, ListFilter, Lock, LockKeyhole, Printer, Shield, SlidersHorizontal, Trash2, Workflow
+} from "lucide-react";
 import { useLocale } from "../../app/locale";
 import { resolveAdminBrandName } from "../../app/branding";
 import { useServerFormSync } from "../../app/useServerFormSync";
 import { PageHeading } from "../../components/PageHeading";
 import { QueryState } from "../../components/QueryState";
-import { Alert, App, Button, DataTableStatus, Drawer, Form, Input, ListFilters, ListSection, Result,
-  SaveButton, Select, Switch, Table, Tabs, useListFilter } from "../../components/ui";
+import {
+  App, Button, DataTableStatus, DataTableText, Drawer, EmptyScene, Form, Input, ListFilters, ListSection,
+  Modal, Result, SaveButton, Select, Switch, Table, Tabs, useListFilter, type DataTableStatusTone
+} from "../../components/ui";
 import ui from "../../components/platform/PlatformConsole.module.css";
-import { DeleteOutlined, PlayCircleOutlined, PlusOutlined } from "../../components/ui/icons";
+import { PlayCircleOutlined, PlusOutlined } from "../../components/ui/icons";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { usePlatformToolsApi } from "./client";
 import { DictionaryWorkspace } from "./DictionaryWorkspace";
 import { canManagePlatformDictionaries, canManagePlatformNumberRules, canManagePlatformTools,
   canManagePlatformInfrastructure, canManagePlatformFilterPresets } from "./platformToolsAccess";
+import styles from "./PlatformTools.module.css";
 
 type Editor = { code?: string };
+
+function formatFileSize(bytes?: number) {
+  if (bytes == null || !Number.isFinite(bytes)) return "—";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${bytes} B`;
+}
+
+function fileIconMeta(fileName: string, mimeType?: string) {
+  const probe = `${fileName} ${mimeType ?? ""}`.toLowerCase();
+  if (/\.(xlsx|xls|csv)$|spreadsheet|excel|csv/.test(probe)) return { Icon: FileSpreadsheet, tone: "success" as const };
+  if (/\.(pdf|doc|docx|txt)$|pdf|word|text/.test(probe)) return { Icon: FileText, tone: undefined };
+  return { Icon: FileBox, tone: "neutral" as const };
+}
+
+function resolveStatusTone(value?: string): { tone: DataTableStatusTone; variant: "soft" | "outline" } {
+  const normalized = (value ?? "").toLowerCase();
+  if (/done|complete|success|sent|delivered|active|ready|uploaded|registered|enabled/.test(normalized)) {
+    return { tone: "success", variant: "soft" };
+  }
+  if (/pending|queued|waiting|scheduled|draft/.test(normalized)) {
+    return { tone: "warning", variant: "soft" };
+  }
+  if (/running|processing|in_progress/.test(normalized)) {
+    return { tone: "info", variant: "soft" };
+  }
+  if (/fail|error|rejected|cancel/.test(normalized)) {
+    return { tone: "error", variant: "soft" };
+  }
+  return { tone: "neutral", variant: "soft" };
+}
 
 export function usePlatformToolsTabs() {
   const { t } = useLocale();
   const { message, modal } = App.useApp();
   const runtime = useAdminRuntime();
-  const { user, sessionVerified } = useAdminSession();
+  const { user, tenant, sessionVerified } = useAdminSession();
   const api = usePlatformToolsApi();
   const queryClient = useQueryClient();
   const epoch = runtime.currentSessionEpoch();
+  const numberFormId = useId();
   const canDictionary = sessionVerified && Boolean(user?.tenantId && user.id) && canManagePlatformDictionaries(user);
   const canNumber = sessionVerified && canManagePlatformNumberRules(user);
   const dictionaryOwner = JSON.stringify([epoch, user?.tenantId, user?.id]);
@@ -44,6 +82,7 @@ export function usePlatformToolsTabs() {
   const numberFilter = useListFilter(numbers.data, { fields: row => [row.name, row.code] });
   const [editor, setEditor] = useState<Editor>();
   const [open, setOpen] = useState(false);
+  const [confirmGenerate, setConfirmGenerate] = useState<PlatformNumberRule>();
   const [form] = Form.useForm<Record<string, unknown>>();
   const pending = useRef<Promise<PlatformNumberRule> | null>(null);
   const generating = useRef<Promise<GeneratePlatformNumberResult> | null>(null);
@@ -54,7 +93,7 @@ export function usePlatformToolsTabs() {
   }, [editor, numbers.data]);
   const isCurrent = useServerFormSync(form, source, () => { if (source) form.setFieldsValue({ ...source }); }, `${epoch}:${open}:${editor?.code ?? "new"}`);
 
-  useEffect(() => { setOpen(false); setEditor(undefined); form.resetFields(); }, [epoch, form]);
+  useEffect(() => { setOpen(false); setEditor(undefined); setConfirmGenerate(undefined); form.resetFields(); }, [epoch, form]);
 
   function authorize() {
     const current = runtime.getSession();
@@ -86,6 +125,13 @@ export function usePlatformToolsTabs() {
     onError: () => { if (runtime.currentSessionEpoch() === epoch) message.error(t("编号规则保存失败")); }
   });
 
+  useEffect(() => {
+    if (!open && !save.isPending) {
+      setEditor(undefined);
+      form.resetFields();
+    }
+  }, [open, save.isPending, form]);
+
   function submit(values: Record<string, unknown>) {
     if (pending.current) return pending.current;
     const request = save.mutateAsync(values);
@@ -98,6 +144,7 @@ export function usePlatformToolsTabs() {
     mutationFn: (code: string) => api.generateNumber(code, authorize()),
     onSuccess: async result => {
       if (runtime.currentSessionEpoch() !== epoch) return;
+      setConfirmGenerate(undefined);
       modal.success({ title: t("编号生成成功"), content: <Typography.Text code copyable>{result.generatedNo}</Typography.Text> });
       try { await refresh("platform-number-rules"); }
       catch { message.warning(t("工具操作已成功，列表刷新失败，请重新读取。")); }
@@ -120,6 +167,7 @@ export function usePlatformToolsTabs() {
     setOpen(true);
   }
 
+  const brandName = resolveAdminBrandName(tenant, user);
   const items = [];
   if (canDictionary && user) items.push({ key: "dictionaries", label: dictionaryCount?.owner === dictionaryOwner
     ? `${t("数据字典")} ${dictionaryCount.total}` : t("数据字典"), children:
@@ -127,44 +175,121 @@ export function usePlatformToolsTabs() {
   });
   if (canNumber) items.push({ key: "numbers", label: `${t("编号规则")} ${numbers.data?.length ?? 0}`, children:
     <QueryState loading={numbers.isLoading} error={numbers.error} onRetry={() => numbers.refetch({ throwOnError: true })}>
-      <Table<PlatformNumberRule> toolbar={<><ListFilters filter={numberFilter} placeholder={t("规则名称或编码")} />
-        <Button icon={<PlusOutlined />} disabled={save.isPending || generate.isPending} onClick={() => edit({})}>{t("新增规则")}</Button></>}
-        toolbarNote={<Typography.Text type="secondary">{t("生成操作会推进当前序号。")}</Typography.Text>}
+      <Table<PlatformNumberRule>
+        toolbar={<ListFilters filter={numberFilter} placeholder={t("规则名称或编码")} />}
+        toolbarAction={<Button type="primary" icon={<PlusOutlined />} disabled={save.isPending || generate.isPending} onClick={() => edit({})}>{t("新增规则")}</Button>}
+        toolbarNote={<span className={styles.toolbarHint} data-tone="warning"><AlertCircle size={14} aria-hidden="true" /><span>{t("生成操作会推进当前序号。")}</span></span>}
+        locale={{ emptyText: <EmptyScene compact scene={numberFilter.keyword.trim() ? "search" : "empty"}
+          title={t(numberFilter.keyword.trim() ? "没有匹配的编号规则" : "还没有编号规则")}
+          action={numberFilter.keyword.trim() ? <Button onClick={numberFilter.clear}>{t("清除筛选")}</Button> : undefined} /> }}
         rowKey="code" onRefresh={() => numbers.refetch({ throwOnError: true })} loading={numbers.isLoading} refreshing={numbers.isFetching}
         dataSource={numberFilter.rows} pagination={numberFilter.pagination} columns={[
-          { title: t("规则"), render: (_, record) => <><b>{record.name}</b><br /><span className="muted">{record.code}</span></> },
-          { title: t("前缀"), dataIndex: "prefix" }, { title: t("日期"), dataIndex: "datePattern" },
-          { title: t("当前序号"), dataIndex: "currentSequence" }, { title: t("示例"), dataIndex: "sample" },
-          { title: t("启用"), dataIndex: "enabled", render: value => <Tag color={value ? "success" : "default"}>{value ? t("是") : t("否")}</Tag> },
-          { title: t("操作"), render: (_, record) => <Space size={0}>
-            <Button type="link" disabled={save.isPending || generate.isPending} onClick={() => edit({ code: record.code })}>{t("编辑")}</Button>
-            <Button type="link" disabled={!record.enabled || save.isPending || generate.isPending}
-              onClick={() => { void generateNumber(record.code).catch(() => undefined); }}>{t("生成")}</Button>
-          </Space> }
+          {
+            title: t("规则"),
+            render: (_, record) => <div className={styles.identity}>
+              <span className="uxd-symbol" data-tone={record.enabled ? undefined : "neutral"} aria-hidden="true"><Hash size={16} /></span>
+              <DataTableText primary={record.name} secondary={record.code} />
+            </div>
+          },
+          { title: t("前缀"), dataIndex: "prefix", render: value => value || "—" },
+          { title: t("日期格式"), dataIndex: "datePattern", render: value => value || "—" },
+          { title: t("当前序号"), dataIndex: "currentSequence", render: value => <span className={styles.sequenceNum}>{value}</span> },
+          { title: t("示例"), dataIndex: "sample", render: value => value ? <span className={styles.sampleCode}>{value}</span> : "—" },
+          {
+            title: t("状态"),
+            dataIndex: "enabled",
+            render: value => <DataTableStatus variant="soft" tone={value ? "success" : "neutral"}>{value ? t("已启用") : t("已停用")}</DataTableStatus>
+          },
+          {
+            title: t("操作"),
+            render: (_, record) => <Space size={4}>
+              <Button type="link" style={{ paddingInline: 4 }} disabled={save.isPending || generate.isPending} onClick={() => edit({ code: record.code })}>{t("编辑")}</Button>
+              <Button type="link" style={{ paddingInline: 4 }} disabled={!record.enabled || save.isPending || generate.isPending}
+                onClick={() => setConfirmGenerate(record)}>{t("生成")}</Button>
+            </Space>
+          }
         ]} />
     </QueryState>
   });
 
   const canEdit = canNumber;
-  const overlay = <Drawer presentation="side" title={t("平台工具操作")}
-    open={open && canEdit} size={600} destroyOnHidden closable={!save.isPending}
-    onClose={() => setOpen(false)} afterOpenChange={visible => { if (!visible) { setEditor(undefined); form.resetFields(); } }}
-    extra={<SaveButton form={form} label={t("保存")} pending={save.isPending} disabled={!canEdit || !source} onSave={submit} />}>
-    <Form form={form} layout="vertical" disabled={!canEdit || save.isPending} onFinish={values => { void submit(values).catch(() => undefined); }}>
-      {editor && <>
-        <Form.Item name="code" label={t("规则编码")}><Input disabled={Boolean(editor.code)} /></Form.Item>
-        <Form.Item name="name" label={t("规则名称")}><Input /></Form.Item>
-        <Form.Item name="module" label={t("模块")}><Input /></Form.Item>
-        <Row gutter={12}>
-          <Col span={8}><Form.Item name="prefix" label={t("前缀")}><Input /></Form.Item></Col>
-          <Col span={8}><Form.Item name="datePattern" label={t("日期格式")}><Select options={["yyyyMMdd", "yyyyMM", "yyMMdd", "none"].map(value => ({ value, label: value }))} /></Form.Item></Col>
-          <Col span={8}><Form.Item name="sequenceLength" label={t("序号长度")}><InputNumber min={1} /></Form.Item></Col>
-        </Row>
-        <Form.Item name="resetCycle" label={t("重置周期")}><Select options={["daily", "monthly", "yearly", "never"].map(value => ({ value, label: value }))} /></Form.Item>
-        <Form.Item name="enabled" label={t("启用")} valuePropName="checked"><Switch /></Form.Item>
+  const overlay = <>
+    <Drawer
+      presentation="side"
+      title={editor?.code ? t("编辑编号规则") : t("新增编号规则")}
+      headerDescription={`${brandName} / ${t("编号规则")}`}
+      headerIcon={<span className="uxd-symbol" aria-hidden="true"><Hash size={18} /></span>}
+      open={open && canEdit}
+      size={560}
+      destroyOnHidden
+      keyboard={!save.isPending}
+      maskClosable={!save.isPending}
+      onClose={() => { if (!save.isPending) setOpen(false); }}
+      footer={<div className={styles.drawerFooter}>
+        <Button disabled={save.isPending} onClick={() => setOpen(false)}>{t("取消")}</Button>
+        <SaveButton form={form} formId={numberFormId} label={t("保存")} pending={save.isPending} disabled={!canEdit || !source} onSave={submit} />
+      </div>}
+    >
+      <Form id={numberFormId} form={form} layout="vertical" disabled={!canEdit || save.isPending} onFinish={values => { void submit(values).catch(() => undefined); }}>
+        {editor && <>
+          <Row gutter={12}>
+            <Col xs={24} sm={12}>
+              <Form.Item name="code" label={t("规则编码")} rules={[{ required: true, whitespace: true, message: t("请填写规则编码") }]}>
+                <Input disabled={Boolean(editor.code)} suffix={editor.code ? <LockKeyhole size={14} /> : undefined} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item name="name" label={t("规则名称")} rules={[{ required: true, whitespace: true, message: t("请填写规则名称") }]}>
+                <Input />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="module" label={t("模块")}><Input /></Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} sm={8}><Form.Item name="prefix" label={t("前缀")}><Input /></Form.Item></Col>
+            <Col xs={24} sm={8}><Form.Item name="datePattern" label={t("日期格式")}><Select options={["yyyyMMdd", "yyyyMM", "yyMMdd", "none"].map(value => ({ value, label: value }))} /></Form.Item></Col>
+            <Col xs={24} sm={8}><Form.Item name="sequenceLength" label={t("序号长度")}><InputNumber min={1} style={{ width: "100%" }} /></Form.Item></Col>
+          </Row>
+          <Form.Item name="resetCycle" label={t("重置周期")}><Select options={["daily", "monthly", "yearly", "never"].map(value => ({ value, label: value }))} /></Form.Item>
+          <Form.Item name="enabled" label={t("启用")} valuePropName="checked"><Switch /></Form.Item>
+        </>}
+      </Form>
+    </Drawer>
+
+    <Modal
+      open={Boolean(confirmGenerate)}
+      width={460}
+      closable={!generate.isPending}
+      keyboard={!generate.isPending}
+      maskClosable={!generate.isPending}
+      onCancel={() => { if (!generate.isPending) setConfirmGenerate(undefined); }}
+      title={confirmGenerate ? <span className={styles.confirmHeading}>
+        <span className="uxd-symbol" data-tone="warning" aria-hidden="true"><Hash size={17} /></span>
+        <span>{t("生成一个")}{confirmGenerate.name}{t("编号?")}</span>
+      </span> : undefined}
+      footer={<>
+        <Button disabled={generate.isPending} onClick={() => setConfirmGenerate(undefined)}>{t("取消")}</Button>
+        <Button type="primary" loading={generate.isPending} onClick={() => {
+          if (confirmGenerate) void generateNumber(confirmGenerate.code).catch(() => undefined);
+        }}>{t("确认生成")}</Button>
       </>}
-    </Form>
-  </Drawer>;
+    >
+      {confirmGenerate && <div className={styles.confirmBody}>
+        <p className={styles.confirmScope}>{brandName} · {t("仅限当前企业")}</p>
+        <div className={styles.confirmSummary}>
+          <div className={styles.confirmCell}>
+            <span>{t("规则")}</span>
+            <strong>{confirmGenerate.name}{confirmGenerate.prefix ? ` · ${confirmGenerate.prefix}` : ""}</strong>
+          </div>
+          <div className={styles.confirmCell}>
+            <span>{t("当前序号")}</span>
+            <strong>{confirmGenerate.currentSequence}</strong>
+          </div>
+        </div>
+        <p className={styles.confirmHint}>{t("生成会推进序号，请以实际返回的编号为准。")}</p>
+      </div>}
+    </Modal>
+  </>;
   return { items, overlay };
 }
 
@@ -323,11 +448,13 @@ function TenantToolsWorkspace() {
   const { user, tenant } = useAdminSession();
   const runtime = useAdminRuntime(), platformOpsApi = usePlatformToolsApi();
   const epoch = runtime.currentSessionEpoch();
+  const extendedFormId = useId();
   const canPresets = canManagePlatformFilterPresets(user);
   const canInfrastructure = canManagePlatformInfrastructure(user);
   const dictionaryNumbers = usePlatformToolsTabs();
   const [editor, setEditor] = useState<ExtendedEditor>();
   const [editingPreset, setEditingPreset] = useState<PlatformFilterPreset>();
+  const [confirmDeletePreset, setConfirmDeletePreset] = useState<PlatformFilterPreset>();
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm<Record<string, unknown>>();
   const owner = useRef({ active: true, generation: 0 });
@@ -357,7 +484,7 @@ function TenantToolsWorkspace() {
   const presetDefault = useToolMutation({ authority: "preset", mutationFn: (id: string, operator) => platformOpsApi.setFilterPresetDefault(id, operator),
     success: "默认预设已更新", failure: "默认预设更新失败", refresh: ["platform-filter-presets"] });
   const presetDelete = useToolMutation({ authority: "preset", mutationFn: (id: string, operator) => platformOpsApi.deleteFilterPreset(id, operator),
-    success: "预设已删除", failure: "系统预设不能删除", refresh: ["platform-filter-presets"] });
+    success: "预设已删除", failure: "系统预设不能删除", refresh: ["platform-filter-presets"], onSaved: () => setConfirmDeletePreset(undefined) });
   const createFile = useToolMutation({ authority: "infrastructure", mutationFn: (values: CreateFileAssetRequest, operator) => platformOpsApi.createFileAsset({ ...values, uploadedBy: operator }),
     success: "文件资产记录已创建", failure: "文件资产创建失败", refresh: ["files"], onSaved: savedEditor });
   const createPrint = useToolMutation({ authority: "infrastructure", mutationFn: (values: CreatePrintJobRequest, operator) => platformOpsApi.createPrintJob({ ...values, operator }),
@@ -370,6 +497,15 @@ function TenantToolsWorkspace() {
     success: result => result.message, failure: "到期任务执行失败", refresh: ["async-jobs"] });
   const saving = useRef<Promise<unknown> | null>(null);
   const busy = savePreset.isPending || createFile.isPending || createPrint.isPending || createJob.isPending;
+
+  useEffect(() => {
+    if (!open && !saving.current) {
+      setEditor(undefined);
+      setEditingPreset(undefined);
+      form.resetFields();
+    }
+  }, [open, form]);
+
   function saveEditor(values: Record<string, unknown>): Promise<unknown> {
     if (!isCurrentEditor() || !open) return Promise.reject(new DOMException("当前工具表单已失效", "AbortError"));
     if (saving.current) return saving.current;
@@ -401,25 +537,336 @@ function TenantToolsWorkspace() {
     openEditor("preset", record ? { ...record, filtersText: JSON.stringify(record.filters, null, 2) }
       : { scopeKey: presetScopes.data?.[0], name: "", description: "", filtersText: "{}", isDefault: false }, record);
   }
+
+  const brandName = resolveAdminBrandName(tenant, user);
+  const drawerMeta = editor === "preset"
+    ? {
+      title: editingPreset ? t("编辑筛选预设") : t("新增筛选预设"),
+      description: `${user?.displayName ?? brandName} · ${editingPreset?.isSystem ? t("系统预设") : t("个人预设")}`,
+      icon: <span className="uxd-symbol" aria-hidden="true"><ListFilter size={18} /></span>,
+    }
+    : editor === "file"
+      ? {
+        title: t("登记文件资产"),
+        description: `${brandName} / ${t("文件资产")}`,
+        icon: <span className="uxd-symbol" aria-hidden="true"><FileBox size={18} /></span>,
+      }
+      : editor === "print"
+        ? {
+          title: t("新建打印任务"),
+          description: `${brandName} / ${t("打印任务")}`,
+          icon: <span className="uxd-symbol" aria-hidden="true"><Printer size={18} /></span>,
+        }
+        : {
+          title: t("新建异步任务"),
+          description: `${brandName} / ${t("异步任务")}`,
+          icon: <span className="uxd-symbol" aria-hidden="true"><Workflow size={18} /></span>,
+        };
+
+  const isDialogEditor = editor === "print" || editor === "job";
+  const drawerSaveButton = <SaveButton form={boundForm} formId={extendedFormId} label={t("保存")} pending={busy} onSave={saveEditor} />;
+
   return <>
-    <PageHeading title={t("平台工具与治理")} brandName={resolveAdminBrandName(tenant, user)} />
+    <PageHeading title={t("平台工具与治理")} brandName={brandName} />
     <ListSection><Tabs className="standalone-tabs uxd-section-tabs" items={[
       ...dictionaryNumbers.items,
-        ...(canPresets ? [{ key: "presets", label: `${t("筛选预设")} ${presets.data?.length ?? 0}`, children: <QueryState loading={presets.isLoading || presetScopes.isLoading} error={presets.error || presetScopes.error} onRetry={() => Promise.all([presets.refetch({ throwOnError: true }), presetScopes.refetch({ throwOnError: true })])}><Table<PlatformFilterPreset> toolbar={<><ListFilters filter={presetFilter} placeholder="预设名称或范围" /><Button icon={<PlusOutlined />} disabled={busy} onClick={() => editPreset()}>{t("新增预设")}</Button></>} rowKey="id" onRefresh={() => presets.refetch()} loading={presets.isLoading} refreshing={presets.isFetching} dataSource={presetFilter.rows} pagination={presetFilter.pagination} columns={[{ title: t("预设"), render: (_, record) => <><b>{record.name}</b><br /><span className="muted">{record.scopeKey}</span></> }, { title: t("默认"), dataIndex: "isDefault", render: (value) => value ? <Tag color="success">{t("默认")}</Tag> : "—" }, { title: t("系统"), dataIndex: "isSystem", render: (value) => value ? t("是") : t("否") }, { title: t("更新人"), dataIndex: "updatedBy" }, { title: t("操作"), render: (_, record) => <Space size={0}><Button type="link" disabled={busy} onClick={() => editPreset(record)}>{t("编辑")}</Button>{!record.isDefault && <Button type="link" disabled={presetDefault.isPending || presetDelete.isPending} onClick={() => { void presetDefault.submit(record.id).catch(() => undefined); }}>{t("设默认")}</Button>}{!record.isSystem && <Button type="link" danger icon={<DeleteOutlined />} disabled={presetDefault.isPending || presetDelete.isPending} onClick={() => { void presetDelete.submit(record.id).catch(() => undefined); }}>{t("删除")}</Button>}</Space> }]} /></QueryState> }] : []),
-      ...(canInfrastructure ? [{ key: "infra", label: t("文件与任务"), children: <Tabs items={[
-        { key: "files", label: `${t("文件")} ${files.data?.length ?? 0}`, children: <QueryState loading={files.isLoading} error={files.error} onRetry={() => files.refetch({ throwOnError: true })}><Table<FileAssetSummary> toolbar={<><Button icon={<PlusOutlined />} disabled={busy} onClick={() => openEditor("file", { businessModule: "rental-os", businessType: "general", fileName: "", mimeType: "application/pdf", sizeBytes: 0, uploadScene: "manual" })}>{t("新增文件")}</Button></>} toolbarNote={<><Typography.Text type="secondary">{t("这里登记文件元数据，真实上传仍取决于文件提供方。")}</Typography.Text></>} rowKey="id" onRefresh={() => files.refetch()} loading={files.isLoading} refreshing={files.isFetching} dataSource={files.data ?? []} columns={[{ title: t("文件"), dataIndex: "fileName" }, { title: t("业务"), render: (_, record) => `${record.businessModule} / ${record.businessType}` }, { title: t("类型"), dataIndex: "mimeType" }, { title: t("大小"), dataIndex: "sizeBytes" }, { title: t("存储"), dataIndex: "storageProvider" }, { title: t("状态"), dataIndex: "status", render: (value) => <Tag>{value}</Tag> }]} /></QueryState> },
-        { key: "print", label: `${t("打印任务")} ${printJobs.data?.length ?? 0}`, children: <QueryState loading={printJobs.isLoading} error={printJobs.error} onRetry={() => printJobs.refetch({ throwOnError: true })}><Table<PrintJobSummary> toolbar={<><Button icon={<PlusOutlined />} disabled={busy} onClick={() => openEditor("print", { documentType: "rental_contract", templateCode: "default", businessType: "rental_order", businessId: "" })}>{t("新建打印任务")}</Button></>} toolbarNote={<><Typography.Text type="secondary">{t("打印结果取决于当前 mock/reserved 提供方。")}</Typography.Text></>} rowKey="id" onRefresh={() => printJobs.refetch()} loading={printJobs.isLoading} refreshing={printJobs.isFetching} dataSource={printJobs.data ?? []} columns={[{ title: t("任务"), dataIndex: "jobNo" }, { title: t("文档类型"), dataIndex: "documentType" }, { title: t("模板"), dataIndex: "templateCode" }, { title: t("状态"), dataIndex: "status", render: (value) => <Tag>{value}</Tag> }, { title: t("创建时间"), dataIndex: "createdAt" }]} /></QueryState> },
-        { key: "jobs", label: `${t("异步任务")} ${jobs.data?.length ?? 0}`, children: <QueryState loading={jobs.isLoading} error={jobs.error} onRetry={() => jobs.refetch({ throwOnError: true })}><Table<AsyncJobSummary> toolbar={<><Button icon={<PlusOutlined />} disabled={busy} onClick={() => openEditor("job", { jobType: "manual_job", businessType: "platform", businessId: "", scheduledAt: "" })}>{t("新建任务")}</Button><Button icon={<PlayCircleOutlined />} loading={runDue.isPending} disabled={runJob.isPending} onClick={() => { void runDue.submit(undefined).catch(() => undefined); }}>{t("执行到期任务")}</Button></>} rowKey="id" onRefresh={() => jobs.refetch()} loading={jobs.isLoading} refreshing={jobs.isFetching} dataSource={jobs.data ?? []} columns={[{ title: t("任务类型"), dataIndex: "jobType" }, { title: t("业务"), render: (_, record) => `${record.businessType ?? "—"} / ${record.businessId ?? "—"}` }, { title: t("计划时间"), dataIndex: "scheduledAt", render: (value) => value ?? t("立即") }, { title: t("状态"), dataIndex: "status", render: (value) => <Tag>{value}</Tag> }, { title: t("操作"), render: (_, record) => <Button type="link" icon={<PlayCircleOutlined />} disabled={record.status === "running" || runJob.isPending || runDue.isPending} onClick={() => { void runJob.submit(record.id).catch(() => undefined); }}>{t("执行")}</Button> }]} /></QueryState> },
-        { key: "notifications", label: `${t("通知")} ${notifications.data?.length ?? 0}`, children: <QueryState loading={notifications.isLoading} error={notifications.error} onRetry={() => notifications.refetch({ throwOnError: true })}><Table<NotificationSendLogSummary> rowKey="id" onRefresh={() => notifications.refetch()} loading={notifications.isLoading} refreshing={notifications.isFetching} dataSource={notifications.data ?? []} columns={[{ title: t("模板"), dataIndex: "templateCode" }, { title: t("业务"), dataIndex: "businessType" }, { title: t("接收方"), dataIndex: "targetName" }, { title: t("渠道"), dataIndex: "channels", render: (values: string[]) => values.join(" / ") }, { title: t("提供方"), dataIndex: "provider" }, { title: t("状态"), dataIndex: "status", render: (value) => <Tag>{value}</Tag> }, { title: t("时间"), dataIndex: "createdAt" }]} /></QueryState> }
-      ]} /> }] : []),
+      ...(canPresets ? [{
+        key: "presets",
+        label: `${t("筛选预设")} ${presets.data?.length ?? 0}`,
+        children: <QueryState loading={presets.isLoading || presetScopes.isLoading} error={presets.error || presetScopes.error}
+          onRetry={() => Promise.all([presets.refetch({ throwOnError: true }), presetScopes.refetch({ throwOnError: true })])}>
+          <Table<PlatformFilterPreset>
+            toolbar={<ListFilters filter={presetFilter} placeholder="预设名称或范围" />}
+            toolbarAction={<Button type="primary" icon={<PlusOutlined />} disabled={busy} onClick={() => editPreset()}>{t("新增预设")}</Button>}
+            locale={{ emptyText: <EmptyScene compact scene={presetFilter.keyword.trim() ? "search" : "empty"}
+              title={t(presetFilter.keyword.trim() ? "没有匹配的筛选预设" : "还没有筛选预设")}
+              action={presetFilter.keyword.trim() ? <Button onClick={presetFilter.clear}>{t("清除筛选")}</Button> : undefined} /> }}
+            rowKey="id" onRefresh={() => presets.refetch()} loading={presets.isLoading} refreshing={presets.isFetching}
+            dataSource={presetFilter.rows} pagination={presetFilter.pagination}
+            columns={[
+              {
+                title: t("预设"),
+                render: (_, record) => <div className={styles.identity}>
+                  <span className="uxd-symbol" data-tone={record.isDefault ? undefined : "neutral"} aria-hidden="true"><ListFilter size={16} /></span>
+                  <DataTableText primary={record.name} secondary={record.isSystem ? t("系统预设") : t("个人预设")} />
+                </div>
+              },
+              { title: t("作用域"), dataIndex: "scopeKey" },
+              {
+                title: t("默认"),
+                dataIndex: "isDefault",
+                render: value => value ? <DataTableStatus variant="soft" tone="success">{t("默认")}</DataTableStatus> : "—"
+              },
+              { title: t("更新人"), dataIndex: "updatedBy", render: value => value || "—" },
+              {
+                title: t("操作"),
+                render: (_, record) => <Space size={4}>
+                  <Button type="link" style={{ paddingInline: 4 }} disabled={busy} onClick={() => editPreset(record)}>{t("编辑")}</Button>
+                  {!record.isDefault && <Button type="link" style={{ paddingInline: 4 }} disabled={presetDefault.isPending || presetDelete.isPending}
+                    onClick={() => { void presetDefault.submit(record.id).catch(() => undefined); }}>{t("设默认")}</Button>}
+                  {!record.isSystem && <Button type="link" style={{ paddingInline: 4 }} danger disabled={presetDefault.isPending || presetDelete.isPending}
+                    onClick={() => setConfirmDeletePreset(record)}>{t("删除")}</Button>}
+                </Space>
+              }
+            ]} />
+          <p className={styles.footerNotice}><Info size={14} aria-hidden="true" /><span>{t("筛选预设只影响列表条件，不扩大可见范围。")}</span></p>
+        </QueryState>
+      }] : []),
+      ...(canInfrastructure ? [{
+        key: "infra",
+        label: t("文件与任务"),
+        children: <Tabs className={styles.infraSubTabs} items={[
+          {
+            key: "files",
+            label: `${t("文件资产")} ${files.data?.length ?? 0}`,
+            children: <QueryState loading={files.isLoading} error={files.error} onRetry={() => files.refetch({ throwOnError: true })}>
+              <Table<FileAssetSummary>
+                toolbarAction={<Button type="primary" icon={<PlusOutlined />} disabled={busy}
+                  onClick={() => openEditor("file", { businessModule: "rental-os", businessType: "general", fileName: "", mimeType: "application/pdf", sizeBytes: 0, uploadScene: "manual" })}>{t("新增文件")}</Button>}
+                toolbarNote={<span className={styles.toolbarHint}><Info size={14} aria-hidden="true" /><span>{t("这里登记文件元数据，真实上传仍取决于文件提供方。")}</span></span>}
+                locale={{ emptyText: <EmptyScene compact scene="empty" title={t("还没有文件资产记录")} /> }}
+                rowKey="id" onRefresh={() => files.refetch()} loading={files.isLoading} refreshing={files.isFetching}
+                dataSource={files.data ?? []}
+                columns={[
+                  {
+                    title: t("文件"),
+                    render: (_, record) => {
+                      const { Icon, tone } = fileIconMeta(record.fileName, record.mimeType);
+                      return <div className={styles.identity}>
+                        <span className="uxd-symbol" data-tone={tone} aria-hidden="true"><Icon size={16} /></span>
+                        <DataTableText primary={record.fileName} secondary={record.businessId || record.id} />
+                      </div>;
+                    }
+                  },
+                  { title: t("所属模块"), render: (_, record) => `${record.businessModule} / ${record.businessType}` },
+                  { title: t("类型"), dataIndex: "mimeType" },
+                  { title: t("大小"), dataIndex: "sizeBytes", render: value => formatFileSize(value) },
+                  { title: t("存储"), dataIndex: "storageProvider" },
+                  {
+                    title: t("状态"),
+                    dataIndex: "status",
+                    render: value => {
+                      const statusMeta = resolveStatusTone(value);
+                      return <DataTableStatus variant={statusMeta.variant} tone={statusMeta.tone}>{value}</DataTableStatus>;
+                    }
+                  }
+                ]} />
+            </QueryState>
+          },
+          {
+            key: "print",
+            label: `${t("打印任务")} ${printJobs.data?.length ?? 0}`,
+            children: <QueryState loading={printJobs.isLoading} error={printJobs.error} onRetry={() => printJobs.refetch({ throwOnError: true })}>
+              <Table<PrintJobSummary>
+                toolbarAction={<Button type="primary" icon={<PlusOutlined />} disabled={busy}
+                  onClick={() => openEditor("print", { documentType: "rental_contract", templateCode: "default", businessType: "rental_order", businessId: "" })}>{t("新建打印任务")}</Button>}
+                toolbarNote={<span className={styles.toolbarHint}><Info size={14} aria-hidden="true" /><span>{t("打印结果取决于当前 mock/reserved 提供方。")}</span></span>}
+                locale={{ emptyText: <EmptyScene compact scene="empty" title={t("还没有打印任务")} /> }}
+                rowKey="id" onRefresh={() => printJobs.refetch()} loading={printJobs.isLoading} refreshing={printJobs.isFetching}
+                dataSource={printJobs.data ?? []}
+                columns={[
+                  {
+                    title: t("任务"),
+                    render: (_, record) => <div className={styles.identity}>
+                      <span className="uxd-symbol" data-tone="neutral" aria-hidden="true"><Printer size={16} /></span>
+                      <DataTableText primary={record.documentNo} secondary={record.documentType} />
+                    </div>
+                  },
+                  { title: t("模板"), dataIndex: "templateCode" },
+                  {
+                    title: t("状态"),
+                    dataIndex: "status",
+                    render: value => {
+                      const statusMeta = resolveStatusTone(value);
+                      return <DataTableStatus variant={statusMeta.variant} tone={statusMeta.tone}>{value}</DataTableStatus>;
+                    }
+                  },
+                  { title: t("创建时间"), dataIndex: "createdAt" }
+                ]} />
+            </QueryState>
+          },
+          {
+            key: "jobs",
+            label: `${t("异步任务")} ${jobs.data?.length ?? 0}`,
+            children: <QueryState loading={jobs.isLoading} error={jobs.error} onRetry={() => jobs.refetch({ throwOnError: true })}>
+              <Table<AsyncJobSummary>
+                toolbarAction={<Space size={8}>
+                  <Button icon={<PlayCircleOutlined />} loading={runDue.isPending} disabled={runJob.isPending}
+                    onClick={() => { void runDue.submit(undefined).catch(() => undefined); }}>{t("执行到期任务")}</Button>
+                  <Button type="primary" icon={<PlusOutlined />} disabled={busy}
+                    onClick={() => openEditor("job", { jobType: "manual_job", businessType: "platform", businessId: "", scheduledAt: "" })}>{t("新建任务")}</Button>
+                </Space>}
+                toolbarNote={<span className={styles.toolbarHint}><Info size={14} aria-hidden="true" /><span>{t("排入计划不表示任务已经执行。")}</span></span>}
+                locale={{ emptyText: <EmptyScene compact scene="empty" title={t("还没有异步任务")} /> }}
+                rowKey="id" onRefresh={() => jobs.refetch()} loading={jobs.isLoading} refreshing={jobs.isFetching}
+                dataSource={jobs.data ?? []}
+                columns={[
+                  {
+                    title: t("任务"),
+                    render: (_, record) => {
+                      const isActive = /pending|queued|waiting|running/.test((record.status ?? "").toLowerCase());
+                      return <div className={styles.identity}>
+                        <span className="uxd-symbol" data-tone={isActive ? undefined : "neutral"} aria-hidden="true"><Workflow size={16} /></span>
+                        <DataTableText primary={record.jobType} secondary={`${record.businessType ?? "—"} / ${record.businessId ?? "—"}`} />
+                      </div>;
+                    }
+                  },
+                  { title: t("计划时间"), dataIndex: "scheduledAt", render: value => value ?? t("立即") },
+                  {
+                    title: t("状态"),
+                    dataIndex: "status",
+                    render: value => {
+                      const statusMeta = resolveStatusTone(value);
+                      return <DataTableStatus variant={statusMeta.variant} tone={statusMeta.tone}>{value}</DataTableStatus>;
+                    }
+                  },
+                  {
+                    title: t("操作"),
+                    render: (_, record) => <Button type="link" style={{ paddingInline: 4 }}
+                      disabled={record.status === "running" || runJob.isPending || runDue.isPending}
+                      onClick={() => { void runJob.submit(record.id).catch(() => undefined); }}>{t("执行")}</Button>
+                  }
+                ]} />
+            </QueryState>
+          },
+          {
+            key: "notifications",
+            label: `${t("通知")} ${notifications.data?.length ?? 0}`,
+            children: <QueryState loading={notifications.isLoading} error={notifications.error} onRetry={() => notifications.refetch({ throwOnError: true })}>
+              <Table<NotificationSendLogSummary>
+                locale={{ emptyText: <EmptyScene compact scene="empty" title={t("还没有通知投递记录")} /> }}
+                rowKey="id" onRefresh={() => notifications.refetch()} loading={notifications.isLoading} refreshing={notifications.isFetching}
+                dataSource={notifications.data ?? []}
+                columns={[
+                  {
+                    title: t("模板"),
+                    render: (_, record) => <div className={styles.identity}>
+                      <span className="uxd-symbol" data-tone="neutral" aria-hidden="true"><Bell size={16} /></span>
+                      <DataTableText primary={record.templateCode} secondary={record.businessType} />
+                    </div>
+                  },
+                  { title: t("接收方"), dataIndex: "targetName" },
+                  { title: t("渠道"), dataIndex: "channels", render: (values: string[]) => values.join(" / ") },
+                  { title: t("提供方"), dataIndex: "provider" },
+                  {
+                    title: t("状态"),
+                    dataIndex: "status",
+                    render: value => {
+                      const statusMeta = resolveStatusTone(value);
+                      return <DataTableStatus variant={statusMeta.variant} tone={statusMeta.tone}>{value}</DataTableStatus>;
+                    }
+                  },
+                  { title: t("时间"), dataIndex: "createdAt" }
+                ]} />
+            </QueryState>
+          }
+        ]} />
+      }] : []),
     ]} /></ListSection>
 
     {dictionaryNumbers.overlay}
-    <Drawer presentation={editor === "print" || editor === "job" ? "dialog" : "side"} title={t("平台工具操作")} open={open} size={600} destroyOnHidden closable={!busy} keyboard={!busy} maskClosable={!busy} onClose={closeEditor}
-      afterOpenChange={visible => { if (isCurrentEditor() && !visible && !open && !saving.current) { setEditor(undefined); setEditingPreset(undefined); form.resetFields(); } }} extra={<SaveButton form={boundForm} label={t("保存")} pending={busy} onSave={saveEditor} />}><Form form={form} layout="vertical" disabled={busy} onSubmitCapture={event => { event.preventDefault(); event.stopPropagation(); void boundForm.validateFields().then(saveEditor).catch(() => undefined); }}>
-      {editor === "preset" && <><Form.Item name="scopeKey" label={t("作用域")}><Select loading={presetScopes.isFetching} options={(presetScopes.data ?? []).map((value) => ({ value, label: value }))} /></Form.Item><Form.Item name="name" label={t("预设名称")}><Input /></Form.Item><Form.Item name="description" label={t("说明")}><Input /></Form.Item><Form.Item name="filtersText" label={t("筛选 JSON")}><Input.TextArea rows={8} /></Form.Item><Form.Item name="isDefault" label={t("设为默认")} valuePropName="checked"><Switch /></Form.Item></>}
-      {editor === "file" && <><Form.Item name="businessModule" label={t("业务模块")}><Input /></Form.Item><Form.Item name="businessType" label={t("业务类型")}><Input /></Form.Item><Form.Item name="businessId" label={t("业务 ID")}><Input /></Form.Item><Form.Item name="fileName" label={t("文件名")}><Input /></Form.Item><Form.Item name="mimeType" label={t("MIME 类型")}><Input /></Form.Item><Form.Item name="sizeBytes" label={t("大小")}><InputNumber min={0} style={{ width: "100%" }} /></Form.Item><Form.Item name="uploadScene" label={t("上传场景")}><Input /></Form.Item></>}
-      {editor === "print" && <><Form.Item name="documentType" label={t("文档类型")}><Select options={["pickup_sheet", "return_sheet", "rental_contract", "invoice"].map((value) => ({ value, label: value }))} /></Form.Item><Form.Item name="templateCode" label={t("模板编码")}><Input /></Form.Item><Form.Item name="businessType" label={t("业务类型")}><Input /></Form.Item><Form.Item name="businessId" label={t("业务 ID")}><Input /></Form.Item></>}
-      {editor === "job" && <><Form.Item name="jobType" label={t("任务类型")}><Input /></Form.Item><Form.Item name="businessType" label={t("业务类型")}><Input /></Form.Item><Form.Item name="businessId" label={t("业务 ID")}><Input /></Form.Item><Form.Item name="scheduledAt" label={t("计划时间")}><Input placeholder={t("ISO 时间，留空立即执行")} /></Form.Item></>}
-    </Form></Drawer>
-  </>;}
+
+    <Drawer
+      presentation={isDialogEditor ? "dialog" : "side"}
+      title={drawerMeta.title}
+      headerDescription={drawerMeta.description}
+      headerIcon={drawerMeta.icon}
+      open={open}
+      size={560}
+      destroyOnHidden
+      keyboard={!busy}
+      maskClosable={!busy}
+      onClose={closeEditor}
+      extra={isDialogEditor ? drawerSaveButton : undefined}
+      footer={isDialogEditor ? undefined : <div className={styles.drawerFooter}>
+        <Button disabled={busy} onClick={closeEditor}>{t("取消")}</Button>
+        {drawerSaveButton}
+      </div>}
+    >
+      <Form id={extendedFormId} form={form} layout="vertical" disabled={busy} onSubmitCapture={event => {
+        event.preventDefault();
+        event.stopPropagation();
+        void boundForm.validateFields().then(saveEditor).catch(() => undefined);
+      }}>
+        {editor === "preset" && <>
+          <Form.Item name="scopeKey" label={t("作用域")} rules={[{ required: true, message: t("请选择作用域") }]}>
+            <Select loading={presetScopes.isFetching} options={(presetScopes.data ?? []).map((value) => ({ value, label: value }))} />
+          </Form.Item>
+          <Form.Item name="name" label={t("预设名称")} rules={[{ required: true, whitespace: true, message: t("请填写预设名称") }]}>
+            <Input placeholder={t("例如：待处理、最近通知")} />
+          </Form.Item>
+          <Form.Item name="description" label={t("说明")}>
+            <Input placeholder={t("选填")} />
+          </Form.Item>
+          <Form.Item name="filtersText" label={t("筛选条件 · JSON")} className={styles.monoArea}>
+            <Input.TextArea rows={7} />
+          </Form.Item>
+          <div className={styles.switchRow}>
+            <span className={styles.switchLabel}>{t("设为默认")}</span>
+            <Form.Item name="isDefault" valuePropName="checked" noStyle><Switch /></Form.Item>
+          </div>
+          <p className={styles.inlineHint}><Info size={14} aria-hidden="true" /><span>{t("应用范围仍受原列表权限限制。")}</span></p>
+        </>}
+        {editor === "file" && <>
+          <Row gutter={12}>
+            <Col xs={24} sm={12}><Form.Item name="businessModule" label={t("业务模块")}><Input /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="businessType" label={t("业务类型")}><Input /></Form.Item></Col>
+          </Row>
+          <Form.Item name="businessId" label={t("业务 ID")}><Input /></Form.Item>
+          <Form.Item name="fileName" label={t("文件名")} rules={[{ required: true, whitespace: true, message: t("请填写文件名") }]}><Input /></Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} sm={12}><Form.Item name="mimeType" label={t("MIME 类型")}><Input /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="sizeBytes" label={t("大小")}><InputNumber min={0} style={{ width: "100%" }} /></Form.Item></Col>
+          </Row>
+          <Form.Item name="uploadScene" label={t("上传场景")}><Input /></Form.Item>
+        </>}
+        {editor === "print" && <>
+          <Form.Item name="documentType" label={t("文档类型")}><Select options={["pickup_sheet", "return_sheet", "rental_contract", "invoice"].map((value) => ({ value, label: value }))} /></Form.Item>
+          <Form.Item name="templateCode" label={t("模板编码")}><Input /></Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} sm={12}><Form.Item name="businessType" label={t("业务类型")}><Input /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="businessId" label={t("业务 ID")}><Input /></Form.Item></Col>
+          </Row>
+        </>}
+        {editor === "job" && <>
+          <Form.Item name="jobType" label={t("任务类型")}><Input /></Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} sm={12}><Form.Item name="businessType" label={t("业务类型")}><Input /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="businessId" label={t("业务 ID")}><Input /></Form.Item></Col>
+          </Row>
+          <Form.Item name="scheduledAt" label={t("计划时间")}><Input placeholder={t("ISO 时间，留空立即执行")} /></Form.Item>
+        </>}
+      </Form>
+    </Drawer>
+
+    <Modal
+      open={Boolean(confirmDeletePreset)}
+      width={440}
+      closable={!presetDelete.isPending}
+      keyboard={!presetDelete.isPending}
+      maskClosable={!presetDelete.isPending}
+      onCancel={() => { if (!presetDelete.isPending) setConfirmDeletePreset(undefined); }}
+      title={confirmDeletePreset ? <span className={styles.confirmHeading}>
+        <span className="uxd-symbol" data-tone="danger" aria-hidden="true"><Trash2 size={17} /></span>
+        <span>{t("删除「")}{confirmDeletePreset.name}{t("」预设?")}</span>
+      </span> : undefined}
+      footer={<>
+        <Button disabled={presetDelete.isPending} onClick={() => setConfirmDeletePreset(undefined)}>{t("取消")}</Button>
+        <Button type="primary" danger loading={presetDelete.isPending} onClick={() => {
+          if (confirmDeletePreset) void presetDelete.submit(confirmDeletePreset.id).catch(() => undefined);
+        }}>{t("删除预设")}</Button>
+      </>}
+    >
+      {confirmDeletePreset && <div className={styles.confirmBody}>
+        <div className={styles.confirmCard}>
+          <span className="uxd-symbol" data-tone="neutral" aria-hidden="true"><ListFilter size={16} /></span>
+          <div className={styles.confirmCardText}>
+            <strong>{confirmDeletePreset.scopeKey}</strong>
+            <span>{confirmDeletePreset.updatedBy || user?.displayName || brandName} · {t("个人预设")}</span>
+          </div>
+        </div>
+        <p className={styles.confirmHint}>{t("只会删除保存的筛选条件，原列表数据不受影响。")}</p>
+      </div>}
+    </Modal>
+  </>;
+}

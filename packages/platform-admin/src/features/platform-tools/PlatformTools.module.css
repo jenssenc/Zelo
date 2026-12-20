@@ -1,0 +1,249 @@
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.identity > :global(.uxd-symbol) {
+  flex: none;
+}
+
+.toolbarHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.toolbarHint[data-tone="warning"] > svg {
+  color: var(--ux-amber, #d97706);
+  flex: none;
+}
+
+.toolbarHint > svg {
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.sequenceNum {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.sampleCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.footerNotice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.footerNotice > svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.drawerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
+.drawerFooter > button {
+  min-width: 88px;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0 4px;
+}
+
+.switchLabel {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.inlineHint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.inlineHint > svg {
+  flex: none;
+}
+
+.confirmHeading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.confirmHeading > :global(.uxd-symbol) {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+
+.confirmBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.confirmScope {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.confirmSummary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 10px);
+  background: var(--ux-head);
+  overflow: hidden;
+}
+
+.confirmCell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  min-width: 0;
+}
+
+.confirmCell + .confirmCell {
+  border-inline-start: 1px solid var(--border);
+}
+
+.confirmCell span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.confirmCell strong {
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.confirmCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 10px);
+  background: var(--ux-head);
+}
+
+.confirmCardText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.confirmCardText strong {
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.confirmCardText span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.confirmHint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.infraSubTabs :global(.ant-tabs-nav) {
+  margin-bottom: 14px;
+}
+
+.infraSubTabs :global(.ant-tabs-nav::before) {
+  border-bottom: 0;
+}
+
+.infraSubTabs :global(.ant-tabs-nav-list) {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  gap: 2px;
+}
+
+.infraSubTabs :global(.ant-tabs-tab) {
+  margin: 0 !important;
+  padding: 6px 14px !important;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.infraSubTabs :global(.ant-tabs-tab-active) {
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+
+.infraSubTabs :global(.ant-tabs-tab-active .ant-tabs-tab-btn) {
+  color: var(--foreground) !important;
+  font-weight: 600;
+}
+
+.infraSubTabs :global(.ant-tabs-ink-bar) {
+  display: none !important;
+}
+
+.monoArea :global(textarea) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@media (max-width: 540px) {
+  .confirmSummary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .confirmCell + .confirmCell {
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+  }
+}

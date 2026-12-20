@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import type { NavigateFunction } from "react-router-dom";
-import { ArrowRight, CalendarClock, Info } from "lucide-react";
+import { ArrowRight, CalendarClock, Info, Layers } from "lucide-react";
 import {
   FeatureEntitlementSource,
   FeatureReleaseStatus,
@@ -151,7 +151,7 @@ export function TenantSubscriptionBody({ data, canManage, navigate }: {
       key: "action",
       render: (_, row) => (
         <Button type="link" style={{ paddingInline: 0 }} onClick={() => navigate(requestPath(row.id))}>
-          {t("详情")}
+          {t("查看详情")}
         </Button>
       ),
     },
@@ -171,17 +171,22 @@ export function TenantSubscriptionBody({ data, canManage, navigate }: {
       {/* 顶部当前版本与服务 Hero 卡片 */}
       <section className={styles.heroCard} aria-label={t("当前版本与服务")}>
         <div className={styles.heroTop}>
-          <div className={styles.heroIdentity}>
-            <div className={styles.heroTitleRow}>
-              <h2 className={styles.heroPlanName}>{t(PLAN_LABEL[overview.plan])}</h2>
-              <DataTableStatus variant={statusStyle.variant} tone={statusStyle.tone}>
-                {t(SERVICE_STATUS_LABEL[overview.serviceStatus])}
-              </DataTableStatus>
+          <div className={styles.heroLead}>
+            <span className="uxd-symbol" aria-hidden="true">
+              <Layers size={20} strokeWidth={1.75} />
+            </span>
+            <div className={styles.heroIdentity}>
+              <div className={styles.heroTitleRow}>
+                <h2 className={styles.heroPlanName}>{t(PLAN_LABEL[overview.plan])}</h2>
+                <DataTableStatus variant={statusStyle.variant} tone={statusStyle.tone}>
+                  {t(SERVICE_STATUS_LABEL[overview.serviceStatus])}
+                </DataTableStatus>
+              </div>
+              <p className={styles.heroTenantMeta}>
+                {overview.tenantName} · {overview.tenantCode}
+                {overview.timeZone ? ` · ${overview.timeZone}` : ""}
+              </p>
             </div>
-            <p className={styles.heroTenantMeta}>
-              {overview.tenantName} · {overview.tenantCode}
-              {overview.timeZone ? ` · ${overview.timeZone}` : ""}
-            </p>
           </div>
 
           <div className={styles.heroActions}>
@@ -258,6 +263,7 @@ export function TenantSubscriptionBody({ data, canManage, navigate }: {
 
       {/* 三页签：概览 / 功能权益 / 订阅变更记录 */}
       <Tabs
+        className="uxd-section-tabs"
         aria-label={t("版本与订阅")}
         items={[
           {

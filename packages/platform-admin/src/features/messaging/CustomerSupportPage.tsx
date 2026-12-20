@@ -2,12 +2,12 @@
  * 同步为显式只读IMAP操作；首期不提供模拟回复、派工或关闭结果。 */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Mail } from "lucide-react";
+import { FileSpreadsheet, FileText, Mail, Paperclip, SlidersHorizontal } from "lucide-react";
 import { useLocale } from "../../app/locale";
 import { resolveAdminBrandName } from "../../app/branding";
 import { PageHeading } from "../../components/PageHeading";
 import { QueryState } from "../../components/QueryState";
-import { ActionButton, Alert, App, Button, Empty, Pagination, SearchField, Result } from "../../components/ui";
+import { ActionButton, Alert, App, Button, EmptyScene, Pagination, SearchField, Result } from "../../components/ui";
 import { ContentTransition } from "../../components/workspace/ContentTransition";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { useTenantSupportApi } from "./client";
@@ -19,6 +19,39 @@ import thread from "./support-source/conversation/classes.json";
 import inboxCss from "./support-source/inbox/original.css?inline";
 import conversationCss from "./support-source/conversation/original.css?inline";
 import styles from "./Support.module.css";
+
+const AVATAR_TONES = ["accent", "amber", "violet", "success", "sky", "neutral"] as const;
+
+function senderTone(seed: string) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
+function formatAttachmentSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.ceil(bytes / 1024))} KB`;
+}
+
+function attachmentTone(name: string, contentType?: string) {
+  const value = `${name} ${contentType ?? ""}`.toLowerCase();
+  if (/\.pdf$|pdf/.test(value)) return { tone: "danger" as const, Icon: FileText };
+  if (/\.(xlsx|xls|csv)$|spreadsheet|excel|csv/.test(value)) return { tone: "success" as const, Icon: FileSpreadsheet };
+  return { tone: "accent" as const, Icon: FileText };
+}
+
+function formatMailTime(iso: string, locale: string) {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return iso;
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  return sameDay
+    ? date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString(locale, { month: "short", day: "numeric" });
+}
 
 export function CustomerSupportPage(props: TenantMessagingPageProps) {
   const { user, sessionVerified } = useAdminSession();
@@ -65,9 +98,9 @@ function SupportWorkspace({ renderHeader }: TenantMessagingPageProps) {
   const current = detail.data;
   const storageError = (emails.error as { response?: { data?: { message?: string } } } | undefined)?.response?.data?.message;
   const heading = { title: t("客服中心"), description: t("邮件客诉"), tools: <>
-      <ActionButton label={t("同步邮件")} intent="refresh" variant="secondary" pending={sync.isPending} disabled={!emails.data?.receiverConfigured}
+      <Button icon={<SlidersHorizontal size={14} />} onClick={() => navigate("/tenant/integrations")}>{t("邮箱配置")}</Button>
+      <ActionButton label={t("同步邮件")} intent="refresh" variant="primary" pending={sync.isPending} disabled={!emails.data?.receiverConfigured}
         onAction={() => sync.mutateAsync()} />
-      <Button type="text" onClick={() => navigate("/tenant/integrations")}>{t("邮箱配置")}</Button>
     </> };
   return <>
     {renderHeader ? renderHeader(heading) : <PageHeading {...heading} brandName={resolveAdminBrandName(tenant, user)} />}
@@ -79,45 +112,79 @@ function SupportWorkspace({ renderHeader }: TenantMessagingPageProps) {
         <style>{`@scope (.tenant-support-source) { ${inboxCss}\n${conversationCss} }`}</style>
       <section className={`${inbox.page} ${styles.workspace}`} aria-label={t("客诉邮件")}>
         <div className={styles.listColumn}>
-          <div className={inbox.toolbar}><div className={inbox.toolbarLayer}><SearchField label={t("查找客诉邮件")} placeholder={t("发件人或邮件主题")} value={keyword} onValueChange={setKeyword} /></div></div>
-          <div className={styles.listMeta}><span>{t("客诉邮件")} {emails.data?.total ?? 0}</span>
-            {emails.data?.lastSyncedAt && <span>{t("上次同步")} {new Date(emails.data.lastSyncedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}</span>}</div>
+          <div className={styles.searchWrap}>
+            <SearchField label={t("查找客诉邮件")} placeholder={t("发件人或邮件主题")} value={keyword} onValueChange={setKeyword} />
+          </div>
+          <div className={styles.listMeta}>
+            <span className={styles.listHeading}>{t("客诉邮件")} <em>{emails.data?.total ?? 0}</em></span>
+            {emails.data?.lastSyncedAt && <span>{t("上次同步")} {new Date(emails.data.lastSyncedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}</span>}
+          </div>
           <div className={`${inbox.scroller} ${styles.mailList}`}>
-            <ul className={inbox.rows}>{rows.map((row, index) => <li className={inbox.rowItem} key={row.id}>
+            <ul className={styles.mailRows}>{rows.map((row, index) => <li className={styles.mailItem} key={row.id}>
               <button ref={node => { if (node) rowButtons.current.set(row.id, node); else rowButtons.current.delete(row.id); }}
-                type="button" className={`${inbox.rowButton} ${styles.row}`} aria-current={activeId === row.id ? "true" : undefined}
+                type="button" className={styles.row} aria-current={activeId === row.id ? "true" : undefined}
                 onClick={() => setSelected(row.id)} onKeyDown={event => chooseWithKeyboard(event, index)}>
-                <span className={styles.avatar}>{row.senderName.slice(0, 1)}</span><span className={inbox.rowMain}>
-                  <span className={inbox.rowTop}><span className={inbox.rowName}>{row.senderName}</span><span className={inbox.rowTime}>{new Date(row.receivedAt).toLocaleDateString(locale, { month: "short", day: "numeric" })}</span></span>
-                  <span className={inbox.rowSubject}>{row.subject}</span><span className={inbox.rowPreview}>{row.preview || t("无正文")}</span>
-                  <span className={inbox.rowMeta}><Mail size={12} />{row.senderEmail}{row.attachmentCount > 0 && <span> · {row.attachmentCount} {t("附件")}</span>}</span>
+                <span className={styles.avatar} data-tone={senderTone(row.senderEmail || row.senderName)}>
+                  {(row.senderName || row.senderEmail || "?").slice(0, 1)}
+                </span>
+                <span className={styles.rowMain}>
+                  <span className={styles.rowTop}>
+                    <span className={styles.rowSubject}>{row.subject || t("无主题")}</span>
+                    <span className={styles.rowTime}>{formatMailTime(row.receivedAt, locale)}</span>
+                  </span>
+                  <span className={styles.rowSub}>
+                    <span className={styles.rowSender}>{row.senderName} · {row.senderEmail}</span>
+                    {row.attachmentCount > 0 && <span className={styles.rowAttach}><Paperclip size={11} aria-hidden="true" />{row.attachmentCount}</span>}
+                  </span>
+                  {row.preview && <span className={styles.rowPreview}>{row.preview}</span>}
                 </span>
               </button>
             </li>)}</ul>
-            {!rows.length && <Empty description={t("暂无客诉邮件")} />}
+            {!rows.length && <div className={styles.emptyList}><EmptyScene compact scene={search.trim() ? "search" : "empty"} title={t(search.trim() ? "没有匹配的客诉邮件" : "暂无客诉邮件")} action={search.trim() ? <Button onClick={() => setKeyword("")}>{t("清除筛选")}</Button> : undefined} /></div>}
           </div>
-          <div className={styles.pagination}><Pagination current={page} pageSize={30} total={emails.data?.total ?? 0} onChange={setPage} /></div>
+          {(emails.data?.total ?? 0) > 30 && <div className={styles.pagination}><Pagination current={page} pageSize={30} total={emails.data?.total ?? 0} onChange={setPage} /></div>}
         </div>
         <div className={`${thread.page} ${styles.threadColumn}`}>
           <QueryState loading={detail.isLoading} error={detail.error} onRetry={() => detail.refetch({ throwOnError: true })}>
             {current ? <ContentTransition value={current.id} className={styles.threadContent}>
-              <div className={`${thread.column} ${styles.threadContent}`}>
-                <header className={thread.intro}><h2 className={thread.subject}>{current.subject}</h2>
-                  <div className={thread.introMeta}><span className={thread.metaItem}><Mail size={14} />{t("邮件")}</span><span>{new Date(current.receivedAt).toLocaleString(locale)}</span></div></header>
-                <div className={`${thread.scroller} ${styles.messageScroll}`}>
-                  <article className={thread.messageRow}><div className={styles.avatar}>{current.senderName.slice(0, 1)}</div>
-                    <div className={thread.messageBody}><div className={thread.messageMeta}><span className={thread.author}>{current.senderName}</span><span className={thread.time}>{current.senderEmail}</span></div>
-                      <div className={`${thread.bubble} ${styles.body}`}>{current.bodyText || t("无正文")}</div>
-                      {current.attachments.length > 0 && <ul className={styles.attachments}>{current.attachments.map((file, index) => <li key={index} className={thread.fileCard}>
-                        <FileText size={18} /><span>{file.name}<small className={thread.fileSize}>{Math.ceil(file.size / 1024)} KB · {file.contentType}</small></span>
-                      </li>)}</ul>}
-                    </div></article>
-                  <dl className={styles.envelope}><div><dt>{t("收件人")}</dt><dd>{current.recipient}</dd></div>
-                    {current.messageId && <div><dt>{t("邮件编号")}</dt><dd>{current.messageId}</dd></div>}</dl>
-                  {current.attachments.length > 0 && <p className={styles.note}>{t("此处显示附件信息，附件文件仍保留在原邮箱。")}</p>}
+              <div className={styles.detailShell}>
+                <header className={styles.detailSenderBar}>
+                  <div className={styles.detailSender}>
+                    <span className={`${styles.avatar} ${styles.avatarLg}`} data-tone={senderTone(current.senderEmail || current.senderName)}>
+                      {(current.senderName || current.senderEmail || "?").slice(0, 1)}
+                    </span>
+                    <div className={styles.detailSenderText}>
+                      <strong>{current.senderName}</strong>
+                      <span>{current.senderEmail}</span>
+                    </div>
+                  </div>
+                  <time className={styles.detailTime}>{new Date(current.receivedAt).toLocaleString(locale)}</time>
+                </header>
+                <div className={styles.detailScroll}>
+                  <h2 className={styles.detailSubject}>{current.subject}</h2>
+                  <dl className={styles.detailMeta}>
+                    <div><dt>{t("收件人")}</dt><dd>{current.recipient}</dd></div>
+                    {current.messageId && <div><dt>{t("邮件编号")}</dt><dd>{current.messageId}</dd></div>}
+                  </dl>
+                  <div className={styles.detailBody}>{current.bodyText || t("无正文")}</div>
+                  {current.attachments.length > 0 && <section className={styles.attachSection} aria-label={t("附件")}>
+                    <h3 className={styles.attachHeading}><Paperclip size={14} aria-hidden="true" /><span>{t("附件")}</span><em>{current.attachments.length}</em></h3>
+                    <ul className={styles.attachments}>{current.attachments.map((file, index) => {
+                      const iconMeta = attachmentTone(file.name, file.contentType);
+                      const FileIcon = iconMeta.Icon;
+                      return <li key={index} className={styles.attachCard}>
+                        <span className={styles.attachIcon} data-tone={iconMeta.tone}><FileIcon size={16} aria-hidden="true" /></span>
+                        <span className={styles.attachInfo}>
+                          <strong>{file.name}</strong>
+                          <small>{formatAttachmentSize(file.size)}{file.contentType ? ` · ${file.contentType}` : ""}</small>
+                        </span>
+                      </li>;
+                    })}</ul>
+                  </section>}
+                  <p className={styles.note}><Mail size={13} aria-hidden="true" /><span>{t("这里只展示附件信息，请在原邮箱查看文件或回复。")}</span></p>
                 </div>
               </div>
-            </ContentTransition> : <div className={styles.emptyDetail}><Empty description={t("选择一封邮件查看内容")} /></div>}
+            </ContentTransition> : <div className={styles.emptyDetail}><EmptyScene compact scene="empty" title={t("选择一封邮件查看内容")} /></div>}
           </QueryState>
         </div>
       </section>
