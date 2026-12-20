@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Input, QueryState, Select, UnsavedChangesGuard, useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
+import { DataTableStatus, RecordFacts } from "@rental-os/platform-admin/ui";
+import "./crm-admin.css";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { CRM_CORE_ID, CrmCurrencySchema, CrmIdSchema, CrmRevisionSchema } from "@rental-os/crm-core/contracts";
@@ -190,119 +192,164 @@ function Opportunities({ customerId, tenantId, userId, initialOpportunity, initi
       to: { coreId: CRM_CORE_ID, pageId: "opportunity-activities", params: { customerId, opportunityId: displayed.id } } }] : [])
   ]}>
     <UnsavedChangesGuard dirty={editing || Boolean(journal.pending)} busy={busy} />
-    {journal.blocked && <Alert type="error" title="无法保留商机操作记录" />}
-    {journal.pending && <Alert type="warning" title="商机结果待核对" description={<Button disabled={busy} onClick={() => void reconcile()}>核对原操作</Button>} />}
-    {error && <Alert type="error" title={error} />}
-    {options.error && <Alert type="error" title="无法读取当前销售流程" />}
-    {list.data?.customerArchived && !list.error && <Alert type="info" title="客户已归档，恢复后才能新建或重开商机" />}
-    {list.data?.customerArchived && !list.error && !includeArchived && <Button disabled={disabled || editing} onClick={() => { setIncludeArchived(true); setAfter(undefined); }}>读取原商机历史</Button>}
-    {createOptions && createOptions.canCreate !== false && can("create") && !list.data?.customerArchived && <Button disabled={disabled || editing || list.isError} onClick={() => beginCreate(createOptions)}>新建商机</Button>}
-    <QueryState loading={list.isPending} error={list.error} onRetry={async () => { await list.refetch(); }}>
-      {list.data?.rows.length ? <ul>{list.data.rows.map(row => <li key={row.id}>
-        <Button disabled={disabled || editing} onClick={() => select(row.id)}>{row.title}</Button>
-      </li>)}</ul> : <p>暂无商机。</p>}
-      {list.data?.next && <Button disabled={editing} onClick={() => setAfter(list.data?.next)}>下一页</Button>}
-      {after && <Button disabled={editing} onClick={() => setAfter(undefined)}>第一页</Button>}
-    </QueryState>
-    {selected && <QueryState loading={detail.isPending || timeline.isPending || closeHistory.isPending} error={detail.error || timeline.error || closeHistory.error}
-      onRetry={async () => { await detail.refetch(); await timeline.refetch(); await closeHistory.refetch(); }}>
-      {displayed && selectedDetail && <section>
-        <h2>{displayed.title}</h2>
-        <p>{displayed.status === "open" ? "进行中" : displayed.status === "won" ? "赢单" : "失单"} ·
-          {" "}{selectedDetail.pipeline.stages.find(stage => stage.id === displayed.stageId)?.name} · v{displayed.pipelineVersion}</p>
-        {displayed.expectedCloseDate && <p>预计成交 {displayed.expectedCloseDate}</p>}
-        {displayed.expectedAmount && <p>预计金额 {displayed.expectedAmount.value} {displayed.expectedAmount.currency}</p>}
-        {displayed.probability && <p>预测概率 {displayed.probability.value}%{displayed.probability.source === "manual" && ` · ${displayed.probability.reason}`}</p>}
-        {displayed.status === "open" && can("update") && <>
-          <Button disabled={disabled || editing || detail.isFetching} onClick={() => beginEdit(selectedDetail)}>编辑</Button>
-          <Button disabled={disabled || editing || detail.isFetching} onClick={() => setMove({ detail: selectedDetail, reason: "" })}>调整阶段</Button>
-        </>}
-        {displayed.status === "open" && displayed.pipelineVersion < selectedDetail.currentPipeline.version && can("migrate")
-          && <Button disabled={disabled || editing || detail.isFetching} onClick={() => setMigration(selectedDetail)}>迁移销售流程</Button>}
-        {displayed.status === "open" && can("close") && <>
-          {selectedDetail.fields.writeAmount && <Button disabled={disabled || editing || detail.isFetching}
-            onClick={() => setResolution({ kind: "won", detail: selectedDetail })}>标记赢单</Button>}
-          <Button disabled={disabled || editing || detail.isFetching} onClick={() => setResolution({ kind: "lost", detail: selectedDetail })}>标记失单</Button>
-        </>}
-        {displayed.status !== "open" && can("reopen") && <Button disabled={disabled || editing || detail.isFetching}
-          onClick={() => setResolution({ kind: "reopen", detail: selectedDetail })}>重开商机</Button>}
-        {canSeeStakeholders && <Button disabled={disabled || editing} onClick={() => setStakeholdersOpen(!stakeholdersOpen)}>
-          {stakeholdersOpen ? "收起采购参与人" : "采购参与人"}
-        </Button>}
-        {stakeholdersOpen && canSeeStakeholders && <OpportunityStakeholders key={displayed.id} customerId={customerId}
-          opportunityId={displayed.id} recordPath={recordPath} onEditing={setStakeholdersDirty}
-          canEdit={displayed.status === "open" && host.canAccess(CRM_CORE_ID, [{ resource: "opportunity", action: "stakeholder-edit" }])}
-          disabled={disabled || Boolean(draft || move || resolution || migration)}
-          submit={(action, parse, propagate) => submit(`${recordPath}/stakeholders/change`, action, parse, displayed.id, propagate)} />}
-        {canReadTasks && <Button disabled={disabled || editing} onClick={() => setTasksOpen(!tasksOpen)}>
-          {tasksOpen ? "收起待办" : "商机待办"}</Button>}
-        {tasksOpen && canReadTasks && <CrmOpportunityTasks key={displayed.id} recordPath={recordPath}
-          canCreate={canProcessTasks && host.canAccess(CRM_CORE_ID, [{ resource: "task", action: "create" }])}
-          canProcess={canProcessTasks} onEditing={setTasksDirty}
-          disabled={disabled || Boolean(draft || move || resolution || migration || stakeholdersDirty)}
-          submit={(action, parse, taskId) => submit(taskId ? `${recordPath}/tasks/${encodeURIComponent(taskId)}/resolve`
-            : `${recordPath}/tasks`, action, parse, displayed.id)} />}
-        <h3>阶段记录</h3>
-        <ul>{timeline.data?.entries.map(event => <li key={event.revision}>{new Date(event.at).toLocaleString()} · v{event.pipelineVersion} ·
-          {" "}{event.stageName ?? event.stageId}{event.reopenedCloseId ? " · 重开" : event.previousPipelineVersion !== undefined
-            && event.previousPipelineVersion !== event.pipelineVersion ? ` · 从 v${event.previousPipelineVersion} 迁移` : ""}{event.reason ? ` · ${event.reason}` : ""}</li>)}</ul>
-        {timeline.data?.next && <Button onClick={() => setBefore(timeline.data?.next)}>更早阶段记录</Button>}
-        {before && <Button onClick={() => setBefore(undefined)}>最新阶段记录</Button>}
-        {Boolean(closeHistory.data?.entries.length) && <>
-          <h3>关闭历史</h3>
-          {closeHistory.data?.entries.map(result => <details key={result.id}>
-            <summary>{result.outcome === "won" ? "赢单" : "失单"} · {result.date} · {result.stageName}（v{result.pipelineVersion}）
-              {result.id === displayed.currentCloseId ? " · 当前结果" : " · 历史结果"}</summary>
-            {result.expectedAmount && <p>关闭时预计金额 {result.expectedAmount.value} {result.expectedAmount.currency}</p>}
-            {result.outcome === "won" ? <>
-              {result.amount && <p>成交总额 {result.amount.value} {result.amount.currency}</p>}
-              {result.zeroReason && <p>零额原因 {result.zeroReason}</p>}
-              {canReadAttachments && <CrmEvidenceHistory opportunityId={displayed.id} closeId={result.id} canDownload={canDownloadEvidence} />}
-              <p>{result.evidence.source} · {result.evidence.description} · {result.evidence.verification === "verified" ? "已人工核验" : "待核验"}</p>
-            </> : <p>{result.reason}{result.competitor && ` · ${result.competitor}`}{result.note && ` · ${result.note}`}</p>}
-          </details>)}
-          {closeHistory.data?.next && <Button onClick={() => setCloseBefore(closeHistory.data?.next)}>更早关闭记录</Button>}
-          {closeBefore && <Button onClick={() => setCloseBefore(undefined)}>最新关闭记录</Button>}
-        </>}
-      </section>}
-    </QueryState>}
-    {draft && fields && <section>
-      <h2>{draft.kind === "create" ? "新建商机" : "编辑商机"}</h2>
-      <label>商机名称<Input disabled={disabled} value={draft.title} maxLength={160} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
-      <label>预计成交日期<Input disabled={disabled} type="date" value={draft.date} onChange={event => setDraft({ ...draft, date: event.target.value })} /></label>
-      {fields.writeAmount && <>
-        <label>预计金额<Input disabled={disabled} inputMode="decimal" value={draft.amount} onChange={event => setDraft({ ...draft, amount: event.target.value })} /></label>
-        <Select aria-label="预计金额币种" placeholder="选择币种" disabled={disabled} value={draft.currency}
-          options={CrmCurrencySchema.options.map(currency => ({ value: currency, label: currency }))}
-          onChange={currency => setDraft({ ...draft, currency })} />
-      </>}
-      {draft.kind === "edit" && fields.overrideProbability && <>
-        <Select aria-label="预测概率设置" disabled={disabled} value={draft.probabilityMode} options={[
-          { value: "keep", label: "保持原概率" }, { value: "default", label: "恢复阶段默认概率" }, { value: "manual", label: "手工设置概率" }
-        ]} onChange={probabilityMode => setDraft({ ...draft, probabilityMode })} />
-        {draft.probabilityMode === "manual" && <>
-          <label>预测概率 (%)<Input disabled={disabled} type="number" min={0} max={100} value={draft.probability}
-            onChange={event => setDraft({ ...draft, probability: event.target.value })} /></label>
-          <label>覆盖原因<Input disabled={disabled} value={draft.probabilityReason} maxLength={240}
-            onChange={event => setDraft({ ...draft, probabilityReason: event.target.value })} /></label>
-        </>}
-      </>}
-      <Button type="primary" disabled={disabled || !draft.title.trim()} onClick={() => void save(draft)}>保存商机</Button>
-      <Button disabled={disabled} onClick={() => setDraft(undefined)}>取消</Button>
-    </section>}
-    {move && <section>
-      <h2>调整阶段</h2>
-      {allowedStages.length === 0 && <p>当前没有可进入的阶段。</p>}
-      <Select aria-label="目标阶段" disabled={disabled} value={move.stageId} options={allowedStages.map(stage => ({ value: stage.id, label: stage.name }))}
-        onChange={stageId => setMove({ ...move, stageId })} />
-      <label>调整原因<Input disabled={disabled} value={move.reason} maxLength={240} onChange={event => setMove({ ...move, reason: event.target.value })} /></label>
-      <Button disabled={disabled || !move.stageId || !move.reason.trim()} onClick={() => {
-        const record = move.detail.opportunity;
-        void submit(`${base}/records/${encodeURIComponent(record.id)}/move`, "moved", operationId =>
-          MoveCrmOpportunitySchema.parse({ operationId, expectedRevision: record.revision, stageId: move.stageId, reason: move.reason }), record.id);
-      }}>确认调整</Button>
-      <Button disabled={disabled} onClick={() => setMove(undefined)}>取消</Button>
-    </section>}
+    <div className="crm-uxd-stack">
+      {journal.blocked && <Alert type="error" title="无法保留商机操作记录" />}
+      {journal.pending && <Alert type="warning" title="商机结果待核对" description={<Button disabled={busy} onClick={() => void reconcile()}>核对原操作</Button>} />}
+      {error && <Alert type="error" title={error} />}
+      {options.error && <Alert type="error" title="无法读取当前销售流程" />}
+      {list.data?.customerArchived && !list.error && <Alert type="info" title="客户已归档，恢复后才能新建或重开商机" />}
+      {(createOptions && createOptions.canCreate !== false && can("create") && !list.data?.customerArchived || list.data?.customerArchived && !list.error && !includeArchived) && <div className="crm-uxd-toolbar">
+        {createOptions && createOptions.canCreate !== false && can("create") && !list.data?.customerArchived && <Button type="primary" disabled={disabled || editing || list.isError} onClick={() => beginCreate(createOptions)}>新建商机</Button>}
+        {list.data?.customerArchived && !list.error && !includeArchived && <Button disabled={disabled || editing} onClick={() => { setIncludeArchived(true); setAfter(undefined); }}>读取原商机历史</Button>}
+      </div>}
+      <div className="crm-uxd-detail-grid">
+        <aside className="crm-uxd-side-col" aria-label="商机列表">
+          <section className="crm-uxd-card">
+            <h3 className="crm-uxd-card-title">客户商机</h3>
+            <QueryState loading={list.isPending} error={list.error} onRetry={async () => { await list.refetch(); }}>
+              {list.data?.rows.length ? <ul className="crm-uxd-quick-links">{list.data.rows.map(row => <li key={row.id}>
+                <button type="button" className="crm-uxd-quick-link-btn" disabled={disabled || editing}
+                  aria-current={selected === row.id ? "true" : undefined}
+                  style={selected === row.id ? { background: "var(--ux-selected)", fontWeight: 600 } : undefined}
+                  onClick={() => select(row.id)}>
+                  <span>{row.title}</span>
+                  <span className="crm-uxd-quick-link-arrow" aria-hidden="true">→</span>
+                </button>
+              </li>)}</ul> : <p className="crm-uxd-note">暂无商机。</p>}
+              {(list.data?.next || after) && <div className="crm-uxd-pager">
+                {after && <Button size="small" disabled={editing} onClick={() => setAfter(undefined)}>第一页</Button>}
+                {list.data?.next && <Button size="small" disabled={editing} onClick={() => setAfter(list.data?.next)}>下一页</Button>}
+              </div>}
+            </QueryState>
+          </section>
+        </aside>
+        <div className="crm-uxd-main-col">
+          {selected && <QueryState loading={detail.isPending || timeline.isPending || closeHistory.isPending} error={detail.error || timeline.error || closeHistory.error}
+            onRetry={async () => { await detail.refetch(); await timeline.refetch(); await closeHistory.refetch(); }}>
+            {displayed && selectedDetail && <section className="crm-uxd-card">
+              <div className="crm-uxd-hero-title">
+                <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{displayed.title}</h2>
+                <DataTableStatus variant="soft" tone={displayed.status === "won" ? "success" : displayed.status === "lost" ? "error" : "info"}>
+                  {displayed.status === "open" ? "进行中" : displayed.status === "won" ? "赢单" : "失单"}
+                </DataTableStatus>
+              </div>
+              <RecordFacts items={[
+                { key: "stage", label: "当前阶段", value: `${selectedDetail.pipeline.stages.find(stage => stage.id === displayed.stageId)?.name ?? displayed.stageId} · v${displayed.pipelineVersion}` },
+                ...(displayed.expectedCloseDate ? [{ key: "date", label: "预计成交", value: displayed.expectedCloseDate }] : []),
+                ...(displayed.expectedAmount ? [{ key: "amount", label: "预计金额", value: `${displayed.expectedAmount.value} ${displayed.expectedAmount.currency}` }] : []),
+                ...(displayed.probability ? [{ key: "prob", label: "预测概率", value: `${displayed.probability.value}%${displayed.probability.source === "manual" ? ` · ${displayed.probability.reason}` : ""}` }] : []),
+              ]} />
+              <div className="crm-uxd-toolbar">
+                {displayed.status === "open" && can("update") && <>
+                  <Button disabled={disabled || editing || detail.isFetching} onClick={() => beginEdit(selectedDetail)}>编辑</Button>
+                  <Button type="primary" disabled={disabled || editing || detail.isFetching} onClick={() => setMove({ detail: selectedDetail, reason: "" })}>调整阶段</Button>
+                </>}
+                {displayed.status === "open" && displayed.pipelineVersion < selectedDetail.currentPipeline.version && can("migrate")
+                  && <Button disabled={disabled || editing || detail.isFetching} onClick={() => setMigration(selectedDetail)}>迁移销售流程</Button>}
+                {displayed.status === "open" && can("close") && <>
+                  {selectedDetail.fields.writeAmount && <Button disabled={disabled || editing || detail.isFetching}
+                    onClick={() => setResolution({ kind: "won", detail: selectedDetail })}>标记赢单</Button>}
+                  <Button danger disabled={disabled || editing || detail.isFetching} onClick={() => setResolution({ kind: "lost", detail: selectedDetail })}>标记失单</Button>
+                </>}
+                {displayed.status !== "open" && can("reopen") && <Button disabled={disabled || editing || detail.isFetching}
+                  onClick={() => setResolution({ kind: "reopen", detail: selectedDetail })}>重开商机</Button>}
+                {canSeeStakeholders && <Button disabled={disabled || editing} onClick={() => setStakeholdersOpen(!stakeholdersOpen)}>
+                  {stakeholdersOpen ? "收起采购参与人" : "采购参与人"}
+                </Button>}
+                {canReadTasks && <Button disabled={disabled || editing} onClick={() => setTasksOpen(!tasksOpen)}>
+                  {tasksOpen ? "收起待办" : "商机待办"}</Button>}
+              </div>
+              {stakeholdersOpen && canSeeStakeholders && <OpportunityStakeholders key={displayed.id} customerId={customerId}
+                opportunityId={displayed.id} recordPath={recordPath} onEditing={setStakeholdersDirty}
+                canEdit={displayed.status === "open" && host.canAccess(CRM_CORE_ID, [{ resource: "opportunity", action: "stakeholder-edit" }])}
+                disabled={disabled || Boolean(draft || move || resolution || migration)}
+                submit={(action, parse, propagate) => submit(`${recordPath}/stakeholders/change`, action, parse, displayed.id, propagate)} />}
+              {tasksOpen && canReadTasks && <CrmOpportunityTasks key={displayed.id} recordPath={recordPath}
+                canCreate={canProcessTasks && host.canAccess(CRM_CORE_ID, [{ resource: "task", action: "create" }])}
+                canProcess={canProcessTasks} onEditing={setTasksDirty}
+                disabled={disabled || Boolean(draft || move || resolution || migration || stakeholdersDirty)}
+                submit={(action, parse, taskId) => submit(taskId ? `${recordPath}/tasks/${encodeURIComponent(taskId)}/resolve`
+                  : `${recordPath}/tasks`, action, parse, displayed.id)} />}
+              <div>
+                <h3 className="crm-uxd-card-title" style={{ marginBottom: 8 }}>阶段记录</h3>
+                <ul className="crm-uxd-kv-list">{timeline.data?.entries.map(event => <li key={event.revision} className="crm-uxd-kv-row">
+                  <span>{event.stageName ?? event.stageId}{event.reopenedCloseId ? " · 重开" : event.previousPipelineVersion !== undefined
+                    && event.previousPipelineVersion !== event.pipelineVersion ? ` · 从 v${event.previousPipelineVersion} 迁移` : ""}{event.reason ? ` · ${event.reason}` : ""}</span>
+                  <strong>{new Date(event.at).toLocaleString()} · v{event.pipelineVersion}</strong>
+                </li>)}</ul>
+                {(timeline.data?.next || before) && <div className="crm-uxd-pager">
+                  {before && <Button size="small" onClick={() => setBefore(undefined)}>最新阶段记录</Button>}
+                  {timeline.data?.next && <Button size="small" onClick={() => setBefore(timeline.data?.next)}>更早阶段记录</Button>}
+                </div>}
+              </div>
+              {Boolean(closeHistory.data?.entries.length) && <div className="crm-uxd-stack">
+                <h3 className="crm-uxd-card-title">关闭历史</h3>
+                {closeHistory.data?.entries.map(result => <details key={result.id} style={{ padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 10 }}>
+                  <summary style={{ cursor: "pointer", fontWeight: 500 }}>{result.outcome === "won" ? "赢单" : "失单"} · {result.date} · {result.stageName}（v{result.pipelineVersion}）
+                    {result.id === displayed.currentCloseId ? " · 当前结果" : " · 历史结果"}</summary>
+                  {result.expectedAmount && <p className="crm-uxd-note" style={{ marginTop: 8 }}>关闭时预计金额 {result.expectedAmount.value} {result.expectedAmount.currency}</p>}
+                  {result.outcome === "won" ? <>
+                    {result.amount && <p className="crm-uxd-note">成交总额 {result.amount.value} {result.amount.currency}</p>}
+                    {result.zeroReason && <p className="crm-uxd-note">零额原因 {result.zeroReason}</p>}
+                    {canReadAttachments && <CrmEvidenceHistory opportunityId={displayed.id} closeId={result.id} canDownload={canDownloadEvidence} />}
+                    <p className="crm-uxd-note">{result.evidence.source} · {result.evidence.description} · {result.evidence.verification === "verified" ? "已人工核验" : "待核验"}</p>
+                  </> : <p className="crm-uxd-note" style={{ marginTop: 8 }}>{result.reason}{result.competitor && ` · ${result.competitor}`}{result.note && ` · ${result.note}`}</p>}
+                </details>)}
+                {(closeHistory.data?.next || closeBefore) && <div className="crm-uxd-pager">
+                  {closeBefore && <Button size="small" onClick={() => setCloseBefore(undefined)}>最新关闭记录</Button>}
+                  {closeHistory.data?.next && <Button size="small" onClick={() => setCloseBefore(closeHistory.data?.next)}>更早关闭记录</Button>}
+                </div>}
+              </div>}
+            </section>}
+          </QueryState>}
+          {draft && fields && <section className="crm-uxd-card">
+            <h3 className="crm-uxd-card-title">{draft.kind === "create" ? "新建商机" : "编辑商机"}</h3>
+            <div className="crm-uxd-form-grid">
+              <label className="crm-uxd-field crm-uxd-form-full"><span>商机名称</span><Input disabled={disabled} value={draft.title} maxLength={160} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
+              <label className="crm-uxd-field"><span>预计成交日期</span><Input disabled={disabled} type="date" value={draft.date} onChange={event => setDraft({ ...draft, date: event.target.value })} /></label>
+              {fields.writeAmount && <>
+                <label className="crm-uxd-field"><span>预计金额</span><Input disabled={disabled} inputMode="decimal" value={draft.amount} onChange={event => setDraft({ ...draft, amount: event.target.value })} /></label>
+                <label className="crm-uxd-field"><span>预计金额币种</span><Select aria-label="预计金额币种" placeholder="选择币种" disabled={disabled} value={draft.currency}
+                  options={CrmCurrencySchema.options.map(currency => ({ value: currency, label: currency }))}
+                  onChange={currency => setDraft({ ...draft, currency })} /></label>
+              </>}
+              {draft.kind === "edit" && fields.overrideProbability && <>
+                <label className="crm-uxd-field"><span>预测概率设置</span><Select aria-label="预测概率设置" disabled={disabled} value={draft.probabilityMode} options={[
+                  { value: "keep", label: "保持原概率" }, { value: "default", label: "恢复阶段默认概率" }, { value: "manual", label: "手工设置概率" }
+                ]} onChange={probabilityMode => setDraft({ ...draft, probabilityMode })} /></label>
+                {draft.probabilityMode === "manual" && <>
+                  <label className="crm-uxd-field"><span>预测概率 (%)</span><Input disabled={disabled} type="number" min={0} max={100} value={draft.probability}
+                    onChange={event => setDraft({ ...draft, probability: event.target.value })} /></label>
+                  <label className="crm-uxd-field crm-uxd-form-full"><span>覆盖原因</span><Input disabled={disabled} value={draft.probabilityReason} maxLength={240}
+                    onChange={event => setDraft({ ...draft, probabilityReason: event.target.value })} /></label>
+                </>}
+              </>}
+            </div>
+            <div className="crm-uxd-toolbar">
+              <Button type="primary" disabled={disabled || !draft.title.trim()} onClick={() => void save(draft)}>保存商机</Button>
+              <Button disabled={disabled} onClick={() => setDraft(undefined)}>取消</Button>
+            </div>
+          </section>}
+          {move && <section className="crm-uxd-card">
+            <h3 className="crm-uxd-card-title">调整阶段</h3>
+            {allowedStages.length === 0 && <p className="crm-uxd-note">当前没有可进入的阶段。</p>}
+            <div className="crm-uxd-form-grid">
+              <label className="crm-uxd-field"><span>目标阶段</span><Select aria-label="目标阶段" disabled={disabled} value={move.stageId} options={allowedStages.map(stage => ({ value: stage.id, label: stage.name }))}
+                onChange={stageId => setMove({ ...move, stageId })} /></label>
+              <label className="crm-uxd-field"><span>调整原因</span><Input disabled={disabled} value={move.reason} maxLength={240} onChange={event => setMove({ ...move, reason: event.target.value })} /></label>
+            </div>
+            <div className="crm-uxd-toolbar">
+              <Button type="primary" disabled={disabled || !move.stageId || !move.reason.trim()} onClick={() => {
+                const record = move.detail.opportunity;
+                void submit(`${base}/records/${encodeURIComponent(record.id)}/move`, "moved", operationId =>
+                  MoveCrmOpportunitySchema.parse({ operationId, expectedRevision: record.revision, stageId: move.stageId, reason: move.reason }), record.id);
+              }}>确认调整</Button>
+              <Button disabled={disabled} onClick={() => setMove(undefined)}>取消</Button>
+            </div>
+          </section>}
+        </div>
+      </div>
+    </div>
     {migration && <CrmOpportunityMigration detail={migration} disabled={disabled} cancel={() => { setMigration(undefined); void detail.refetch(); }}
       load={async selection => {
         try {
