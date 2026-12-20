@@ -11,8 +11,8 @@ import type {
 } from "@rental-os/rental-core";
 import { RentalCoreOrderStatus, formatRentalMoney, rentalCurrencySymbol } from "@rental-os/rental-core";
 import { useQuery } from "@tanstack/react-query";
-import { Col, Descriptions, Row, Space, Tag } from "antd";
-import { AnimatedNumber, DataTableMoney, DataTableText, Tabs } from "@rental-os/platform-admin/ui";
+import { Col, Descriptions, Row, Space } from "antd";
+import { AnimatedNumber, DataTableMoney, DataTableStatus, DataTableText, Tabs } from "@rental-os/platform-admin/ui";
 import { ListFilterBar, ListFilterItem, ListSection, App } from "@rental-os/platform-admin/ui";
 import { Alert, DatePicker, Table, TableRefreshProvider } from "@rental-os/platform-admin/ui";
 import { Input } from "@rental-os/platform-admin/ui";
@@ -230,18 +230,19 @@ function ReportBody({ data }: { data: RentalWorkspaceOperationReport }) {
       </div>
       <div hidden={view !== "details"} className={insightStyles.detailViews}>
         <dl className={insightStyles.snapshotFacts}>{cards.slice(4).map(card => <div key={card.label}><dt>{card.label}</dt><dd>{card.precision ? money(card.value) : <AnimatedNumber value={card.value} />}</dd></div>)}</dl>
-        <Tabs aria-label={t("报表明细")} activeKey={detailTab} onChange={setDetailTab} destroyOnHidden={false} items={[
+        <Tabs className="uxd-section-tabs" aria-label={t("报表明细")} activeKey={detailTab} onChange={setDetailTab} destroyOnHidden={false} items={[
           { key: "customers", label: t("客户维度"), children: <>
       <ListSection title={t("客户维度")}>
         <Table<RentalWorkspaceCustomerBreakdownRow>
           size="small"
+          scroll={{ x: "max-content" }}
           rowKey={(row) => row.customerId ?? `name:${row.customerName}`}
           dataSource={data.customerBreakdown}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: t("当前筛选下没有订单") }}
           columns={[
             { title: t("客户"), render: (_: unknown, row) => <CustomerPreview customerId={row.customerId} name={row.customerName} type={row.customerType === "corporate" ? "corporate" : row.customerType === "personal" ? "personal" : undefined} snapshot presentation="list" /> },
-            { title: t("类型"), render: (_: unknown, row) => <Tag color={row.customerType === "corporate" ? "purple" : "blue"}>{t(row.customerType === "corporate" ? "企业" : "个人")}</Tag> },
+            { title: t("类型"), render: (_: unknown, row) => <DataTableStatus variant="soft" tone={row.customerType === "corporate" ? "info" : "neutral"}>{t(row.customerType === "corporate" ? "企业" : "个人")}</DataTableStatus> },
             { title: t("订单量"), align: "right", dataIndex: "orderCount", render: (value: number) => <AnimatedNumber value={value} /> },
             { title: t("租赁收入"), align: "right", render: (_: unknown, row) => <DataTableMoney formatted={money(row.rentalRevenue)} /> },
             { title: t("优惠金额"), align: "right", render: (_: unknown, row) => <DataTableMoney formatted={money(row.discountTotal)} /> },
@@ -258,6 +259,7 @@ function ReportBody({ data }: { data: RentalWorkspaceOperationReport }) {
       <ListSection title={t("地点维度")}>
         <Table<RentalWorkspaceLocationBreakdownRow>
           size="small"
+          scroll={{ x: "max-content" }}
           rowKey="locationId"
           dataSource={data.locationBreakdown}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
@@ -301,7 +303,7 @@ function ReportBody({ data }: { data: RentalWorkspaceOperationReport }) {
             <Space wrap style={{ marginTop: 8 }}>
               {assets.statusBreakdown.length
                 ? assets.statusBreakdown.map((row) => (
-                    <Tag key={row.status} color={row.status === "available" ? "success" : ["inspection", "maintenance"].includes(row.status) ? "warning" : row.status === "disabled" ? "default" : "processing"}>{t(assetStatusLabels[row.status] ?? row.status)}：<AnimatedNumber value={row.count} /></Tag>
+                    <DataTableStatus key={row.status} variant="soft" tone={row.status === "available" ? "success" : ["inspection", "maintenance"].includes(row.status) ? "warning" : row.status === "disabled" ? "neutral" : "info"}>{t(assetStatusLabels[row.status] ?? row.status)}：<AnimatedNumber value={row.count} /></DataTableStatus>
                   ))
                 : <span className="muted">{t("当前经营空间尚无序列化资产")}</span>}
             </Space>
@@ -356,11 +358,15 @@ function ReportBody({ data }: { data: RentalWorkspaceOperationReport }) {
       <ListSection title={t("订单量按状态")}>
         {data.statusBreakdown.length ? (
           <Space wrap>
-            {data.statusBreakdown.map((row) => (
-              <Tag key={row.status} color={orderStatusTagColor(row.status)}>
+            {data.statusBreakdown.map((row) => {
+              const color = orderStatusTagColor(row.status);
+              const tone = color === "success" ? "success" : color === "processing" ? "info" : color === "warning" ? "warning" : "neutral";
+              return (
+              <DataTableStatus key={row.status} variant="soft" tone={tone}>
                 {t(statusLabels[row.status] ?? row.status)}：<AnimatedNumber value={row.count} />
-              </Tag>
-            ))}
+              </DataTableStatus>
+              );
+            })}
           </Space>
         ) : (
           <span className="muted">{t("当前经营空间尚无非草稿订单")}</span>

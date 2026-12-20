@@ -463,6 +463,7 @@ function AssetWorkspace() {
 
       {visibleTabs.length > 1 && (
         <Tabs
+          className="uxd-section-tabs"
           aria-label={t("库存视图")}
           activeKey={activeTab}
           onChange={(key) => setActiveTab(key as "assets" | "stock")}

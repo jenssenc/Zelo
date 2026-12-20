@@ -94,5 +94,10 @@
   .metricGrid { grid-template-columns: minmax(0, 1fr); }
   .metricToggle + .metricToggle { border-inline-start: 0; border-block-start: 1px solid var(--rental-content-divider); }
 }
+@media (max-width: 639px) {
+  .metricGrid, .analysisGrid, .queueLayout, .customerGrid, .locationFacts { grid-template-columns: minmax(0, 1fr); }
+  .metricToggle + .metricToggle { border-inline-start: 0; border-block-start: 1px solid var(--rental-content-divider); }
+  .todoPreview { padding: var(--space-3); }
+}
 @media (hover: none) { .previewHint { display: none; } }
 :global([data-reduced-motion="true"]) :is(.taskRow, .metricLabel svg) { transition: none; }

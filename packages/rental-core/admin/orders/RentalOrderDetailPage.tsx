@@ -2,11 +2,11 @@
 import { useRentalOrderContext, rentalOrderSessionScope, rentalOrderSessionIdentity } from "./page-context";
 import { rentalOrderLocation } from "./pages";
 import { RecordDisclosure } from "@rental-os/platform-admin/ui";
-import { ListSection, SaveButton, Tabs } from "@rental-os/platform-admin/ui";
+import { DataTableStatus, ListSection, SaveButton, Tabs } from "@rental-os/platform-admin/ui";
 import { ArrowLeftOutlined, CheckCircleOutlined, MinusCircleOutlined, PlusOutlined, RetweetOutlined, SafetyCertificateOutlined, UploadOutlined } from "@rental-os/platform-admin/ui";
 import { RentalCoreOrderStatus, formatRentalMoney, rentalCurrencySymbol, type AdjustRentalInspectionExceptionRequest, type ApplyRentalOrderChangeRequest, type CorrectRentalInspectionUsageRequest, type CreateRentalInspectionRequest, type PreviewRentalOrderChangeRequest, type RecordRentalInspectionExceptionCustomerResponseRequest, type RentalAllocation, type RentalDeliveryAddressSnapshot, type RentalFundingAction, type RentalFundingInstrument, type RentalInspectionTemplate, type RentalOfflinePaymentMethod, type RentalOrderExtension, type RentalOrderExtensionPreview, type RentalOrderFeeReview, type RentalOrderServiceOccurrence, type RentalReservation, type RentalServiceExecutionAction, type UpdateRentalServiceOccurrenceRequest, type RentalWorkOrder, type RentalStockDisposition, type RentalOrderChangePreview } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Descriptions, InputNumber, Space, Tag, Typography } from "antd";
+import { Card, Descriptions, InputNumber, Space, Typography } from "antd";
 import { App, Modal } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
@@ -113,14 +113,22 @@ const SERVICE_EXECUTION_STATUS_LABELS: Record<NonNullable<RentalOrderServiceOccu
   no_show: "未到场"
 };
 
-const SERVICE_EXECUTION_STATUS_COLORS: Record<NonNullable<RentalOrderServiceOccurrence["executionStatus"]>, string> = {
-  not_started: "default",
-  in_progress: "processing",
+const SERVICE_EXECUTION_STATUS_TONES: Record<NonNullable<RentalOrderServiceOccurrence["executionStatus"]>, "neutral" | "info" | "success" | "error" | "warning"> = {
+  not_started: "neutral",
+  in_progress: "info",
   completed: "success",
-  cancelled: "default",
+  cancelled: "neutral",
   failed: "error",
   no_show: "warning"
 };
+
+function softToneFromColor(color?: string): "neutral" | "info" | "success" | "warning" | "error" {
+  if (color === "success" || color === "green") return "success";
+  if (color === "processing" || color === "blue") return "info";
+  if (color === "warning" || color === "orange" || color === "gold") return "warning";
+  if (color === "error" || color === "red") return "error";
+  return "neutral";
+}
 
 const OFFLINE_PAYMENT_METHOD_LABELS: Record<RentalOfflinePaymentMethod, string> = {
   offline_cash: "线下现金",
@@ -1152,17 +1160,17 @@ function RentalOrderDetailContent() {
   </div>
   {detail.assignment?.issue && <Alert type="error" showIcon title={detail.assignment.issue} />}
   {detail.status === RentalCoreOrderStatus.Settling && settleBlockers.length > 0 && <Alert type="warning" showIcon title={t("结算前还需处理")} description={<ul>{settleBlockers.map(reason => <li key={reason}>{t(reason)}</li>)}</ul>} />}
-  <Tabs aria-label={t("订单详情分区")} activeKey={detailView.id === id ? detailView.tab : "fulfillment"} onChange={tab => setDetailView({ id, tab })} items={[
-    { key: "fulfillment", label: t("履约与商品"), children: <div className={detailStyles.stack}><ListSection title={t("商品明细")}><Table rowKey="id" pagination={false} dataSource={detail.lines} columns={[{ title: t("商品"), dataIndex: "itemGroupName" }, { title: t("数量"), dataIndex: "quantity", render: (value, row) => <>{value}{row.cancelledQuantity ? <Tag color="default" style={{ marginLeft: 8 }}>{t("已取消")} {row.cancelledQuantity}</Tag> : null}</> }, { title: t("租金"), dataIndex: "amount", render: (value) => money(Number(value)) }]} /></ListSection><div id="rental-order-allocation" tabIndex={-1} data-order-action={canOperate && [RentalCoreOrderStatus.Reserved, RentalCoreOrderStatus.ReadyForPickup].includes(detail.status) ? "allocation" : undefined}><OrderAllocationPanel key={detail.id} order={detail} /></div><details><summary>{t("资源拆分与归还记录")}</summary><ListSection>{detail.allocations.length ? <Table<RentalAllocation> rowKey="id" pagination={false} dataSource={detail.allocations} columns={[
+  <Tabs className="uxd-section-tabs" aria-label={t("订单详情分区")} activeKey={detailView.id === id ? detailView.tab : "fulfillment"} onChange={tab => setDetailView({ id, tab })} items={[
+    { key: "fulfillment", label: t("履约与商品"), children: <div className={detailStyles.stack}><ListSection title={t("商品明细")}><Table rowKey="id" pagination={false} scroll={{ x: "max-content" }} dataSource={detail.lines} columns={[{ title: t("商品"), dataIndex: "itemGroupName" }, { title: t("数量"), dataIndex: "quantity", render: (value, row) => <Space size={6} wrap><span>{value}</span>{row.cancelledQuantity ? <DataTableStatus variant="soft" tone="neutral">{t("已取消")} {row.cancelledQuantity}</DataTableStatus> : null}</Space> }, { title: t("租金"), dataIndex: "amount", render: (value) => money(Number(value)) }]} /></ListSection><div id="rental-order-allocation" tabIndex={-1} data-order-action={canOperate && [RentalCoreOrderStatus.Reserved, RentalCoreOrderStatus.ReadyForPickup].includes(detail.status) ? "allocation" : undefined}><OrderAllocationPanel key={detail.id} order={detail} /></div><details><summary>{t("资源拆分与归还记录")}</summary><ListSection>{detail.allocations.length ? <Table<RentalAllocation> rowKey="id" pagination={false} scroll={{ x: "max-content" }} dataSource={detail.allocations} columns={[
         { title: t("实际商品"), render: (_, row) => groups.data?.find((group) => group.id === row.itemGroupId)?.name ?? row.assetNo ?? t("历史分配") },
         { title: t("资产 / 数量"), render: (_, row) => row.assetNo ?? `${row.quantity} ${t("件")}` },
-        { title: t("状态"), dataIndex: "status", render: (value) => <Tag>{t(detailResourceLabels[String(value)] ?? String(value))}</Tag> }
-      ]} /> : <Table<RentalReservation> rowKey="id" pagination={false} dataSource={detail.reservations} columns={[
+        { title: t("状态"), dataIndex: "status", render: (value) => <DataTableStatus variant="soft" tone={value === "picked_up" ? "info" : value === "returned" ? "success" : "neutral"}>{t(detailResourceLabels[String(value)] ?? String(value))}</DataTableStatus> }
+      ]} /> : <Table<RentalReservation> rowKey="id" pagination={false} scroll={{ x: "max-content" }} dataSource={detail.reservations} columns={[
         { title: t("实际预占商品"), render: (_, row) => groups.data?.find((group) => group.id === row.itemGroupId)?.name ?? row.itemGroupId },
         { title: t("数量"), render: (_, row) => `${Math.max(0, row.quantity - row.releasedQuantity)} / ${row.quantity}` },
-        { title: t("状态"), dataIndex: "status", render: (value) => <Tag>{t(detailResourceLabels[String(value)] ?? String(value))}</Tag> },
+        { title: t("状态"), dataIndex: "status", render: (value) => <DataTableStatus variant="soft" tone={value === "active" ? "info" : "neutral"}>{t(detailResourceLabels[String(value)] ?? String(value))}</DataTableStatus> },
         { title: t("操作"), render: (_, row) => detail.status === RentalCoreOrderStatus.Reserved && canSubstituteReservation(row) ? <Button type="link" icon={<RetweetOutlined />} onClick={() => setSubstitution({ orderLineId: row.orderLineId, fromItemGroupId: row.itemGroupId })}>{t("替换组成")}</Button> : "-" }
-      ]} />}</ListSection></details>{Boolean(detail.serviceSnapshots?.length) && <ListSection title={t("增值服务与履约承诺")} extra={<Tag color="processing">{t("按发生次数分别记录")}</Tag>}>
+      ]} />}</ListSection></details>{Boolean(detail.serviceSnapshots?.length) && <ListSection title={t("增值服务与履约承诺")} extra={<DataTableStatus variant="soft" tone="info">{t("按发生次数分别记录")}</DataTableStatus>}>
         <Alert
           type="info"
           showIcon
@@ -1173,6 +1181,7 @@ function RentalOrderDetailContent() {
           rowKey={(row) => row.occurrenceId ?? `${row.serviceId}:${row.scheduledStartAt}`}
           size="small"
           pagination={false}
+          scroll={{ x: "max-content" }}
           dataSource={detail.serviceSnapshots}
           columns={[
             { title: t("来源"), width: 150, render: (_, row) => t(serviceOccurrenceOriginText(row)) },
@@ -1186,14 +1195,14 @@ function RentalOrderDetailContent() {
               const status = row.executionStatus ?? "not_started";
               const total = serviceOccurrenceTotalQuantity(row);
               const executed = serviceOccurrenceExecutedQuantity(row);
-              return <Space orientation="vertical" size={0}><Tag color={SERVICE_EXECUTION_STATUS_COLORS[status]}>{t(SERVICE_EXECUTION_STATUS_LABELS[status])}</Tag>{total > 1 && <span style={{ color: "var(--text-secondary)" }}>{t("已执行")} {executed} / {total}</span>}<span style={{ color: "var(--text-secondary)" }}>{row.actualStartAt ? `${t("开始")} ${new Date(row.actualStartAt).toLocaleString()}` : t("未记录实际开始")}</span>{row.actualEndAt && <span style={{ color: "var(--text-secondary)" }}>{t("结束")} {new Date(row.actualEndAt).toLocaleString()}</span>}</Space>;
+              return <Space orientation="vertical" size={2}><DataTableStatus variant="soft" tone={SERVICE_EXECUTION_STATUS_TONES[status]}>{t(SERVICE_EXECUTION_STATUS_LABELS[status])}</DataTableStatus>{total > 1 && <span style={{ color: "var(--text-secondary)" }}>{t("已执行")} {executed} / {total}</span>}<span style={{ color: "var(--text-secondary)" }}>{row.actualStartAt ? `${t("开始")} ${new Date(row.actualStartAt).toLocaleString()}` : t("未记录实际开始")}</span>{row.actualEndAt && <span style={{ color: "var(--text-secondary)" }}>{t("结束")} {new Date(row.actualEndAt).toLocaleString()}</span>}</Space>;
             }},
             { title: t("退款"), width: 150, render: (_, row) => row.refundStatus && row.refundStatus !== "none"
-              ? <Tag color={row.refundStatus === "pending_review" ? "orange" : row.refundStatus === "approved_pending_refund" ? "gold" : row.refundStatus === "refunded" ? "green" : row.refundStatus === "included_in_order_change" ? "blue" : "default"}>{row.refundStatus === "pending_review" ? `${t("待审核")} ${money(row.refundAmount)}` : row.refundStatus === "approved_pending_refund" ? `${t("已核减，待退款")} ${money(row.refundAmount)}` : row.refundStatus === "refunded" ? `${t("已退款")} ${money(row.refundAmount)}` : row.refundStatus === "included_in_order_change" ? `${t("已纳入订单变更")} ${money(row.refundAmount)}` : t("已驳回")}</Tag>
+              ? <DataTableStatus variant="soft" tone={row.refundStatus === "pending_review" || row.refundStatus === "approved_pending_refund" ? "warning" : row.refundStatus === "refunded" ? "success" : row.refundStatus === "included_in_order_change" ? "info" : "neutral"}>{row.refundStatus === "pending_review" ? `${t("待审核")} ${money(row.refundAmount)}` : row.refundStatus === "approved_pending_refund" ? `${t("已核减，待退款")} ${money(row.refundAmount)}` : row.refundStatus === "refunded" ? `${t("已退款")} ${money(row.refundAmount)}` : row.refundStatus === "included_in_order_change" ? `${t("已纳入订单变更")} ${money(row.refundAmount)}` : t("已驳回")}</DataTableStatus>
               : "-" },
             { title: t("容量"), width: 130, render: (_, row) => row.requiresCapacity
-              ? <Tag color={row.reservationKey ? "green" : "orange"}>{row.reservationKey ? `${t("已占")} ${row.capacityQuantity}` : t("无容量依据")}</Tag>
-              : <Tag color="default">{t("不需要容量")}</Tag> },
+              ? <DataTableStatus variant="soft" tone={row.reservationKey ? "success" : "warning"}>{row.reservationKey ? `${t("已占")} ${row.capacityQuantity}` : t("无容量依据")}</DataTableStatus>
+              : <DataTableStatus variant="soft" tone="neutral">{t("不需要容量")}</DataTableStatus> },
             { title: t("操作"), width: 260, render: (_, row) => {
               if (!row.occurrenceId) return <span style={{ color: "var(--text-secondary)" }}>{t("历史记录，无操作")}</span>;
               const status = row.executionStatus ?? "not_started";
@@ -1244,38 +1253,38 @@ function RentalOrderDetailContent() {
     <div><dt>{t("结算币种")}</dt><dd>{detail.currency ?? "CNY"}</dd></div>
   </dl></section>
 <ListSection title={t("费用明细")}>
-  <Table rowKey="code" pagination={false} dataSource={detail.chargeLines.filter(line => !["deposit", "preauthorization"].includes(line.type))} columns={[
+  <Table rowKey="code" pagination={false} scroll={{ x: "max-content" }} dataSource={detail.chargeLines.filter(line => !["deposit", "preauthorization"].includes(line.type))} columns={[
     { title: t("费用项"), dataIndex: "name" },
     { title: t("计费依据"), render: (_, row) => <details><summary>{t("查看依据")}</summary><p className={detailStyles.note}>{t(detailChargeLabels[row.type] ?? String(row.type))} · {t("来源版本")} {row.sourceVersion ?? "—"}</p><p className={detailStyles.note}>{row.detail ?? "—"}</p></details> },
     { title: t("金额"), dataIndex: "amount", align: "right", render: value => <OrderMoney value={Number(value)} currency={detail.currency} /> },
   ]} />
 </ListSection>
 <OrderRentBasisPanel order={detail} scopeKey={queryScope} refreshOrder={async () => (await order.refetch({ throwOnError: true })).data} />
-{Boolean(detail.membershipBenefitEvaluations?.length) && <ListSection title={t("会员权益应用快照")} extra={<Tag color="processing">{t("按下单时会员方案固化")}</Tag>}>
-        <Table rowKey={(row) => `${row.planVersionId}:${row.type}:${row.appliesTo}`} pagination={false} size="small" dataSource={detail.membershipBenefitEvaluations} columns={[
+{Boolean(detail.membershipBenefitEvaluations?.length) && <ListSection title={t("会员权益应用快照")} extra={<DataTableStatus variant="soft" tone="info">{t("按下单时会员方案固化")}</DataTableStatus>}>
+        <Table rowKey={(row) => `${row.planVersionId}:${row.type}:${row.appliesTo}`} pagination={false} size="small" scroll={{ x: "max-content" }} dataSource={detail.membershipBenefitEvaluations} columns={[
           { title: t("权益来源"), render: (_, row) => <>{row.planName}<br /><span className="muted">{t(row.source === "corporate" ? "企业员工权益" : "个人会员权益")}</span></> },
           { title: t("权益"), dataIndex: "type", render: (value) => t(MEMBERSHIP_BENEFIT_LABELS[String(value)] ?? String(value)) },
           { title: t("配置"), render: (_, row) => `${t(row.calculation)} · ${row.configuredValue}` },
-          { title: t("本次效果"), render: (_, row) => row.appliedAmount > 0 ? <Tag color="green">{t("减免")} {money(row.appliedAmount)}</Tag> : <span className={detailStyles.secondary}>{row.skippedReason ? t(row.skippedReason) : t("未生效")}</span> },
+          { title: t("本次效果"), render: (_, row) => row.appliedAmount > 0 ? <DataTableStatus variant="soft" tone="success">{t("减免")} {money(row.appliedAmount)}</DataTableStatus> : <span className={detailStyles.secondary}>{row.skippedReason ? t(row.skippedReason) : t("未生效")}</span> },
           { title: t("说明"), dataIndex: "detail", render: (value) => value ? <details><summary>{t("查看说明")}</summary><p className={detailStyles.note}>{value}</p></details> : "—" }
         ]} />
       </ListSection>}
-{detail.chargeLines.some(line => ["deposit", "preauthorization"].includes(line.type)) && <details><summary>{t("原报价保证金要求")}</summary><Table rowKey="code" pagination={false} dataSource={detail.chargeLines.filter(line => ["deposit", "preauthorization"].includes(line.type))} columns={[
+{detail.chargeLines.some(line => ["deposit", "preauthorization"].includes(line.type)) && <details><summary>{t("原报价保证金要求")}</summary><Table rowKey="code" pagination={false} scroll={{ x: "max-content" }} dataSource={detail.chargeLines.filter(line => ["deposit", "preauthorization"].includes(line.type))} columns={[
     { title: t("项目"), dataIndex: "name" }, { title: t("说明"), dataIndex: "detail" }, { title: t("金额"), dataIndex: "amount", align: "right", render: value => <OrderMoney value={Number(value)} currency={detail.currency} /> },
   ]} /></details>}
-{feeReviews.length > 0 && <ListSection title={t("待审费用与裁定历史")} extra={<Tag color={pendingFeeReviews.length ? "orange" : "default"}>{pendingFeeReviews.length ? `${pendingFeeReviews.length} ${t("项待裁定")}` : t("无待办")}</Tag>}>
+{feeReviews.length > 0 && <ListSection title={t("待审费用与裁定历史")} extra={<DataTableStatus variant="soft" tone={pendingFeeReviews.length ? "warning" : "neutral"}>{pendingFeeReviews.length ? `${pendingFeeReviews.length} ${t("项待裁定")}` : t("无待办")}</DataTableStatus>}>
         <Alert
           type="info"
           showIcon
           title={t("裁定只决定应收金额；批准退款表示应收已核减、等待实际退款，实际收退款仍要在下方资金区按资金权限单独办理。")}
 
         />
-        {feeReviews.length ? <Table<RentalOrderFeeReview> rowKey="id" size="small" pagination={false} onRefresh={() => order.refetch()} loading={order.isLoading} refreshing={order.isFetching} dataSource={feeReviews} columns={[
+        {feeReviews.length ? <Table<RentalOrderFeeReview> rowKey="id" size="small" pagination={false} scroll={{ x: "max-content" }} onRefresh={() => order.refetch()} loading={order.isLoading} refreshing={order.isFetching} dataSource={feeReviews} columns={[
           { title: t("类型"), dataIndex: "type", render: (value) => t(FEE_REVIEW_TYPE_LABELS[value as RentalOrderFeeReview["type"]] ?? String(value)) },
           { title: t("来源"), render: () => t("订单费用审核") },
           { title: t("建议金额"), dataIndex: "suggestedAmount", render: (value) => value === null ? t("金额待核定") : money(Number(value)) },
           { title: t("依据"), dataIndex: "basis", render: (value) => <Space orientation="vertical" size={0}>{((value as string[]) ?? []).map((row) => <span key={row}>{t(row)}</span>)}</Space> },
-          { title: t("状态"), render: (_, row) => <Tag color={FEE_REVIEW_STATUS_COLORS[row.status]}>{t(feeReviewStatusText(row))}</Tag> },
+          { title: t("状态"), render: (_, row) => <DataTableStatus variant="soft" tone={softToneFromColor(FEE_REVIEW_STATUS_COLORS[row.status])}>{t(feeReviewStatusText(row))}</DataTableStatus> },
           { title: t("裁定额"), dataIndex: "decidedAmount", render: (value, row) => row.status === "pending" ? "-" : money(Number(value ?? 0)) },
           { title: t("原因"), dataIndex: "reason", render: (value) => value ?? "-" },
           { title: t("操作者"), dataIndex: "reviewedBy", render: (value) => value ?? "-" },
@@ -1329,21 +1338,21 @@ function RentalOrderDetailContent() {
              setUsageCorrection({ inspectionId: row.inspectionId, fieldCode: row.fieldCode, stage: row.stage, current: row.current, baseline: row.baseline });
            }}>{t("修正读数")}</Button> : "-" }
         ]} />}
-        <Table rowKey="id" size="small" pagination={false} onRefresh={() => inspections.refetch()} loading={inspections.isLoading} refreshing={inspections.isFetching} dataSource={inspections.data ?? []} columns={[
+        <Table rowKey="id" size="small" pagination={false} scroll={{ x: "max-content" }} onRefresh={() => inspections.refetch()} loading={inspections.isLoading} refreshing={inspections.isFetching} dataSource={inspections.data ?? []} columns={[
           { title: t("检查记录"), render: (_, row) => <>{row.exchangeId ? t("换货") + " · " : ""}{row.stage === "pickup" ? t("领取检查") : t("归还检查")}<br /><Typography.Text type="secondary">{row.templateCode} · {row.templateVersion}</Typography.Text></> },
-          { title: t("照片/证据引用"), dataIndex: "attachments", render: (value: string[]) => value?.length ? <Space size={[4, 4]} wrap>{value.map((ref) => <Tag key={ref}>{ref}</Tag>)}</Space> : <Typography.Text type="secondary">{t("未登记")}</Typography.Text> },
+          { title: t("照片/证据引用"), dataIndex: "attachments", render: (value: string[]) => value?.length ? <Space size={[4, 4]} wrap>{value.map((ref) => <DataTableStatus key={ref} variant="soft" tone="neutral">{ref}</DataTableStatus>)}</Space> : <Typography.Text type="secondary">{t("未登记")}</Typography.Text> },
           { title: t("操作人"), dataIndex: "operator" },
           { title: t("时间"), dataIndex: "createdAt", render: (value) => new Date(value).toLocaleString() }
         ]} />
-        {(inspections.data ?? []).some(record => record.exceptions.length > 0) && <Table rowKey={(row) => `${row.inspectionId}:${row.exceptionIndex}`} pagination={false} onRefresh={() => inspections.refetch()} loading={inspections.isLoading} refreshing={inspections.isFetching} dataSource={(inspections.data ?? []).flatMap((record) => record.exceptions.map((exception, exceptionIndex) => ({ ...exception, inspectionId: record.id, exceptionIndex, stage: record.stage, operator: record.operator })))} columns={[
+        {(inspections.data ?? []).some(record => record.exceptions.length > 0) && <Table rowKey={(row) => `${row.inspectionId}:${row.exceptionIndex}`} pagination={false} scroll={{ x: "max-content" }} onRefresh={() => inspections.refetch()} loading={inspections.isLoading} refreshing={inspections.isFetching} dataSource={(inspections.data ?? []).flatMap((record) => record.exceptions.map((exception, exceptionIndex) => ({ ...exception, inspectionId: record.id, exceptionIndex, stage: record.stage, operator: record.operator })))} columns={[
           { title: t("阶段"), dataIndex: "stage", render: (value) => value === "pickup" ? t("领取") : t("归还") },
           { title: t("异常"), render: (_, row) => <>{row.code} · {row.description}<br /><Typography.Text type="secondary">{row.allocationId ? `${t("关联分配：")}${row.allocationId}` : t("本批全部归还资源")}</Typography.Text></> },
           { title: t("建议费用"), dataIndex: "suggestedChargeAmount", render: (value) => value === undefined ? "-" : money(Number(value)) },
-          { title: t("审核"), dataIndex: "reviewStatus", render: (value) => <Tag color={value === "approved" ? "green" : value === "rejected" ? "default" : "orange"}>{value === "approved" ? t("已通过") : value === "rejected" ? t("已驳回") : t("待审核")}</Tag> },
+          { title: t("审核"), dataIndex: "reviewStatus", render: (value) => <DataTableStatus variant="soft" tone={value === "approved" ? "success" : value === "rejected" ? "neutral" : "warning"}>{value === "approved" ? t("已通过") : value === "rejected" ? t("已驳回") : t("待审核")}</DataTableStatus> },
           { title: t("最终费用"), dataIndex: "approvedChargeAmount", render: (value) => value === undefined ? "-" : money(Number(value)) },
           { title: t("赔偿责任认定"), dataIndex: "liability", render: (value: string | undefined) => t(({ customer: "客户承担赔偿责任", normal_wear: "正常使用损耗", lessor: "出租方责任", third_party: "第三方责任，非客户承担", undetermined: "责任未明，暂不收费" } as Record<string, string>)[value ?? "undetermined"] ?? "责任未明，暂不收费") },
           { title: t("事故与免赔裁定依据"), render: (_, row) => <><Typography.Text>{row.incidentAt ? dayjs(row.incidentAt).format("YYYY-MM-DD HH:mm") : t("未登记")}</Typography.Text><br /><Typography.Text type="secondary">{row.incidentBasis ?? "-"}</Typography.Text>{row.waiverCustomerChargeCeiling !== undefined && <><br />{t("客户承担上限")}: {money(row.waiverCustomerChargeCeiling)}<br /><Typography.Text type="secondary">{row.waiverOccurrenceId ?? row.waiverServiceId} · {row.waiverTermsVersion}</Typography.Text></>}</> },
-          { title: t("客户响应"), render: (_, row) => row.customerResponseStatus === "pending" ? <Tag color="orange">{t("待确认/申诉")}</Tag> : row.customerResponseStatus === "confirmed" ? <Tag color="green">{t("已确认")}</Tag> : row.customerResponseStatus === "disputed" ? <Tag color="red">{t("已申诉")}</Tag> : row.customerResponseStatus === "not_required" ? <Tag>{t("无需确认")}</Tag> : "-" },
+          { title: t("客户响应"), render: (_, row) => row.customerResponseStatus === "pending" ? <DataTableStatus variant="soft" tone="warning">{t("待确认/申诉")}</DataTableStatus> : row.customerResponseStatus === "confirmed" ? <DataTableStatus variant="soft" tone="success">{t("已确认")}</DataTableStatus> : row.customerResponseStatus === "disputed" ? <DataTableStatus variant="soft" tone="error">{t("已申诉")}</DataTableStatus> : row.customerResponseStatus === "not_required" ? <DataTableStatus variant="soft" tone="neutral">{t("无需确认")}</DataTableStatus> : "-" },
           { title: t("操作"), render: (_, row) => {
             const canReview = canReviewFees && row.reviewStatus === "pending";
             const canRecordResponse = canReviewFees && row.reviewStatus === "approved" && Number(row.approvedChargeAmount ?? 0) > 0 && row.customerResponseStatus !== "confirmed";
@@ -1358,10 +1367,10 @@ function RentalOrderDetailContent() {
       </Space></ListSection> : <ListSection title={t("检查记录")} extra={<Button onClick={() => void inspections.refetch()}>{t("刷新记录")}</Button>}><p className={detailStyles.note}>{t("尚未登记检查记录")}</p></ListSection>}</QueryState>{relatedWorkOrders.data?.length || relatedDispositions.data?.length ? (
         <ListSection title={t("归还处置与养护工单")}>
           {relatedWorkOrders.data?.length ? (
-            <Table<RentalWorkOrder> rowKey="id" size="small" pagination={false} onRefresh={() => relatedWorkOrders.refetch()} loading={relatedWorkOrders.isLoading} refreshing={relatedWorkOrders.isFetching} dataSource={relatedWorkOrders.data} columns={[
+            <Table<RentalWorkOrder> rowKey="id" size="small" pagination={false} scroll={{ x: "max-content" }} onRefresh={() => relatedWorkOrders.refetch()} loading={relatedWorkOrders.isLoading} refreshing={relatedWorkOrders.isFetching} dataSource={relatedWorkOrders.data} columns={[
               { title: t("工单号"), dataIndex: "workNo", width: 190 },
               { title: t("类型"), dataIndex: "type", width: 110, render: (value) => t(String(value)) },
-              { title: t("状态"), dataIndex: "status", width: 110, render: (value) => { const status = WORK_ORDER_STATUS_LABELS[value] ?? { label: value, color: "default" }; return <Tag color={status.color}>{t(status.label)}</Tag>; } },
+              { title: t("状态"), dataIndex: "status", width: 110, render: (value) => { const status = WORK_ORDER_STATUS_LABELS[value] ?? { label: value, color: "default" }; return <DataTableStatus variant="soft" tone={softToneFromColor(status.color)}>{t(status.label)}</DataTableStatus>; } },
               { title: t("处理人"), render: (_, row) => row.assigneeName || row.assigneeId || t("未派工") },
               { title: t("原因"), dataIndex: "reason", ellipsis: true }
             ]} />
@@ -1371,10 +1380,10 @@ function RentalOrderDetailContent() {
           {relatedDispositions.data?.length ? (
             <>
               <Typography.Paragraph type="secondary" style={{ margin: 0 }}>{t("归还处置（周转/隔离）：")}</Typography.Paragraph>
-              <Table<RentalStockDisposition> rowKey="id" size="small" pagination={false} onRefresh={() => relatedDispositions.refetch()} loading={relatedDispositions.isLoading} refreshing={relatedDispositions.isFetching} dataSource={relatedDispositions.data} columns={[
+              <Table<RentalStockDisposition> rowKey="id" size="small" pagination={false} scroll={{ x: "max-content" }} onRefresh={() => relatedDispositions.refetch()} loading={relatedDispositions.isLoading} refreshing={relatedDispositions.isFetching} dataSource={relatedDispositions.data} columns={[
                 { title: t("归还批次"), dataIndex: "returnBatchKey", ellipsis: true },
                 { title: t("数量"), dataIndex: "quantity", width: 70 },
-                { title: t("状态"), dataIndex: "status", width: 110, render: (value) => ({ buffered: <Tag color="orange">{t("周转缓冲")}</Tag>, blocked: <Tag color="red">{t("异常隔离")}</Tag>, restored: <Tag color="success">{t("已恢复")}</Tag>, written_off: <Tag>{t("已核销")}</Tag> }[value as string] ?? String(value)) },
+                { title: t("状态"), dataIndex: "status", width: 110, render: (value) => ({ buffered: <DataTableStatus variant="soft" tone="warning">{t("周转缓冲")}</DataTableStatus>, blocked: <DataTableStatus variant="soft" tone="error">{t("异常隔离")}</DataTableStatus>, restored: <DataTableStatus variant="soft" tone="success">{t("已恢复")}</DataTableStatus>, written_off: <DataTableStatus variant="soft" tone="neutral">{t("已核销")}</DataTableStatus> }[value as string] ?? String(value)) },
                 { title: t("阻断原因"), dataIndex: "blockReason", render: (value) => value ?? "-" },
                 { title: t("预计恢复"), dataIndex: "bufferUntil", width: 170, render: (value) => new Date(value).toLocaleString() }
               ]} />
@@ -1386,20 +1395,20 @@ function RentalOrderDetailContent() {
     { key: "records", label: t("记录与单据"), children: <div className={detailStyles.stack}>
       {Boolean(extensions.data?.length) && <ListSection title={t("续租记录")}>
         <Alert type="info" showIcon title={order.data.ruleSnapshot?.extension?.pricingMode === "original_total" ? t("按原价格重算完整租期，只补差价") : t("新增时段单独计费")} description={t("续租方式以本单规则快照为准；须检查后续占用及缓冲，原始账单保留。缓冲只占库存，不计租金。")}  />
-        <Table<RentalOrderExtension> rowKey="id" size="small" pagination={false} onRefresh={() => extensions.refetch()} loading={extensions.isLoading} refreshing={extensions.isFetching} dataSource={extensions.data ?? []} columns={[
+        <Table<RentalOrderExtension> rowKey="id" size="small" pagination={false} scroll={{ x: "max-content" }} onRefresh={() => extensions.refetch()} loading={extensions.isLoading} refreshing={extensions.isFetching} dataSource={extensions.data ?? []} columns={[
           { title: t("次序"), dataIndex: "sequence", width: 72 },
           { title: t("延长期间"), render: (_, row) => <>{dayjs(row.originalEndAt).format("YYYY-MM-DD HH:mm")} → {dayjs(row.newEndAt).format("YYYY-MM-DD HH:mm")}</> },
           { title: t("租金差额"), align: "right", render: (_, row) => money(row.rentalAmount) },
           { title: t("增值服务"), align: "right", render: (_, row) => money(row.serviceAmount) },
           { title: t("需补差价"), align: "right", render: (_, row) => <b>{money(row.payableAmount)}</b> },
           { title: t("退款审核"), render: (_, row) => row.pricingSnapshot?.refundReview ? <>{money(row.pricingSnapshot.refundReview.amount)} · {t({ pending: "待审核", approved: "已核减（实际退款另办）", rejected: "已拒绝", superseded: "已由后续重算替代" }[row.pricingSnapshot.refundReview.status])}</> : "—" },
-          { title: t("结算方式"), render: (_, row) => <Tag color={row.settlementMode === "monthly" ? "blue" : "gold"}>{t(row.settlementMode === "monthly" ? "企业月结" : "客户补款")}</Tag> },
-          { title: t("状态"), render: (_, row) => <Tag color={row.status === "effective" ? "success" : row.status === "pending_payment" ? "gold" : "default"}>{t({ pending_payment: "待补款", effective: "已生效", cancelled: "已取消", expired: "已过期" }[row.status])}</Tag> },
+          { title: t("结算方式"), render: (_, row) => <DataTableStatus variant="soft" tone={row.settlementMode === "monthly" ? "info" : "warning"}>{t(row.settlementMode === "monthly" ? "企业月结" : "客户补款")}</DataTableStatus> },
+          { title: t("状态"), render: (_, row) => <DataTableStatus variant="soft" tone={row.status === "effective" ? "success" : row.status === "pending_payment" ? "warning" : "neutral"}>{t({ pending_payment: "待补款", effective: "已生效", cancelled: "已取消", expired: "已过期" }[row.status])}</DataTableStatus> },
           { title: t("价格版本"), render: (_, row) => row.priceVersion ?? "—" },
           { title: t("操作"), align: "right", render: (_, row) => row.status === "pending_payment" ? <Button type="link" loading={payExtension.isPending} onClick={() => payExtension.mutate(row.id)}>{t("确认补款")}</Button> : row.pricingSnapshot?.refundReview?.status === "pending" && canReviewFees ? <Button type="link" onClick={() => { setExtensionRefundReview(row); extensionRefundForm.setFieldsValue({ decision: "approved", reason: "" }); }}>{t("审核退款差额")}</Button> : "—" }
         ]} />
-      </ListSection>}{Boolean(changes.data?.length) && <ListSection title={t("订单变更记录")} extra={<Tag color="processing">{t("原订单与原报价快照保留")}</Tag>}>
-        <Table rowKey="id" size="small" pagination={false} onRefresh={() => changes.refetch()} loading={changes.isLoading} refreshing={changes.isFetching} dataSource={changes.data ?? []} columns={[
+      </ListSection>}{Boolean(changes.data?.length) && <ListSection title={t("订单变更记录")} extra={<DataTableStatus variant="soft" tone="info">{t("原订单与原报价快照保留")}</DataTableStatus>}>
+        <Table rowKey="id" size="small" pagination={false} scroll={{ x: "max-content" }} onRefresh={() => changes.refetch()} loading={changes.isLoading} refreshing={changes.isFetching} dataSource={changes.data ?? []} columns={[
           { title: t("时间"), dataIndex: "appliedAt", render: (value) => value ? dayjs(value).format("YYYY-MM-DD HH:mm") : "—" },
           { title: t("变更"), render: (_, row) => t(row.type === "resume_pickup" ? "待确认爽约恢复领取" : row.type === "post_pickup_exchange" ? "取货后换货" : row.type === "service_cancel" ? "取货前取消服务" : "取货前整行部分取消") },
           { title: t("取消商品"), render: (_, row) => (("lineIds" in row.request ? row.request.lineIds ?? [] : []).map((lineId) => detail.lines.find((line) => line.id === lineId)?.itemGroupName ?? lineId).join(locale === "en-US" ? ", " : "、")) },

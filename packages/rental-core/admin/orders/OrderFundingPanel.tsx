@@ -30,7 +30,7 @@ export function OrderFundingPanel({ order, funding, loading, error, refresh, dep
   ];
   return <div className={styles.stack}>
     <Alert type={funding.balanceBasis === "simulated" ? "warning" : "info"} showIcon title={t(funding.balanceBasis === "simulated" ? "以下余额及操作仅用于演练，不代表真实收款、冻结或退款。" : "余额只计实际资金；模拟历史不冲抵实款。实际收退款仍须走原支付或线下确认流程。")} />
-    <section aria-label={t("资金账户")}>
+    <section className={styles.accountList} aria-label={t("资金账户")}>
       {accounts.map(account => <section key={account.key} className={styles.account} aria-label={t(account.name)}>
         <div><h3 className={styles.accountName}>{t(account.name)}</h3><span className={styles.label}>{t(account.target)} · <OrderMoney value={account.amount} currency={order.currency} /></span></div>
         <dl className={styles.facts}>{account.values.map(([label, value]) => <div key={String(label)}><dt>{t(String(label))}</dt><dd><OrderMoney value={value as number | undefined} currency={order.currency} /></dd></div>)}</dl>
@@ -38,7 +38,7 @@ export function OrderFundingPanel({ order, funding, loading, error, refresh, dep
       </section>)}
     </section>
     <ListSection title={t("资金流水")}>
-      <Table<RentalFundingEvent> rowKey="id" size="small" loading={loading} onRefresh={refresh} dataSource={newestFundingEvents(funding.events)} columns={[
+      <Table<RentalFundingEvent> rowKey="id" size="small" loading={loading} onRefresh={refresh} scroll={{ x: "max-content" }} dataSource={newestFundingEvents(funding.events)} columns={[
         { title: t("发生时间"), dataIndex: "at", render: value => value && Number.isFinite(Date.parse(String(value))) ? new Date(String(value)).toLocaleString() : "—" },
         { title: t("账户"), dataIndex: "instrument", render: value => t(instruments[value as RentalFundingInstrument]) },
         { title: t("动作"), dataIndex: "action", render: (value, row) => t(row.instrument === "preauthorization" && value === "initiate" ? "冻结" : row.instrument === "preauthorization" && value === "capture" ? "转扣" : row.instrument === "deposit" && value === "initiate" ? "收取" : actionLabels[value as RentalFundingAction]) },

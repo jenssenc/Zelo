@@ -1,6 +1,6 @@
 /** Rental 订单列表保留原服务端筛选、分页与导出，并通过正式页面声明接入公共外壳。 */
 import { useSearchParams } from "react-router-dom";
-import { Tabs } from "@rental-os/platform-admin/ui";
+import { DataTableStatus, Tabs } from "@rental-os/platform-admin/ui";
 import { ShipmentList } from "./ShipmentList";
 import { rentalOrderCreateLocation } from "./pages";
 import { useRentalOrderContext, rentalOrderSessionIdentity } from "./page-context";
@@ -8,7 +8,6 @@ import { InfoCircleOutlined, PlusOutlined } from "@rental-os/platform-admin/ui";
 import type { RentalCoreOrderStatus, RentalOrder, RentalOrderAssignmentFilter, RentalOrderListQuery } from "@rental-os/rental-core";
 import { RENTAL_ORDER_LIST_DEFAULT_PAGE_SIZE } from "@rental-os/rental-core";
 import { useQuery } from "@tanstack/react-query";
-import { Tag } from "antd";
 import { getCoreRowModel, useReactTable, type SortingState, type VisibilityState } from "@tanstack/react-table";
 import { Checkbox, EmptyScene } from "@rental-os/platform-admin/ui";
 import { Alert, DataTable, ListTransferTools, ListSelectionBar, type ListExport, dataTableSelectionColumn, useDataTableSelection, DataTableToolbar, ListFilterItem, Button, DatePicker, Pagination, SearchField, Select, Tooltip } from "@rental-os/platform-admin/ui";
@@ -46,7 +45,7 @@ export function RentalOrdersPage() {
   const [params, setParams] = useSearchParams();
   const { locale, t } = useLocale();
   const shipping = params.get("view") === "shipments";
-  const view = <Tabs activeKey={shipping ? "shipments" : "orders"} items={[
+  const view = <Tabs className="uxd-section-tabs" activeKey={shipping ? "shipments" : "orders"} items={[
     { key: "orders", label: t("租赁订单") },
     { key: "shipments", label: locale === "en-US" ? "Shipments" : "寄送运单" }
   ]} onChange={key => {
@@ -194,7 +193,7 @@ function OrderList({ view }: { view: React.ReactNode }) {
           <div className={styles.feeCondition}>
             <div className={styles.feeToggle}>
             <Checkbox checked={pendingFeeOnly} onChange={(event) => applyFilter(setPendingFeeOnly)(event.target.checked)}>{t("只看有待审费用的订单")}</Checkbox>
-            {summary ? <Tag color="orange"><AnimatedNumber value={summary.pendingFeeCount} /> {t("张待裁定")}</Tag> : <span className={styles.feeNote}>{t("待裁定数量暂不可用")}</span>}
+            {summary ? <DataTableStatus variant="soft" tone="warning"><AnimatedNumber value={summary.pendingFeeCount} /> {t("张待裁定")}</DataTableStatus> : <span className={styles.feeNote}>{t("待裁定数量暂不可用")}</span>}
             </div>
             <Tooltip title={t("数量为当前筛选范围内的订单总数，不受分页影响。") }>
               <Button type="text" size="small" aria-label={t("数量统计口径")} icon={<InfoCircleOutlined />} />

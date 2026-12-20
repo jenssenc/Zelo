@@ -18,7 +18,7 @@ import type {
   SubmitRentalWorkOrderRequest
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Descriptions, Space, Tag, Typography, type FormInstance } from "antd";
+import { Descriptions, Space, Typography, type FormInstance } from "antd";
 import {
   ActionButton, Alert, AnimatedNumber, App, ArrowLeftOutlined, Button, ContentTransition, DataTableRowActions,
   DataTableStatus, DataTableText, Empty, Form, Input, ListFilterItem, ListSection, Modal,
@@ -43,20 +43,20 @@ const WORK_ORDER_TYPE_LABELS: Record<RentalWorkOrderType, string> = {
   repair: "维修"
 };
 
-const WORK_ORDER_STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  pending: { label: "待处理", color: "default" },
-  in_progress: { label: "处理中", color: "processing" },
-  pending_review: { label: "待验收", color: "warning" },
-  completed: { label: "已完成", color: "success" },
-  rejected: { label: "验收驳回", color: "error" },
-  cancelled: { label: "已取消", color: "default" }
+const WORK_ORDER_STATUS_LABELS: Record<string, { label: string; tone: "neutral" | "info" | "warning" | "success" | "error" }> = {
+  pending: { label: "待处理", tone: "neutral" },
+  in_progress: { label: "处理中", tone: "info" },
+  pending_review: { label: "待验收", tone: "warning" },
+  completed: { label: "已完成", tone: "success" },
+  rejected: { label: "验收驳回", tone: "error" },
+  cancelled: { label: "已取消", tone: "neutral" }
 };
 
-const DISPOSITION_STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  buffered: { label: "周转缓冲", color: "processing" },
-  blocked: { label: "异常隔离", color: "error" },
-  restored: { label: "已恢复可用", color: "success" },
-  written_off: { label: "已核销", color: "default" }
+const DISPOSITION_STATUS_LABELS: Record<string, { label: string; tone: "neutral" | "info" | "warning" | "success" | "error" }> = {
+  buffered: { label: "周转缓冲", tone: "info" },
+  blocked: { label: "异常隔离", tone: "error" },
+  restored: { label: "已恢复可用", tone: "success" },
+  written_off: { label: "已核销", tone: "neutral" }
 };
 
 type DialogKind = "create" | "assign" | "submit" | "review" | "cancel" | "history" | "detail" | "writeoff";
@@ -498,7 +498,7 @@ export function MaintenanceWorkOrdersPage({
       {assetFilter !== undefined && <Alert type="info" showIcon title={t("当前仅查看所选资产的养护记录")}
         action={<Button disabled={saving || Boolean(dialog)} onClick={clearAssetFilter}>{t("查看全部资产")}</Button>} />}
       <div className={styles.viewBar}>
-      <Tabs aria-label={t("工单与归还处置")} activeKey={mainView} onChange={setMainView} items={[{key:"work",label:<>{t("养护工单")} {workOrders.data && <AnimatedNumber value={filteredWorkOrders.length}/>}</>},{key:"dispositions",label:<>{t("归还处置")} {dispositions.data && <AnimatedNumber value={filteredDispositions.length}/>}</>}]}/>
+      <Tabs className="uxd-section-tabs" aria-label={t("工单与归还处置")} activeKey={mainView} onChange={setMainView} items={[{key:"work",label:<>{t("养护工单")} {workOrders.data && <AnimatedNumber value={filteredWorkOrders.length}/>}</>},{key:"dispositions",label:<>{t("归还处置")} {dispositions.data && <AnimatedNumber value={filteredDispositions.length}/>}</>}]}/>
       <Space><CorePageActions slot="content:work-order-view" />{mainView === "work" && <Segmented iconOnly aria-label={t("工单视图")} value={workView} onChange={value=>setWorkView(String(value))} options={[
         { value:"board", label:<span title={t("任务看板")} aria-label={t("任务看板")}><Columns3 size={16} aria-hidden /></span> },
         { value:"list", label:<span title={t("列表")} aria-label={t("列表")}><List size={16} aria-hidden /></span> },
@@ -508,7 +508,7 @@ export function MaintenanceWorkOrdersPage({
       <ContentTransition value={`${mainView}:${workView}`}>
       <div hidden={mainView!=="dispositions"}><QueryState loading={dispositions.isLoading} error={dispositions.error} onRetry={() => dispositions.refetch({ throwOnError: true })}><ListSection>
         <Table<RentalStockDisposition> rowKey="id" onRefresh={() => dispositions.refetch()} loading={dispositions.isLoading} refreshing={dispositions.isFetching} dataSource={filteredDispositions} pagination={{ pageSize: 8 }} scroll={{ x: 1050 }} locale={{ emptyText: <Empty scene="empty" compact description={t("暂无归还处置记录")} /> }} columns={[
-          { title: t("状态"), width: 110, render: (_, row) => { const status = DISPOSITION_STATUS_LABELS[row.status] ?? { label: row.status, color: "default" }; return <Tag color={status.color}>{t(status.label)}</Tag>; } },
+          { title: t("状态"), width: 110, render: (_, row) => { const status = DISPOSITION_STATUS_LABELS[row.status] ?? { label: row.status, tone: "neutral" as const }; return <DataTableStatus variant="soft" tone={status.tone}>{t(status.label)}</DataTableStatus>; } },
           { title: t("商品/资产"), render: (_, row) => <DataTableText primary={row.itemGroupId} secondary={row.assetId && `${t("资产")}：${row.assetId}`} /> },
           { title: t("数量"), dataIndex: "quantity", width: 80, align: "right" },
           { title: t("接收时间"), dataIndex: "receivedAt", width: 180, render: (value: string) => dateCell(value, locale) },
@@ -561,7 +561,7 @@ export function MaintenanceWorkOrdersPage({
               ),
           },
           { title: t("类型"), dataIndex: "type", width: 110, render: (value: RentalWorkOrderType) => t(WORK_ORDER_TYPE_LABELS[value] ?? value) },
-          { title: t("状态"), dataIndex: "status", width: 110, render: (value) => { const status = WORK_ORDER_STATUS_LABELS[value] ?? { label: value, color: "default" }; return <Tag color={status.color}>{t(status.label)}</Tag>; } },
+          { title: t("状态"), dataIndex: "status", width: 110, render: (value) => { const status = WORK_ORDER_STATUS_LABELS[value] ?? { label: value, tone: "neutral" as const }; return <DataTableStatus variant="soft" tone={status.tone}>{t(status.label)}</DataTableStatus>; } },
           { title: t("原因"), dataIndex: "reason", minWidth: 240 },
           { title: t("处理人"), render: (_, row) => row.assigneeName || row.assigneeId || t("未派工") },
           { title: t("更新时间"), dataIndex: "updatedAt", width: 180, render: (value: string) => dateCell(value, locale) },
@@ -581,7 +581,7 @@ export function MaintenanceWorkOrdersPage({
         { key: "updated", label: "更新时间", value: dateTime(activeWorkOrder.updatedAt, locale) }
       ] : undefined}
       >
-        {!activeWorkOrder ? <Alert type="warning" showIcon title={t("未找到养护工单")} /> : <Tabs aria-label={t("工单详情")} activeKey={detailTab} onChange={key => setSearchParams(previous => {
+        {!activeWorkOrder ? <Alert type="warning" showIcon title={t("未找到养护工单")} /> : <Tabs className="uxd-section-tabs" aria-label={t("工单详情")} activeKey={detailTab} onChange={key => setSearchParams(previous => {
           const next = new URLSearchParams(previous); if (key === "history") next.set("tab", key); else next.delete("tab"); return next;
         })} items={[
           { key: "detail", label: t("处理与验收"), children: <RecordDetailStack>

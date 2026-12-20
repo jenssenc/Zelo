@@ -3,7 +3,7 @@
 .board[data-empty] { background: transparent; box-shadow: inset 0 0 0 1px var(--border); }
 .boardLabel { color: var(--text-secondary); font-size: var(--rental-typography-meta-size); line-height: 1; }
 .boardPrice { display: flex; align-items: flex-end; gap: 8px; min-height: 40px; overflow: hidden; }
-.boardValue { display: inline-block; color: var(--rental-content-primary); font-size: 36px; font-weight: 400; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.boardValue { display: inline-block; color: var(--rental-content-primary); font-size: 36px; font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .boardUnit { padding-block-end: 3px; color: var(--text-muted); font-size: var(--rental-typography-meta-size); line-height: 1.3; white-space: nowrap; }
 .boardEmpty { color: var(--text-secondary); font-size: var(--rental-list-primary-size); }
 .units { position: relative; z-index: 2; display: inline-flex; justify-self: start; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-subtle); }
@@ -26,7 +26,7 @@
 .ticketValue { display: grid; align-content: center; justify-items: center; gap: 4px; min-width: 0; padding: var(--space-4) var(--space-2); color: var(--accent-foreground); text-align: center; }
 .ticketWrap[data-inactive] .ticketValue { color: var(--text-secondary); }
 .ticketValue > span, .ticketValue small { color: color-mix(in oklab, currentColor 78%, transparent); font-size: var(--rental-typography-meta-size); line-height: 1.3; }
-.ticketValue strong { max-width: 100%; font-size: 28px; font-weight: 500; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ticketValue strong { max-width: 100%; font-size: 28px; font-weight: 500; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .ticketTerms { display: grid; align-content: center; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-4); }
 .ticketLead { margin: 0; color: var(--rental-content-primary); font-size: var(--rental-list-primary-size); font-weight: 500; line-height: var(--rental-list-primary-line-height); overflow-wrap: anywhere; }
 .ticketFacts { display: grid; gap: 4px; margin: 0; padding-block-start: var(--space-2); border-block-start: 1px dashed var(--border-strong); }
@@ -68,7 +68,7 @@
 .planName { display: grid; gap: 4px; min-width: 0; }
 .planName > span { color: var(--text-secondary); font-size: var(--rental-typography-meta-size); line-height: 1.2; }
 .price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
-.priceValue { color: var(--rental-content-primary); font-size: 28px; font-weight: 400; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.priceValue { color: var(--rental-content-primary); font-size: 28px; font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pricePeriod { color: var(--text-muted); font-size: var(--rental-typography-meta-size); white-space: nowrap; }
 .rows { display: grid; gap: var(--space-2); margin: 0; padding: var(--space-3) 0 0; border-block-start: 1px solid var(--border-subtle); list-style: none; }
 .rows li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); font-size: var(--rental-list-primary-size); line-height: var(--rental-list-primary-line-height); }

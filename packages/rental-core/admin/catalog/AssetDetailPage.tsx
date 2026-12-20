@@ -129,12 +129,12 @@ function AssetDetailBody({ api, scopeKey, currentScopeKey, operationScopeKey, as
             title={t("存在 {count} 条未解除人工管控", { count: unreleased!.length })}
             description={t("未来管控从开始时点影响库存；计划结束不自动释放，请查看各条管控的出租限制。")}
             action={<Button onClick={() => { assertRead(); setTab("controls"); }}>{t("查看管控记录")}</Button>} />}
-        <Tabs aria-label={t("资产详情")} activeKey={tab} onChange={setTab} items={[
+        <Tabs className="uxd-section-tabs" aria-label={t("资产详情")} activeKey={tab} onChange={setTab} items={[
           { key: "operating", label: t("经营档案"), children: tab === "operating" && <AssetOperatingProfilePanel key={`${scopeKey}:${assetId}`} api={api} scopeKey={scopeKey}
             currentScopeKey={currentScopeKey} operationScopeKey={operationScopeKey} assetId={assetId} /> },
           { key: "controls", label: t("人工管控"), children: <ListSection>
             <QueryState loading={controlQuery.isLoading} error={controlQuery.error} onRetry={refreshControls}>
-              <Table<RentalAssetControl> rowKey="id" dataSource={controlRows} pagination={{ pageSize: 10 }}
+              <Table<RentalAssetControl> rowKey="id" dataSource={controlRows} pagination={{ pageSize: 10 }} scroll={{ x: "max-content" }}
                 refreshing={controlQuery.isFetching} onRefresh={refreshControls}
                 locale={{ emptyText: t("当前范围内没有该资产的管控记录") }} columns={[
                   { title: t("管控类型"), render: (_: unknown, row) => <DataTableText primary={row.policy.name} secondary={row.reason} /> },

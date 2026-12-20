@@ -3,6 +3,7 @@ import { CoreAgentReference } from "@rental-os/platform-admin/core";
 import dayjs from "dayjs";
 import { formatRentalMoney, type RentalFundingBalance, type RentalOrder } from "@rental-os/rental-core";
 import { useLocale } from "@rental-os/platform-admin/locale";
+import { FileText } from "lucide-react";
 import { DataTableStatus } from "@rental-os/platform-admin/ui";
 import { plannedReturnAt } from "./orderListPresentation";
 import { detailFulfillmentLabels, detailStatusLabels, knownMoney } from "./orderDetailPresentation";
@@ -30,13 +31,18 @@ export function OrderDetailSummary({ order, funding, fundingState, deliveryAddre
     && pickup.operator.id === returned.operator.id && pickup.operator.name === returned.operator.name);
   return <section className={styles.overview} data-copilot-detail="" data-copilot-record={order.id} data-copilot-id={order.id} data-copilot-label={order.orderNo} aria-label={t("订单概览")}>
     <div>
-      <div className={styles.identity}>
-        <CoreAgentReference kind="record" id={order.id} revision={order.updatedAt} label={order.orderNo} skills={["orders"]}
-          facts={[{ label: t("状态"), value: t(detailStatusLabels[order.status]) },
-            { label: t("当前应还时间"), value: date(end) }]} />
-        <span data-copilot-field="status" data-copilot-label={t("状态")}><DataTableStatus variant="soft" tone={tone}>{t(detailStatusLabels[order.status])}</DataTableStatus></span>
-        <span className={styles.customer}><CustomerPreview customerId={order.customerId} name={order.customerName} type={order.customerType} snapshot /></span>
-        <span className={styles.secondary}>{t(order.customerType === "corporate" ? "企业客户" : "个人客户")} · {t(detailFulfillmentLabels[order.fulfillmentMode] ?? order.fulfillmentMode)}</span>
+      <div className={styles.identityHead}>
+        <span className="uxd-symbol" data-tone={tone} style={{ width: 38, height: 38, borderRadius: 10 }} aria-hidden>
+          <FileText size={18} />
+        </span>
+        <div className={styles.identity}>
+          <CoreAgentReference kind="record" id={order.id} revision={order.updatedAt} label={order.orderNo} skills={["orders"]}
+            facts={[{ label: t("状态"), value: t(detailStatusLabels[order.status]) },
+              { label: t("当前应还时间"), value: date(end) }]} />
+          <span data-copilot-field="status" data-copilot-label={t("状态")}><DataTableStatus variant="soft" tone={tone}>{t(detailStatusLabels[order.status])}</DataTableStatus></span>
+          <span className={styles.customer}><CustomerPreview customerId={order.customerId} name={order.customerName} type={order.customerType} snapshot /></span>
+          <span className={styles.secondary}>{t(order.customerType === "corporate" ? "企业客户" : "个人客户")} · {t(detailFulfillmentLabels[order.fulfillmentMode] ?? order.fulfillmentMode)}</span>
+        </div>
       </div>
       {order.subjectSnapshot && order.subjectSnapshot.some(subject => subject.name !== order.customerName) && <dl className={styles.balanceFacts} style={{ marginTop: "var(--space-2)" }}>
         {order.subjectSnapshot.map(subject => <div key={subject.role}><dt>{t({ contract: "签约主体", payer: "付款主体", user: "使用主体", agent: "经办人" }[subject.role])}</dt><dd><CustomerPreview customerId={subject.customerId} name={subject.name} type={subject.customerType} phoneMasked={subject.phoneMasked} companyName={subject.corporateName} snapshot /></dd></div>)}

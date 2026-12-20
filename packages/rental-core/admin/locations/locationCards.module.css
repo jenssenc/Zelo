@@ -14,7 +14,7 @@
 .open[data-open] { color: var(--rental-content-primary); }
 .open[data-open] .dot { background: var(--success); box-shadow: 0 0 0 3px color-mix(in oklch, var(--success) 18%, transparent); }
 .clock { display: grid; gap: 2px; }
-.time { font-size: 38px; font-weight: 500; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.time { font-size: 38px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
 .time[data-unset] { color: var(--text-muted); font-size: var(--rental-record-card-metric-size); letter-spacing: 0; }
 .zone { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: var(--rental-typography-meta-size); line-height: var(--rental-typography-meta-line-height); }
 .zone svg { width: 13px; height: 13px; stroke-width: 1.75; }

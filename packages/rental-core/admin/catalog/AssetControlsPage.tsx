@@ -168,18 +168,18 @@ function ControlsBody(context: RentalCatalogPageContext) {
       {operation.pending && <Alert type="warning" showIcon title={t("请先核对原管控操作")} description={t("未知结果不会自动重发。关闭或刷新页面后仍须核对原操作。")}
         action={<ActionButton label={t("核对原操作")} onAction={async () => { const result = await recovery.recover();
           if (result.status === "rejected") message.warning(t(result.message)); else setEditor(undefined); await refresh(); }} />} />}
-      <Tabs activeKey={tab} onChange={setTab} items={[{ key: "controls", label: t("管控记录") }, { key: "types", label: t("管控类型") }]} />
+      <Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[{ key: "controls", label: t("管控记录") }, { key: "types", label: t("管控类型") }]} />
       <QueryState loading={query.isLoading} error={query.error} onRetry={refresh} transitionKey={`${scopeKey}:${tab}`}>
         {data && (tab === "controls" ? <ListSection title={t("管控记录")}><ListFilterBar>
           <ListFilterItem><Select aria-label={t("车辆或资产")} placeholder={t("全部资产")} allowClear value={assetFilter}
             options={data.options.assets.map(row => ({ value: row.id, label: `${row.assetNo} · ${row.itemGroupName}` }))}
             onChange={id => setSearch(id ? { assetId: id } : {})} /></ListFilterItem>
           <ListFilterItem><Select aria-label={t("状态")} allowClear value={status} options={Object.entries(statuses).map(([value, label]) => ({ value, label: t(label) }))} onChange={setStatus} /></ListFilterItem>
-        </ListFilterBar><Table rowKey="id" dataSource={controls} pagination={{ pageSize: 20 }} columns={[
+        </ListFilterBar><Table rowKey="id" dataSource={controls} pagination={{ pageSize: 20 }} scroll={{ x: "max-content" }} columns={[
           { title: t("车辆或资产"), render: (_value, row) => { const asset = data.options.assets.find(asset => asset.id === row.assetId); return <DataTableText primary={asset?.assetNo ?? row.assetId} secondary={asset?.itemGroupName} />; } },
           { title: t("管控类型"), render: (_value, row) => <DataTableText primary={t(row.policy.name)} secondary={row.reason} /> },
           { title: t("创建时负责人"), render: (_value, row) => row.assigneeName || row.assigneeId || t("未指定") },
-          { title: t("状态"), render: (_value, row) => <DataTableStatus tone={row.status === "active" ? "warning" : "neutral"}>{t(row.status === "active" && Date.parse(row.startAt) > Date.now() ? "待生效" : statuses[row.status])}</DataTableStatus> },
+          { title: t("状态"), render: (_value, row) => <DataTableStatus variant="soft" tone={row.status === "active" ? "warning" : "neutral"}>{t(row.status === "active" && Date.parse(row.startAt) > Date.now() ? "待生效" : statuses[row.status])}</DataTableStatus> },
           { title: t("开始时间"), render: (_value, row) => format(row.startAt) }, { title: t("计划结束"), render: (_value, row) => format(row.plannedEndAt) },
           { title: t("订单冲突"), render: (_value, row) => row.conflictsPending ? t("待原订单处理") : "—" }, { title: t("操作"), render: (_value, row) => rowActions(row) }
         ]} /></ListSection> : <ListSection title={t("管控类型")} extra={canWrite("save_type") && <Button disabled={blocked} onClick={() => open("save_type")}>{t("新增类型")}</Button>}>

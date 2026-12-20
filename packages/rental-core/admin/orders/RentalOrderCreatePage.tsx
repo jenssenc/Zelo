@@ -600,7 +600,7 @@ function RentalOrderCreateContent() {
   return <CorePage title={t("新建租赁订单")} actions={pageActions}>
     <UnsavedChangesGuard dirty={quoteEditor.dirty || Boolean(quote) || selectedServices.length > 0}
       busy={createQuote.isPending || createOrder.isPending || quoteEditor.busy} />
-    <Tabs activeKey={submissionMode} destroyOnHidden={false}
+    <Tabs className="uxd-section-tabs" activeKey={submissionMode} destroyOnHidden={false}
       onChange={mode => { currentSubmissionMode.current = mode; quoteGeneration.current += 1; setSubmissionMode(mode); }} items={[
       { key: "ordinary", label: locale === "en-US" ? "Ordinary order" : "常规订单", children: ordinaryForm,
         disabled: createQuote.isPending || createOrder.isPending },
