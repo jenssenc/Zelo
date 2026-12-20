@@ -2,10 +2,11 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Archive, Box, Boxes, Info, Layers, Plus, ShieldCheck } from "lucide-react";
 import { COMMERCE_POLICY_VERSION, type CommerceOperatorConfigView, type CommercePlanVersion, type PublishCommercePlanRequest, type SaveCommerceOperatorConfigRequest } from "@rental-os/platform-contracts/commerce";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
-import { ActionButton, Alert, Button, ConfirmAction, Form, FormSection, Input, ListSection, RecordFacts, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, DataTableText, EmptyScene, Form, FormSection, Input, ListSection, RecordFacts, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
 import { UnsavedChangesGuard } from "../../core";
 import { canReadCommerce, COMMERCE_OPERATOR_PATH, useCommerceOperatorClient } from "./client";
 import { CommerceBillingWorkspace } from "./BillingPage";
@@ -64,18 +65,40 @@ function Catalog() {
     {original.unavailable && <Alert type="warning" title={text("本地原候选或浏览器恢复能力不可用，暂停发布并联系经营者核对。", "The saved candidate or browser recovery capability is unavailable. Publication is paused; contact the operator.")} />}
     {original.saved && <Alert type="warning" title={text("发布结果待核，先按原编码、版本与完整内容读取。刷新页面不会重发。", "Publication is unconfirmed. Read the original code, version and complete content. Refresh does not resubmit.")}
       description={<ActionButton variant="secondary" label={text("读取原发布结果", "Read original publication")} disabled={command.busy} onAction={readOriginal} />} />}
-    <ListSection title={text("不可变目录版本", "Immutable plan versions")}><QueryState loading={query.isPending} error={query.error} onRetry={refresh}>
-      <Table<CommercePlanVersion> rowKey="id" dataSource={query.data ?? []} pagination={{ pageSize: 20 }} toolbar={<div className={styles.actions}>
-        <Button type="primary" disabled={uncertain || command.busy} onClick={() => { setEditing(true); form.resetFields(); setCandidate(undefined); }}>{text("发布新版本", "Publish new version")}</Button>
-        <ActionButton variant="secondary" label={text("刷新", "Refresh")} onAction={refresh} /></div>} columns={[
-          { title: text("套餐 / 版本", "Plan / version"), render: (_, row) => `${row.name} · ${row.planCode} v${row.version}` },
-          { title: text("月费", "Monthly price"), render: (_, row) => commerceAmount(row.policy.price) },
-          { title: text("人类 / 服务配额", "Human / service limits"), render: (_, row) => `${row.policy.humanSeats} / ${row.policy.serviceIdentities}` },
-          { title: text("状态", "Status"), render: (_, row) => row.retiredAt ? text("停止新办理", "Retired") : text("可新办理", "Published") },
+    <ListSection title={text("套餐目录", "Plan catalog")} extra={<Button type="primary" icon={<Plus size={15} />} disabled={uncertain || command.busy} onClick={() => { setEditing(true); form.resetFields(); setCandidate(undefined); }}>{text("发布新版本", "Publish new version")}</Button>}><QueryState loading={query.isPending} error={query.error} onRetry={refresh}>
+      <Table<CommercePlanVersion> rowKey="id" dataSource={query.data ?? []} pagination={{ pageSize: 20 }}
+        onRefresh={refresh} refreshing={query.isFetching}
+        locale={{ emptyText: <EmptyScene compact scene="empty" title={text("尚未发布沙箱套餐版本", "No sandbox plan versions published")} /> }}
+        columns={[
+          {
+            title: text("套餐", "Plan"),
+            render: (_, row) => {
+              const Icon = row.retiredAt ? Archive : /plus|pro|enterprise|协作|专业/i.test(row.planCode + row.name) ? Boxes : /team|团队/i.test(row.planCode + row.name) ? Layers : Box;
+              const tone = row.retiredAt ? "neutral" as const : /plus|pro|enterprise|协作|专业/i.test(row.planCode + row.name) ? "jade" as const : /team|团队/i.test(row.planCode + row.name) ? "violet" as const : undefined;
+              return <div className={styles.identityCell}>
+                <span className="uxd-symbol" data-tone={tone} aria-hidden="true"><Icon size={16} /></span>
+                <DataTableText primary={row.name} secondary={row.planCode.toUpperCase()} />
+              </div>;
+            }
+          },
+          { title: text("版本", "Version"), render: (_, row) => `v${row.version}` },
+          { title: text("目录月费", "Monthly price"), render: (_, row) => <span className={styles.price}>{commerceAmount(row.policy.price)}</span> },
+          { title: text("员工席位", "Human seats"), render: (_, row) => `${row.policy.humanSeats} ${text("人", "")}` },
+          { title: text("服务身份配额", "Service quota"), render: (_, row) => `${row.policy.serviceIdentities} ${text("个", "")}` },
+          { title: text("试用天数", "Trial days"), render: (_, row) => `${row.policy.trialDays} ${text("天", "d")}` },
+          { title: text("状态", "Status"), render: (_, row) => <DataTableStatus variant="soft" tone={row.retiredAt ? "neutral" : "success"}>{row.retiredAt ? text("停止新办", "Retired") : text("可新办理", "Published")}</DataTableStatus> },
           { title: text("操作", "Action"), render: (_, row) => !row.retiredAt && <ConfirmAction label={text("停止新办理", "Retire")} disabled={command.busy}
             onConfirm={() => command.run(() => api.retire(row.id), refresh, true)} /> }
         ]} />
     </QueryState></ListSection>
+    <section className={styles.policyCard} aria-label={text("已发布的价格与权益按版本保留", "Published prices and entitlements are versioned")}>
+      <div className={styles.policyCardHead}>
+        <Info size={16} aria-hidden="true" />
+        <span>{text("已发布的价格与权益按版本保留", "Published prices and entitlements are retained per version")}</span>
+      </div>
+      <p>{text("发布新版本不会改写原账单，使用年费合同的企业也不会被自动切换到月度套餐。", "Publishing a new version never rewrites prior invoices, and existing annual contracts are not switched automatically.")}</p>
+    </section>
+    <p className={styles.footerHint}><ShieldCheck size={14} aria-hidden="true" /><span>{text("当前为沙箱目录，价格均为示例。", "Sandbox catalog only; prices are sample configurations.")}</span></p>
     {editing && <ListSection title={text("明确发布新套餐版本", "Publish an explicit plan version")}><div className={styles.stack}>
       <p className={styles.note}>{text("仅沙箱。已发布价格与权益不可覆盖；现有年费合同不会自动转换。", "Sandbox only. Published prices and limits are immutable. Existing annual contracts are not converted.")}</p>
       <div className={styles.actions}>{(["Starter", "Team"] as const).map(name => <Button key={name} disabled={uncertain || command.busy}
@@ -194,8 +217,8 @@ export function CommerceOperatorPage() {
   if (!enabled) return <Result status="403" title="403" />;
   if (invoiceId && tenantId) return <CommerceBillingWorkspace key={`${runtime.currentSessionEpoch()}:${tenantId}:${invoiceId}`} operator tenantId={tenantId} invoiceId={invoiceId} />;
   return <div className={styles.stack}><PageHeading title={text("SaaS商业运营", "SaaS commerce")} brandName={resolveAdminBrandName()}
-    summary={text("沙箱目录与经营账 · 不自动迁移原年费合同", "Sandbox catalog and billing · existing annual contracts retained")} />
-    <Tabs activeKey={view} onChange={key => setSearch(key === "tenants" ? tenantId ? { tenant: tenantId } : {} : { view: key })} items={[
+    summary={<span className={styles.summaryRow}><span>{text("沙箱目录与经营账 · 不自动迁移原年费合同", "Sandbox catalog and billing · existing annual contracts retained")}</span><span className={styles.sandboxPill}>{text("沙箱 · 测试", "Sandbox")}</span></span>} />
+    <Tabs className="uxd-section-tabs" activeKey={view} onChange={key => setSearch(key === "tenants" ? tenantId ? { tenant: tenantId } : {} : { view: key })} items={[
       { key: "tenants", label: text("租户与账单", "Tenants and invoices"), children: <div className={styles.stack}>
         <QueryState loading={tenants.isPending} error={tenants.error} onRetry={() => tenants.refetch({ throwOnError: true })}>
           <label>{text("选择原租户", "Select tenant")}<Select value={tenantId || undefined} showSearch optionFilterProp="label"

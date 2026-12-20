@@ -1,6 +1,5 @@
-import { Tag } from "antd";
 import type { CommerceChangePreview, CommerceMoney } from "@rental-os/platform-contracts/commerce";
-import { Alert, RecordFacts } from "../../components/ui";
+import { Alert, DataTableStatus, RecordFacts, type DataTableStatusTone } from "../../components/ui";
 import { useCommerceText } from "./state";
 import styles from "./Commerce.module.css";
 
@@ -22,8 +21,14 @@ const statusLabels: Record<string, [string, string]> = {
 };
 export function CommerceStatus({ value }: { value: string }) {
   const text = useCommerceText(), label = statusLabels[value];
-  return <Tag color={["active", "succeeded", "applied"].includes(value) ? "success" : ["unknown", "dispatching", "paid_pending_review", "unavailable"].includes(value) ? "warning" : "default"}>
-    {label ? text(...label) : text("状态待核", "Unrecognized state")}</Tag>;
+  const tone: DataTableStatusTone = ["active", "succeeded", "applied", "paid"].includes(value) ? "success"
+    : ["trial", "pending", "open"].includes(value) ? "info"
+      : ["unknown", "dispatching", "paid_pending_review", "unavailable"].includes(value) ? "warning"
+        : ["failed", "expired"].includes(value) ? "error"
+          : "neutral";
+  return <DataTableStatus variant="soft" tone={tone}>
+    {label ? text(...label) : text("状态待核", "Unrecognized state")}
+  </DataTableStatus>;
 }
 export function CommercePreview({ value }: { value: CommerceChangePreview }) {
   const text = useCommerceText();

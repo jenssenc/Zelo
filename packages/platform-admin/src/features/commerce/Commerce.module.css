@@ -1,10 +1,356 @@
-.stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-4); }
-.full { grid-column: 1 / -1; }
-.note { margin: 0; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.value { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.list { margin: 0; padding-inline-start: var(--space-5); }
-.form { max-width: var(--admin-form-width, 48rem); }
-.price { font-variant-numeric: tabular-nums; }
-@media (max-width: 640px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-4);
+}
+
+.full {
+  grid-column: 1 / -1;
+}
+
+.note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+
+.value {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.list {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+
+.form {
+  max-width: var(--admin-form-width, 48rem);
+}
+
+.price {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.sandboxPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--rental-status-warning-surface);
+  color: var(--rental-status-warning-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.summaryRow {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.heroCard {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.heroTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 20px 24px;
+}
+
+.heroLead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.heroLead > :global(.uxd-symbol) {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.heroTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.heroTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.heroTitleRow h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.heroSub {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.heroPrice {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.heroPrice strong {
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+
+.heroPrice span {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.periodGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  padding: 16px 24px 20px;
+  border-top: 1px solid var(--border-subtle, var(--border));
+}
+
+.periodCell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.periodCell span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.periodCell strong {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.occupancyGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.occupancyCard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.occupancyHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.occupancyTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.occupancyTitle svg {
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.occupancyFigure {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.occupancyFigure small {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.meterTrack {
+  display: flex;
+  height: 7px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+
+.meterPrimary {
+  height: 100%;
+  background: var(--accent-solid, var(--accent));
+  transition: width 220ms ease;
+}
+
+.meterReserved {
+  height: 100%;
+  background: var(--ux-amber);
+  transition: width 220ms ease;
+}
+
+.meterViolet {
+  height: 100%;
+  background: var(--ux-violet);
+  transition: width 220ms ease;
+}
+
+.occupancyHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.tableHeaderRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.tableHeaderRow h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.tableHeaderRow span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.identityCell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.identityCell :global(.uxd-symbol) {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+
+.policyCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+}
+
+.policyCardHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.policyCardHead svg {
+  color: var(--accent-strong);
+  flex: none;
+}
+
+.policyCard p {
+  margin: 0 0 0 24px;
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.footerHint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.footerHint svg {
+  flex: none;
+}
+
+@media (max-width: 720px) {
+  .periodGrid,
+  .occupancyGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -2,9 +2,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
+import { Info, KeyRound, Layers, Users } from "lucide-react";
 import type { CommerceChangePreview } from "@rental-os/platform-contracts/commerce";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
-import { ActionButton, Alert, Button, ConfirmAction, Input, ListSection, RecordDetailLayout, RecordFacts, Result, Table } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, EmptyScene, Input, ListSection, RecordDetailLayout, RecordFacts, Result, Table } from "../../components/ui";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { canReadCommerce, canWriteCommerce, COMMERCE_TENANT_PATH, COMMERCE_OPERATOR_PATH, useCommerceClient, type CommerceInvoiceRow } from "./client";
 import { CommerceChangeForm } from "./ChangeForm";
@@ -87,26 +88,96 @@ export function CommerceBillingWorkspace({ tenantId, operator = false, invoiceId
     </RecordDetailLayout>;
   }
   const row = tenant.data;
+  const activeSeatsPct = row?.occupancy && row.occupancy.humanLimit > 0
+    ? Math.min(100, (row.occupancy.activeMembers / row.occupancy.humanLimit) * 100) : 0;
+  const reservedSeatsPct = row?.occupancy && row.occupancy.humanLimit > 0
+    ? Math.min(Math.max(0, 100 - activeSeatsPct), (row.occupancy.reservedInvitations / row.occupancy.humanLimit) * 100) : 0;
+  const servicePct = row?.occupancy && row.occupancy.serviceLimit > 0
+    ? Math.min(100, (row.occupancy.serviceIdentities / row.occupancy.serviceLimit) * 100) : 0;
+  const nextPeriodText = row?.scheduledTerm
+    ? row.scheduledTerm.status === "unavailable"
+      ? text("原账待核", "Pending verification")
+      : `${row.scheduledTerm.plan.name} · v${row.scheduledTerm.plan.version}`
+    : text("尚未办理", "Not scheduled");
+
   return <div className={styles.stack}>
     {!operator && <PageHeading title={text("套餐与账单", "Plan and billing")} brandName={resolveAdminBrandName()}
-      summary={row ? <span>{row.plan?.name ?? text("尚无通用套餐", "No commerce plan")} · <CommerceStatus value={row.status} /></span> : undefined}
+      summary={<span className={styles.summaryRow}>
+        <span>{text("月度合同 · UTC", "Monthly contract · UTC")}</span>
+        {row?.plan?.policy.mode === "sandbox" && <span className={styles.sandboxPill}>{text("沙箱 · 测试", "Sandbox")}</span>}
+      </span>}
       tools={<ActionButton variant="secondary" label={text("刷新原记录", "Refresh original records")} onAction={refresh} />} />}
     <QueryState loading={tenant.isPending} error={tenant.error} onRetry={refresh}>{row && <>
-      <ListSection title={text("当前服务与占用", "Current service and occupancy")}><div className={styles.stack}>
-        {operator && <CommerceStatus value={row.status} />}
-        <RecordFacts items={[
-          { key: "plan", label: text("合同版本", "Plan version"), value: row.plan ? `${row.plan.name} · v${row.plan.version}` : "—" },
-          { key: "price", label: text("目录月费", "Monthly catalog price"), value: row.plan ? commerceAmount(row.plan.policy.price) : "—" },
-          { key: "start", label: text("期间开始", "Period starts"), value: commerceDate(row.startAt) },
-          { key: "end", label: text("期间截止", "Period ends"), value: commerceDate(row.endAt) },
-          { key: "seats", label: text("人类席位（含管理员）", "Human seats (including admins)"), value: row.occupancy
-            ? `${row.occupancy.activeMembers} + ${row.occupancy.reservedInvitations} ${text("邀请预留", "reserved")} / ${row.occupancy.humanLimit}` : text("未配置", "Not configured") },
-          { key: "services", label: text("服务身份", "Service identities"), value: row.occupancy ? `${row.occupancy.serviceIdentities} / ${row.occupancy.serviceLimit}` : "—" }
-        ]} />
-        {row.cancelAtPeriodEnd && <Alert type="info" title={text("已登记期末取消，当前期间保留。", "Period-end cancellation is recorded; the current period is retained.")} />}
-        {row.occupancy?.overLimit && <Alert type="warning" title={text("已有占用超过当前限额", "Current occupancy exceeds the limit")}
-          description={text("历史成员和原数据保留；新增或恢复将重新核额。", "Existing members and data are retained. New or restored occupancy is checked again.")} />}
-      </div></ListSection>
+      <section className={styles.heroCard} aria-label={text("当前服务与占用", "Current service and occupancy")}>
+        <div className={styles.heroTop}>
+          <div className={styles.heroLead}>
+            <span className="uxd-symbol" aria-hidden="true"><Layers size={20} strokeWidth={1.75} /></span>
+            <div className={styles.heroTitleGroup}>
+              <div className={styles.heroTitleRow}>
+                <h2>{row.plan?.name ?? text("尚无通用套餐", "No commerce plan")}</h2>
+                <CommerceStatus value={row.status} />
+              </div>
+              <span className={styles.heroSub}>
+                {row.plan ? `${row.plan.planCode.toUpperCase()} / v${row.plan.version}` : text("当前未绑定月度沙箱套餐", "No monthly sandbox plan bound")}
+              </span>
+            </div>
+          </div>
+          {row.plan && <div className={styles.heroPrice}>
+            <strong>{commerceAmount(row.plan.policy.price)}</strong>
+            <span>/{text("月", "mo")}</span>
+          </div>}
+        </div>
+        <div className={styles.periodGrid}>
+          <div className={styles.periodCell}>
+            <span>{text("本期开始", "Period starts")}</span>
+            <strong>{commerceDate(row.startAt)}</strong>
+          </div>
+          <div className={styles.periodCell}>
+            <span>{text("本期截止", "Period ends")}</span>
+            <strong>{commerceDate(row.endAt)}</strong>
+          </div>
+          <div className={styles.periodCell}>
+            <span>{text("下期服务", "Next service period")}</span>
+            <strong>{nextPeriodText}</strong>
+          </div>
+        </div>
+      </section>
+
+      {row.occupancy && <div className={styles.occupancyGrid}>
+        <section className={styles.occupancyCard} aria-label={text("员工席位", "Human seats")}>
+          <div className={styles.occupancyHead}>
+            <span className={styles.occupancyTitle}><Users size={16} aria-hidden="true" />{text("员工席位", "Human seats")}</span>
+            <span className={styles.occupancyFigure}>
+              {row.occupancy.activeMembers} + {row.occupancy.reservedInvitations} <small>/ {row.occupancy.humanLimit}</small>
+            </span>
+          </div>
+          <div className={styles.meterTrack} role="progressbar" aria-valuenow={row.occupancy.activeMembers + row.occupancy.reservedInvitations} aria-valuemax={row.occupancy.humanLimit}>
+            <span className={styles.meterPrimary} style={{ width: `${activeSeatsPct}%` }} />
+            <span className={styles.meterReserved} style={{ width: `${reservedSeatsPct}%` }} />
+          </div>
+          <p className={styles.occupancyHint}>
+            {text(`${row.occupancy.activeMembers} 位在用（含管理员）· ${row.occupancy.reservedInvitations} 个邀请预留`,
+              `${row.occupancy.activeMembers} active (including admins) · ${row.occupancy.reservedInvitations} reserved invitations`)}
+          </p>
+        </section>
+
+        <section className={styles.occupancyCard} aria-label={text("服务身份", "Service identities")}>
+          <div className={styles.occupancyHead}>
+            <span className={styles.occupancyTitle}><KeyRound size={16} aria-hidden="true" />{text("服务身份", "Service identities")}</span>
+            <span className={styles.occupancyFigure}>
+              {row.occupancy.serviceIdentities} <small>/ {row.occupancy.serviceLimit}</small>
+            </span>
+          </div>
+          <div className={styles.meterTrack} role="progressbar" aria-valuenow={row.occupancy.serviceIdentities} aria-valuemax={row.occupancy.serviceLimit}>
+            <span className={styles.meterViolet} style={{ width: `${servicePct}%` }} />
+          </div>
+          <p className={styles.occupancyHint}>{text("当前企业已登记的服务身份", "Registered service identities in this tenant")}</p>
+        </section>
+      </div>}
+
+      {row.cancelAtPeriodEnd && <Alert type="info" title={text("已登记期末取消，当前期间保留。", "Period-end cancellation is recorded; the current period is retained.")} />}
+      {row.occupancy?.overLimit && <Alert type="warning" title={text("已有占用超过当前限额", "Current occupancy exceeds the limit")}
+        description={text("历史成员和原数据保留；新增或恢复将重新核额。", "Existing members and data are retained. New or restored occupancy is checked again.")} />}
       {row.scheduledTerm && <ListSection title={text("下期服务", "Next service period")}>
         {row.scheduledTerm.status === "unavailable" ? <Alert type="warning" title={text("下期原账待核，暂不能调整。", "The next period cannot be changed until its original invoice is verified.")} />
           : <div className={styles.stack}>
@@ -130,14 +201,24 @@ export function CommerceBillingWorkspace({ tenantId, operator = false, invoiceId
         {plans.data && <CommerceChangeForm key={row.revision} tenant={row} plans={plans.data} api={api} operator={operator} onInvoice={openInvoice} />}
       </QueryState></ListSection>}
     </>}</QueryState>
-    <ListSection title={text("原账单", "Invoices")}><QueryState loading={invoices.isPending} error={invoices.error} onRetry={refresh}>
-      <Table<CommerceInvoiceRow> rowKey="id" dataSource={invoices.data ?? []} pagination={{ pageSize: 20 }} columns={[
-        { title: text("账单", "Invoice"), dataIndex: "id", render: (id: string) => <Button type="link" onClick={() => openInvoice(id)}>{id}</Button> },
-        { title: text("金额", "Amount"), render: (_: unknown, invoice) => commerceAmount(invoice.quote.price) },
-        { title: text("状态", "Status"), render: (_: unknown, invoice) => <CommerceStatus value={invoice.status} /> },
-        { title: text("建立时间", "Created"), render: (_: unknown, invoice) => commerceDate(invoice.createdAt) }
-      ]} />
-    </QueryState></ListSection>
+    <section aria-label={text("原账单", "Invoices")}>
+      <div className={styles.tableHeaderRow}>
+        <h3>{text("原账单", "Invoices")}</h3>
+        <span>{text("金额单位 USD", "Currency USD")}</span>
+      </div>
+      <QueryState loading={invoices.isPending} error={invoices.error} onRetry={refresh}>
+        <Table<CommerceInvoiceRow> rowKey="id" dataSource={invoices.data ?? []} pagination={{ pageSize: 20 }}
+          locale={{ emptyText: <EmptyScene compact scene="empty" title={text("暂无商业账单记录", "No commercial invoices")} /> }}
+          columns={[
+            { title: text("账单编号", "Invoice"), dataIndex: "id", render: (id: string) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => openInvoice(id)}>{id}</Button> },
+            { title: text("建立时间 · UTC", "Created · UTC"), render: (_: unknown, invoice) => commerceDate(invoice.createdAt) },
+            { title: text("金额", "Amount"), render: (_: unknown, invoice) => <span className={styles.price}>{commerceAmount(invoice.quote.price)}</span> },
+            { title: text("状态", "Status"), render: (_: unknown, invoice) => <CommerceStatus value={invoice.status} /> },
+            { title: text("操作", "Action"), render: (_: unknown, invoice) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => openInvoice(invoice.id)}>{text("查看账单", "View invoice")}</Button> }
+          ]} />
+      </QueryState>
+    </section>
+    <p className={styles.footerHint}><Info size={14} aria-hidden="true" /><span>{text("商业账单用于核对套餐办理记录，不代替法定税务发票。", "Commercial statements track plan transactions and do not replace statutory tax invoices.")}</span></p>
   </div>;
 }
 

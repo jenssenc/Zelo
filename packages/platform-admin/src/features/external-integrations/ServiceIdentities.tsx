@@ -1,10 +1,10 @@
 /** 服务身份管理沿原租户会话和登记操作目录；字段选择不授予Core业务权限。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Tag } from "antd";
+import { Archive, ArrowUpRight, BarChart3, KeyRound, Link2, Plus, ShieldCheck, Truck } from "lucide-react";
 import type { ServiceIdentityCatalog } from "@rental-os/platform-contracts/service-identities";
 import { ServiceIdentityDefinitionSchema, serviceOperationSource, type ServiceIdentityDefinition, type ServiceOperationScope } from "@rental-os/core-contracts/service-identities";
-import { Alert, Button, ConfirmAction, Form, FormSection, Input, SaveButton, Select, Table } from "../../components/ui";
+import { Alert, Button, ConfirmAction, DataTableStatus, DataTableText, EmptyScene, Form, FormSection, Input, SaveButton, Select, Table, Tooltip } from "../../components/ui";
 import { QueryState } from "../../shell";
 import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
 import { useAdminRuntime } from "../../runtime";
@@ -87,7 +87,16 @@ function ServiceCredentialEditor({ row, mode, onSaved, onClose }: { row: Service
         pending={command.busy} disabled={command.uncertain} onSave={save} /><EditorBack dirty={dirty} busy={command.busy} onClose={onClose} /></div>
     </Form></div>;
 }
-export function ServiceIdentities() {
+function serviceSymbol(row: ServiceRow) {
+  if (row.status === "revoked") return { Icon: Link2, tone: "warning" as const };
+  const probe = `${row.name} ${row.id}`.toLowerCase();
+  if (/delivery|sync|transport|物流|运输/.test(probe)) return { Icon: Truck, tone: undefined };
+  if (/report|stat|metric|日报|报表/.test(probe)) return { Icon: BarChart3, tone: "violet" as const };
+  if (/archive|file|归档/.test(probe)) return { Icon: Archive, tone: "jade" as const };
+  return { Icon: KeyRound, tone: row.status === "expired" ? ("warning" as const) : undefined };
+}
+
+export function ServiceIdentities({ onOpenApiDocs }: { onOpenApiDocs?: () => void } = {}) {
   const text = useExternalText(), runtime = useAdminRuntime(), api = useExternalIntegrationsApi(), command = useExternalCommand();
   const [cursors, setCursors] = useState<string[]>([]), [edit, setEdit] = useState<ServiceRow | "new">(), [credentials, setCredentials] = useState<{ row: ServiceRow; mode: "rotate" | "restore" }>();
   const [secret, setSecret] = useState<{ id: string; value: string }>();
@@ -98,22 +107,71 @@ export function ServiceIdentities() {
   const saved = async (issued?: { id: string; value: string }) => { setEdit(undefined); setCredentials(undefined); setSecret(issued); await refresh(); };
   if (edit && catalog.data) return <ServiceEditor row={edit === "new" ? undefined : edit} catalog={catalog.data} onSaved={saved} onClose={() => setEdit(undefined)} />;
   if (credentials) return <ServiceCredentialEditor {...credentials} onSaved={saved} onClose={() => setCredentials(undefined)} />;
+  const items = list.data?.items ?? [];
+  const canCreate = Boolean(catalog.data?.configured && [...catalog.data.cores, ...catalog.data.platform].some(source => source.operations.length > 0));
   return <div className={styles.stack}><CommandError value={command.error} />{secret && <OnceSecret {...secret} onClose={() => setSecret(undefined)} />}
     <QueryState loading={list.isPending || catalog.isPending} error={list.error ?? catalog.error} onRetry={async () => { await refresh(); await catalog.refetch({ throwOnError: true }); }}>
       {catalog.data && !catalog.data.configured && <Alert type="warning" title={text("当前宿主未配置服务身份权益", "Service identity entitlement authority is unavailable")} />}
-      <Table<ServiceRow> rowKey="id" dataSource={list.data?.items ?? []} pagination={false} toolbar={<div className={styles.actions}>
-        <Button type="primary" disabled={!catalog.data?.configured || ![...catalog.data.cores, ...catalog.data.platform].some(source => source.operations.length > 0)}
-          onClick={() => { setSecret(undefined); setEdit("new"); }}>{text("新建服务身份", "New service identity")}</Button>
-        <Button onClick={() => { void refresh().catch(() => undefined); }}>{text("刷新", "Refresh")}</Button></div>}
-        columns={[{ title: text("服务名称", "Service"), render: (_, row) => <><span>{row.name}</span><p className={styles.note}>{row.id}</p></> },
-          { title: text("状态", "Status"), render: (_, row) => <Tag color={row.status === "active" ? "success" : "default"}>{text(row.status === "active" ? "有效" : row.status === "expired" ? "已到期" : "已撤销", row.status)}</Tag> },
+      <div className={styles.sectionBar}>
+        <div className={styles.sectionTitle}>
+          <h3>{text("服务身份", "Service identities")}</h3>
+          <span>{text(`${items.length} 个服务`, `${items.length} services`)}</span>
+        </div>
+        <div className={styles.actions}>
+          <Button type="primary" icon={<Plus size={15} />} disabled={!canCreate}
+            onClick={() => { setSecret(undefined); setEdit("new"); }}>{text("新建服务身份", "New service identity")}</Button>
+        </div>
+      </div>
+      <Table<ServiceRow> rowKey="id" dataSource={items} pagination={false}
+        onRefresh={() => refresh()} refreshing={list.isFetching}
+        locale={{ emptyText: <EmptyScene compact scene="empty" title={text("还没有服务身份", "No service identities")} description={text("可按最小范围创建服务身份并颁发独立凭据。", "Create a least-privilege service identity with scoped credentials.")} /> }}
+        columns={[
+          {
+            title: text("服务名称", "Service"),
+            render: (_, row) => {
+              const { Icon, tone } = serviceSymbol(row);
+              return <div className={styles.identityCell}>
+                <span className="uxd-symbol" data-tone={tone} aria-hidden="true"><Icon size={16} /></span>
+                <DataTableText primary={row.name} secondary={row.id} />
+              </div>;
+            }
+          },
+          {
+            title: text("状态", "Status"),
+            render: (_, row) => <DataTableStatus variant="soft" tone={row.status === "active" ? "success" : row.status === "expired" ? "warning" : "neutral"}>
+              {text(row.status === "active" ? "有效" : row.status === "expired" ? "已到期" : "已撤销", row.status)}
+            </DataTableStatus>
+          },
           { title: text("到期时间", "Expires"), dataIndex: "expiresAt" },
-          { title: text("允许操作", "Allowed operations"), render: (_, row) => row.scopes.map(scope => <p key={operationKey(scope)} className={styles.value}>{serviceOperationSource(scope)} · {scope.operation} v{scope.version}</p>) },
-          { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}>
-            <Button type="link" disabled={command.locked} onClick={() => { setSecret(undefined); setEdit(row); }}>{text("查看与编辑", "View and edit")}</Button>
-            <Button type="link" disabled={command.locked} onClick={() => { setSecret(undefined); setCredentials({ row, mode: row.status === "active" ? "rotate" : "restore" }); }}>{text(row.status === "active" ? "轮换" : "恢复", row.status === "active" ? "Rotate" : "Restore")}</Button>
-            {row.status !== "revoked" && <ConfirmAction label={text("撤销", "Revoke")} disabled={command.locked} onConfirm={() => command.run(() => api.revokeService(row), async () => { setSecret(undefined); await refresh(); })} />}
-          </div> }]}/><Pager next={list.data?.nextCursor} previous={cursors.length > 0} onPrevious={() => setCursors(value => value.slice(0, -1))}
-          onNext={() => { if (list.data?.nextCursor) setCursors(value => [...value, list.data!.nextCursor!]); }} />
+          {
+            title: text("允许操作", "Allowed operations"),
+            render: (_, row) => <Tooltip title={row.scopes.map(scope => `${serviceOperationSource(scope)} · ${scope.operation} v${scope.version}`).join("\n")}>
+              <span>{row.scopes.length} {text("项", "ops")}</span>
+            </Tooltip>
+          },
+          {
+            title: text("操作", "Actions"),
+            render: (_, row) => <div className={styles.actions}>
+              <Button type="link" style={{ paddingInline: 4 }} disabled={command.locked} onClick={() => { setSecret(undefined); setEdit(row); }}>{text("查看与编辑", "View and edit")}</Button>
+              <Button type="link" style={{ paddingInline: 4 }} disabled={command.locked} onClick={() => { setSecret(undefined); setCredentials({ row, mode: row.status === "active" ? "rotate" : "restore" }); }}>{text(row.status === "active" ? "轮换" : "恢复", row.status === "active" ? "Rotate" : "Restore")}</Button>
+              {row.status !== "revoked" && <ConfirmAction label={text("撤销", "Revoke")} disabled={command.locked} onConfirm={() => command.run(() => api.revokeService(row), async () => { setSecret(undefined); await refresh(); })} />}
+            </div>
+          }
+        ]} />
+      {(cursors.length > 0 || Boolean(list.data?.nextCursor)) && <Pager next={list.data?.nextCursor} previous={cursors.length > 0} onPrevious={() => setCursors(value => value.slice(0, -1))}
+        onNext={() => { if (list.data?.nextCursor) setCursors(value => [...value, list.data!.nextCursor!]); }} />}
+      <section className={styles.policyCard} aria-label={text("服务身份按最小范围开放", "Least-privilege service identities")}>
+        <div className={styles.policyCardHead}>
+          <ShieldCheck size={16} aria-hidden="true" />
+          <span>{text("服务身份按最小范围开放", "Service identities use least-privilege scope")}</span>
+        </div>
+        <p>{text("每次请求都要核对企业、负责人当前权限、业务对象和允许字段。服务凭据不能用于员工登录。", "Every request rechecks tenant, owner permissions, target objects and allowed fields. Service credentials cannot sign in as staff.")}</p>
+      </section>
+      {onOpenApiDocs && <div>
+        <button type="button" className={styles.inlineLink} onClick={onOpenApiDocs}>
+          <span>{text("查看接口文档", "View API documentation")}</span>
+          <ArrowUpRight size={14} aria-hidden="true" />
+        </button>
+      </div>}
     </QueryState></div>;
 }
