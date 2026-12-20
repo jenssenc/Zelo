@@ -94,7 +94,6 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
   const formId = useId();
   const [form] = Form.useForm<SaveOrganizationRequest>();
   const watchedType = Form.useWatch("type", form);
-  const watchedStatus = Form.useWatch("status", form);
   const pending = useRef<Promise<OrganizationSummary> | null>(null);
   const baseline = useRef("");
   const epoch = runtime.currentSessionEpoch();
@@ -341,20 +340,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
           <Select allowClear placeholder={t("根组织")} options={allRows.filter(row => row.id !== editing?.id).map(row => ({ value: row.id, label: row.name }))} />
         </Form.Item>
         <Form.Item name="status" label={t("状态")}>
-          <div className={styles.statusRadios} role="radiogroup" aria-label={t("状态")}>
-            <label className={styles.radioOption}>
-              <input type="radio" name="org-status-radio" checked={(watchedStatus ?? "enabled") === "enabled"}
-                disabled={!canWrite || save.isPending}
-                onChange={() => { form.setFieldValue("status", "enabled"); setDirty(formSnapshotFingerprint(form.getFieldsValue(true)) !== baseline.current); }} />
-              <span>{t("启用")}</span>
-            </label>
-            <label className={styles.radioOption}>
-              <input type="radio" name="org-status-radio" checked={watchedStatus === "disabled"}
-                disabled={!canWrite || save.isPending}
-                onChange={() => { form.setFieldValue("status", "disabled"); setDirty(formSnapshotFingerprint(form.getFieldsValue(true)) !== baseline.current); }} />
-              <span>{t("停用")}</span>
-            </label>
-          </div>
+          <Select options={[{ value: "enabled", label: t("启用") }, { value: "disabled", label: t("停用") }]} />
         </Form.Item>
         <p className={styles.drawerHint}>
           <Info size={14} aria-hidden="true" />

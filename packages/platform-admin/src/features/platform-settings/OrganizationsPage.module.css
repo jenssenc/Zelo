@@ -135,26 +135,6 @@
 .codeLockIcon {
   color: var(--text-muted);
 }
-.statusRadios {
-  display: flex;
-  align-items: center;
-  gap: 28px;
-  padding-top: 4px;
-}
-.radioOption {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 14px;
-  color: var(--foreground);
-}
-.radioOption input {
-  accent-color: var(--accent-solid, var(--accent));
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
-}
 .drawerHint {
   display: flex;
   align-items: center;
