@@ -29,18 +29,39 @@ import styles from "./AppearancePage.module.css";
 
 const THEME_SWATCHES = [
   { color: "#2563EB", zh: "蓝色", en: "Blue" },
+  { color: "#6D5BD0", zh: "紫色", en: "Violet" },
+  { color: "#C43E78", zh: "玫红", en: "Rose" },
+  { color: "#C86419", zh: "暖橙", en: "Orange" },
+  { color: "#0D8A5B", zh: "翡翠绿", en: "Emerald" },
+  { color: "#0E7C94", zh: "青蓝", en: "Teal" },
   { color: "#353535", zh: "石墨黑", en: "Graphite" },
-  { color: "#7747FF", zh: "紫色", en: "Violet" },
-  { color: "#0DB879", zh: "翡翠绿", en: "Emerald" },
-  { color: "#F3AD20", zh: "琥珀黄", en: "Amber" },
-  { color: "#F15F55", zh: "珊瑚红", en: "Coral" },
-  { color: "#ED4E9D", zh: "玫红", en: "Rose" },
 ] as const;
 
 function colorNameFor(hex: string, en: boolean) {
   const normalized = resolveAdminPrimaryColor(hex);
   const hit = THEME_SWATCHES.find(item => item.color === normalized);
   return hit ? (en ? hit.en : hit.zh) : normalized;
+}
+
+/** 04/04 主题色选择行：左侧 7 个预设圆点 + 右侧原装 ColorPicker（ArcColorPicker）双向同步。 */
+function ThemeColorField({ value, onChange, fallbackColor }: { value?: string; onChange?: (next: string) => void; fallbackColor?: string }) {
+  const { t, locale } = useLocale(), en = locale === "en-US";
+  const effectiveHex = resolveAdminPrimaryColor(value?.trim() || fallbackColor || ADMIN_DEFAULT_PRIMARY_COLOR);
+  const pick = (hex: string) => onChange?.(hex ? hex.toUpperCase() : "");
+  return <div className={styles.swatchBar}>
+    <div className={styles.swatchList} role="radiogroup" aria-label={en ? "Preset theme colors" : "预设主题色"}>
+      {THEME_SWATCHES.map(swatch => {
+        const selected = effectiveHex === swatch.color;
+        return <button key={swatch.color} type="button" role="radio" aria-checked={selected}
+          aria-label={en ? swatch.en : swatch.zh} title={`${en ? swatch.en : swatch.zh} (${swatch.color})`}
+          className={styles.swatchBtn} style={{ backgroundColor: swatch.color, color: swatch.color }}
+          onClick={() => pick(swatch.color)}>
+          {selected && <Check size={14} strokeWidth={2.5} color="#ffffff" aria-hidden="true" />}
+        </button>;
+      })}
+    </div>
+    <ColorPicker compact label={t("主题色")} value={effectiveHex} onChange={pick} />
+  </div>;
 }
 
 /** The slider and preview show the same effective radius, including inherited values. */
@@ -210,7 +231,7 @@ function AccountThemeColorCard({ onSaved, modeSelector, canManageRadius, onSelec
         </p>
         <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
           <Form.Item name="themeColor" rules={[{ pattern: /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}))?$/, message: t("请输入 #RRGGBB 十六进制颜色") }]}>
-            <ColorPicker label={t("主题色")} />
+            <ThemeColorField fallbackColor={tenantColor} />
           </Form.Item>
           <div className={styles.gradientRow}>
             <div>

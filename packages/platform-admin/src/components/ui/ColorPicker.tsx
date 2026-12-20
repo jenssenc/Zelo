@@ -29,7 +29,7 @@ function normalizeOpaqueHex(raw?: string): string {
   return ADMIN_DEFAULT_PRIMARY_COLOR;
 }
 
-export function ColorPicker({ value, onChange, disabled, id, label }: { value?: string; onChange?: (value: string) => void; disabled?: boolean; id?: string; label?: string }) {
+export function ColorPicker({ value, onChange, disabled, id, label, compact = false }: { value?: string; onChange?: (value: string) => void; disabled?: boolean; id?: string; label?: string; compact?: boolean }) {
   const { t } = useLocale();
   const root = useRef<HTMLDivElement>(null);
   useInputRadiusClip(root);
@@ -68,11 +68,11 @@ export function ColorPicker({ value, onChange, disabled, id, label }: { value?: 
         }}
       />
     </ArcLocale>
-    {value && <Button size="small" onClick={() => {
+    {!compact && value && <Button size="small" onClick={() => {
       pendingEmits.current = [];
       setPickerValue(ADMIN_DEFAULT_PRIMARY_COLOR);
       onChange?.("");
     }}>{t("恢复系统色")}</Button>}
-    <span className="text-meta">{t("颜色不使用透明度")}</span>
+    {!compact && <span className="text-meta">{t("颜色不使用透明度")}</span>}
   </div>;
 }

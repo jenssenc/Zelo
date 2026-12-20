@@ -231,6 +231,43 @@
   background: var(--accent-solid, var(--accent));
 }
 
+/* 04/04 主题色选择行：左侧 7 色圆点 + 右侧原装 ColorPicker */
+.swatchBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.swatchList {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.swatchBtn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+.swatchBtn:hover {
+  transform: scale(1.06);
+}
+.swatchBtn[aria-checked="true"] {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px currentColor;
+}
+.swatchBtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
 .gradientRow {
   display: flex;
   align-items: center;
