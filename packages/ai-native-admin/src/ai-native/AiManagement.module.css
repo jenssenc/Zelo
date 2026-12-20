@@ -69,6 +69,8 @@
 .capabilityCopy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .capabilityCopy strong { color: var(--foreground); font-size: 13px; font-weight: 500; }
 .capabilityCopy span { color: var(--text-secondary); font-size: var(--rental-typography-meta-size); }
+.reviewBox { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-muted); }
+.reviewBox p { margin: 0; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
 @media (max-width: 767px) {
   .editor { padding: 16px; border-radius: 12px; }
   .toolbarEnd { margin-inline-start: 0; }

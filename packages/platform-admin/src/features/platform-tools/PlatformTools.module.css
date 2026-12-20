@@ -19,7 +19,7 @@
 }
 
 .toolbarHint[data-tone="warning"] > svg {
-  color: var(--ux-amber, #d97706);
+  color: var(--ux-amber);
   flex: none;
 }
 
@@ -190,45 +190,6 @@
   color: var(--text-secondary);
   font-size: 13px;
   line-height: 20px;
-}
-
-.infraSubTabs :global(.ant-tabs-nav) {
-  margin-bottom: 14px;
-}
-
-.infraSubTabs :global(.ant-tabs-nav::before) {
-  border-bottom: 0;
-}
-
-.infraSubTabs :global(.ant-tabs-nav-list) {
-  display: inline-flex;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--surface-muted);
-  gap: 2px;
-}
-
-.infraSubTabs :global(.ant-tabs-tab) {
-  margin: 0 !important;
-  padding: 6px 14px !important;
-  border-radius: 8px;
-  font-size: 13px;
-  color: var(--text-secondary);
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.infraSubTabs :global(.ant-tabs-tab-active) {
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
-}
-
-.infraSubTabs :global(.ant-tabs-tab-active .ant-tabs-tab-btn) {
-  color: var(--foreground) !important;
-  font-weight: 600;
-}
-
-.infraSubTabs :global(.ant-tabs-ink-bar) {
-  display: none !important;
 }
 
 .monoArea :global(textarea) {

@@ -282,10 +282,14 @@ function deriveGradientTokens(solidHex: string, dark: boolean) {
 export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColor?: string | null) {
   const custom = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(tenantColor?.trim() ?? "");
   root.dataset.theme = dark ? "dark" : "light";
-  for (const [tone, [ink, surface]] of Object.entries(ADMIN_STATUS_COLORS[dark ? "dark" : "light"])) {
+  const statusColors = ADMIN_STATUS_COLORS[dark ? "dark" : "light"];
+  for (const [tone, [ink, surface]] of Object.entries(statusColors)) {
     root.style.setProperty(`--rental-status-${tone}-ink`, ink);
     root.style.setProperty(`--rental-status-${tone}-surface`, surface);
   }
+  // 兼容旧样式中的 danger 别名，统一映射到权威 error 状态色对。
+  root.style.setProperty("--rental-status-danger-ink", statusColors.error[0]);
+  root.style.setProperty("--rental-status-danger-surface", statusColors.error[1]);
   // Keep CSS variables, primary controls, previews and portal surfaces on the same scale.
   ACCENT_OVERRIDE_VARS.forEach(name => root.style.removeProperty(name));
   const palette = getArcPalette(dark, tenantColor);

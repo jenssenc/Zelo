@@ -56,7 +56,7 @@
 .outcome::before { content: ""; height: 6px; width: 6px; flex: none; border-radius: 50%; background: currentColor; }
 .outcome[data-status="ready"] { color: var(--accent-strong); background: color-mix(in srgb, var(--accent-solid, var(--accent)) 12%, var(--surface)); }
 .outcome[data-status="success"] { color: var(--rental-status-success-ink); background: var(--rental-status-success-surface); }
-.outcome:is([data-status="failed"],[data-status="invalid"]) { color: var(--rental-status-danger-ink); background: var(--rental-status-danger-surface); }
+.outcome:is([data-status="failed"],[data-status="invalid"]) { color: var(--rental-status-error-ink); background: var(--rental-status-error-surface); }
 .outcome[data-status="unknown"] { color: var(--rental-status-warning-ink); background: var(--rental-status-warning-surface); }
 .notice { color: var(--rental-status-warning-ink); padding: 10px 12px; background: var(--surface-muted); border-radius: var(--rental-ui-radius-input); }
 @media (max-width: 639px) {

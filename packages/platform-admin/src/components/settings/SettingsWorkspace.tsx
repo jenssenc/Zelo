@@ -79,7 +79,12 @@ export function SettingsWorkspace({ sections, value, onChange, footer, variant =
       if (panel?.dataset.settingsPanel) select(panel.dataset.settingsPanel);
     });
     observer.observe(host, {subtree:true,childList:true,attributes:true,attributeFilter:["class"]});
-    return () => observer.disconnect();
+    const onReveal = (event: Event) => {
+      const panel = (event.target as Element | null)?.closest<HTMLElement>('[data-settings-panel]');
+      if (panel?.dataset.settingsPanel) select(panel.dataset.settingsPanel);
+    };
+    host.addEventListener("rental:settings-reveal", onReveal);
+    return () => { observer.disconnect(); host.removeEventListener("rental:settings-reveal", onReveal); };
   }, [onChange]);
   return <div ref={root} className={tabsMode ? styles.tabsWorkspace : styles.workspace} data-compact={compact || undefined}>
     {tabsMode ? <div className={styles.tabsHeader}>
@@ -100,7 +105,10 @@ export function SettingsWorkspace({ sections, value, onChange, footer, variant =
       </button>)}
     </nav>}
     <div className={styles.content}>
-      {sections.map(section => <section key={section.key} data-settings-panel={section.key} id={`${uid}-panel-${section.key}`} role="tabpanel" aria-labelledby={`${uid}-tab-${section.key}`} hidden={active !== section.key} className={styles.panel}><WorkspaceHeaderScope active={active === section.key}>{section.content}</WorkspaceHeaderScope></section>)}
+      {sections.map(section => <section key={section.key} data-settings-panel={section.key} id={`${uid}-panel-${section.key}`} role="tabpanel"
+        aria-labelledby={tabsMode ? undefined : `${uid}-tab-${section.key}`}
+        aria-label={tabsMode ? section.label : undefined}
+        hidden={active !== section.key} className={styles.panel}><WorkspaceHeaderScope active={active === section.key}>{section.content}</WorkspaceHeaderScope></section>)}
       {footer && <div className={styles.footer}>{footer}</div>}
     </div>
   </div>;
@@ -121,7 +129,9 @@ export function revealSettingsValidation(formId?: string) {
     const invalid = [...(root?.querySelectorAll<HTMLElement>(".ant-form-item-has-error") ?? [])].find(node => node.closest('[role="tabpanel"]'));
     const panel = invalid?.closest<HTMLElement>('[role="tabpanel"][hidden]');
     const tabId = panel?.getAttribute("aria-labelledby");
-    if (tabId) document.getElementById(tabId)?.click();
+    const tab = tabId ? document.getElementById(tabId) : null;
+    if (tab) tab.click();
+    else panel?.dispatchEvent(new CustomEvent("rental:settings-reveal", { bubbles: true }));
     requestAnimationFrame(() => invalid?.scrollIntoView({ block: "nearest", behavior: "auto" }));
   });
 }

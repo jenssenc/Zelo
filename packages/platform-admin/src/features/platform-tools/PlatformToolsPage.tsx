@@ -615,7 +615,7 @@ function TenantToolsWorkspace() {
       ...(canInfrastructure ? [{
         key: "infra",
         label: t("文件与任务"),
-        children: <Tabs className={styles.infraSubTabs} items={[
+        children: <Tabs className="uxd-section-tabs" items={[
           {
             key: "files",
             label: `${t("文件资产")} ${files.data?.length ?? 0}`,

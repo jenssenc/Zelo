@@ -5,6 +5,8 @@
   --radius-surface: var(--rental-ui-radius-container, 12px);
   --font-body: var(--rental-typography-font-family);
   --font-display: var(--rental-typography-font-family);
+  --tracking-body: 0;
+  --tracking-display: 0;
   --focus-ring: var(--accent-strong);
 }
 [data-rental-arc-action] { border-radius: var(--rental-ui-radius-button, 18px); }
@@ -183,12 +185,18 @@
 }
 [data-rental-arc-drawer][data-side="right"] { border-radius: var(--radius-panel) 0 0 var(--radius-panel); }
 [data-rental-arc-drawer][data-side="left"] { border-radius: 0 var(--radius-panel) var(--radius-panel) 0; }
+.ant-drawer-content-wrapper { max-width: 100vw; }
 @media (max-width: 639px) {
   [data-rental-arc-drawer][data-side="right"],
   [data-rental-arc-drawer][data-side="left"] {
     width: 100vw !important;
     max-width: 100vw;
     border-radius: 0;
+  }
+  .ant-drawer-right .ant-drawer-content-wrapper,
+  .ant-drawer-left .ant-drawer-content-wrapper {
+    width: 100vw !important;
+    max-width: 100vw !important;
   }
 }
 [data-selected="true"][role="menuitem"] { color: var(--foreground); background: var(--ux-selected); }

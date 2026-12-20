@@ -813,7 +813,6 @@ h5.ant-typography {
   font-weight: var(--rental-typography-metric-weight);
   line-height: var(--rental-typography-metric-line-height);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -.02em;
 }
 .metric-foot {
   display: flex;
@@ -843,7 +842,6 @@ h5.ant-typography {
   font-weight: var(--rental-typography-metric-weight);
   line-height: var(--rental-typography-metric-line-height);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -.02em;
 }
 .muted { color: var(--rental-color-text-description); }
 .ant-card { box-shadow: none; }

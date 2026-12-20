@@ -11,7 +11,7 @@ import {
 import { rentalAssetLocation, RENTAL_CATALOG_CORE_ID, RENTAL_CATALOG_PAGES } from "./pages";
 import { rentalWorkOrderLocation } from "../work-orders/pages";
 import { useOrderEditor } from "../orders/useOrderEditor";
-import { DataTableText, ListSection, SaveButton } from "@rental-os/platform-admin/ui";
+import { DataTableStatus, DataTableText, ListSection, SaveButton, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { PlusOutlined } from "@rental-os/platform-admin/ui";
 import {
   RentalAssetStatus,
@@ -23,7 +23,7 @@ import {
   type SaveRentalAssetRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Space, Tag } from "antd";
+import { Col, InputNumber, Row, Space } from "antd";
 import { App } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { Alert, Table } from "@rental-os/platform-admin/ui";
@@ -55,13 +55,13 @@ import { ADMIN_TABLE_COLUMN_WIDTH } from "@rental-os/platform-admin/ui";
 import { useModalDismissal } from "@rental-os/platform-admin/ui";
 import dayjs from "dayjs";
 
-const statusMap: Record<string, { label: string; color: string }> = {
-  available: { label: "可用", color: "success" },
-  reserved: { label: "已预占", color: "processing" },
-  rented: { label: "租赁中", color: "blue" },
-  inspection: { label: "检查中", color: "orange" },
-  maintenance: { label: "维护中", color: "warning" },
-  disabled: { label: "停用", color: "default" },
+const statusMap: Record<string, { label: string; tone: DataTableStatusTone }> = {
+  available: { label: "可用", tone: "success" },
+  reserved: { label: "已预占", tone: "info" },
+  rented: { label: "租赁中", tone: "info" },
+  inspection: { label: "检查中", tone: "warning" },
+  maintenance: { label: "维护中", tone: "warning" },
+  disabled: { label: "停用", tone: "neutral" },
 };
 const historySourceMap: Record<string, string> = {
   onboarding: "资产登记",
@@ -591,7 +591,9 @@ function AssetWorkspace() {
                   title: t("状态"),
                   dataIndex: "status",
                   render: (value) => (
-                    <Tag color={statusMap[value]?.color}>{t(statusMap[value]?.label ?? value)}</Tag>
+                    <DataTableStatus variant="soft" tone={statusMap[value]?.tone ?? "neutral"}>
+                      {t(statusMap[value]?.label ?? value)}
+                    </DataTableStatus>
                   ),
                 },
                 {
@@ -702,12 +704,11 @@ function AssetWorkspace() {
                     if (!blocked.length) return "-";
                     return blocked.map((item) => (
                       <div key={item.id} className="text-meta">
-                        <Tag
-                          color={item.status === "blocked" ? "red" : "orange"}
-                          style={{ marginInlineEnd: 4 }}
-                        >
-                          {t(item.status === "blocked" ? "异常隔离" : "周转缓冲")}
-                        </Tag>
+                        <span style={{ display: "inline-flex", marginInlineEnd: 6, verticalAlign: "middle" }}>
+                          <DataTableStatus variant="soft" tone={item.status === "blocked" ? "error" : "warning"}>
+                            {t(item.status === "blocked" ? "异常隔离" : "周转缓冲")}
+                          </DataTableStatus>
+                        </span>
                         {item.blockReason || t("养护处理中")}
                         {item.status === "buffered" && item.bufferUntil
                           ? ` · ${t("预计")} ${new Date(item.bufferUntil).toLocaleString(locale)}`

@@ -3,7 +3,7 @@
 import { usePlatformModelSettingsRuntime } from "./runtime";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { useAiManagementLocale as useLocale } from '../ai-native/management-locale';
-import { ActionButton, Alert, Form, FormSection, Input, SaveButton, Select, Switch } from '@rental-os/platform-admin/ui';
+import { ActionButton, Alert, DataTableStatus, Form, FormSection, Input, SaveButton, Select, Switch } from '@rental-os/platform-admin/ui';
 import { SettingsWorkspace } from '@rental-os/platform-admin/forms';
 import { PlatformBudgetSettingsSession, type PlatformBudgetForm } from './platform-budget-settings-session';
 import styles from '../ai-native/AiManagement.module.css';
@@ -67,7 +67,15 @@ function PlatformBudgetEditor({ identity, sceneCode }: { identity: string; scene
     </div>
     {!canManage && <p role="status">{t('当前仅可读取平台政策与本人原保存收据，不能发布新政策。')}</p>}
     {policy && <>
-      <p>{t('场景')}: <code>{sceneCode}</code>；{t('政策修订')}: {policy.revision ?? t('未配置')}</p>
+      <div className={styles.profileHero}>
+        <div className={styles.profileHeroMeta}>
+          <span className={styles.profileHeroTitle}><code>{sceneCode}</code></span>
+          <DataTableStatus variant="soft" tone={policy.state === 'not_configured' ? 'neutral' : 'success'}>
+            {t(policy.state === 'not_configured' ? '未配置' : '已配置')}
+          </DataTableStatus>
+          <span className={styles.help}>{t('政策修订')}: {policy.revision ?? t('未配置')}</span>
+        </div>
+      </div>
       <Form form={form} layout="vertical" disabled={disabled} onFinish={session.save}
         onValuesChange={changes => { if (Object.keys(changes).some(key => key !== 'confirmed')) form.setFieldValue('confirmed', false); }}>
         <SettingsWorkspace sections={[

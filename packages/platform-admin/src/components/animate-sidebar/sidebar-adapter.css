@@ -624,7 +624,7 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
   & .rental-sidebar-workspace { flex: 1; }
   & .rental-workspace-trigger { width: 100%; gap: 10px; padding-inline: 12px 0; }
   & .rental-workspace-identity { gap: 0; }
-  & .rental-workspace-tenant-name { font-size: 17px; line-height: 21px; letter-spacing: -.025em; font-weight: 650; }
+  & .rental-workspace-tenant-name { font-size: 17px; line-height: 21px; font-weight: 650; }
   & .rental-workspace-name { color: var(--text-secondary); line-height: 16px; }
   & .rental-sidebar-top-trigger {
     border: 1px solid var(--rental-shell-border);

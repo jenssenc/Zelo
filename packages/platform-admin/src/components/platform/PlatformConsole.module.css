@@ -76,7 +76,6 @@
   font-size: 16px;
   line-height: 22px;
   font-weight: 600;
-  letter-spacing: -0.015em;
 }
 
 .heroDesc {
@@ -753,7 +752,6 @@
   font-size: 26px;
   line-height: 32px;
   font-weight: 600;
-  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1351,5 +1349,32 @@
     text-align: start;
     order: 3;
     flex-basis: 100%;
+  }
+}
+
+/* 抽屉/弹窗独立挂载 CoreAccessPanel 时不在 .root 容器内，保留视口断点回退确保 390px 窄屏折行。 */
+@media (max-width: 820px) {
+  .factsStripThree {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .factsStripThree .factCell {
+    border-inline-start: 0;
+    border-top: 1px solid var(--rental-content-divider, var(--border-subtle, var(--border)));
+  }
+  .factsStripThree .factCell:first-child {
+    border-top: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .factsStrip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .factsStrip .factCell {
+    border-inline-start: 0;
+    border-top: 1px solid var(--rental-content-divider, var(--border-subtle, var(--border)));
+  }
+  .factsStrip .factCell:first-child {
+    border-top: 0;
   }
 }

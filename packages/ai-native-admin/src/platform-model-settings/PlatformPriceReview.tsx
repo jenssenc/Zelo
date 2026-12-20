@@ -91,13 +91,15 @@ export function PlatformPriceReview({ profileId, identity, profile, blocked, aud
       ]} footer={<SaveButton form={form} disabled={disabled} label={t('登记已审阅费率')} successLabel={t('费率审阅已记录')} onSave={session.save} />} />
     </Form>
     {result && <FormSection title={t('原费率审阅收据')}>
-      <p>{t('费率引用')}: <code>{result.id}</code></p>
-      <p>{t('版本')}: {safeDisplayText(result.priceVersion, 64)}；{t('原配置修订')}: {result.configRevision}</p>
-      <p>{t('原有效期')}: {safeDisplayText(result.validFrom, 64)} — {safeDisplayText(result.expiresAt, 64)}</p>
-      {result.billing.unit === 'money' ? <>
-        <p>{t('币种')}: {result.billing.currency}；{t('每百万输入 / 输出')}: {result.billing.inputPerMillion} / {result.billing.outputPerMillion}</p>
-        {result.billing.inputCache && <p>{t('每百万缓存读取 / 写入')}: {result.billing.inputCache.readPerMillion} / {result.billing.inputCache.writePerMillion}</p>}
-      </> : <p>{t('输入与输出 Token 原量合计，无金额换算。')}</p>}
+      <dl className={styles.facts}>
+        <div><dt>{t('费率引用')}</dt><dd><code>{result.id}</code></dd></div>
+        <div><dt>{t('版本')}</dt><dd>{safeDisplayText(result.priceVersion, 64)} · {t('原配置修订')} {result.configRevision}</dd></div>
+        <div><dt>{t('原有效期')}</dt><dd>{safeDisplayText(result.validFrom, 64)} — {safeDisplayText(result.expiresAt, 64)}</dd></div>
+        {result.billing.unit === 'money' ? <>
+          <div><dt>{t('币种')} · {t('每百万输入 / 输出')}</dt><dd>{result.billing.currency} · {result.billing.inputPerMillion} / {result.billing.outputPerMillion}</dd></div>
+          {result.billing.inputCache && <div><dt>{t('每百万缓存读取 / 写入')}</dt><dd>{result.billing.inputCache.readPerMillion} / {result.billing.inputCache.writePerMillion}</dd></div>}
+        </> : <div><dt>{t('计量方式')}</dt><dd>{t('输入与输出 Token 原量合计，无金额换算。')}</dd></div>}
+      </dl>
       <p className={styles.help}>{t('未授予执行权限；不是供应商账单、能力验证或输入计数证明。')}</p>
     </FormSection>}
   </section>;

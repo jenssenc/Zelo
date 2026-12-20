@@ -197,7 +197,7 @@ export function AiServiceSettingsCard({ preparationOnly = false, onDirectoryRead
     {!onSave && !preparationOnly && <p role="status">{t("保存能力未提供，当前配置不会写入。")}</p>}
     {onCapabilities && summary && <TenantModelEvidence key={identity} identity={identity} revision={expectedRevision}
       candidateChanged={dirty} disabled={disabled} read={onCapabilities} />}
-    {needsReview && <section className={styles.section} aria-label={t("模型变更影响")}>
+    {needsReview && <section className={`${styles.section} ${styles.reviewBox}`} aria-label={t("模型变更影响")}>
       <strong>{t("模型变更影响")}</strong>
       <p>{t("待核对字段")}：{change.fields.map(field => t(({ mode: "服务模式", enabled: "启用状态", protocol: "协议", endpoint: "供应商地址", model: "默认模型", models: "可用模型", credentials: "密钥操作" })[field])).join("、")}</p>
       <p>{t("新任务使用确认后的配置。已有任务保留原模型和工具绑定；配置变化可能阻止后续派发，不自动转换历史上下文。")}</p>
