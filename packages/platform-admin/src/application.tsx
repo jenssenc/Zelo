@@ -564,11 +564,11 @@ function SharedAgentLanding({ fallback }: { fallback: string }) {
   }}>{locale === "en-US" ? "Continue to business management" : "继续办理业务"}</Button></> : null;
 }
 
-function TenantSetting() {
+function TenantSetting({ federationAvailable = false }: { federationAvailable?: boolean } = {}) {
   const { session } = usePlatformApplication();
   const { user } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const allowed = canManagePublicResource(user, "tenant", "system:tenant:manage");
-  return allowed ? <TenantProfilePage /> : <PageRecovery status="403" />;
+  return allowed ? <TenantProfilePage federationAvailable={federationAvailable} /> : <PageRecovery status="403" />;
 }
 
 function AccountSecurity({ accountBindingAvailable = false }: { accountBindingAvailable?: boolean } = {}) {
@@ -635,7 +635,7 @@ export function createPlatformAdminApplication(input: ApplicationOptions) {
       element: <SaasPage permission="system:tenant:manage"><CommerceOperator /></SaasPage> })) : []),
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
     { path: "/settings/appearance", element: <AccountAppearancePage /> },
-    { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <AccountAppearancePage /> },
+    { path: "/settings/tenant", element: <TenantSetting federationAvailable={Boolean(FederationSettingsPage)} /> }, { path: "/settings/tenant-appearance", element: <AccountAppearancePage /> },
     { path: TENANT_INTEGRATIONS_ROUTE.path, element: <TenantIntegrationsPage /> },
     ...(TenantAiPage ? [{ path: TENANT_AI_SETTINGS_PATH, element: <TenantAiSettings><TenantAiPage /></TenantAiSettings> }] : []),
     { path: "/settings/dispatch", element: <TenantDispatchPage {...options.publicPageContent?.dispatch} /> },

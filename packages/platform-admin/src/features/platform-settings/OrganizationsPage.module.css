@@ -1,0 +1,171 @@
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.headerTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.headerTitle h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.headerTitle span {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.orgCell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.treeIndent {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 36px;
+}
+.treeGuide {
+  position: relative;
+  width: 22px;
+  height: 36px;
+  flex: none;
+}
+.treeGuide::before {
+  content: "";
+  position: absolute;
+  inset-block: -10px;
+  inset-inline-start: 10px;
+  border-inline-start: 1px solid var(--border-subtle);
+}
+.treeBranch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 10px;
+  width: 11px;
+  border-top: 1px solid var(--border-subtle);
+}
+.expandBtn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex: none;
+}
+.expandBtn:hover {
+  background: var(--ux-hover);
+  color: var(--foreground);
+}
+.expandSpacer {
+  width: 22px;
+  flex: none;
+}
+.orgCell :global(.uxd-symbol) {
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
+.orgCopy {
+  min-width: 0;
+}
+.orgCopy strong {
+  display: block;
+  font-size: 13.5px;
+  line-height: 19px;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orgCopy span {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+}
+.actionGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.actionDivider {
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+.tableFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.footerHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.codeLockIcon {
+  color: var(--text-muted);
+}
+.statusRadios {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding-top: 4px;
+}
+.radioOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--foreground);
+}
+.radioOption input {
+  accent-color: var(--accent-solid, var(--accent));
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+.drawerHint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 14px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.drawerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}

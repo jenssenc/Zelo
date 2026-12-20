@@ -1,0 +1,408 @@
+.page {
+  max-width: 1200px;
+  min-width: 0;
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 16px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.header h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.tenantBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.mobilePickers {
+  display: none;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 312px) minmax(0, 1fr);
+  gap: 0;
+  align-items: start;
+}
+.memberCol {
+  min-width: 0;
+  padding-inline-end: 28px;
+}
+.detailCol {
+  min-width: 0;
+  padding-inline-start: 36px;
+  border-inline-start: 1px solid var(--border-subtle);
+}
+.colHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.colTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.colTitle svg {
+  color: var(--text-secondary);
+}
+.colMeta {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.memberSearch {
+  margin-bottom: 12px;
+}
+.memberList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 540px;
+  overflow-y: auto;
+}
+.memberBtn {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--rental-ui-radius-button);
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+  color: var(--foreground);
+  transition: background-color 140ms ease;
+}
+.memberBtn:hover {
+  background: var(--ux-hover);
+}
+.memberBtn[aria-selected="true"] {
+  background: var(--ux-selected);
+}
+.memberBtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.memberAvatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+.memberBtn[aria-selected="true"] .memberAvatar {
+  background: var(--surface);
+  color: var(--accent-strong);
+}
+.memberCopy {
+  min-width: 0;
+  flex: 1;
+}
+.memberCopy strong {
+  display: block;
+  font-size: 13.5px;
+  line-height: 19px;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.memberCopy span {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.memberRole {
+  flex: none;
+  max-width: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.memberCheck {
+  flex: none;
+  color: var(--accent-strong);
+}
+.coreGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 28px;
+}
+.coreCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container);
+  background: var(--surface);
+  cursor: pointer;
+  text-align: start;
+  color: var(--foreground);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.coreCard:hover {
+  border-color: var(--border-strong);
+}
+.coreCard[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.coreCard:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.coreCard :global(.uxd-symbol) {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+.coreCard strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.radioDot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.radioDot[data-checked="true"] {
+  border-color: var(--accent-solid, var(--accent));
+}
+.radioDot[data-checked="true"]::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-solid, var(--accent));
+}
+
+/* 分配详情 */
+.grantPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.grantHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.grantHead h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.relationBar {
+  display: grid;
+  grid-template-columns: auto minmax(90px, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 0 6px;
+}
+.relationMember, .relationCore {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.relationAvatar {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  flex: none;
+  font-size: 16px;
+  font-weight: 600;
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+.relationMember strong, .relationCore strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.relationMember span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.relationCore :global(.uxd-symbol) {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+.relationBridge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.relationLine {
+  flex: 1;
+  border-top: 1px dashed var(--border-strong);
+}
+.factsCard {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container);
+  background: var(--surface-muted);
+}
+.factCol {
+  padding-inline: 16px;
+}
+.factCol:first-child {
+  padding-inline-start: 0;
+}
+.factCol + .factCol {
+  border-inline-start: 1px solid var(--border-subtle);
+}
+.factCol span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.factCol strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.policyBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.policyBox > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ux-jade);
+}
+.policyBox strong {
+  display: block;
+  font-weight: 500;
+  color: var(--foreground);
+}
+.policyBox p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.grantFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-subtle);
+}
+.orgLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent-strong);
+  text-decoration: none;
+}
+.orgLink:hover {
+  text-decoration: underline;
+}
+
+@container admin-content (max-width: 820px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+  .memberCol, .coreSection {
+    display: none;
+  }
+  .detailCol {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+  .mobilePickers {
+    display: grid;
+    gap: 12px;
+    padding-bottom: 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .mobileField {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+  }
+  .mobileField label {
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  .factsCard {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .factCol {
+    padding-inline: 0;
+    border-inline-start: 0 !important;
+  }
+  .grantFooter {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .grantFooter button {
+    width: 100%;
+  }
+}

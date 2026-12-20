@@ -1,10 +1,11 @@
 /** 公共目录选择真实租户/成员和已登记Core；授权命令及原结果由同一Core管理面板处理。 */
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { Blocks, Building2, UserCheck, X } from "lucide-react";
+import { Blocks, Box, Building2, Check, Truck, User, UserCheck, Users, X } from "lucide-react";
 import type { CoreSessionContext } from "@rental-os/core-contracts";
 import type { PlatformTenantSummary, SystemUserRow } from "@rental-os/platform-contracts";
-import { Alert, Button, DataTableStatus, Empty, Result, Select } from "./components/ui";
+import { Alert, Button, DataTableStatus, Empty, Result, SearchField, Select } from "./components/ui";
 import { PageHeading, QueryState } from "./shell";
 import { CoreDeploymentAdmissionPanel, CoreMemberAssignmentPanel, CoreTenantGrantPanel, useCoreManagementApi, useCoreSession } from "./core";
 import { useAdminSession } from "./runtime";
@@ -12,8 +13,131 @@ import { useLocale } from "./app/locale";
 import { usePlatformApplication } from "./application-context";
 import { canManagePublicResource } from "./application-access";
 import ui from "./components/platform/PlatformConsole.module.css";
+import grantStyles from "./components/settings/MemberCoreGrants.module.css";
 
-type Target = { id: string; name: string; label: string; status: "active" | "frozen" | "disabled" };
+type Target = { id: string; name: string; account?: string; roleText?: string; label: string; status: "active" | "frozen" | "disabled" };
+
+function CoreSymbol({ coreId }: { coreId: string }) {
+  if (/multimodal|freight|logistics/i.test(coreId)) return <span className="uxd-symbol" aria-hidden="true"><Truck size={17} /></span>;
+  if (/rental/i.test(coreId)) return <span className="uxd-symbol" data-tone="jade" aria-hidden="true"><Box size={17} /></span>;
+  if (/crm/i.test(coreId)) return <span className="uxd-symbol" data-tone="violet" aria-hidden="true"><Users size={17} /></span>;
+  return <span className="uxd-symbol" aria-hidden="true"><Blocks size={17} /></span>;
+}
+
+function MemberGrantsWorkbench({ cores, targets, loading, error, retry }: {
+  cores: readonly Pick<CoreSessionContext["assignable"][number], "id" | "name" | "version">[];
+  targets: readonly Target[]; loading: boolean; error: unknown; retry: () => unknown;
+}) {
+  const { brandName } = usePlatformApplication(), { locale } = useLocale(), en = locale === "en-US";
+  const { tenant } = useAdminSession();
+  const [params, setParams] = useSearchParams();
+  const [keyword, setKeyword] = useState("");
+  const requestedTarget = params.get("target");
+  const requestedCore = params.get("core");
+  const target = requestedTarget ? targets.find(item => item.id === requestedTarget) : targets[0];
+  const core = requestedCore ? cores.find(item => item.id === requestedCore) : cores[0];
+  const selectionMissing = Boolean(requestedTarget && !target) || Boolean(requestedCore && !core);
+
+  const choose = (key: "target" | "core", value: string | undefined) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value); else next.delete(key);
+    setParams(next);
+  };
+
+  const q = keyword.trim().toLowerCase();
+  const visibleMembers = q ? targets.filter(item => `${item.name} ${item.account ?? ""} ${item.roleText ?? ""}`.toLowerCase().includes(q)) : targets;
+
+  return <div className={grantStyles.page}>
+    <PageHeading title={en ? "Member Core access" : "成员 Core 分配"} brandName={brandName} />
+    <header className={grantStyles.header}>
+      <h2>{en ? "Member Core access" : "成员 Core 分配"}</h2>
+      {tenant?.tenantName && <span className={grantStyles.tenantBadge}><Building2 size={14} aria-hidden="true" />{tenant.tenantName}</span>}
+    </header>
+    <QueryState loading={loading} error={error} onRetry={retry}>
+      {selectionMissing && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
+        title={en ? "The selection is outside the current authorized directory. Choose it again." : "所选对象不在当前授权目录中，请重新选择。"} />}
+      {!error && !loading && (!cores.length
+        ? <section className={ui.panelCard}><div className={ui.stateCard}>
+          <span className={ui.stateIcon}><Blocks size={20} strokeWidth={1.75} aria-hidden="true" /></span>
+          <Empty description={en ? "Ask your SaaS administrator to enable a Core for this tenant." : "请联系 SaaS 管理员为租户开通业务 Core。"} />
+        </div></section>
+        : !targets.length ? <section className={ui.panelCard}><div className={ui.panelBody}>
+          <Empty description={en ? "No authorized directory entries." : "当前没有可管理的成员账号。"} />
+        </div></section>
+        : <>
+          <div className={grantStyles.mobilePickers}>
+            <div className={grantStyles.mobileField}>
+              <label>{en ? "Member" : "成员"}</label>
+              <Select<string> showSearch={{ optionFilterProp: "label" }} style={{ width: "100%" }}
+                aria-label={en ? "Member" : "选择成员"} value={target?.id}
+                options={targets.map(item => ({ value: item.id, label: item.account ? `${item.name} · ${item.account}` : item.name }))}
+                onChange={value => choose("target", value)} />
+            </div>
+            <div className={grantStyles.mobileField}>
+              <label>{en ? "Business" : "业务"}</label>
+              <Select<string> style={{ width: "100%" }}
+                aria-label={en ? "Business Core" : "已开通的业务"} value={core?.id}
+                options={cores.map(item => ({ value: item.id, label: item.name }))}
+                onChange={value => choose("core", value)} />
+            </div>
+          </div>
+
+          <div className={grantStyles.layout}>
+            <aside className={grantStyles.memberCol} aria-label={en ? "Select member" : "选择成员"}>
+              <div className={grantStyles.colHeader}>
+                <span className={grantStyles.colTitle}><User size={15} aria-hidden="true" />{en ? "Select member" : "选择成员"}</span>
+                <span className={grantStyles.colMeta}>{en ? `${targets.length} members` : `${targets.length} 人`}</span>
+              </div>
+              <div className={grantStyles.memberSearch}>
+                <SearchField label={en ? "Search name or account" : "搜索姓名或账号"} placeholder={en ? "Search name or account" : "搜索姓名或账号"}
+                  value={keyword} onValueChange={setKeyword} />
+              </div>
+              <ul className={grantStyles.memberList} role="listbox" aria-label={en ? "Members" : "成员列表"}>
+                {visibleMembers.map(item => {
+                  const selected = target?.id === item.id;
+                  return <li key={item.id}>
+                    <button type="button" role="option" aria-selected={selected} className={grantStyles.memberBtn}
+                      onClick={() => choose("target", item.id)}>
+                      <span className={grantStyles.memberAvatar} aria-hidden="true">{item.name.slice(0, 1)}</span>
+                      <span className={grantStyles.memberCopy}>
+                        <strong>{item.name}</strong>
+                        {item.account && <span>{item.account}</span>}
+                      </span>
+                      {item.roleText && <span className={grantStyles.memberRole}>{item.roleText}</span>}
+                      {selected && <Check size={15} className={grantStyles.memberCheck} aria-hidden="true" />}
+                    </button>
+                  </li>;
+                })}
+                {!visibleMembers.length && <li style={{ padding: "20px 8px" }}><Empty description={en ? "No matching member" : "没有匹配的成员"} /></li>}
+              </ul>
+            </aside>
+
+            <div className={grantStyles.detailCol}>
+              <section className={grantStyles.coreSection} aria-label={en ? "Enabled businesses" : "已开通的业务"}>
+                <div className={grantStyles.colHeader}>
+                  <span className={grantStyles.colTitle}><Blocks size={15} aria-hidden="true" />{en ? "Enabled businesses" : "已开通的业务"}</span>
+                  <span className={grantStyles.colMeta}>{en ? "Select one to check assignment status" : "选择一项核对分配状态"}</span>
+                </div>
+                <div className={grantStyles.coreGrid} role="radiogroup" aria-label={en ? "Enabled businesses" : "已开通的业务"}>
+                  {cores.map(item => {
+                    const selected = core?.id === item.id;
+                    return <button key={item.id} type="button" role="radio" aria-checked={selected}
+                      className={grantStyles.coreCard} onClick={() => choose("core", item.id)}>
+                      <CoreSymbol coreId={item.id} />
+                      <strong>{item.name}</strong>
+                      <span className={grantStyles.radioDot} data-checked={selected || undefined} aria-hidden="true" />
+                    </button>;
+                  })}
+                </div>
+              </section>
+
+              {!selectionMissing && target && core && <CoreMemberAssignmentPanel member={target} core={core} presentation="member-workbench" />}
+            </div>
+          </div>
+        </>)}
+    </QueryState>
+  </div>;
+}
 
 function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
   audience: "saas" | "tenant"; cores: readonly Pick<CoreSessionContext["assignable"][number], "id" | "name" | "version">[];
@@ -53,7 +177,6 @@ function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
               : en ? "Ask your SaaS administrator to enable a Core for this tenant." : "请联系 SaaS 管理员为租户开通业务 Core。"} />
           </div></section>
           : <>
-            {/* 顶部授权对象与业务 Core 选择工作栏 */}
             <section className={ui.panelCard} aria-label={en ? "Target and Core selection" : "授权对象与 Core 选择"}>
               <div className={ui.panelHeader}>
                 <div className={ui.panelTitleBlock}>
@@ -92,7 +215,6 @@ function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
               </div>
             </section>
 
-            {/* 主体内容：选中后租户授权优先，未选态提供两步引导与快捷选择芯片 */}
             {!targets.length ? <section className={ui.panelCard}><div className={ui.panelBody}>
               <Empty description={en ? "No authorized directory entries." : "当前没有可管理的目录对象。"} />
             </div></section>
@@ -167,8 +289,8 @@ function MemberDirectory() {
     queryFn: ({ signal }) => session.runtime.request<SystemUserRow[]>("/platform/users", { signal }),
     enabled: context.data?.canManageMembers === true, meta: { liveRefresh: false } });
   if (context.data && !context.data.canManageMembers) return <Result status="403" title="403" />;
-  return <AccessDirectory audience="tenant" cores={context.data?.assignable ?? []} targets={(members.data ?? [])
-    .map(item => ({ id: item.id, name: item.displayName, label: `${item.displayName} (${item.account})`, status: item.isActive ? "active" : "disabled" }))}
+  return <MemberGrantsWorkbench cores={context.data?.assignable ?? []} targets={(members.data ?? [])
+    .map(item => ({ id: item.id, name: item.displayName, account: item.account, roleText: item.roleNames?.filter(Boolean)[0], label: `${item.displayName} (${item.account})`, status: item.isActive ? "active" : "disabled" }))}
     loading={context.isPending || !context.error && members.isPending} error={context.error || members.error}
     retry={async () => {
       const current = await context.refetch();

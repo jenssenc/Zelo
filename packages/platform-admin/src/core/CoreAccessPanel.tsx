@@ -1,7 +1,8 @@
 /** 部署准入、租户开通与成员分配共用原管理面；当前状态与原收据分别读取，核对引用按主体和对象保留。 */
 import { useLayoutEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, ShieldCheck, ShieldAlert } from "lucide-react";
+import { Blocks, Box, ChevronDown, ChevronRight, ChevronUp, RefreshCw, ShieldAlert, ShieldCheck, Truck, Users } from "lucide-react";
 import { ChangeCoreDeploymentAdmissionSchema, ChangeMemberCoreAssignmentSchema, ChangeTenantCoreGrantSchema,
   type ChangeMemberCoreAssignment, type ChangeTenantCoreGrant, type CoreDeploymentAdmissionState,
   type CoreSessionContext, type MemberCoreAssignment, type TenantCoreGrant } from "@rental-os/core-contracts";
@@ -12,11 +13,13 @@ import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, Result } f
 import { useCoreManagementApi, coreManagementRejectedBeforeCommit } from "./management-client";
 import { UnsavedChangesGuard } from "../components/UnsavedChangesGuard";
 import { canManagePublicResource } from "../application-access";
+import { canReadOrganizations, PLATFORM_SETTINGS_ROUTES } from "../features/platform-settings/platformSettingsAccess";
 import ui from "../components/platform/PlatformConsole.module.css";
+import grantStyles from "../components/settings/MemberCoreGrants.module.css";
 
 type CoreLabel = { id: string; name: string };
-type Target = { id: string; name: string; status?: "active" | "frozen" | "disabled" };
-type Panel = { kind: "tenant"; tenant: Target; core: CoreLabel } | { kind: "member"; member: Target; core: CoreLabel }
+type Target = { id: string; name: string; account?: string; status?: "active" | "frozen" | "disabled" };
+type Panel = { kind: "tenant"; tenant: Target; core: CoreLabel } | { kind: "member"; member: Target; core: CoreLabel; presentation?: "default" | "member-workbench" }
   | { kind: "deployment"; core: CoreLabel };
 type Original = { kind: "tenant"; input: ChangeTenantCoreGrant } | { kind: "member"; input: ChangeMemberCoreAssignment }
   | { kind: "deployment"; input: ReturnType<typeof ChangeCoreDeploymentAdmissionSchema.parse> };
@@ -62,11 +65,18 @@ function storedOperation(key: string, props: Panel): Original | undefined {
 export function CoreTenantGrantPanel({ tenant, core }: { tenant: Target; core: CoreLabel }) {
   return <CoreAccessPanel kind="tenant" tenant={tenant} core={core} />;
 }
-export function CoreMemberAssignmentPanel({ member, core }: { member: Target; core: CoreLabel }) {
-  return <CoreAccessPanel kind="member" member={member} core={core} />;
+export function CoreMemberAssignmentPanel({ member, core, presentation = "default" }: { member: Target; core: CoreLabel; presentation?: "default" | "member-workbench" }) {
+  return <CoreAccessPanel kind="member" member={member} core={core} presentation={presentation} />;
 }
 export function CoreDeploymentAdmissionPanel({ core }: { core: CoreLabel }) {
   return <CoreAccessPanel kind="deployment" core={core} />;
+}
+
+function CoreBusinessSymbol({ coreId }: { coreId: string }) {
+  if (/multimodal|freight|logistics/i.test(coreId)) return <span className="uxd-symbol" aria-hidden="true"><Truck size={18} /></span>;
+  if (/rental/i.test(coreId)) return <span className="uxd-symbol" data-tone="jade" aria-hidden="true"><Box size={18} /></span>;
+  if (/crm/i.test(coreId)) return <span className="uxd-symbol" data-tone="violet" aria-hidden="true"><Users size={18} /></span>;
+  return <span className="uxd-symbol" aria-hidden="true"><Blocks size={18} /></span>;
 }
 
 function CoreAccessPanel(props: Panel) {
@@ -281,6 +291,91 @@ function CoreAccessEditor(props: Panel) {
   const visibleBlockers = removal.data
     ? (blockersExpanded ? removal.data.blockers : removal.data.blockers.slice(0, 5)) : [];
   const hiddenBlockerCount = removal.data ? Math.max(0, removal.data.blockers.length - visibleBlockers.length) : 0;
+
+  if (props.kind === "member" && props.presentation === "member-workbench") {
+    const canViewOrg = canReadOrganizations(user);
+    return <section className={grantStyles.grantPanel} aria-label={text("分配详情", "Assignment details")}>
+      <UnsavedChangesGuard busy={busy} dirty={Boolean(original)} />
+      <div className={grantStyles.grantHead}>
+        <h3>{text("分配详情", "Assignment details")}</h3>
+        <Button type="text" size="small" icon={<RefreshCw size={14} />} disabled={busy || query.isFetching}
+          onClick={() => { void retryRead().catch(() => undefined); }}>
+          {text("刷新", "Refresh")}
+        </Button>
+      </div>
+      <QueryState loading={query.isPending} error={query.error} onRetry={retryRead}>
+        <div className={grantStyles.relationBar}>
+          <div className={grantStyles.relationMember}>
+            <span className={grantStyles.relationAvatar} aria-hidden="true">{target.name.slice(0, 1)}</span>
+            <div>
+              <strong>{target.name}</strong>
+              {target.account && <span>{target.account}</span>}
+            </div>
+          </div>
+          <div className={grantStyles.relationBridge}>
+            <span className={grantStyles.relationLine} aria-hidden="true" />
+            <DataTableStatus tone={enabled ? "success" : "neutral"}>{state}</DataTableStatus>
+            <span className={grantStyles.relationLine} aria-hidden="true" />
+          </div>
+          <div className={grantStyles.relationCore}>
+            <CoreBusinessSymbol coreId={props.core.id} />
+            <strong>{props.core.name}</strong>
+          </div>
+        </div>
+
+        <div className={grantStyles.factsCard}>
+          <div className={grantStyles.factCol}>
+            <span>{text("成员状态", "Member status")}</span>
+            <strong>{targetStatusText}</strong>
+          </div>
+          <div className={grantStyles.factCol}>
+            <span>{text("当前分配", "Current assignment")}</span>
+            <strong>{state}</strong>
+          </div>
+          <div className={grantStyles.factCol}>
+            <span>{text("当前修订", "Current revision")}</span>
+            <strong>{fact ? `v${fact.revision}` : "—"}</strong>
+          </div>
+        </div>
+
+        <div className={grantStyles.policyBox}>
+          <ShieldCheck size={16} aria-hidden="true" />
+          <div>
+            <strong>{text("成员仍需相应的角色权限与业务空间，才能查看或办理业务。", "Members still need matching role permissions and workspaces to view or handle business records.")}</strong>
+            <p>{enabled
+              ? text(`撤回后，${target.name}将不能再进入${props.core.name}，原业务记录会保留。`, `After revocation, ${target.name} can no longer enter ${props.core.name}. Historical records are preserved.`)
+              : text(`分配后，${target.name}可在其获权角色与空间内进入${props.core.name}。`, `After assignment, ${target.name} can enter ${props.core.name} within authorized roles and workspaces.`)}</p>
+          </div>
+        </div>
+
+        {!targetActive.current && <Alert type="warning" title={text("成员账号已停用", "The member account is disabled")}
+          description={text("原 Core 分配记录保留，恢复账号后按当前分配与权限使用。", "Core assignment records are retained. Restore the account to use its current assignments and permissions.")} />}
+        {refreshFailure && <Alert type="warning" title={receipt
+          ? text("操作已记录，最新状态尚未读到", "The operation is recorded. The latest state is unavailable.")
+          : text("最新状态尚未读到", "The latest state is unavailable.")}
+          action={<ActionButton label={text("重新读取", "Read again")} intent="refresh" pending={busy} onAction={retryRead} />} />}
+        {failureMessage && !original && <Alert type="error" title={failureMessage} />}
+        {original && <div className={ui.boundaryCard}>
+          <div className={ui.boundaryBody} style={{ width: "100%", gap: 8 }}>
+            <Alert type="warning" title={failureMessage ?? text("本次操作等待核对", "This operation needs confirmation")}
+              description={text("请先核对原操作。重新进入本页会保留核对编号。", "Read the original operation first. The reference is retained when you reopen this view.")} />
+            <div className={ui.panelActions} style={{ justifyContent: "space-between", width: "100%" }}>
+              <span className={ui.monoCode}>{text("核对编号", "Reference")}：{original.input.operationId}</span>
+              <ActionButton label={text("核对原操作", "Read original operation")} intent="review" pending={busy} onAction={reconcile} />
+            </div>
+          </div>
+        </div>}
+        {receipt && <p className={ui.panelSubtitle}>{text("原操作已提交，请以当前状态的最新读取为准。", "The original operation is recorded. Use the latest current-state read.")}</p>}
+
+        <div className={grantStyles.grantFooter}>
+          {canViewOrg ? <Link to={PLATFORM_SETTINGS_ROUTES.organizations.path} className={grantStyles.orgLink}>
+            {text("查看所属组织", "View organizations")}<ChevronRight size={14} aria-hidden="true" />
+          </Link> : <span />}
+          {primaryAction}
+        </div>
+      </QueryState>
+    </section>;
+  }
 
   return <section className={ui.panelCard} aria-label={titleText}>
     <UnsavedChangesGuard busy={busy} dirty={Boolean(original)} />
