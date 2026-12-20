@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CoreList, CorePage, Form, Input, Select, UnsavedChangesGuard,
   useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection } from "@rental-os/platform-admin/ui";
+import { DataTableStatus, FormSection } from "@rental-os/platform-admin/ui";
+import "./crm-admin.css";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { contactPointPermissions } from "./contact-points";
@@ -198,37 +199,39 @@ function Contacts({ customerId, tenantId, userId }: { customerId: string; tenant
         description={journal.pending.operationId} />}
       {failure && <Alert type="warning" title={text("操作未完成，请核对输入、权限或原结果", "Check input, permission or the original result")} />}
       {saved && <Alert type="success" title={text("保存已确认", "Save confirmed")} />}
-      {editing && !customer.error && !list.error && <FormSection title={editing === "new" ? text("新建联系人", "New contact") : text("编辑联系人", "Edit contact")}>
-        {editing === "new" && <Select aria-label={text("自然人来源", "Person source")} value={reuse ? "existing" : "new"}
-          disabled={!editable} options={[{ value: "new", label: text("新建自然人", "New person") }, { value: "existing", label: text("引用已核明的自然人", "Use a verified person") }]}
-          onChange={value => { setReuse(value === "existing"); setSource(undefined); setContactSearch(""); form.setFieldsValue({ sourceCustomerId: undefined, sourceContactId: undefined }); }} />}
-        {editing === "new" && reuse && <>
-          <Form.Item name="sourceCustomerId" label={text("来源客户", "Source customer")} rules={[{ required: true }]}>
-            <Select showSearch filterOption={false} placeholder={text("输入客户名称搜索", "Search by customer name")} disabled={!editable}
-              loading={sources.isFetching} onSearch={value => setSourceSearch(value.slice(0, 160))}
-              options={[...eligibleSources, ...(source && !eligibleSources.some(row => row.id === source.id) ? [source] : [])]
-                .map(row => ({ value: row.id, label: row.name }))}
-              onChange={value => {
-                setSource(eligibleSources.find(row => row.id === value) ?? (source?.id === value ? source : undefined));
-                setContactSearch(""); form.setFieldValue("sourceContactId", undefined);
-              }} />
+      {editing && !customer.error && !list.error && <div className="crm-uxd-card" style={{ marginBottom: 16 }}><FormSection title={editing === "new" ? text("新建联系人", "New contact") : text("编辑联系人", "Edit contact")}>
+        <div className="crm-uxd-form-grid">
+          {editing === "new" && <div className="crm-uxd-form-full" style={{ marginBottom: 12 }}><Select aria-label={text("自然人来源", "Person source")} value={reuse ? "existing" : "new"}
+            disabled={!editable} options={[{ value: "new", label: text("新建自然人", "New person") }, { value: "existing", label: text("引用已核明的自然人", "Use a verified person") }]}
+            onChange={value => { setReuse(value === "existing"); setSource(undefined); setContactSearch(""); form.setFieldsValue({ sourceCustomerId: undefined, sourceContactId: undefined }); }} /></div>}
+          {editing === "new" && reuse && <>
+            <Form.Item name="sourceCustomerId" label={text("来源客户", "Source customer")} rules={[{ required: true }]}>
+              <Select showSearch filterOption={false} placeholder={text("输入客户名称搜索", "Search by customer name")} disabled={!editable}
+                loading={sources.isFetching} onSearch={value => setSourceSearch(value.slice(0, 160))}
+                options={[...eligibleSources, ...(source && !eligibleSources.some(row => row.id === source.id) ? [source] : [])]
+                  .map(row => ({ value: row.id, label: row.name }))}
+                onChange={value => {
+                  setSource(eligibleSources.find(row => row.id === value) ?? (source?.id === value ? source : undefined));
+                  setContactSearch(""); form.setFieldValue("sourceContactId", undefined);
+                }} />
+            </Form.Item>
+            {source?.kind === "organization" && <Form.Item name="sourceContactId" label={text("来源联系人", "Source contact")} rules={[{ required: true }]}>
+              <Select showSearch filterOption={false} disabled={!editable} loading={sourceContacts.isFetching}
+                onSearch={value => setContactSearch(value.slice(0, 160))}
+                options={sourceContacts.data?.rows.map(row => ({ value: row.id, label: row.displayName }))} />
+            </Form.Item>}
+          </>}
+          <Form.Item name="displayName" label={text("称呼", "Display name")} rules={[{ required: true, whitespace: true, max: 160 }]}>
+            <Input maxLength={160} disabled={!editable} />
           </Form.Item>
-          {source?.kind === "organization" && <Form.Item name="sourceContactId" label={text("来源联系人", "Source contact")} rules={[{ required: true }]}>
-            <Select showSearch filterOption={false} disabled={!editable} loading={sourceContacts.isFetching}
-              onSearch={value => setContactSearch(value.slice(0, 160))}
-              options={sourceContacts.data?.rows.map(row => ({ value: row.id, label: row.displayName }))} />
+          <Form.Item name="title" label={text("职务", "Job title")}><Input maxLength={120} disabled={!editable} /></Form.Item>
+          <Form.Item name="role" label={text("业务角色", "Business role")}><Input maxLength={80} disabled={!editable} /></Form.Item>
+          {editing !== "new" && <Form.Item name="status" label={text("关系状态", "Relationship status")}>
+            <Select disabled={!editable} options={[{ value: "active", label: text("有效", "Active") }, { value: "ended", label: text("结束关系", "End relationship") }]} />
           </Form.Item>}
-        </>}
-        <Form.Item name="displayName" label={text("称呼", "Display name")} rules={[{ required: true, whitespace: true, max: 160 }]}>
-          <Input maxLength={160} disabled={!editable} />
-        </Form.Item>
-        <Form.Item name="title" label={text("职务", "Job title")}><Input maxLength={120} disabled={!editable} /></Form.Item>
-        <Form.Item name="role" label={text("业务角色", "Business role")}><Input maxLength={80} disabled={!editable} /></Form.Item>
-        {editing !== "new" && <Form.Item name="status" label={text("关系状态", "Relationship status")}>
-          <Select disabled={!editable} options={[{ value: "active", label: text("有效", "Active") }, { value: "ended", label: text("结束关系", "End relationship") }]} />
-        </Form.Item>}
+        </div>
         <Button disabled={editor.busy || checking} onClick={() => { form.resetFields(); setEditing(undefined); editor.markClean(); }}>{text("取消编辑", "Cancel edit")}</Button>
-      </FormSection>}
+      </FormSection></div>}
       <CoreList<CrmContact> query={list} queryKey={key} rowKey="id"
         pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
         controls={<Select aria-label={text("关系状态", "Relationship status")} value={status}
@@ -236,18 +239,18 @@ function Contacts({ customerId, tenantId, userId }: { customerId: string; tenant
           onChange={next => { setStatus(next); setOffset(0); }} />}
         columns={[
           { title: text("称呼", "Display name"), dataIndex: "displayName" },
-          { title: text("职务", "Job title"), dataIndex: "title" },
-          { title: text("业务角色", "Business role"), dataIndex: "role" },
-          { title: text("关系状态", "Status"), key: "status", render: (_, row) => row.endedAt ? text("已结束", "Ended") : text("有效", "Active") },
-          { title: text("操作", "Actions"), key: "actions", render: (_, row) => <>
+          { title: text("职务", "Job title"), dataIndex: "title", render: value => value || "—" },
+          { title: text("业务角色", "Business role"), dataIndex: "role", render: value => value || "—" },
+          { title: text("关系状态", "Status"), key: "status", render: (_, row) => <DataTableStatus variant="soft" tone={row.endedAt ? "neutral" : "success"}>{row.endedAt ? text("已结束", "Ended") : text("有效", "Active")}</DataTableStatus> },
+          { title: text("操作", "Actions"), key: "actions", render: (_, row) => <span className="crm-uxd-row-actions">
             {!customer.error && host.canAccess(CRM_CORE_ID, contactPointPermissions(true)) &&
-              <Button onClick={() => host.navigate(resolveCorePageLocation(host.pages, {
+              <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => host.navigate(resolveCorePageLocation(host.pages, {
                 coreId: CRM_CORE_ID, pageId: "contact-contact-points", params: { customerId, contactId: row.id }
               }))}>{text("联系方式与偏好", "Contact points and preferences")}</Button>}
             {!row.endedAt && !editing && !customer.data?.archived
               && !customer.error && !journal.pending && !journal.blocked && host.canAccess(CRM_CORE_ID, writePermission("update"))
-              && <Button onClick={() => open(row)}>{text("编辑", "Edit")}</Button>}
-          </> }
+              && <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => open(row)}>{text("编辑", "Edit")}</Button>}
+          </span> }
         ]} />
     </CorePage>
   </Form>;
