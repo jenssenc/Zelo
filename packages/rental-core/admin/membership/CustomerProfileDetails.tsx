@@ -1369,6 +1369,7 @@ export function CustomerProfileDetails({
                 busy={overview.isFetching}
               >
                 <Tabs
+                  className="uxd-section-tabs"
                   aria-label={t("个人会员资料")}
                   destroyOnHidden={false}
                   activeKey={activeTab}

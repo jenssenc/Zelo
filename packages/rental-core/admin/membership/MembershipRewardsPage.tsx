@@ -8,6 +8,7 @@ import {
 import { CustomerPreview } from "./CustomerPreview";
 import {
   DataTableMoney,
+  DataTableStatus,
   ListFilters,
   ListSection,
   SaveButton,
@@ -16,7 +17,6 @@ import {
 import { formatRentalMoney } from "@rental-os/rental-core";
 import type { GrantRentalRewardRequest, RentalRewardLedgerEntry } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tag } from "antd";
 import { App } from "@rental-os/platform-admin/ui";
 import {
   Alert,
@@ -172,6 +172,7 @@ function MembershipRewardsWorkspace({ scope }: { scope: string }) {
         children={null}
       />
       <Tabs
+        className="uxd-section-tabs"
         activeKey={view}
         onChange={setView}
         aria-label={t("会员激励")}
@@ -304,7 +305,7 @@ function MembershipRewardsWorkspace({ scope }: { scope: string }) {
                         title: t("状态"),
                         dataIndex: "status",
                         render: (value) => (
-                          <Tag color={value === "granted" ? "success" : "default"}>
+                          <DataTableStatus variant="soft" tone={value === "granted" ? "success" : "neutral"}>
                             {t(
                               value === "granted"
                                 ? "已发放"
@@ -312,7 +313,7 @@ function MembershipRewardsWorkspace({ scope }: { scope: string }) {
                                   ? "已撤销"
                                   : value,
                             )}
-                          </Tag>
+                          </DataTableStatus>
                         ),
                       },
                       { title: t("原因"), dataIndex: "reason" },

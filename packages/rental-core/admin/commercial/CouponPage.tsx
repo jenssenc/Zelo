@@ -2,6 +2,7 @@ import {
   ADMIN_TABLE_COLUMN_WIDTH,
   App,
   Button,
+  DataTableStatus,
   DataTableText,
   DatePicker,
   EditOutlined,
@@ -27,7 +28,7 @@ import type {
 } from "@rental-os/rental-core";
 import { formatRentalMoney, rentalCurrencySymbol } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Tag, Typography } from "antd";
+import { Col, InputNumber, Row, Typography } from "antd";
 
 import dayjs from "dayjs";
 import { useMemo, useRef, useState } from "react";
@@ -363,6 +364,7 @@ function CouponWorkspace() {
         }
       />
       <Tabs
+        className="uxd-section-tabs"
         activeKey={view}
         onChange={setView}
         aria-label={t("优惠券")}
@@ -488,13 +490,14 @@ function CouponWorkspace() {
                         title: t("状态"),
                         dataIndex: "status",
                         render: (value) => (
-                          <Tag
-                            color={
+                          <DataTableStatus
+                            variant="soft"
+                            tone={
                               value === "active"
                                 ? "success"
                                 : value === "draft" || value === "scheduled"
-                                  ? "gold"
-                                  : "default"
+                                  ? "warning"
+                                  : "neutral"
                             }
                           >
                             {
@@ -507,7 +510,7 @@ function CouponWorkspace() {
                                 void: t("已作废"),
                               }[value as RentalCouponTemplate["status"]]
                             }
-                          </Tag>
+                          </DataTableStatus>
                         ),
                       },
                       {
@@ -582,15 +585,16 @@ function CouponWorkspace() {
                         title: t("状态"),
                         dataIndex: "status",
                         render: (value) => (
-                          <Tag
-                            color={
+                          <DataTableStatus
+                            variant="soft"
+                            tone={
                               value === "claimed"
-                                ? "blue"
+                                ? "info"
                                 : value === "locked"
-                                  ? "gold"
+                                  ? "warning"
                                   : value === "redeemed"
                                     ? "success"
-                                    : "default"
+                                    : "neutral"
                             }
                           >
                             {t(
@@ -602,7 +606,7 @@ function CouponWorkspace() {
                                 expired: "已过期",
                               }[value as string] ?? value,
                             )}
-                          </Tag>
+                          </DataTableStatus>
                         ),
                       },
                       {

@@ -11,7 +11,7 @@ import {
   saveMemberCardFace,
   type MemberCardFace,
 } from "./memberCardAppearance";
-import { DataTableText, ListFilters, useListFilter } from "@rental-os/platform-admin/ui";
+import { DataTableStatus, DataTableText, ListFilters, useListFilter } from "@rental-os/platform-admin/ui";
 import type {
   CustomerMembershipBenefit,
   CustomerMembershipPlan,
@@ -19,7 +19,7 @@ import type {
   SaveCustomerMembershipPlanRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Col, InputNumber, Row, Space, Tag } from "antd";
+import { Card, Col, InputNumber, Row, Space } from "antd";
 import { FormSection, ListSection, App } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
@@ -370,9 +370,10 @@ function MembershipPlanWorkspace({ scope }: { scope: string }) {
               title: t("状态"),
               dataIndex: "status",
               render: (value) => (
-                <Tag
-                  color={
-                    value === "active" ? "success" : value === "disabled" ? "error" : "default"
+                <DataTableStatus
+                  variant="soft"
+                  tone={
+                    value === "active" ? "success" : value === "disabled" ? "error" : "neutral"
                   }
                 >
                   {value === "active"
@@ -380,7 +381,7 @@ function MembershipPlanWorkspace({ scope }: { scope: string }) {
                     : value === "disabled"
                       ? t("已停用")
                       : t("草稿")}
-                </Tag>
+                </DataTableStatus>
               ),
             },
             {
@@ -832,9 +833,10 @@ function MembershipPlanWorkspace({ scope }: { scope: string }) {
               title: t("状态"),
               dataIndex: "status",
               render: (value) => (
-                <Tag
-                  color={
-                    value === "published" ? "success" : value === "disabled" ? "error" : "default"
+                <DataTableStatus
+                  variant="soft"
+                  tone={
+                    value === "published" ? "success" : value === "disabled" ? "error" : "neutral"
                   }
                 >
                   {value === "published"
@@ -842,7 +844,7 @@ function MembershipPlanWorkspace({ scope }: { scope: string }) {
                     : value === "disabled"
                       ? t("已停用")
                       : t("草稿")}
-                </Tag>
+                </DataTableStatus>
               ),
             },
             {

@@ -164,7 +164,7 @@ function PlatformFlow({ code, session, locked, dirty, onDirty, afterWrite }: {
           setFill({ candidate, versionId: version.id }); setMode('versions'); setEditorDirty(true);
         } else { setFill({ candidate }); setMode('create'); setEditorDirty(true); }
       }} />}
-    {view.catalog && <Tabs activeKey={mode} onChange={value => { if (!locked && !dirty) setMode(value as 'versions' | 'create'); }}
+    {view.catalog && <Tabs className="uxd-section-tabs" activeKey={mode} onChange={value => { if (!locked && !dirty) setMode(value as 'versions' | 'create'); }}
       items={[{ key: 'versions', label: t('版本与草稿'), disabled: locked || dirty },
         { key: 'create', label: t('新品类草稿'), disabled: locked || dirty || !view.catalog.dynamicCreationEnabled || !auth.hasPermission(P.edit) }]} />}
     {mode === 'create' && view.catalog && <CreationForm session={session} locked={locked} onDirty={setEditorDirty} afterWrite={afterWrite}
@@ -437,7 +437,7 @@ function DraftForm({ version, session, locked, onDirty, afterWrite, candidate }:
       } } });
   };
   return <div className={styles.stack}>
-    <Tabs activeKey={section} onChange={value => { if (!locked) setSection(value as CategoryDraftSection); }}
+    <Tabs className="uxd-section-tabs" activeKey={section} onChange={value => { if (!locked) setSection(value as CategoryDraftSection); }}
       items={CATEGORY_DRAFT_SECTIONS.map(key => ({ key, label: `${t(sectionLabels[key])}${drafts[key].dirty ? ` · ${t('未保存')}` : ''}`, disabled: locked }))} />
     {current.conflict && <Alert type="warning" title={t('此页签原修订已变化，本地输入已保留。请先重新核对。')} />}
     <Form layout="vertical" disabled={locked || !auth.hasPermission(P.edit)}>
@@ -684,7 +684,7 @@ function WorkspaceFlow({ session, locked, dirty, onDirty, scopeKey, afterWrite }
       {!preview.businessCompatibility.valid && <Alert type="warning" title={t('经营资料尚不兼容目标版本。')}
         description={preview.businessCompatibility.blockers.map(row => row.message).join('；')} />}
       {!preview.adoptionImplemented && <p className={styles.help}>{t('当前部署未开放采用，可继续核对与保存准备资料。')}</p>}
-      <Tabs activeKey={tab} items={[{ key: 'item_group', label: t('型号资料') }, { key: 'asset', label: t('资产资料') }, { key: 'capabilities', label: t('能力配置') }]}
+      <Tabs className="uxd-section-tabs" activeKey={tab} items={[{ key: 'item_group', label: t('型号资料') }, { key: 'asset', label: t('资产资料') }, { key: 'capabilities', label: t('能力配置') }]}
         onChange={value => { if (locked) return; const next = value as typeof tab; setTab(next); setCursors([undefined]);
           if (next !== 'capabilities') session.readEntities(next, undefined, search).catch(() => undefined); }} />
       {tab !== 'capabilities' ? <div className={styles.stack}>

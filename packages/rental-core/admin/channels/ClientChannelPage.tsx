@@ -592,6 +592,7 @@ export function ClientChannelPage() {
       actions={action ? [action] : []}
       note={{ title: t("一份通用配置，多端共用"), description: t("品牌、客服、协议正文/版本、帮助与发布服务由小程序、APP 和官网共用；微信 AppID/AppSecret 是微信渠道专有；站点标语、Hero、辅助色、页脚与 SEO 是官网专有。协议正文在客户端内直接渲染，请填写正文而不仅是外链。") }}
       view={<Tabs
+        className="uxd-section-tabs"
         key={scope}
         activeKey={activeTab}
         onChange={setActiveTab}

@@ -48,7 +48,7 @@ export function LeadConversionRecordChoices({ leadId, capabilities, value, onCha
   const count = kind === "activity" ? value.activities.length : value.attachments.length;
   return <FormSection title={text("活动与附件逐条交接", "Activity and attachment handoff")}>
     <Alert type="info" title={text("未选记录留在原线索。选中活动只交接当前版本；其附件须另选。每类最多50条。", "Unselected records stay on the lead. Activity handoff covers the selected revision; select attachments separately. Up to 50 of each.")} />
-    <Tabs activeKey={kind} onChange={next => { setKind(next as typeof kind); setAfter(undefined); }} items={[
+    <Tabs className="uxd-section-tabs" activeKey={kind} onChange={next => { setKind(next as typeof kind); setAfter(undefined); }} items={[
       ...(capabilities.activities ? [{ key: "activity", label: text("活动", "Activities") }] : []),
       ...(capabilities.attachments ? [{ key: "attachment", label: text("附件", "Attachments") }] : [])
     ]} />
@@ -120,7 +120,7 @@ function History() {
     { id: "refresh", kind: "command", intent: "review", label: text("重新读取", "Reload"), disabled: query.isFetching || !available,
       execute: async () => { const result = await query.refetch(); if (result.error) throw result.error; } }
   ]}>
-    <Tabs activeKey={kind} onChange={next => { setKind(next as typeof kind); setAfter(undefined); }} items={[
+    <Tabs className="uxd-section-tabs" activeKey={kind} onChange={next => { setKind(next as typeof kind); setAfter(undefined); }} items={[
       ...(can("activity", "read") ? [{ key: "activity", label: text("活动", "Activities") }] : []),
       ...(can("attachment", "read") ? [{ key: "attachment", label: text("附件", "Attachments") }] : [])
     ]} />

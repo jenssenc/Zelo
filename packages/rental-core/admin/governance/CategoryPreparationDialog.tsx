@@ -254,7 +254,7 @@ function CategoryPreparationDialog({ workspaceId, scopeKey, epoch, canPrepare }:
               {(batch.error || localError) && <Alert type="error" showIcon title={t(batch.error || localError)} />}
               {batch.phase === "unknown" && <Alert type="warning" showIcon title={t("保存结果待核对，原请求和输入已保留")} description={t("请核对结果或重试原请求，暂不能继续编辑或切换目标。")} />}
               <Typography.Text type="secondary">{t("已准备 {saved} 条，本地待保存 {pending} 条", { saved: savedCount ?? t("待核实"), pending: pendingCount })}</Typography.Text>
-              <Tabs className="standalone-tabs" activeKey={tab} items={[{ key: "item_group", label: t("型号资料") }, { key: "asset", label: t("资产资料") }, { key: "capabilities", label: t("能力配置") }]} onChange={(key) => { if (locked) return; setTab(key); if (key !== "capabilities") setScope(key as typeof scope); setEntityId(undefined); setCursors([undefined]); setSearch(""); setSearchInput(""); }} />
+              <Tabs className="standalone-tabs uxd-section-tabs" activeKey={tab} items={[{ key: "item_group", label: t("型号资料") }, { key: "asset", label: t("资产资料") }, { key: "capabilities", label: t("能力配置") }]} onChange={(key) => { if (locked) return; setTab(key); if (key !== "capabilities") setScope(key as typeof scope); setEntityId(undefined); setCursors([undefined]); setSearch(""); setSearchInput(""); }} />
               <ContentTransition value={tab}>{tab === "capabilities" ? <>
                 <Typography.Text type="secondary">{t("准备配置不会改变当前营业；新增必选能力须明确选择准备启用，仅在采用成功时生效。")}</Typography.Text>
                 {preparationCapabilityDefinitions(preview.data).map((definition) => {

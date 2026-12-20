@@ -13,7 +13,7 @@ import type {
   CustomerMembershipReviewStatus,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Space, Tag } from "antd";
+import { Space } from "antd";
 import {
   ActionButton,
   DataTableRowActions,
@@ -25,11 +25,13 @@ import {
 import {
   Alert,
   Button,
+  DataTableStatus,
   DataTableText,
   Form,
   Input,
   Select,
   Table,
+  type DataTableStatusTone,
 } from "@rental-os/platform-admin/ui";
 import { useEffect, useRef, useState } from "react";
 import { ClipboardCheck, FileText } from "lucide-react";
@@ -41,12 +43,12 @@ import { InsightMetrics } from "./MembershipInsights";
 import { RecordFacts } from "@rental-os/platform-admin/ui";
 import { useModalDismissal } from "@rental-os/platform-admin/ui";
 
-const statusMeta: Record<CustomerMembershipReviewStatus, { text: string; color: string }> = {
-  pending: { text: "待审核", color: "processing" },
-  approved: { text: "已通过", color: "success" },
-  rejected: { text: "已拒绝", color: "error" },
-  supplement_required: { text: "待补件", color: "warning" },
-  cancelled: { text: "已取消", color: "default" },
+const statusMeta: Record<CustomerMembershipReviewStatus, { text: string; tone: DataTableStatusTone }> = {
+  pending: { text: "待审核", tone: "info" },
+  approved: { text: "已通过", tone: "success" },
+  rejected: { text: "已拒绝", tone: "error" },
+  supplement_required: { text: "待补件", tone: "warning" },
+  cancelled: { text: "已取消", tone: "neutral" },
 };
 const typeText: Record<string, string> = {
   registration: "个人会员注册",
@@ -368,7 +370,7 @@ function MembershipReviewWorkspace() {
               {
                 title: t("状态"),
                 render: (_, row) => (
-                  <Tag color={statusMeta[row.status].color}>{t(statusMeta[row.status].text)}</Tag>
+                  <DataTableStatus variant="soft" tone={statusMeta[row.status].tone}>{t(statusMeta[row.status].text)}</DataTableStatus>
                 ),
               },
               {
@@ -544,9 +546,9 @@ function MembershipReviewWorkspace() {
                     key: "status",
                     label: "审核状态",
                     value: (
-                      <Tag color={statusMeta[detailTarget.status].color}>
+                      <DataTableStatus variant="soft" tone={statusMeta[detailTarget.status].tone}>
                         {t(statusMeta[detailTarget.status].text)}
-                      </Tag>
+                      </DataTableStatus>
                     ),
                   },
                   {

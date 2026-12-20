@@ -195,7 +195,7 @@ function AcquisitionsBody(context: RentalCatalogPageContext & { acquisitionId: s
             if (!page || !live.current.host.canAccess(target.coreId, page.definition.permissions)) return;
             live.current.host.navigate(`${resolveCorePageLocation(live.current.host.pages, target)}?${new URLSearchParams({ acquisitionId: record.id })}`);
           }}>{t("查看或登记经营批次")}</Button>}
-          <Tabs activeKey={tab} onChange={setTab} items={[
+          <Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[
             { key: "lines", label: t("凭证行"), children: lineTable(record) },
             { key: "links", label: t("原接收关联"), children: <Table rowKey="id" dataSource={record.links} pagination={{ pageSize: 10 }} columns={[
               { title: t("原接收来源"), render: (_value, row) => row.source.assetNo ?? row.source.label },

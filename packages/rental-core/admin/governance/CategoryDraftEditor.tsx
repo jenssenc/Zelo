@@ -251,7 +251,7 @@ export function CategoryDraftEditor({ code, initial, editable, canPublish, saved
   return <Modal presentation="side" title={`${t("品类版本")} ${version.versionLabel} · ${t("修订")} ${version.revision}`} open={dismissal.visible} afterClose={dismissal.afterClose} footer={null} width="min(1280px, 96vw)" mask={{ closable: false }} onCancel={() => { if (!busy) guarded(dismissal.dismiss); }}>
     <UnsavedChangesGuard dirty={hasUnsavedInput} busy={busy} />
     <Alert type="info" showIcon title={t("每个页签只保存自己的草稿；保存不会发布或改变经营空间。已发布版本只读。")} />
-    <Tabs activeKey={section} onChange={key => navigate(key as CategoryDraftSection)} items={CATEGORY_DRAFT_SECTIONS.map(key => ({ key,
+    <Tabs className="uxd-section-tabs" activeKey={section} onChange={key => navigate(key as CategoryDraftSection)} items={CATEGORY_DRAFT_SECTIONS.map(key => ({ key,
       label: `${t(titles[key])}${categorySectionHasInput(drafts[key]) ? ` · ${t("未保存")}` : ""}` }))} />
     <ContentTransition value={section}><Form form={form} layout="vertical">{visited.map(key => <div key={`${key}:${drafts[key].generation}`} hidden={section !== key}
       role="tabpanel" aria-label={t(titles[key])} data-category-draft-section={key}>

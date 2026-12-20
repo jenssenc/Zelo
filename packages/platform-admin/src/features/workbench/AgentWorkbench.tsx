@@ -279,8 +279,7 @@ export function AssistantDirectory({ compact = false }: { compact?: boolean }) {
     </div>}
     <div className="agent-role-list" data-compact={compact || undefined}>
       {list.map(role => <article key={role.id}>
-        <div className="agent-role-heading"><RoleMark role={role} /><PinAction role={role} /></div>
-        <h3>{role.name}</h3>
+        <div className="agent-role-heading"><RoleMark role={role} /><h3>{role.name}</h3><PinAction role={role} /></div>
         <p>{role.description}</p>
         {!compact && <div className="agent-role-tags">{role.skills.filter(item => directory.isCurrent(item)).map(skill =>
           <span key={agentCapabilityKey(skill)}>{agentCapabilityLabel(skill, role.skills, locale, businessNames?.[skill.coreId])}</span>)}</div>}

@@ -53,7 +53,7 @@ export default function AutomationDesignPreview({ example }: { example: "rules" 
       footerActions={<Button disabled type="text">{text("请求取消", "Request cancellation")}</Button>} />
   </> : <>
     <div className={`${styles.overviewBar} page-toolbar-view`}>
-      <Tabs activeKey="rules" onChange={key => { if (key === "run") show(true); }}
+      <Tabs className="uxd-section-tabs" activeKey="rules" onChange={key => { if (key === "run") show(true); }}
         items={[{ key: "rules", label: text("规则", "Rules") }, { key: "run", label: text("执行详情示例", "Example run") }]} />
       <div className={styles.actions}>{label}{exit}</div>
     </div>

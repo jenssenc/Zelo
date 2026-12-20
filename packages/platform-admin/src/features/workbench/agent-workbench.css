@@ -335,10 +335,13 @@
 .agent-role-mark[data-icon="inventory"] { color: light-dark(#306966, #91d3c9); background: light-dark(#e6f3ef, #233937); }
 .agent-role-mark[data-icon="chart"] { color: light-dark(#5355a2, #bbbdf9); background: light-dark(#eeeffd, #303253); }
 .agent-role-mark .rental-animated-icon { font-size: inherit; }
-.agent-role-list h3 { margin-top: var(--space-4); }
+.agent-role-list:not([data-compact]) .agent-role-heading { flex-wrap: nowrap; justify-content: flex-start; }
+.agent-role-list:not([data-compact]) .agent-role-heading h3 { margin-top: 0; flex: 1 1 auto; min-width: 0; }
+.agent-role-list:not([data-compact]) p { margin-top: var(--space-3); }
 .agent-role-list footer {
   margin-top: auto;
-  padding-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle, var(--border));
   color: var(--text-secondary);
   font-size: var(--text-xs);
   gap: var(--space-1);
@@ -348,7 +351,7 @@
 .agent-role-list footer button.agent-role-inspect { position: relative; z-index: 1; margin-inline-start: auto; }
 .agent-role-heading button[aria-pressed] { position: relative; z-index: 1; color: var(--text-secondary); }
 .agent-role-heading button[aria-pressed="true"] { color: var(--foreground); background: var(--ux-selected); }
-.agent-role-tags { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-4); }
+.agent-role-tags { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-block: var(--space-3) var(--space-4); }
 .agent-role-tags span { padding: 4px 9px; border-radius: 6px; font-size: var(--text-xs); background: var(--surface-muted); }
 .agent-role-list[data-compact] { margin-top: var(--space-3); gap: var(--space-3); }
 .agent-role-list[data-compact] article { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-4); }
@@ -356,7 +359,7 @@
 .agent-role-list[data-compact] h3 { grid-area: 1 / 2; margin: 0; }
 .agent-role-list[data-compact] p { grid-area: 2 / 2 / 3 / -1; margin: 0; }
 .agent-role-list[data-compact] .agent-role-mark { grid-area: 1 / 1 / 3; align-self: start; }
-.agent-role-list[data-compact] footer { grid-column: 2 / -1; padding-top: var(--space-1); }
+.agent-role-list[data-compact] footer { grid-column: 2 / -1; padding-top: var(--space-1); border-top: 0; }
 .agent-role-list[data-compact] button[aria-pressed] { grid-area: 1 / 3; }
 .agent-role-name, .agent-demo-link > div { flex: 1 1 12rem; }
 .agent-demo-link { margin-top: var(--space-6); padding-block: var(--space-5); border-top: 1px solid var(--border); }

@@ -5,6 +5,7 @@ import {
   Button,
   DataTableMoney,
   DataTableRowActions,
+  DataTableStatus,
   DataTableText,
   DeleteOutlined,
   Form,
@@ -28,7 +29,7 @@ import {
   type UpdateRentalPricingGroupSecurityRatesRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Space, Tag, Typography } from "antd";
+import { Col, InputNumber, Row, Space, Typography } from "antd";
 
 import { Pencil, ShieldCheck } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -513,7 +514,7 @@ function PricingGroupWorkspace() {
                       ))}
                     </Space>
                   ) : (
-                    <Tag color="warning">{t("历史分组未配置")}</Tag>
+                    <DataTableStatus variant="soft" tone="warning">{t("历史分组未配置")}</DataTableStatus>
                   );
                 },
               },
@@ -521,9 +522,9 @@ function PricingGroupWorkspace() {
                 title: t("状态"),
                 dataIndex: "status",
                 render: (value) => (
-                  <Tag color={value === "enabled" ? "success" : "default"}>
+                  <DataTableStatus variant="soft" tone={value === "enabled" ? "success" : "neutral"}>
                     {t(value === "enabled" ? "启用" : "停用")}
-                  </Tag>
+                  </DataTableStatus>
                 ),
               },
               {

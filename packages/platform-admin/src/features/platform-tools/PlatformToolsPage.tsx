@@ -368,7 +368,7 @@ function SaasPlatformToolsBoundary() {
           <div className={ui.heroIdentity}>
             <div className={ui.heroTitleRow}>
               <h2 className={ui.heroTitle}>{t("这些工具暂不向平台账号开放")}</h2>
-              <DataTableStatus tone="neutral">{t("租户域隔离")}</DataTableStatus>
+              <DataTableStatus variant="soft" tone="neutral">{t("租户域隔离")}</DataTableStatus>
             </div>
             <p className={ui.heroDesc}>{t("字典、编号规则、筛选预设、文件与任务仍属于租户工具。当前平台入口不会读取租户资料或执行工具操作。")}</p>
           </div>
@@ -393,7 +393,7 @@ function SaasPlatformToolsBoundary() {
             return <div key={item.key} className={ui.toolCard}>
               <div className={ui.toolCardTop}>
                 <span className={ui.toolCardName}><Icon size={15} strokeWidth={1.75} aria-hidden="true" />{t(item.title)}</span>
-                <DataTableStatus tone="neutral">{t("租户域")}</DataTableStatus>
+                <DataTableStatus variant="soft" tone="neutral">{t("租户域")}</DataTableStatus>
               </div>
               <p className={ui.toolCardDesc}>{t(item.desc)}</p>
             </div>;

@@ -11,5 +11,5 @@ export function PlatformOperationsPage() {
   const { user, sessionVerified } = useAdminSession();
   if (!sessionVerified || !canManagePublicResource(user, "saas", "system:params:manage"))
     return <Result status="403" title="403" />;
-  return <><PageHeader title={t("平台运维中心")} /><PlatformSecurityOverview /></>;
+  return <><PageHeader title={t("平台运维中心")} summary={t("安全基线")} /><PlatformSecurityOverview /></>;
 }

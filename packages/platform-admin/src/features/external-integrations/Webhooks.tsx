@@ -1,10 +1,10 @@
 /** Webhook配置、运输和业务回执分别呈现；unknown只提供原结果查询，不给重复业务执行按钮。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownLeft, ArrowUpRight, Plus } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, GitBranch, Plus } from "lucide-react";
 import { WebhookConnectionDefinitionSchema, webhookEventSource, type WebhookConnectionDefinition, type WebhookSubscription } from "@rental-os/core-contracts/external-webhooks";
 import type { WebhookOverview, WebhookDeliverySummary, WebhookReceiptSummary } from "@rental-os/platform-contracts/external-webhooks";
-import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, DataTableText, EmptyScene, Form, FormSection, Input, SaveButton, Select, Table, Tabs, type DataTableStatusTone } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, DataTableText, EmptyScene, Form, FormSection, Input, SaveButton, Segmented, Select, Table, type DataTableStatusTone } from "../../components/ui";
 import { QueryState } from "../../shell";
 import { useAdminRuntime } from "../../runtime";
 import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
@@ -117,14 +117,23 @@ export function Webhooks() {
     return "neutral";
   };
   return <div className={styles.stack}><CommandError value={command.error} />{secret && <OnceSecret {...secret} onClose={() => setSecret(undefined)} />}
-    <Tabs className="uxd-section-tabs" activeKey={view} onChange={value => { setSecret(undefined); setView(value); }} items={[{ key: "connections", label: text("连接配置", "Connections") }, { key: "deliveries", label: text("出站投递", "Outbound deliveries") }, { key: "receipts", label: text("入站回执", "Inbound receipts") }]} />
-    <div className={styles.actions}><ActionButton variant="secondary" label={text("刷新原记录", "Refresh original records")} onAction={refresh} />
-      {view === "deliveries" && <ConfirmAction tone="neutral" label={text("推进一轮投递", "Advance one delivery cycle")} disabled={command.locked} onConfirm={() => command.run(api.advanceWebhooks, refresh)} />}</div>
+    <div className={styles.sectionBar}>
+      <Segmented aria-label="Webhook" value={view} onChange={value => { setSecret(undefined); setView(String(value)); }}
+        options={[
+          { value: "connections", label: text("连接配置", "Connections") },
+          { value: "deliveries", label: text("出站投递", "Outbound deliveries") },
+          { value: "receipts", label: text("入站回执", "Inbound receipts") },
+        ]} />
+      <div className={styles.actions}>
+        <ActionButton variant="secondary" label={text("刷新原记录", "Refresh original records")} onAction={refresh} />
+        {view === "deliveries" && <ConfirmAction tone="neutral" label={text("推进一轮投递", "Advance one delivery cycle")} disabled={command.locked} onConfirm={() => command.run(api.advanceWebhooks, refresh)} />}
+        {view === "connections" && <Button type="primary" icon={<Plus size={15} />} disabled={!overview.data?.connectors.length} onClick={() => { setSecret(undefined); setEditor("new"); }}>{text("新建连接", "New connection")}</Button>}
+      </div>
+    </div>
     {view === "connections" ? <QueryState loading={overview.isPending} error={overview.error} onRetry={refresh}>
       {!overview.data?.connectors.length && <Alert type="info" title={text("当前宿主未装配Webhook连接器", "No Webhook connector is installed")} />}
       <Table<WebhookRow> rowKey="id" dataSource={overview.data?.items ?? []} pagination={false}
         onRefresh={() => refresh()} refreshing={overview.isFetching}
-        toolbarAction={<Button type="primary" icon={<Plus size={15} />} disabled={!overview.data?.connectors.length} onClick={() => { setSecret(undefined); setEditor("new"); }}>{text("新建连接", "New connection")}</Button>}
         locale={{ emptyText: <EmptyScene compact scene="empty" title={text("还没有 Webhook 连接", "No Webhook connections")} /> }}
         columns={[
           {
@@ -132,7 +141,7 @@ export function Webhooks() {
             render: (_, row) => {
               const inbound = row.definition.direction === "inbound";
               return <div className={styles.identityCell}>
-                <span className="uxd-symbol" data-tone={row.enabled ? (inbound ? "violet" : undefined) : "neutral"} aria-hidden="true">
+                <span className="uxd-symbol" data-tone={row.enabled ? (inbound ? "jade" : undefined) : "violet"} aria-hidden="true">
                   {inbound ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
                 </span>
                 <DataTableText primary={row.definition.name} secondary={`${row.id} · v${row.version}`} />
@@ -143,8 +152,21 @@ export function Webhooks() {
           { title: text("状态", "Status"), render: (_, row) => <DataTableStatus variant="soft" tone={row.enabled ? "success" : "neutral"}>{text(row.enabled ? "已启用" : "已停用", row.enabled ? "Enabled" : "Disabled")}</DataTableStatus> },
           { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button type="link" style={{ paddingInline: 4 }} onClick={() => { setSecret(undefined); setEditor(row); }}>{text("查看与编辑", "View and edit")}</Button>
             <Button type="link" style={{ paddingInline: 4 }} onClick={() => { setSecret(undefined); setKeyEditor(row); }}>{text("签名密钥", "Signing key")}</Button>
-            <ConfirmAction tone="neutral" disabled={command.locked} label={text(row.enabled ? "停用" : "启用", row.enabled ? "Disable" : "Enable")}
+            <ConfirmAction tone={row.enabled ? "danger" : "neutral"} disabled={command.locked} label={text(row.enabled ? "停用" : "启用", row.enabled ? "Disable" : "Enable")}
               onConfirm={() => command.run(() => api.enableWebhook(row, !row.enabled), refresh)} /></div> }]} />
+      <section className={styles.policyCard} aria-label={text("编辑连接会产生新版本并停用连接", "Editing creates a new disabled version")}>
+        <div className={styles.policyCardHead}>
+          <GitBranch size={16} aria-hidden="true" />
+          <span>{text("编辑连接会产生新版本并停用连接", "Editing creates a new disabled version")}</span>
+        </div>
+        <p>{text("旧积压仍指向原来版本的目标。启用前，请先完成接收方密钥配置。", "Existing backlog keeps its original target. Configure the recipient signing key before enabling.")}</p>
+      </section>
+      <div>
+        <button type="button" className={styles.inlineLink} onClick={() => { setSecret(undefined); setView("deliveries"); }}>
+          <span>{text("查看出站投递", "View outbound deliveries")}</span>
+          <ArrowUpRight size={14} aria-hidden="true" />
+        </button>
+      </div>
     </QueryState> : <QueryState loading={list.isPending} error={list.error} onRetry={refresh}>
       <p className={styles.note}>{text("已接收表示报文已持久保存，业务完成以原结果为准。结果待核时只查询原键。", "Accepted means durable receipt. Business completion comes from the original result. Unknown outcomes are queried by their original key.")}</p>
       {view === "deliveries" ? <Table<WebhookDeliverySummary> rowKey="id" dataSource={deliveries.data?.items ?? []} pagination={false} columns={[

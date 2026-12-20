@@ -259,7 +259,7 @@ function MarketingWorkspace() {
   const header = <CorePage title={planId && selected ? selected.draft?.name ?? selected.published?.name ?? selected.code : undefined} actions={pageActions}
     summary={t("基础定价 → 单条最低营销价 → 优惠券")}>{pending}</CorePage>;
   const body = <QueryState loading={plans.isPending} error={plans.error} onRetry={refresh} transitionKey={`${scope}:${planId ?? "list"}`}>
-    {planId ? selected ? <Tabs items={[
+    {planId ? selected ? <Tabs className="uxd-section-tabs" items={[
       { key: "published", label: t("已发布版本"), children: selected.published ? <MarketingVersion version={selected.published} timeZone={timeZone} /> : <Alert type="info" title={t("尚未发布，草稿不参与报价")} /> },
       ...(selected.draft ? [{ key: "draft", label: t("当前草稿"), children: <MarketingVersion version={selected.draft} timeZone={timeZone} /> }] : []),
       { key: "preview", label: t("金额试算"), children: <MarketingQuotePreview plans={plans.data ?? []} planId={planId} /> },

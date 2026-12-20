@@ -717,7 +717,7 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
   useEffect(() => { if (!allowed) selections.clear(); }, [allowed, selections]);
   if (!allowed) return null;
   return <>
-    {tabbed && <Tabs activeKey={view} onChange={key => chooseView(key as WorkspaceView)} items={[
+    {tabbed && <Tabs className="uxd-section-tabs" activeKey={view} onChange={key => chooseView(key as WorkspaceView)} items={[
       { key: 'results', label: label('成果', 'Results') }, { key: 'plan', label: label('计划', 'Plan') },
       { key: 'reviews', label: label('审批', 'Reviews') }, { key: 'activity', label: label('记录', 'Activity') },
     ]} />}

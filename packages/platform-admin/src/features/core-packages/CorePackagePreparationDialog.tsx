@@ -29,7 +29,7 @@ function Candidate({ plan, hash, en }: { plan: CorePackagePreparationPlan; hash:
   }))];
   return <>
     <RecordFacts items={[
-      { key: "state", label: en ? "Deployment" : "部署状态", value: <DataTableStatus tone="warning">{en ? "Pending deployment" : "待部署"}</DataTableStatus> },
+      { key: "state", label: en ? "Deployment" : "部署状态", value: <DataTableStatus variant="soft" tone="warning">{en ? "Pending deployment" : "待部署"}</DataTableStatus> },
       { key: "operation", label: en ? "Operation" : "操作", value: plan.request.operation === "install" ? en ? "Install Core" : "安装 Core" : en ? "Update module" : "更新模块" },
       { key: "reference", label: en ? "Package reference" : "包引用", value: plan.request.package.reference, wide: true },
       { key: "hash", label: en ? "Candidate SHA-256" : "候选 SHA-256", value: hash, wide: true },
@@ -109,7 +109,7 @@ export function CorePackagePreparationDialog({ target, open, catalogue, controls
     afterClose={afterClose} footer={<Button disabled={controls.busy} onClick={onClose}>{en ? "Close" : "关闭"}</Button>}>
     {fixed && <>
       <RecordFacts items={[
-        { key: "review", label: en ? "Review" : "审核", value: <DataTableStatus tone="warning">{en ? "Unreviewed" : "未审核"}</DataTableStatus> },
+        { key: "review", label: en ? "Review" : "审核", value: <DataTableStatus variant="soft" tone="warning">{en ? "Unreviewed" : "未审核"}</DataTableStatus> },
         { key: "visibility", label: en ? "Source access" : "来源范围", value: fixed.visibility === "private" ? en ? "Private" : "私有" : en ? "Public" : "公开" },
         ...(fixed.visibility === "private" ? [{ key: "repositoryId", label: en ? "GitHub repository ID" : "GitHub 仓库 ID", value: fixed.repositoryId }] : []),
         { key: "repository", label: en ? "Repository" : "仓库", value: fixed.repository, wide: true },
@@ -134,7 +134,7 @@ export function CorePackagePreparationDialog({ target, open, catalogue, controls
       <p>{en ? "Enter the reference registered by this host for a downloaded standard package." : "填写本宿主为已下载标准包登记的引用。"}</p>
     </ListSection>}
     {target.kind === "receipt" && <ListSection title={en ? "Read original result" : "核对原结果"}>
-      <Tabs activeKey={receiptKind} onChange={value => {
+      <Tabs className="uxd-section-tabs" activeKey={receiptKind} onChange={value => {
         if (controls.isCurrent() && !receiptBlocked) { setReceiptKind(value as "release" | "preparation"); setReceiptValue(""); }
       }} items={[
         { key: "preparation", label: en ? "Candidate SHA-256" : "候选 SHA-256", disabled: receiptBlocked },

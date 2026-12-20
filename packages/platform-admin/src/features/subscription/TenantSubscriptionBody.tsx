@@ -44,22 +44,22 @@ const SERVICE_STATUS_STYLE: Record<SubscriptionServiceStatus, { tone: DataTableS
   [SubscriptionServiceStatus.PendingActivation]: { tone: "info", variant: "soft" },
   [SubscriptionServiceStatus.Expiring]: { tone: "warning", variant: "soft" },
   [SubscriptionServiceStatus.Expired]: { tone: "error", variant: "soft" },
-  [SubscriptionServiceStatus.Unconfigured]: { tone: "neutral", variant: "outline" },
+  [SubscriptionServiceStatus.Unconfigured]: { tone: "neutral", variant: "soft" },
 };
 
 const REQUEST_STATUS_STYLE: Record<SubscriptionRequestStatus, { tone: DataTableStatusTone; variant: "soft" | "outline" }> = {
   [SubscriptionRequestStatus.Pending]: { tone: "info", variant: "soft" },
   [SubscriptionRequestStatus.Processed]: { tone: "success", variant: "soft" },
   [SubscriptionRequestStatus.Rejected]: { tone: "error", variant: "soft" },
-  [SubscriptionRequestStatus.Cancelled]: { tone: "neutral", variant: "outline" },
+  [SubscriptionRequestStatus.Cancelled]: { tone: "neutral", variant: "soft" },
 };
 
 const RELEASE_STATUS_STYLE: Record<FeatureReleaseStatus, { tone: DataTableStatusTone; variant: "soft" | "outline" }> = {
   [FeatureReleaseStatus.Released]: { tone: "success", variant: "soft" },
   [FeatureReleaseStatus.Pilot]: { tone: "info", variant: "soft" },
   [FeatureReleaseStatus.Paused]: { tone: "warning", variant: "soft" },
-  [FeatureReleaseStatus.Planned]: { tone: "neutral", variant: "outline" },
-  [FeatureReleaseStatus.Retired]: { tone: "neutral", variant: "outline" },
+  [FeatureReleaseStatus.Planned]: { tone: "neutral", variant: "soft" },
+  [FeatureReleaseStatus.Retired]: { tone: "neutral", variant: "soft" },
 };
 
 /** §5.2 版本与订阅信息结构，由 TenantSubscriptionView 驱动。金额 null → 待确认/价格待公布（§14.2）。 */

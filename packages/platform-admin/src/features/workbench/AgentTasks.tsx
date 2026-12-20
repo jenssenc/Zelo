@@ -318,7 +318,7 @@ function TaskResults({ source, bindingGeneration, scopeKey, summary, filter, fil
         <Table rowKey="taskId" dataSource={rows} loading={query.isFetching} refreshing={query.isFetching} onRefresh={retry}
           pagination={false} sorting={false} locale={{ emptyText: empty }} columns={[
             { key: 'task', title: text('任务', 'Task'), render: (_, row) => <DataTableText primary={title(row)} secondary={row.taskId} /> },
-            { key: 'status', title: text('状态', 'Status'), render: (_, row) => <DataTableStatus tone={tones[row.status]}>{text(...labels[row.status])}</DataTableStatus> },
+            { key: 'status', title: text('状态', 'Status'), render: (_, row) => <DataTableStatus variant="soft" tone={tones[row.status]}>{text(...labels[row.status])}</DataTableStatus> },
             { key: 'updated', title: text('更新时间', 'Updated'), render: (_, row) => new Date(row.updatedAt).toLocaleString(locale) },
             { key: 'action', title: text('操作', 'Action'), render: (_, row) => <DataTableRowActions details={() => selectTask(row)}
               detailLabel={text('查看任务', 'Open task')} detailsDisabled={busy} menuLabel={text('更多任务操作', 'More task actions')}

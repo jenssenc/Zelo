@@ -2,8 +2,8 @@ import { useRentalOrderContext, rentalOrderSessionIdentity } from "./page-contex
 import { useEffect, useState } from "react";
 import { isAxiosError } from "axios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, InputNumber, Space, Tag, Timeline } from "antd";
-import { ActionButton, ListSection, App } from "@rental-os/platform-admin/ui";
+import { Card, InputNumber, Space, Timeline } from "antd";
+import { ActionButton, DataTableStatus, ListSection, App } from "@rental-os/platform-admin/ui";
 import { Alert, Table } from "@rental-os/platform-admin/ui";
 import { Input } from "@rental-os/platform-admin/ui";
 import { Select } from "@rental-os/platform-admin/ui";
@@ -301,9 +301,9 @@ export function OrderAllocationPanel({ order }: { order: RentalOrder }) {
               title: t("分配状态"),
               render: (_, a) => (
                 <Space orientation="vertical" size={0}>
-                  <Tag color={a.status === "pre_assigned" ? "orange" : "blue"}>
+                  <DataTableStatus variant="soft" tone={a.status === "pre_assigned" ? "warning" : "info"}>
                     {t(labels[a.status] ?? a.status)}
-                  </Tag>
+                  </DataTableStatus>
                   {a.metadata?.protected && (
                     <span className="muted">{t("人工保护")}</span>
                   )}

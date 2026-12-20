@@ -3,8 +3,8 @@ import { useOrderEditor } from "./useOrderEditor";
 import { FileSearchOutlined, UploadOutlined } from "@rental-os/platform-admin/ui";
 import type { CreateRentalCarrierShipmentEventRequest, RentalCarrierShipmentEvent, RentalOrder } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Descriptions, Space, Tag, Timeline } from "antd";
-import { App } from "@rental-os/platform-admin/ui";
+import { Card, Descriptions, Space, Timeline } from "antd";
+import { App, DataTableStatus } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { Alert, DatePicker, Upload } from "@rental-os/platform-admin/ui";
 import { Input } from "@rental-os/platform-admin/ui";
@@ -104,7 +104,7 @@ export function CarrierShipmentPanel({ order }: { order: RentalOrder }) {
     </Space>
   }));
 
-  return <Card title={t("承运寄送履约")} extra={<Tag color="processing">{t("库存至仓库验收前持续占用")}</Tag>}>
+  return <Card title={t("承运寄送履约")} extra={<DataTableStatus variant="soft" tone="info">{t("库存至仓库验收前持续占用")}</DataTableStatus>}>
     <Descriptions size="small" column={{ xs: 1, md: 3 }} items={[
       { key: "start", label: t("计租开始"), children: signed ? dayjs(signed.occurredAt).format("YYYY-MM-DD HH:mm") : t("等待客户签收凭证") },
       { key: "stop", label: t("计租停止"), children: handoff ? dayjs(handoff.occurredAt).format("YYYY-MM-DD HH:mm") : t("等待客户交寄凭证") },

@@ -1084,6 +1084,7 @@ function PersonalMembershipWorkspace({ scope }: { scope: string }) {
         )}
         {drawer === "qualification" && (
           <Tabs
+            className="uxd-section-tabs"
             aria-label={t("证件操作")}
             destroyOnHidden={false}
             activeKey={editorTab}
@@ -1231,6 +1232,7 @@ function PersonalMembershipWorkspace({ scope }: { scope: string }) {
         )}
         {drawer === "grant" && (
           <Tabs
+            className="uxd-section-tabs"
             aria-label={t("方案授予")}
             destroyOnHidden={false}
             activeKey={editorTab}

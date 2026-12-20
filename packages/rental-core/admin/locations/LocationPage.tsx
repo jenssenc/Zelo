@@ -6,13 +6,14 @@ import type {
   SaveRentalFulfillmentOperatorRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Space, Tag } from "antd";
+import { Col, InputNumber, Row, Space } from "antd";
 import {
   ActionButton,
   Alert,
   App,
   Button,
   ContentTransition,
+  DataTableStatus,
   DataTableText,
   Form,
   Input,
@@ -357,6 +358,7 @@ function LocationWorkspace({
         busy={save.isPending || saveOperator.isPending}
       />
       <Tabs
+        className="uxd-section-tabs"
         aria-label={t("履约网络")}
         activeKey={view}
         onChange={setView}
@@ -400,9 +402,9 @@ function LocationWorkspace({
                     title: t("经营方式"),
                     dataIndex: "type",
                     render: (value) => (
-                      <Tag color={value === "partner" ? "purple" : "blue"}>
+                      <DataTableStatus variant="soft" tone={value === "partner" ? "info" : "neutral"}>
                         {t(value === "partner" ? "合作商" : "自营")}
-                      </Tag>
+                      </DataTableStatus>
                     ),
                   },
                   {
@@ -424,9 +426,9 @@ function LocationWorkspace({
                     title: t("状态"),
                     dataIndex: "status",
                     render: (value) => (
-                      <Tag color={value === "enabled" ? "success" : "default"}>
+                      <DataTableStatus variant="soft" tone={value === "enabled" ? "success" : "neutral"}>
                         {t(value === "enabled" ? "启用" : "停用")}
-                      </Tag>
+                      </DataTableStatus>
                     ),
                   },
                   {
@@ -534,7 +536,11 @@ function LocationWorkspace({
                   {
                     title: t("地点类型"),
                     dataIndex: "type",
-                    render: (value) => <Tag>{t(locationTypeLabels[value] ?? value)}</Tag>,
+                    render: (value) => (
+                      <DataTableStatus variant="soft" tone="neutral">
+                        {t(locationTypeLabels[value] ?? value)}
+                      </DataTableStatus>
+                    ),
                   },
                   {
                     title: t("履约能力"),
@@ -566,9 +572,9 @@ function LocationWorkspace({
                     title: t("状态"),
                     dataIndex: "status",
                     render: (value) => (
-                      <Tag color={value === "enabled" ? "success" : "default"}>
+                      <DataTableStatus variant="soft" tone={value === "enabled" ? "success" : "neutral"}>
                         {t(value === "enabled" ? "启用" : "停用")}
-                      </Tag>
+                      </DataTableStatus>
                     ),
                   },
                   {

@@ -192,7 +192,7 @@ function RentalGovernanceBody() {
       <div data-copilot-anchor="governance-view"><Tabs
         key={scope}
         aria-label={t("品类与业务规则")}
-        className="standalone-tabs"
+        className="standalone-tabs uxd-section-tabs"
         destroyOnHidden={false}
         activeKey={tab}
         onChange={(key) => setTab(key as TabKey)}

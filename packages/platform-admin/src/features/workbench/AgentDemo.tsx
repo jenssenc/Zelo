@@ -675,7 +675,7 @@ export function AgentDemoResults({ controller }: { controller: AgentDemoControll
         "Returning or opening the panel will not resume playback. Review a pending draft explicitly, or replay unfinished steps.")}
       action={<Button size="small" onClick={controller.resetDemo}>{text("重新演示", "Replay demo")}</Button>} />}
 
-    <Tabs activeKey={activeTab} onChange={key => setActiveTab(key as DemoTabKey)} items={[
+    <Tabs className="uxd-section-tabs" activeKey={activeTab} onChange={key => setActiveTab(key as DemoTabKey)} items={[
       {
         key: "results",
         label: text("成果", "Results"),

@@ -181,7 +181,7 @@ function DetailBody({ data, tenantId }: { data: TenantSubscriptionView; tenantId
               <h3 className={styles.panelTitle}>{t("订阅申请与办理记录")}</h3>
               <span className={styles.panelCount}>{requests.length}</span>
             </div>
-            {pendingCount > 0 && <DataTableStatus tone="info">{`${pendingCount} ${t("条待处理")}`}</DataTableStatus>}
+            {pendingCount > 0 && <DataTableStatus variant="soft" tone="info">{`${pendingCount} ${t("条待处理")}`}</DataTableStatus>}
           </div>
           <div className={styles.tableWrap}>
             <Table<SubscriptionRequestRecord> rowKey="id" size="small" columns={requestColumns} dataSource={requests} pagination={{ pageSize: 10, hideOnSinglePage: true }} scroll={{ x: 850 }} />

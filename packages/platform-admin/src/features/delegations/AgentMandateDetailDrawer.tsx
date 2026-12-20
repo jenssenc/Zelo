@@ -128,7 +128,7 @@ export function AgentMandateDetailDrawer({
                     <li key={entry.wakeupId} className={styles.listItem}>
                       <div className={styles.rowBetween}>
                         <span className={styles.itemPrimary}>{entry.eventKey}</span>
-                        <DataTableStatus tone={badge.tone}>{badge.text}</DataTableStatus>
+                        <DataTableStatus variant="soft" tone={badge.tone}>{badge.text}</DataTableStatus>
                       </div>
                       <span className={styles.meta}>{entry.occurredAt} · {entry.summary}</span>
                       {entry.dispatchKey && <span className={styles.meta}>{label('派发键：', 'Dispatch key: ')}{entry.dispatchKey}</span>}

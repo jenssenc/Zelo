@@ -156,7 +156,7 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
         },
         {
           title: text("状态", "Status"),
-          render: (_, row) => <DataTableStatus tone={row.enabled ? "success" : "neutral"}>
+          render: (_, row) => <DataTableStatus variant="soft" tone={row.enabled ? "success" : "neutral"}>
             {text(row.enabled ? "已启用" : "已停用", row.enabled ? "Enabled" : "Disabled")}
           </DataTableStatus>
         },

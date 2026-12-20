@@ -32,6 +32,7 @@ import { Input } from "@rental-os/platform-admin/ui";
 import {
   Button,
   ConfirmAction,
+  DataTableStatus,
   DataTableText,
   DatePicker,
   Modal,
@@ -76,9 +77,9 @@ const securityRiskLevelLabels: Record<string, [string, string]> = {
 };
 
 function riskLevelLabels(riskLevel: string, locale: string, t: (value: string) => string) {
-  if (!riskLevel || !securityRiskLevelLabels[riskLevel]) return <Tag color="warning">{t("未分级")}</Tag>;
-  const color = riskLevel === "high" ? "error" : riskLevel === "standard" ? "processing" : "success";
-  return <Tag color={color}>{securityRiskLevelLabels[riskLevel][locale === "en-US" ? 1 : 0]}</Tag>;
+  if (!riskLevel || !securityRiskLevelLabels[riskLevel]) return <DataTableStatus variant="soft" tone="warning">{t("未分级")}</DataTableStatus>;
+  const tone = riskLevel === "high" ? "error" : riskLevel === "standard" ? "info" : "success";
+  return <DataTableStatus variant="soft" tone={tone}>{securityRiskLevelLabels[riskLevel][locale === "en-US" ? 1 : 0]}</DataTableStatus>;
 }
 
 /**
@@ -519,9 +520,9 @@ function CatalogWorkspace() {
                       title: t("库存方式"),
                       dataIndex: "inventoryMode",
                       render: (value: string) => (
-                        <Tag color={value === "bundle" ? "purple" : value === "quantity" ? "gold" : "blue"}>
+                        <DataTableStatus variant="soft" tone={value === "bundle" ? "info" : value === "quantity" ? "warning" : "neutral"}>
                           {t(inventoryLabels[value] ?? value)}
-                        </Tag>
+                        </DataTableStatus>
                       ),
                     },
                   ]
@@ -548,9 +549,9 @@ function CatalogWorkspace() {
                 title: t("状态"),
                 dataIndex: "status",
                 render: (value) => (
-                  <Tag color={value === "enabled" ? "success" : "default"}>
+                  <DataTableStatus variant="soft" tone={value === "enabled" ? "success" : "neutral"}>
                     {t(value === "enabled" ? "启用" : "停用")}
-                  </Tag>
+                  </DataTableStatus>
                 ),
               },
               {

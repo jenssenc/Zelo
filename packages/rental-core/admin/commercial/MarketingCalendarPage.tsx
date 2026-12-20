@@ -48,7 +48,7 @@ function CalendarWorkspace() {
       actions={[{ id: "refresh", kind: "command", label: { default: "刷新" }, pending: result.isFetching,
         execute: async () => { assertManage(); const value = await result.refetch(); assertManage(); if (value.error) throw value.error; } },
       { id: "back", kind: "navigate", slot: "navigation", label: { default: "返回列表" }, to: { coreId: "rental", pageId: "discounts" } }]}>{null}</CorePage>
-    <Tabs activeKey={windowKind} onChange={value => setWindowKind(value as typeof windowKind)}
+    <Tabs className="uxd-section-tabs" activeKey={windowKind} onChange={value => setWindowKind(value as typeof windowKind)}
       items={Object.entries(marketingWindowLabels).map(([key, label]) => ({ key, label: t(label) }))} />
     <ListSection title={t("活动区间")} controls={<ListFilterBar>
       <ListFilterItem label={t("营业日期范围")} width="dateRange"><DatePicker.RangePicker allowClear={false} value={range ?? null} disabled={!range}

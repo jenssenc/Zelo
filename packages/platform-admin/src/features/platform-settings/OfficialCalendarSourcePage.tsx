@@ -2,7 +2,7 @@ import { ListFilters, useListFilter } from "../../components/ui";
 import { CopyButton, DataTableRowActions, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, SaveButton, Select } from "../../components/ui";
 import { SettingsWorkspace } from "../../components/settings/SettingsWorkspace";
 import { useModalDismissal } from "../../components/ui/useModalDismissal";
-import { ArrowRight, Building2, CalendarPlus, CalendarRange, Globe, History, Pencil } from "lucide-react";
+import { ArrowRight, Building2, CalendarPlus, CalendarRange, Globe, History, Pencil, Plus } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, InputNumber, Row } from "antd";
 import { App, Modal, Result } from "../../components/ui";
@@ -196,8 +196,8 @@ function OfficialCalendarWorkspace() {
           description: t("官方再次调整时请登记新的来源版本；已发布的空间日历、有效报价和订单继续指向它们各自引用的那一版，不会被静默覆盖。")
         }}
         extra={<div className={styles.controls}>
-          <Button disabled={!sources.isSuccess} onClick={() => openVersion()}>{t("登记年度版本")}</Button>
-          <Button type="primary" onClick={() => openSource()}>{t("登记来源")}</Button>
+          <Button icon={<Plus size={15} />} type={activeSources.length === 0 ? "primary" : "default"} onClick={() => openSource()}>{t("登记来源")}</Button>
+          <Button icon={<CalendarPlus size={15} />} type={activeSources.length > 0 ? "primary" : "default"} disabled={!sources.isSuccess} onClick={() => openVersion()}>{t("登记年度版本")}</Button>
         </div>}
       />
       <QueryState loading={sources.isLoading} error={sources.error} onRetry={() => sources.refetch({ throwOnError: true })}>
@@ -269,7 +269,7 @@ function OfficialCalendarWorkspace() {
                                 width: 140,
                                 render: (value) => dayjs(value as string).format("YYYY-MM-DD")
                               },
-                              { title: t("日期条数"), dataIndex: "dayCount", width: 100 },
+                              { title: t("日期条数"), dataIndex: "dayCount", width: 100, render: (value) => `${value} ${t("条")}` },
                               {
                                 title: t("入库时间"),
                                 dataIndex: "importedAt",

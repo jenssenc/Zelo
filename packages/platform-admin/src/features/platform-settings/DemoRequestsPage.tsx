@@ -63,7 +63,7 @@ function DemoRequestsWorkspace() {
         <DataTableText primary={row.name} secondary={row.company} />
       </div>
     },
-    { title: t("联系方式"), render: (_, row) => <DataTableText primary={row.contactValue} secondary={<DataTableStatus tone="neutral">{t(contactLabels[row.contactType])}</DataTableStatus>} /> },
+    { title: t("联系方式"), render: (_, row) => <DataTableText primary={row.contactValue} secondary={<DataTableStatus variant="soft" tone="neutral">{t(contactLabels[row.contactType])}</DataTableStatus>} /> },
     { title: t("需求说明"), dataIndex: "message", render: (value: string) => <span className={styles.excerpt}>{value || "—"}</span> },
     { title: t("提交时间"), dataIndex: "createdAt", render: timestamp },
     { title: t("操作"), key: "actions", render: (_, row) => <Button type="link" onClick={() => { setSelection({ scope, id: row.id }); setDetailsOpen(true); }}>{t("查看详情")}</Button> },
@@ -78,7 +78,7 @@ function DemoRequestsWorkspace() {
               <div className={ui.panelTitleGroup}>
                 <h2 className={ui.panelTitle}>{t("官网预约线索")}</h2>
                 <span className={ui.panelCount}>{totalCount}</span>
-                <DataTableStatus tone="neutral">{t("只读同步")}</DataTableStatus>
+                <DataTableStatus variant="soft" tone="neutral">{t("只读同步")}</DataTableStatus>
               </div>
               <p className={ui.panelSubtitle}>{t("官网提交的演示预约会自动同步至此，支持按姓名、公司或联系方式检索并查阅需求详情。")}</p>
             </div>

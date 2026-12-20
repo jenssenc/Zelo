@@ -11,7 +11,7 @@ import { usePlatformApplication } from '../../application-context';
 import { useCoreSession } from '../../core/useCoreSession';
 import { useLocale } from '../../app/locale';
 import { isTransientRefreshError, useAdminRuntime, useAdminSession } from '../../runtime';
-import { ActionButton, Alert, DataTableText, DatePicker, ListFilterBar, ListFilterItem, SearchField, Select, Table } from '../../components/ui';
+import { ActionButton, Alert, DataTableStatus, DataTableText, DatePicker, ListFilterBar, ListFilterItem, SearchField, Select, Table } from '../../components/ui';
 import { AGENT_TASK_METADATA_READ_WINDOW_MS, InvalidAgentRecentTaskLocators, agentTaskConversationPresets,
   agentTaskSearchQuery, agentTaskSourceIsInitiatorOnly, canReadAgentTaskSource, readAgentRecentTasks, resolveAgentTaskDestination, type AgentRecentTaskLocator,
   type PlatformAgentTaskSource } from './agent-task-sources';
@@ -98,6 +98,11 @@ const statuses: { [K in AiTaskStatusDraft]: [string, string] } = {
   cancel_requested: ['取消已请求', 'Cancellation requested'], cancelled: ['已取消', 'Cancelled'], succeeded: ['已完成', 'Completed'],
   partially_succeeded: ['部分完成', 'Partly completed'], failed: ['失败', 'Failed'],
 };
+const statusTones = {
+  queued: 'neutral', running: 'active', waiting_input: 'warning', waiting_confirmation: 'warning',
+  waiting_external: 'info', cancel_requested: 'info', cancelled: 'neutral', succeeded: 'success',
+  partially_succeeded: 'warning', failed: 'error',
+} as const;
 
 export function AgentTaskRecent({ readers, scopeKey, preview = false, presentation, chosen = '*' }: {
   chosen?: string;
@@ -345,7 +350,7 @@ export function AgentTaskRecent({ readers, scopeKey, preview = false, presentati
         refreshing={refreshing} onRefresh={() => Promise.all(queries.map((query, index) => entries[index].current() && query.refetch()))} columns={[
           { key: 'task', title: text('原任务', 'Original task'), render: (_, row) => <DataTableText primary={title(row)} secondary={row.task.taskId} /> },
           { key: 'source', title: text('来源', 'Source'), render: (_, row) => entries[row.index].title },
-          { key: 'status', title: text('状态', 'Status'), render: (_, row) => text(...statuses[row.task.status]) },
+          { key: 'status', title: text('状态', 'Status'), render: (_, row) => <DataTableStatus variant="soft" tone={statusTones[row.task.status]}>{text(...statuses[row.task.status])}</DataTableStatus> },
           { key: 'opened', title: text('最后打开', 'Last opened'), render: (_, row) => new Date(row.openedAt).toLocaleString(locale) },
           { key: 'open', title: text('操作', 'Action'), render: (_, row) => openTask(row) },
         ]} locale={{ emptyText: incomplete ? text('本次暂无可显示的最近任务', 'There are no recent tasks to show from this check')

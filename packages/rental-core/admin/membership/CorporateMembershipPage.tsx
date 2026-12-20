@@ -2101,6 +2101,7 @@ function CorporateMembershipWorkspace({ scope }: { scope: string }) {
             <Alert type="warning" showIcon title={t("未找到企业资料")} />
           ) : (
             <Tabs
+              className="uxd-section-tabs"
               aria-label={t("企业资料")}
               destroyOnHidden={false}
               activeKey={corporateTab}
@@ -2246,6 +2247,7 @@ function CorporateMembershipWorkspace({ scope }: { scope: string }) {
           <>
             <p>{selected?.corporateName ?? selected?.name}</p>
             <Tabs
+              className="uxd-section-tabs"
               aria-label={t("方案授予")}
               destroyOnHidden={false}
               activeKey={grantTab}

@@ -146,7 +146,7 @@ function Versions({ data, busy, refresh, blocked, onPrepare }: {
     <div className={ui.panelHeader}>
       <div className={ui.panelTitleGroup}>
         <h3 className={ui.panelTitle}>{en ? "Independent versions" : "底座与 Core 独立版本"}</h3>
-        <DataTableStatus tone="warning">{en ? "Observation unavailable" : "观察暂不可用"}</DataTableStatus>
+        <DataTableStatus variant="soft" tone="warning">{en ? "Observation unavailable" : "观察暂不可用"}</DataTableStatus>
       </div>
     </div>
     <div className={ui.stateCard}>
@@ -217,8 +217,8 @@ function RepositoryCore({ core, compatibility, en, blocked, onSelect }: {
       { key: "identity", label: "Core", value: manifest?.id ?? (en ? "Unidentified" : "未识别") },
       { key: "version", label: en ? "Version" : "版本", value: manifest?.version ?? (en ? "Unavailable" : "不可用") },
       { key: "license", label: en ? "License" : "许可", value: manifest?.license ?? (en ? "Unavailable" : "不可用") },
-      { key: "review", label: en ? "Review" : "审核", value: <DataTableStatus tone="warning">{en ? "Unreviewed" : "未审核"}</DataTableStatus> },
-      { key: "release", label: en ? "Release" : "发行", value: <DataTableStatus tone={state.tone}>{state.text}</DataTableStatus> },
+      { key: "review", label: en ? "Review" : "审核", value: <DataTableStatus variant="soft" tone="warning">{en ? "Unreviewed" : "未审核"}</DataTableStatus> },
+      { key: "release", label: en ? "Release" : "发行", value: <DataTableStatus variant="soft" tone={state.tone}>{state.text}</DataTableStatus> },
       { key: "package", label: en ? "Package" : "发布包", value: en ? "Unchecked" : "未校验" },
       ...(manifest ? [
         { key: "platform", label: en ? "Platform range" : "底座兼容范围", value: `${manifest.compatibility.platform.minInclusive} ≤ v < ${manifest.compatibility.platform.maxExclusive}` },
@@ -338,7 +338,7 @@ function Discovery({ api, epoch, blocked, onSelect }: {
             disabled: query.isFetching || failed, onChange: setPage } : false}
           columns={[
             { key: "repository", title: en ? "Repository" : "仓库", render: (_, row) => <DataTableText primary={row.name} secondary={row.description} /> },
-            { key: "review", title: en ? "Review" : "审核", render: () => <DataTableStatus tone="warning">{en ? "Unreviewed" : "未审核"}</DataTableStatus> },
+            { key: "review", title: en ? "Review" : "审核", render: () => <DataTableStatus variant="soft" tone="warning">{en ? "Unreviewed" : "未审核"}</DataTableStatus> },
             { key: "license", title: en ? "License" : "许可", render: (_, row) => row.license ?? (en ? "Unavailable" : "不可用") },
             { key: "package", title: en ? "Package" : "发布包", render: () => en ? "Unchecked" : "未校验" },
             { key: "actions", title: en ? "Actions" : "操作", render: (_, row) => <Button disabled={query.isFetching || failed}
@@ -392,7 +392,7 @@ function CorePackagesContent({ brandName }: { brandName: string }) {
         <div className={ui.factCell}>
           <span className={ui.factLabel}>{en ? "Deployment observation" : "部署锁与包观察"}</span>
           <span className={ui.factValue}>
-            <DataTableStatus tone={observed ? "success" : "warning"}>{observed ? (en ? "Observed" : "已读取") : (en ? "Unavailable" : "缺少部署证据")}</DataTableStatus>
+            <DataTableStatus variant="soft" tone={observed ? "success" : "warning"}>{observed ? (en ? "Observed" : "已读取") : (en ? "Unavailable" : "缺少部署证据")}</DataTableStatus>
           </span>
           <span className={ui.factSub}>{observed ? (en ? "Lock and archive verified" : "锁定发行与实际包字节已观察") : (en ? "Requires host deployment lock evidence" : "等待宿主提供完整部署锁与包摘要")}</span>
         </div>

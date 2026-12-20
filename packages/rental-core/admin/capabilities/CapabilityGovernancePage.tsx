@@ -273,7 +273,7 @@ function CapabilityGovernanceContent({ api: rentalCoreApi, scopeKey, currentScop
   return (
     <CorePage>
       <UnsavedChangesGuard dirty={Boolean(editing) && editor.dirty} busy={save.isPending} />
-      <Tabs activeKey={view} onChange={setView} aria-label={t("经营空间能力")} items={[
+      <Tabs className="uxd-section-tabs" activeKey={view} onChange={setView} aria-label={t("经营空间能力")} items={[
         { key: "capabilities", label: t("能力目录"), children:
       <QueryState loading={overview.isLoading} error={overview.error}>
         {/* 「可访问」与「已达生产经营条件」分开表示：开发/演示空间可以继续验证通用

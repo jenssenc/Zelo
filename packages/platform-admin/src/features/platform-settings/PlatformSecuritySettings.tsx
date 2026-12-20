@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { InputNumber } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { ArrowUpRight, CalendarClock, CheckCircle2, Clock3, Eye, EyeOff, Fingerprint, KeyRound, Lock, PencilLine, Shield, ShieldAlert, ShieldCheck, Timer, Type } from "lucide-react";
+import { ArrowUpRight, CalendarClock, CheckCircle2, Clock3, Eye, EyeOff, Fingerprint, Info, KeyRound, Lock, PencilLine, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, Timer, Type } from "lucide-react";
 import type { SystemSecurityBaselineConfig } from "@rental-os/platform-contracts";
 import { usePlatformSettingsApi } from "./client";
 import { canReadSecurityBaseline, canWriteSecurityBaseline, PLATFORM_SETTINGS_ROUTES } from "./platformSettingsAccess";
@@ -136,18 +136,9 @@ export function PlatformSecuritySettings() {
               <section className={ui.timelineCard} aria-label={t("规则示例")}>
                 <div className={ui.timelineHead}><Clock3 size={15} aria-hidden />{t("规则示例")}</div>
                 <div className={ui.timelineTrack}>
-                  <div className={ui.timelineNode}>
-                    <span className={ui.timelineTime}>10:00</span>
-                    <span className={ui.timelineCaption}>{t("首次输错")}</span>
-                  </div>
-                  <div className={`${ui.timelineNode} ${ui.timelineNodeCenter}`}>
-                    <span className={ui.timelineTime}>{addMinutesClock(10, 0, triggerOffset)}</span>
-                    <span className={ui.timelineCaption}>{t("第")} {maxFailures} {t("次输错")}</span>
-                  </div>
-                  <div className={`${ui.timelineNode} ${ui.timelineNodeEnd}`}>
-                    <span className={ui.timelineTime}>{addMinutesClock(10, 0, triggerOffset + lockMinutes)}</span>
-                    <span className={ui.timelineCaption}>{t("锁定结束")}</span>
-                  </div>
+                  <span className={ui.timelineTime}>10:00</span>
+                  <span className={`${ui.timelineTime} ${ui.timelineNodeCenter}`}>{addMinutesClock(10, 0, triggerOffset)}</span>
+                  <span className={`${ui.timelineTime} ${ui.timelineNodeEnd}`}>{addMinutesClock(10, 0, triggerOffset + lockMinutes)}</span>
                 </div>
                 <div className={ui.timelineBar} aria-hidden>
                   <span className={ui.timelineDot} />
@@ -155,6 +146,11 @@ export function PlatformSecuritySettings() {
                   <span className={`${ui.timelineDot} ${ui.timelineDotWarn}`} />
                   <span className={`${ui.timelineLine} ${ui.timelineLineWarn}`} />
                   <span className={ui.timelineDot} />
+                </div>
+                <div className={ui.timelineTrack}>
+                  <span className={ui.timelineCaption}>{t("首次输错")}</span>
+                  <span className={`${ui.timelineCaption} ${ui.timelineNodeCenter}`}>{t("第")} {maxFailures} {t("次输错")}</span>
+                  <span className={`${ui.timelineCaption} ${ui.timelineNodeEnd}`}>{t("锁定结束")}</span>
                 </div>
               </section>
             </div>
@@ -254,7 +250,7 @@ export function PlatformSecuritySettings() {
           </section> },
         ]} footer={<>
           {save.error && <Alert type="error" showIcon title={save.error.message} />}
-          <span className={ui.panelSubtitle} style={{ marginInlineEnd: "auto" }}>{t("保存将提交所有分区的修改。")}</span>
+          <span className={ui.readonlyFoot} style={{ marginInlineEnd: "auto" }}><Info size={14} aria-hidden />{t("保存将提交所有分区的修改。")}</span>
           {isDirty && <DataTableStatus variant="soft" tone="warning">{t("有未保存的修改")}</DataTableStatus>}
         </>} />
         {!canSave && <p className={styles.context}>{t("当前仅可查看，全平台安全设置须由获权的平台管理员保存。")}</p>}
@@ -284,6 +280,10 @@ export function PlatformSecurityOverview() {
 
   return <QueryState loading={security.isLoading} error={security.error} onRetry={() => security.refetch({ throwOnError: true })}>
     {data && <div className={ui.root}>
+      <WorkspacePageActions>
+        <ActionButton label={t("刷新")} variant="secondary" pending={security.isFetching} onAction={() => security.refetch({ throwOnError: true })} />
+        <Button icon={<SlidersHorizontal size={15} />} onClick={() => navigate(PLATFORM_SETTINGS_ROUTES.security.path)}>{t("管理平台参数")}</Button>
+      </WorkspacePageActions>
       {/* 当前安全基线 Hero 条（06/22-security） */}
       <section className={ui.securityHero} aria-label={t("当前安全基线")}>
         <div className={ui.heroLead}>
@@ -305,10 +305,6 @@ export function PlatformSecurityOverview() {
           <div className={ui.securityHeroMetric}>
             <span className={ui.securityHeroMetricLabel}>{t("敏感字段脱敏")}</span>
             <span className={ui.securityHeroMetricValue}>{enabledMasks.length} {t("类")}</span>
-          </div>
-          <div className={ui.heroActions}>
-            <ActionButton label={t("刷新")} variant="secondary" pending={security.isFetching} onAction={() => security.refetch({ throwOnError: true })} />
-            <Button onClick={() => navigate(PLATFORM_SETTINGS_ROUTES.security.path)}>{t("管理平台参数")}</Button>
           </div>
         </div>
       </section>

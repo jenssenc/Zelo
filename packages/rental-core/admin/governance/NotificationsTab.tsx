@@ -4,10 +4,10 @@ import { useRentalGovernanceContext } from "./page-context";
 /** Template configuration and delivery observation use the original versioned APIs. Sending and provider checks require an explicit action. */
 import type { RentalNotificationSendLogV1, RentalNotificationTemplateV1, SaveRentalNotificationTemplateRequest, SendRentalNotificationRequest, TenantRentalBusinessSettings } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, Row, Space, Tag } from "antd";
+import { Col, Row, Space } from "antd";
 import { FileText, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { ActionButton, Alert, App, Button, Checkbox, DataTableRowActions, DataTableText, Form, FormSection, Input, ListFilters, ListSection, Modal, SaveButton, Select, Table, Tabs, useListFilter } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, App, Button, Checkbox, DataTableRowActions, DataTableStatus, DataTableText, Form, FormSection, Input, ListFilters, ListSection, Modal, SaveButton, Select, Table, Tabs, useListFilter } from "@rental-os/platform-admin/ui";
 import { SettingsWorkspace } from "@rental-os/platform-admin/shell";
 import { RecordFacts } from "@rental-os/platform-admin/ui";
 import { QueryState } from "@rental-os/platform-admin/ui";
@@ -24,9 +24,9 @@ const deliveryLabels: Record<RentalNotificationSendLogV1["status"], string> = {
   sent: "服务商已受理", delivered: "已送达", delivery_pending: "等待回执", delivery_failed: "投递失败",
   delivery_uncertain: "结果未知", queued: "待发送", failed: "发送失败", simulated: "模拟", simulation_failed: "模拟失败",
 };
-const deliveryColor = (status: RentalNotificationSendLogV1["status"]) => status === "delivered" ? "success"
-  : status === "draft" ? "default"
-  : status === "sent" || status === "delivery_pending" ? "processing" : status === "simulated" ? "default"
+const deliveryTone = (status: RentalNotificationSendLogV1["status"]) => status === "delivered" ? "success"
+  : status === "draft" ? "neutral"
+  : status === "sent" || status === "delivery_pending" ? "info" : status === "simulated" ? "neutral"
     : status === "queued" || status === "delivery_uncertain" ? "warning" : "error";
 
 export function NotificationsTab({ permissions, settings }: { permissions: GovernancePermissions; settings: TenantRentalBusinessSettings }) {
@@ -100,7 +100,7 @@ export function NotificationsTab({ permissions, settings }: { permissions: Gover
   }
   if (!canManage) return <Alert type="warning" showIcon title={t("当前没有通知配置权限")} />;
   return <>
-    <Tabs aria-label={t("通知管理")} items={[
+    <Tabs className="uxd-section-tabs" aria-label={t("通知管理")} items={[
       { key: "templates", label: t("模板配置"), children: <QueryState loading={templates.isLoading} error={templates.error} onRetry={() => templates.refetch({ throwOnError: true })}>
         <ListSection controls={<><ListFilters filter={templateFilter} placeholder="模板名称、标题或事件" statusLabel="全部渠道" options={Object.keys(notificationChannelLabels).map(value => ({ value, label: channelLabel(value) }))} />
           <Button type="primary" icon={<Plus size={16} />} onClick={() => openTemplate()}>{t("新增模板")}</Button></>}>
@@ -109,7 +109,7 @@ export function NotificationsTab({ permissions, settings }: { permissions: Gover
               { title: t("模板"), render: (_, row) => <DataTableText primary={row.name} secondary={`${eventLabel(row.eventCode)} · v${row.version}`} /> },
               { title: t("渠道"), dataIndex: "channel", render: channelLabel }, { title: t("标题"), dataIndex: "title" },
               { title: t("变量"), render: (_, row) => Object.entries(row.variableSchema).map(([name, definition]) => definition.label || name).join("、") || "—" },
-              { title: t("状态"), dataIndex: "status", render: value => <Tag color={value === "enabled" ? "success" : "default"}>{t(value === "enabled" ? "已启用" : "已停用")}</Tag> },
+              { title: t("状态"), dataIndex: "status", render: value => <DataTableStatus variant="soft" tone={value === "enabled" ? "success" : "neutral"}>{t(value === "enabled" ? "已启用" : "已停用")}</DataTableStatus> },
               { title: t("操作"), render: (_, row) => <DataTableRowActions details={() => openTemplate(row)} detailLabel={t("编辑模板")} detailAccessibleLabel={`${row.name} · ${t("编辑模板")}`}
                 menuLabel={`${row.name} · ${t("更多操作")}`} primary={{ id: "edit", label: t("编辑模板"), icon: Pencil, onSelect: () => openTemplate(row) }}
                 actions={[{ id: "send", label: t("测试发送"), icon: Send, disabled: row.status !== "enabled", onSelect: () => openSend(row) }]} /> },
@@ -124,7 +124,7 @@ export function NotificationsTab({ permissions, settings }: { permissions: Gover
               { title: t("事件"), render: (_, row) => <DataTableText primary={eventLabel(row.eventCode)} secondary={`${t("模板版本")} v${row.templateVersion}`} /> },
               { title: t("接收人"), render: (_, row) => <DataTableText primary={row.recipient} secondary={channelLabel(row.channel)} /> },
               { title: t("提供商"), dataIndex: "provider", render: value => value === "simulation" ? t("模拟") : value },
-              { title: t("状态"), render: (_, row) => <Tag color={deliveryColor(row.status)}>{t(deliveryLabels[row.status])}</Tag> },
+              { title: t("状态"), render: (_, row) => <DataTableStatus variant="soft" tone={deliveryTone(row.status)}>{t(deliveryLabels[row.status])}</DataTableStatus> },
               { title: t("时间"), dataIndex: "createdAt", render: value => <DataTableText primary={new Date(value).toLocaleDateString(locale)} secondary={new Date(value).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })} /> },
               { title: t("操作"), render: (_, row) => <Space>
                 <Button type="text" size="small" icon={<FileText size={14} />} onClick={() => setDeliveryTarget(row)}>{t("投递详情")}</Button>
@@ -200,7 +200,7 @@ export function NotificationsTab({ permissions, settings }: { permissions: Gover
     <Modal presentation="side" title={t("投递详情")} open={deliveryDialog.visible} onCancel={deliveryDialog.dismiss} afterClose={deliveryDialog.afterClose} width={640} footer={null} destroyOnHidden>
       {deliveryTarget && <div className={styles.stack}>
         <RecordFacts items={[
-          { key: "event", label: "事件", value: eventLabel(deliveryTarget.eventCode) }, { key: "status", label: "状态", value: <Tag color={deliveryColor(deliveryTarget.status)}>{t(deliveryLabels[deliveryTarget.status])}</Tag> },
+          { key: "event", label: "事件", value: eventLabel(deliveryTarget.eventCode) }, { key: "status", label: "状态", value: <DataTableStatus variant="soft" tone={deliveryTone(deliveryTarget.status)}>{t(deliveryLabels[deliveryTarget.status])}</DataTableStatus> },
           { key: "recipient", label: "接收人", value: deliveryTarget.recipient }, { key: "channel", label: "渠道", value: channelLabel(deliveryTarget.channel) },
           { key: "version", label: "模板版本", value: `v${deliveryTarget.templateVersion}` }, { key: "provider", label: "提供商", value: deliveryTarget.provider === "simulation" ? t("模拟") : deliveryTarget.provider },
           { key: "created", label: "时间", value: new Date(deliveryTarget.createdAt).toLocaleString(locale), wide: true },
