@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard,
+import { Alert, Button, CoreList, CorePage, CorePageActions, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard,
   useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableStatus, FormSection, RecordFacts, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import "./crm-admin.css";
@@ -189,74 +189,51 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
     } catch (error) { if (active.current) setFailure(true); throw error; }
     finally { if (active.current) setReconciling(false); }
   };
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: text("客户列表", "Customer list"), to: page("customers") }];
-  if (customerId && own && !query.error) actions.push({ id: "history", kind: "navigate", label: text("客户时间线", "History"),
-    permissions: permissions("read"), to: page("customer-history", customerId) });
-  if (customerId && own && !query.error) actions.push({ id: "maintenance-dates", kind: "navigate", label: text("到期依据", "Expiry bases"),
-    permissions: [...permissions("read"), { resource: "maintenance-date", action: "read" }], to: page("customer-maintenance-dates", customerId) });
-  if (customerId && own && !query.error) actions.push({ id: "lead-records", kind: "navigate", label: text("线索交接记录", "Lead handoff records"),
-    permissions: permissions("read"), to: page("customer-lead-records", customerId) });
-  if (customerId && own && !query.error) actions.push({ id: "activities", kind: "navigate", label: text("活动记录", "Activities"),
+  const relatedLink = { slot: "content:related" as const, presentation: { control: "button" as const, type: "text" as const, block: true } };
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", slot: "navigation", label: text("客户列表", "Customer list"), to: page("customers") }];
+  if (customerId && own && !query.error) actions.push({ id: "tasks", kind: "navigate", ...relatedLink, label: text("客户待办", "Tasks"),
+    permissions: [{ resource: "customer", action: "read" }, { resource: "task", action: "read" }], to: page("customer-tasks", customerId) });
+  if (customerId && own && !query.error) actions.push({ id: "activities", kind: "navigate", ...relatedLink, label: text("活动记录", "Activities"),
     permissions: [{ resource: "customer", action: "read" }, { resource: "activity", action: "read" }],
     to: page("customer-activities", customerId) });
-  if (customerId && own && !query.error) actions.push({ id: "tasks", kind: "navigate", label: text("客户待办", "Tasks"),
-    permissions: [{ resource: "customer", action: "read" }, { resource: "task", action: "read" }], to: page("customer-tasks", customerId) });
-  if (customerId && own && !query.error) actions.push({ id: "timeline", kind: "navigate", label: text("服务记录与跟进", "Services and follow-ups"),
+  if (customerId && own && !query.error) actions.push({ id: "timeline", kind: "navigate", ...relatedLink, label: text("服务记录与跟进", "Services and follow-ups"),
     permissions: [{ resource: "customer", action: "read" }, { resource: "activity", action: "read" }, { resource: "task", action: "read" }],
     to: page("customer-timeline", customerId) });
+  if (customerId && own && !query.error)
+    actions.push({ id: "opportunities", kind: "navigate", ...relatedLink, label: text("商机", "Opportunities"),
+      permissions: crmOpportunityPagePermissions, to: page("customer-opportunities", customerId) });
   if (customerId && own && query.data?.kind === "organization" && !query.error)
-    actions.push({ id: "contacts", kind: "navigate", label: text("企业联系人", "Contacts"),
+    actions.push({ id: "contacts", kind: "navigate", ...relatedLink, label: text("企业联系人", "Contacts"),
       permissions: [{ resource: "customer", action: "read" }, { resource: "contact", action: "read" }],
       to: page("customer-contacts", customerId) });
   if (customerId && own && query.data && !query.error)
-    actions.push({ id: "contact-points", kind: "navigate", label: text("联系方式与偏好", "Contact points and preferences"),
+    actions.push({ id: "contact-points", kind: "navigate", ...relatedLink, label: text("联系方式与偏好", "Contact points and preferences"),
       permissions: contactPointPermissions(false), to: page("customer-contact-points", customerId) });
+  if (customerId && own && !query.error) actions.push({ id: "history", kind: "navigate", ...relatedLink, label: text("客户时间线", "History"),
+    permissions: permissions("read"), to: page("customer-history", customerId) });
+  if (customerId && own && !query.error) actions.push({ id: "maintenance-dates", kind: "navigate", ...relatedLink, label: text("到期依据", "Expiry bases"),
+    permissions: [...permissions("read"), { resource: "maintenance-date", action: "read" }], to: page("customer-maintenance-dates", customerId) });
+  if (customerId && own && !query.error) actions.push({ id: "lead-records", kind: "navigate", ...relatedLink, label: text("线索交接记录", "Lead handoff records"),
+    permissions: permissions("read"), to: page("customer-lead-records", customerId) });
   if (customerId && !redirected && query.data && !query.error)
-    actions.push({ id: "sharing", kind: "navigate", label: text("客户共享", "Customer sharing"),
+    actions.push({ id: "sharing", kind: "navigate", ...relatedLink, label: text("客户共享", "Customer sharing"),
       permissions: customerAccessPermissions, to: page("customer-access", customerId) });
-  if (customerId && own && !query.error)
-    actions.push({ id: "opportunities", kind: "navigate", label: text("商机", "Opportunities"),
-      permissions: crmOpportunityPagePermissions, to: page("customer-opportunities", customerId) });
   if (customerId && own && !query.error && !query.data?.archived)
-    actions.push({ id: "merge-preview", kind: "navigate", label: text("合并预览", "Merge preview"),
+    actions.push({ id: "merge-preview", kind: "navigate", ...relatedLink, label: text("合并预览", "Merge preview"),
       permissions: crmCustomerMergePermissions, to: page("customer-merge", customerId) });
+  if (customerId && !redirected && query.data && !query.error)
+    actions.push({ id: "archive", kind: "navigate", ...relatedLink, label: text("归档与恢复", "Archive and restore"),
+      permissions: permissions("read"), disabled: Boolean(journal.pending) || journal.blocked || editor.busy || reconciling,
+      to: page("customer-archive", customerId) });
   if (customerId && !redirected && !query.error)
     actions.push({ id: "handoff", kind: "navigate", label: text("交接客户与跟进", "Hand off customer and follow-up"),
       permissions: crmCustomerHandoffPermissions, to: page("customer-handoff", customerId) });
-  if (customerId && !redirected && query.data && !query.error)
-    actions.push({ id: "archive", kind: "navigate", label: text("归档与恢复", "Archive and restore"),
-      permissions: permissions("read"), disabled: Boolean(journal.pending) || journal.blocked || editor.busy || reconciling,
-      to: page("customer-archive", customerId) });
   if (journal.pending) actions.push({ id: "reconcile", kind: "command", intent: "review", emphasis: "primary", label: text("核对原操作", "Read original operation"), execute: reconcile, disabled: reconciling });
   else if (receipt && !customerId) actions.push({ id: "created", kind: "open", label: text("查看已创建客户", "View created customer"), emphasis: "primary", open: () => navigate(receipt.customerId) });
   else if (canSave) actions.push({ id: "save", kind: "save", emphasis: "primary", label: text("保存客户", "Save customer"), form, onSave: editor.submit, disabled: blocked || editor.busy });
   const sources = [...(options.data?.sources ?? [])];
   if (query.data && !sources.some(source => source.id === query.data.sourceId)) sources.push({ id: query.data.sourceId, name: text("原来源（已停用）", "Original source (inactive)") });
-  const goSubPage = (pageId: string) => {
-    if (!customerId) return;
-    const target = host.pages.get(corePageKey(CRM_CORE_ID, pageId));
-    if (!target || !host.canAccess(CRM_CORE_ID, target.definition.permissions)) return;
-    host.navigate(resolveCorePageLocation(host.pages, page(pageId, customerId)));
-  };
-  const quickLinks: Array<{ id: string; pageId: string; label: string }> = [];
-  if (customerId && !redirected && query.data && !query.error) {
-    if (own && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: "task", action: "read" }]))
-      quickLinks.push({ id: "tasks", pageId: "customer-tasks", label: text("客户待办与下一步行动", "Customer tasks") });
-    if (own && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: "activity", action: "read" }]))
-      quickLinks.push({ id: "activities", pageId: "customer-activities", label: text("活动记录", "Activities") });
-    if (own && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: "activity", action: "read" }, { resource: "task", action: "read" }]))
-      quickLinks.push({ id: "timeline", pageId: "customer-timeline", label: text("服务记录与跟进", "Services and follow-ups") });
-    if (own && host.canAccess(CRM_CORE_ID, crmOpportunityPagePermissions))
-      quickLinks.push({ id: "opportunities", pageId: "customer-opportunities", label: text("进行中的商机", "Opportunities") });
-    if (own && query.data.kind === "organization" && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: "contact", action: "read" }]))
-      quickLinks.push({ id: "contacts", pageId: "customer-contacts", label: text("企业联系人", "Contacts") });
-    if (own && host.canAccess(CRM_CORE_ID, contactPointPermissions(false)))
-      quickLinks.push({ id: "contact-points", pageId: "customer-contact-points", label: text("联系方式与偏好", "Contact points") });
-    if (host.canAccess(CRM_CORE_ID, crmCustomerHandoffPermissions))
-      quickLinks.push({ id: "handoff", pageId: "customer-handoff", label: text("交接客户与跟进", "Hand off customer") });
-    if (own && host.canAccess(CRM_CORE_ID, permissions("read")))
-      quickLinks.push({ id: "history", pageId: "customer-history", label: text("客户时间线", "History") });
-  }
+  const hasRelatedActions = actions.some(item => item.slot === "content:related");
   const sourceName = query.data ? (sources.find(s => s.id === query.data?.sourceId)?.name ?? "—") : "—";
   return <Form form={form} layout="vertical" initialValues={{ kind: "organization", lifecycle: "prospect", region: "", industry: "", tagsText: "" }} {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(journal.pending)} busy={editor.busy || reconciling} />
@@ -326,16 +303,11 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
                     { key: "revision", label: text("修订版本", "Revision"), value: `v${query.data.revision}` },
                   ]} />
                 </section>
-                {quickLinks.length > 0 && <section className="crm-uxd-card">
+                {hasRelatedActions && <section className="crm-uxd-card">
                   <h3 className="crm-uxd-card-title">{text("跟进与关联业务", "Related workflows")}</h3>
-                  <ul className="crm-uxd-quick-links">
-                    {quickLinks.map(item => <li key={item.id}>
-                      <button type="button" className="crm-uxd-quick-link-btn" onClick={() => goSubPage(item.pageId)}>
-                        <span>{item.label}</span>
-                        <span className="crm-uxd-quick-link-arrow" aria-hidden="true">→</span>
-                      </button>
-                    </li>)}
-                  </ul>
+                  <div className="crm-uxd-action-links">
+                    <CorePageActions slot="content:related" />
+                  </div>
                 </section>}
               </aside>}
             </div>

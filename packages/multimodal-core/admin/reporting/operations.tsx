@@ -163,16 +163,16 @@ function OperationsWorkspace() {
       </FormSection>}
       {mode === "records" && target && <MultimodalList<ResultRow> query={query} queryKey={key} rowKey={row => `${row.enterpriseId}:${row.dataset}:${row.id}`} caption={labels[target.dataset]} pagination={{ offset: target.offset, limit: target.limit,
         onChange: (offset, limit) => { setSelected(undefined); setTarget({ ...target, offset, limit: Math.min(50, limit) }); } }} columns={[
-        { title: labels[target.dataset], key: "record", ...columnRole.primary(220), render: (_, row) => <DataTableText primary={recordTitle(row)} secondary={<ShortCode value={row.id} />} /> },
-        ...(target.dataset==="enterprises"?[]:[{ title: "归属企业", key:"enterprise", ...columnRole.text(180), render: (_:unknown,row:ResultRow) =>
+        { title: labels[target.dataset], key: "record", ...columnRole.primary(184), render: (_, row) => <DataTableText primary={recordTitle(row)} secondary={<ShortCode value={row.id} />} /> },
+        ...(target.dataset==="enterprises"?[]:[{ title: "归属企业", key:"enterprise", ...columnRole.text(168), render: (_:unknown,row:ResultRow) =>
           <DataTableText primary={row.enterpriseName??"名称未提供"} secondary={<ShortCode value={row.enterpriseId}/>}/> }]),
-        { title: "状态", dataIndex: "state", ...columnRole.status(104), render: value => <StatusPill tone="neutral">{businessTerms.get(value) ?? value}</StatusPill> },
+        { title: "状态", dataIndex: "state", ...columnRole.status(90), render: value => <StatusPill tone="neutral">{businessTerms.get(value) ?? value}</StatusPill> },
         ...(query.data?.rows.some(row => row.fields.some(field => field.code === "amount")) ? [
-          { title: "金额 / 币种", key: "amount", ...columnRole.money(142), render: (_: unknown, row: OperationsRow) => <TabularText>{amountText(row)}</TabularText> }
+          { title: "金额 / 币种", key: "amount", ...columnRole.money(136), render: (_: unknown, row: OperationsRow) => <TabularText>{amountText(row)}</TabularText> }
         ] : []),
-        { title: "版本", dataIndex: "revision", ...columnRole.compact(76), render: value => <TabularText>{value == null ? "—" : "v" + value}</TabularText> },
-        { title: "更新时间", dataIndex: "sourceUpdatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{value ? shortAt(value) : "来源未提供"}</TabularText> },
-        { title: "操作", ...columnRole.actions(112), render: (_, row) => <RowActions><RowAction onClick={() => setSelected(row)}>查看明细</RowAction></RowActions> }
+        { title: "版本", dataIndex: "revision", ...columnRole.compact(64), render: value => <TabularText>{value == null ? "—" : "v" + value}</TabularText> },
+        { title: "更新时间", dataIndex: "sourceUpdatedAt", ...columnRole.dateTime(144), render: value => <TabularText>{value ? shortAt(value) : "来源未提供"}</TabularText> },
+        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => setSelected(row)}>查看明细</RowAction></RowActions> }
       ]} />}
       {mode === "records" && target && query.data && !query.error && !query.isFetching && <RecordFacts items={[{ key: "scope", label: "当前范围", value: `运营独立授权 · ${query.data.scope.enterpriseCount} 家企业` },
         { key: "observed", label: "读取时间", value: at(query.data.scope.observedAt) }, { key: "source", label: "来源时间", value: query.data.sourceUpdatedAt ? at(query.data.sourceUpdatedAt) : "来源未提供" },

@@ -6,6 +6,7 @@
 .overviewBar, .runToolbar { border-bottom: 1px solid var(--border); }
 .overviewBar > :first-child { flex: 1 1 320px; min-width: 0; margin: 0; }
 .overviewBar :global(.uxd-section-tabs) { border-bottom: 0; margin-bottom: 0; }
+.overviewBar :global(.uxd-section-tabs > [data-overflow]) { box-shadow: none; }
 .overviewBar > .actions { padding-bottom: var(--space-1); }
 .sectionHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
 .sectionHead h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--foreground); }

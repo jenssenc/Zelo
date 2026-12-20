@@ -11,6 +11,7 @@
 }
 .tabsBar > :first-child { flex: 1 1 auto; min-width: 0; }
 .tabsBar :global(.uxd-section-tabs) { border-bottom: 0; margin-bottom: 0; }
+.tabsBar :global(.uxd-section-tabs > [data-overflow]) { box-shadow: none; }
 .sectionHead {
   display: flex;
   flex-wrap: wrap;

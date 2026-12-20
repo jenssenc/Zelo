@@ -205,6 +205,35 @@
   font-size: 13px;
 }
 
+.crm-uxd-action-links {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -6px;
+}
+
+.crm-uxd-action-links > [data-core-action] {
+  border-bottom: 1px solid var(--border-subtle, var(--border));
+}
+
+.crm-uxd-action-links > [data-core-action]:last-child {
+  border-bottom: 0;
+}
+
+.crm-uxd-action-links > [data-core-action] button {
+  justify-content: space-between;
+  padding-inline: 8px;
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--foreground);
+}
+
+.crm-uxd-action-links > [data-core-action] button::after {
+  content: "→";
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
 /* 客户交接负责人变化与涉及计数（07/31-handoff） */
 .crm-uxd-owner-transfer {
   display: flex;

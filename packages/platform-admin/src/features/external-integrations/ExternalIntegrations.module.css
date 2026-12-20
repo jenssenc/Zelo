@@ -55,6 +55,7 @@
 .ssoTabBar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--border-subtle); }
 .ssoTabBar > :first-child { flex: 1 1 auto; min-width: 0; }
 .ssoTabBar :global(.uxd-section-tabs) { border-bottom: 0; margin-bottom: 0; }
+.ssoTabBar :global(.uxd-section-tabs > [data-overflow]) { box-shadow: none; }
 .tenantLinkBanner {
   display: flex; align-items: center; flex-wrap: wrap; gap: 14px;
   padding: 16px 20px; border: 1px solid var(--border);

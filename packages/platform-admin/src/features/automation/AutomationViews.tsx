@@ -47,14 +47,15 @@ export function RuleList({ rows, partial, refresh, refreshing, create, actions }
   const text = useAutomationText();
   return <ListSection title={<span className={styles.ruleTitle}>{text("自动化规则", "Automation rules")}
     <small>{partial ? text("本页", "On this page") : text("共", "Total")} {rows.length} {text("条", "")}</small></span>} extra={create}>
-    <Table<RuleRow> rowKey="id" dataSource={rows} pagination={false} toolbarNote={false} sorting={false} fixedColumns
+    <Table<RuleRow> rowKey="id" dataSource={rows} pagination={false} toolbarNote={false} sorting={false}
       onRefresh={refresh ?? null} refreshing={refreshing} locale={{ emptyText: text("暂无自动化规则", "No automation rules") }}
-      columns={[{ title: text("规则名称", "Rule name"), minWidth: 218, dataIndex: "name", render: (_, row) => <span className={styles.ruleLabel}><RuleIcon publication={row.publication}/>
+      columns={[{ title: text("规则名称", "Rule name"), minWidth: 168, dataIndex: "name", render: (_, row) => <span className={styles.ruleLabel}><RuleIcon publication={row.publication}/>
         <DataTableText primary={row.name} secondary={actionLabel(row.publication, text) ?? (row.publishedVersion === null ? text("未发布", "Not published") : undefined)} /></span> },
-        { title: text("触发条件", "Trigger"), minWidth: 194, render: (_, { publication: p }) => <DataTableText primary={triggerLabel(p, text)} secondary={p && [p.trigger === "schedule" ? text("定时", "Scheduled") : p.trigger === "event" ? text("业务事件", "Business event") : text("平台事件", "Platform event"), p.conditionCount ? `${p.conditionCount} ${text("项条件", "conditions")}` : ""].filter(Boolean).join(" · ")} /> },
-        { title: text("状态", "Status"), minWidth: 110, render: (_, row) => <DataTableStatus variant="soft" tone={row.enabled ? "success" : "neutral"}>{row.enabled ? text("已启用", "Enabled") : text("已停用", "Disabled")}</DataTableStatus> },
-        { title: text("发布版本", "Published version"), minWidth: 104, render: (_, row) => row.publishedVersion === null ? "—" : `v${row.publishedVersion}` }, { title: text("更新时间", "Updated"), dataIndex: "updatedAt", render: localTime },
-        { title: text("操作", "Action"), minWidth: 180, render: (_, row) => <div className={styles.actions}>{actions(row)}</div> }]} />
+        { title: text("触发条件", "Trigger"), minWidth: 148, render: (_, { publication: p }) => <DataTableText primary={triggerLabel(p, text)} secondary={p && [p.trigger === "schedule" ? text("定时", "Scheduled") : p.trigger === "event" ? text("业务事件", "Business event") : text("平台事件", "Platform event"), p.conditionCount ? `${p.conditionCount} ${text("项条件", "conditions")}` : ""].filter(Boolean).join(" · ")} /> },
+        { title: text("状态", "Status"), minWidth: 88, render: (_, row) => <DataTableStatus variant="soft" tone={row.enabled ? "success" : "neutral"}>{row.enabled ? text("已启用", "Enabled") : text("已停用", "Disabled")}</DataTableStatus> },
+        { title: text("发布版本", "Published version"), minWidth: 80, render: (_, row) => row.publishedVersion === null ? "—" : `v${row.publishedVersion}` },
+        { title: text("更新时间", "Updated"), minWidth: 136, dataIndex: "updatedAt", render: localTime },
+        { title: text("操作", "Action"), minWidth: 136, render: (_, row) => <div className={styles.actions}>{actions(row)}</div> }]} />
   </ListSection>;
 }
 

@@ -59,7 +59,10 @@
 .filterLabel { color: var(--text-secondary); font-size: var(--rental-typography-meta-size); line-height: var(--rental-typography-meta-line-height); }
 .filterPanelFooter { display: flex; align-items: center; justify-content: flex-end; margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--border); }
 @container list-tools (max-width: 720px) {
-  .toolbar:is([data-has-filters], [data-has-section-actions]) > .toolbarHeading { flex-basis: 100%; min-height: var(--rental-typography-section-title-line-height); }
+  .toolbar[data-has-filters] > .toolbarHeading { flex-basis: 100%; min-height: var(--rental-typography-section-title-line-height); }
+}
+@container list-tools (max-width: 480px) {
+  .toolbar[data-has-section-actions] > .toolbarHeading { flex-basis: 100%; min-height: var(--rental-typography-section-title-line-height); }
 }
 @container list-tools (max-width: 960px) {
   .toolLabel { display: none; }
