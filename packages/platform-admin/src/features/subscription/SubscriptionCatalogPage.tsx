@@ -1,6 +1,6 @@
 import { DataTableStatus, DataTableText, ListFilters, useListFilter, type DataTableStatusTone } from "../../components/ui";
 import { PlusOutlined } from "../../components/ui/icons";
-import { Tag } from "antd";
+import { Box, Crown, Pencil } from "lucide-react";
 import { ListSection, Alert, Table, Tabs } from "../../components/ui";
 import { Button } from "../../components/ui";
 import type { ColumnsType } from "antd/es/table";
@@ -53,8 +53,8 @@ export function SubscriptionCatalogPage() {
     { title: t("模块"), dataIndex: "module", key: "module" },
     { title: t("适用品类"), key: "categories", render: (_, row) => row.categories.map(code => categoryLabels.label(code)).join("、") || t("—") },
     { title: t("默认归属"), dataIndex: "defaultOwnership", key: "default", render: (value: FeatureOwnership) => ownershipLabel(value, t) },
-    { title: t("当前归属"), dataIndex: "currentOwnership", key: "current", render: (value: FeatureOwnership, row) => <Tag color={value === FeatureOwnership.Standard ? "green" : "gold"}>{ownershipLabel(value, t)}{value === FeatureOwnership.Standard && row.defaultOwnership !== FeatureOwnership.Standard ? t("（已下放）") : ""}</Tag> },
-    { title: t("上线状态"), dataIndex: "releaseStatus", key: "release", render: (value: FeatureReleaseStatus) => <DataTableStatus tone={RELEASE_TONE[value] ?? "neutral"}>{t(RELEASE_STATUS_LABEL[value])}</DataTableStatus> },
+    { title: t("当前归属"), dataIndex: "currentOwnership", key: "current", render: (value: FeatureOwnership, row) => <DataTableStatus variant="soft" tone={value === FeatureOwnership.Standard ? "success" : "warning"}>{ownershipLabel(value, t)}{value === FeatureOwnership.Standard && row.defaultOwnership !== FeatureOwnership.Standard ? t("（已下放）") : ""}</DataTableStatus> },
+    { title: t("上线状态"), dataIndex: "releaseStatus", key: "release", render: (value: FeatureReleaseStatus) => <DataTableStatus variant="soft" tone={RELEASE_TONE[value] ?? "neutral"}>{t(RELEASE_STATUS_LABEL[value])}</DataTableStatus> },
     { title: t("操作"), key: "action", render: (_, row) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => setCatalogModal({ open: true, entry: row })}>{t("编辑")}</Button> }
   ];
 
@@ -63,7 +63,7 @@ export function SubscriptionCatalogPage() {
       title="功能目录与定价"
       view={
         <div className={ui.root}>
-          <Tabs aria-label={t("功能目录与定价")} destroyOnHidden={false} items={[
+          <Tabs className="uxd-section-tabs" aria-label={t("功能目录与定价")} destroyOnHidden={false} items={[
             { key: "comparison", label: t("版本对比"), children: <QueryState loading={prices.isLoading || catalog.isLoading} error={prices.error || catalog.error} onRetry={() => Promise.all([prices.refetch(), catalog.refetch()])}>
               {prices.data && catalog.data && <PlanComparison features={catalog.data} prices={prices.data} actionLabel={() => t("设置标准年费")} onAction={plan => setPriceModal({ open: true, plan, current: priceOf(plan) })} />}
             </QueryState> },
@@ -77,12 +77,15 @@ export function SubscriptionCatalogPage() {
                     <div className={ui.pricingCardHead}>
                       <div className={ui.panelTitleBlock}>
                         <div className={ui.panelTitleGroup}>
+                          <span className="uxd-symbol" data-tone={isPro ? "violet" : undefined} aria-hidden="true">
+                            {isPro ? <Crown size={16} /> : <Box size={16} />}
+                          </span>
                           <h3 className={ui.panelTitle}>{t(PLAN_LABEL[plan])}</h3>
-                          <DataTableStatus tone={price?.published ? "success" : "neutral"}>{t(price?.published ? "已发布" : "未发布")}</DataTableStatus>
+                          <DataTableStatus variant="soft" tone={price?.published ? "success" : "neutral"}>{t(price?.published ? "已发布" : "未发布")}</DataTableStatus>
                         </div>
                         <p className={ui.panelSubtitle}>{t(isPro ? "面向多仓与连锁企业的专业扩展版本" : "满足日常多品类租赁经营的标准底座版本")}</p>
                       </div>
-                      <Button size="small" onClick={() => setPriceModal({ open: true, plan, current: price })}>{t("编辑")}</Button>
+                      <Button size="small" icon={<Pencil size={13} />} onClick={() => setPriceModal({ open: true, plan, current: price })}>{t("设置标准年费")}</Button>
                     </div>
                     <div className={ui.pricingCardBody}>
                       <div className={ui.pricingAmount}>

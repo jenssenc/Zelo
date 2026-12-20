@@ -1,7 +1,6 @@
-import { Space, Tag } from "antd";
 import { DataTableRowActions, DataTableStatus, DataTableText, App, Empty, Modal, Tabs, type DataTableStatusTone } from "../../components/ui";
 import { useModalDismissal } from "../../components/ui/useModalDismissal";
-import { ArrowLeft, ClipboardCheck, FileText, Info, XCircle } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Building2, ClipboardCheck, Crown, FileText, Info, XCircle } from "lucide-react";
 import styles from "./TenantSubscription.module.css";
 import { Form } from "../../components/ui";
 import { Alert, Table, TableRefreshProvider } from "../../components/ui";
@@ -10,21 +9,31 @@ import { Button } from "../../components/ui";
 import type { ColumnsType } from "antd/es/table";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { FeatureEntitlementSource, FeatureReleaseStatus, SubscriptionRequestStatus, SubscriptionServiceStatus, type SubscriptionFeatureEntitlement, type SubscriptionRequestRecord, type TenantSubscriptionView } from "@rental-os/platform-contracts/subscription";
 import { PageHeader } from "./SubscriptionPageHeader";
 import { QueryState } from "../../components/QueryState";
 import { useLocale } from "../../app/locale";
 import { SUBSCRIPTION_ROUTES } from "./subscriptionRoutes";
 import { useSubscriptionApi } from "./client";
-import { ENTITLEMENT_SOURCE_LABEL, PLAN_LABEL, RELEASE_STATUS_LABEL, REQUEST_STATUS_LABEL, REQUEST_STATUS_TONE, REQUEST_TYPE_LABEL, SERVICE_STATUS_LABEL, formatMoney, formatSubscriptionDate } from "./subscriptionLabels";
+import { ENTITLEMENT_SOURCE_LABEL, PLAN_LABEL, RELEASE_STATUS_LABEL, REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL, SERVICE_STATUS_LABEL, formatMoney, formatSubscriptionDate } from "./subscriptionLabels";
 import { PlatformSubscriptionActionForm } from "./PlatformSubscriptionActionForm";
 import { TenantFeatureGrantModal } from "./TenantFeatureGrantModal";
 import { SubscriptionRequestDetails } from "./SubscriptionRequestDetails";
 import { operationForRequest, requestHandlingPayload, subscriptionError } from "./subscriptionOperations";
 
-const SOURCE_TONE: Partial<Record<FeatureEntitlementSource, string>> = {
-  [FeatureEntitlementSource.StandardPublic]: "green", [FeatureEntitlementSource.TenantGrant]: "blue", [FeatureEntitlementSource.Pro]: "gold"
+const SOURCE_TONE: Record<FeatureEntitlementSource, DataTableStatusTone> = {
+  [FeatureEntitlementSource.StandardPublic]: "success",
+  [FeatureEntitlementSource.TenantGrant]: "info",
+  [FeatureEntitlementSource.Pro]: "warning",
+  [FeatureEntitlementSource.NeedsUpgrade]: "neutral",
+};
+
+const REQUEST_SOFT_TONE: Record<SubscriptionRequestStatus, DataTableStatusTone> = {
+  [SubscriptionRequestStatus.Pending]: "warning",
+  [SubscriptionRequestStatus.Processed]: "success",
+  [SubscriptionRequestStatus.Rejected]: "error",
+  [SubscriptionRequestStatus.Cancelled]: "neutral",
 };
 
 const SERVICE_STATUS_TONE: Record<SubscriptionServiceStatus, DataTableStatusTone> = {
@@ -64,14 +73,24 @@ function DetailBody({ data, tenantId }: { data: TenantSubscriptionView; tenantId
   const pendingCount = requests.filter(row => row.status === SubscriptionRequestStatus.Pending).length;
   const periodText = !overview.startAt && !overview.endAt
     ? t("待平台确认")
-    : `${formatSubscriptionDate(overview.startAt, overview.timeZone, t)} ~ ${formatSubscriptionDate(overview.endAt, overview.timeZone, t)}`;
+    : `${formatSubscriptionDate(overview.startAt, overview.timeZone, t)} → ${formatSubscriptionDate(overview.endAt, overview.timeZone, t)}`;
+  const startMs = overview.startAt ? Date.parse(overview.startAt) : NaN;
+  const endMs = overview.endAt ? Date.parse(overview.endAt) : NaN;
+  const nowMs = Date.now();
+  const periodProgress = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+    ? {
+      percent: Math.max(0, Math.min(100, Math.round(((nowMs - startMs) / (endMs - startMs)) * 100))),
+      remainingDays: Math.max(0, Math.ceil((endMs - nowMs) / 86_400_000)),
+      expiring: overview.serviceStatus === SubscriptionServiceStatus.Expiring || overview.serviceStatus === SubscriptionServiceStatus.Expired,
+    }
+    : null;
 
   const entitlementColumns: ColumnsType<SubscriptionFeatureEntitlement> = [
     { title: t("功能"), dataIndex: "name", key: "name" },
     { title: t("模块"), dataIndex: "module", key: "module" },
     { title: t("上线状态"), dataIndex: "releaseStatus", key: "release", render: (value: SubscriptionFeatureEntitlement["releaseStatus"]) => t(RELEASE_STATUS_LABEL[value]) },
-    { title: t("权益来源"), dataIndex: "source", key: "source", render: (value: FeatureEntitlementSource) => <Tag color={SOURCE_TONE[value]}>{t(ENTITLEMENT_SOURCE_LABEL[value])}</Tag> },
-    { title: t("可用状态"), key: "available", render: (_, row) => <DataTableStatus tone={row.available ? "success" : row.needsConfig ? "warning" : "neutral"}>{row.available ? t("已可用") : row.needsConfig ? t("需先配置") : t("未启用")}</DataTableStatus> },
+    { title: t("权益来源"), dataIndex: "source", key: "source", render: (value: FeatureEntitlementSource) => <DataTableStatus variant="soft" tone={SOURCE_TONE[value] ?? "neutral"}>{t(ENTITLEMENT_SOURCE_LABEL[value])}</DataTableStatus> },
+    { title: t("可用状态"), key: "available", render: (_, row) => <DataTableStatus variant="soft" tone={row.available ? "success" : row.needsConfig ? "warning" : "neutral"}>{row.available ? t("已可用") : row.needsConfig ? t("需先配置") : t("未启用")}</DataTableStatus> },
     { title: t("操作"), key: "action", render: (_, row) => {
       if (row.hasTenantGrant) return <Button danger type="link" onClick={() => setGrant({ mode: "revoke", feature: row, revision: overview.revision })}>{t("撤销授权")}</Button>;
       if ((row.source === FeatureEntitlementSource.NeedsUpgrade || row.releaseStatus === FeatureReleaseStatus.Pilot) && [FeatureReleaseStatus.Released, FeatureReleaseStatus.Pilot].includes(row.releaseStatus)) return <Button type="link" onClick={() => setGrant({ mode: "grant", feature: row, revision: overview.revision })}>{t("额外授权")}</Button>;
@@ -80,7 +99,7 @@ function DetailBody({ data, tenantId }: { data: TenantSubscriptionView; tenantId
   ];
   const requestColumns: ColumnsType<SubscriptionRequestRecord> = [
     { title: t("申请"), key: "type", render: (_, row) => <DataTableText primary={t(REQUEST_TYPE_LABEL[row.type])} secondary={row.id} /> },
-    { title: t("状态"), key: "status", render: (_, row) => <Tag color={REQUEST_STATUS_TONE[row.status]}>{t(REQUEST_STATUS_LABEL[row.status])}</Tag> },
+    { title: t("状态"), key: "status", render: (_, row) => <DataTableStatus variant="soft" tone={REQUEST_SOFT_TONE[row.status] ?? "neutral"}>{t(REQUEST_STATUS_LABEL[row.status])}</DataTableStatus> },
     { title: t("提交时间"), key: "submitted", render: (_, row) => formatSubscriptionDate(row.submittedAt, overview.timeZone, t) },
     { title: t("办理金额 / 期间"), key: "handled", render: (_, row) => `${t(formatMoney(row.handledAmount))} · ${row.periodText || t("尚未登记")}` },
     { title: t("操作"), key: "action", render: (_, row) => <DataTableRowActions details={() => setDetails(row.id)} detailLabel={t("查看详情")} menuLabel={`${row.id} · ${t("更多操作")}`}
@@ -95,16 +114,18 @@ function DetailBody({ data, tenantId }: { data: TenantSubscriptionView; tenantId
   ];
 
   return <div className={styles.root}>
-    {/* 顶部租户订阅 Hero 卡片 + 4 列连通核心事实栏（与租户端新版视觉统一） */}
+    {/* 顶部租户订阅 Hero 卡片 + 4 列连通核心事实栏（对齐 06/07-sub-detail 原图） */}
     <section className={styles.heroCard} aria-label={t("当前套餐与期限")}>
       <div className={styles.heroTop}>
-        <div className={styles.heroIdentity}>
-          <div className={styles.heroTitleRow}>
-            <h2 className={styles.heroPlanName}>{overview.tenantName}</h2>
-            <Tag color={overview.plan === "pro" ? "gold" : "default"}>{t(PLAN_LABEL[overview.plan])}</Tag>
-            <DataTableStatus tone={SERVICE_STATUS_TONE[overview.serviceStatus] ?? "neutral"}>{t(SERVICE_STATUS_LABEL[overview.serviceStatus])}</DataTableStatus>
+        <div className={styles.heroLead}>
+          <span className="uxd-symbol" aria-hidden="true"><Building2 size={20} /></span>
+          <div className={styles.heroIdentity}>
+            <div className={styles.heroTitleRow}>
+              <h2 className={styles.heroPlanName}>{overview.tenantName}</h2>
+              <DataTableStatus variant="soft" tone={SERVICE_STATUS_TONE[overview.serviceStatus] ?? "neutral"}>{t(SERVICE_STATUS_LABEL[overview.serviceStatus])}</DataTableStatus>
+            </div>
+            <p className={styles.heroTenantMeta}>{`${overview.tenantCode}${overview.timeZone ? ` · ${overview.timeZone}` : ""} · ${t("授权修订")} ${overview.revision}`}</p>
           </div>
-          <p className={styles.heroTenantMeta}>{`${t("租户编码")}：${overview.tenantCode}${overview.timeZone ? ` · ${t("服务时区")}：${overview.timeZone}` : ""}`}</p>
         </div>
         <div className={styles.heroActions}>
           <Button type="primary" onClick={() => { setSelectedRequest(undefined); setActionOpen(true); }}>{t("办理订阅")}</Button>
@@ -112,13 +133,24 @@ function DetailBody({ data, tenantId }: { data: TenantSubscriptionView; tenantId
       </div>
       <div className={styles.factsStrip}>
         <div className={styles.factCell}>
-          <span className={styles.factLabel}>{t("租户编码")}</span>
-          <span className={styles.factValue}>{overview.tenantCode}</span>
+          <span className={styles.factLabel}>{t("当前套餐")}</span>
+          <span className={styles.planCellValue}>
+            <span className="uxd-symbol" data-tone={overview.plan === "pro" ? "violet" : undefined} aria-hidden="true"><Crown size={15} /></span>
+            <span>{t(PLAN_LABEL[overview.plan])}</span>
+          </span>
           <span className={styles.factSub}>{`${t("当前修订")} v${overview.revision}`}</span>
         </div>
         <div className={styles.factCell}>
-          <span className={styles.factLabel}>{t("统一起止 [开始, 截止)")}</span>
+          <span className={styles.factLabel}>{t("统一服务期 · 不含截止时点")}</span>
           <span className={styles.factValue}>{periodText}</span>
+          {periodProgress && <div className={styles.periodProgressRow}>
+            <span className={styles.periodTrack} aria-hidden="true">
+              <span className={styles.periodFill} data-warn={periodProgress.expiring || undefined} style={{ width: `${periodProgress.percent}%` }} />
+            </span>
+            <span className={styles.periodRemain} data-warn={periodProgress.expiring || undefined}>
+              {periodProgress.remainingDays > 0 ? `${t("剩余")} ${periodProgress.remainingDays} ${t("天")}` : t("已到期")}
+            </span>
+          </div>}
         </div>
         <div className={styles.factCell}>
           <span className={styles.factLabel}>{t("本期确认金额")}</span>
@@ -133,11 +165,15 @@ function DetailBody({ data, tenantId }: { data: TenantSubscriptionView; tenantId
       </div>
       <div className={styles.heroNoticeStrip}>
         <Info size={14} className={styles.heroNoticeIcon} aria-hidden="true" />
-        <span>{t("订阅操作不会解除安全冻结。")}</span>
+        <span>{t("办理订阅无法解除租户的安全冻结。")}</span>
+        <Link to={SUBSCRIPTION_ROUTES.subscriptionCatalog.path} className={styles.catalogLink}>
+          <span>{t("查看功能目录")}</span>
+          <ArrowUpRight size={13} aria-hidden="true" />
+        </Link>
       </div>
     </section>
 
-    <Tabs aria-label={t("租户订阅详情")} items={[
+    <Tabs className="uxd-section-tabs" aria-label={t("租户订阅详情")} items={[
       { key: "requests", label: pendingCount > 0 ? `${t("申请与办理")} (${pendingCount})` : t("申请与办理"), children: <div className={styles.tabContent}>
         <section className={styles.panelCard}>
           <div className={styles.panelHeader}>

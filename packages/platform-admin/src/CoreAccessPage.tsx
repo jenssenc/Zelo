@@ -209,8 +209,8 @@ function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
                     onChange={value => choose("core", value)} />
                 </div>
                 {(target || core) && <div className={ui.selectorSummary}>
-                  {target && <DataTableStatus tone={targetStatusTone}>{target.name} · {targetStatusLabel}</DataTableStatus>}
-                  {core && <DataTableStatus tone="neutral">{`${core.name} v${core.version}`}</DataTableStatus>}
+                  {target && <DataTableStatus variant="soft" tone={targetStatusTone}>{target.name} · {targetStatusLabel}</DataTableStatus>}
+                  {core && <DataTableStatus variant="soft" tone="neutral">{`${core.name} v${core.version}`}</DataTableStatus>}
                 </div>}
               </div>
             </section>
@@ -220,10 +220,27 @@ function AccessDirectory({ audience, cores, targets, loading, error, retry }: {
             </div></section>
               : !selectionMissing && (target && core
                 ? audience === "saas"
-                  ? <div className={ui.splitGrid}>
-                    <CoreTenantGrantPanel tenant={target} core={core} />
-                    <CoreDeploymentAdmissionPanel core={core} />
-                  </div>
+                  ? <>
+                    <section className={ui.panelCard} aria-label={en ? "Selected Core context" : "当前所选业务 Core"}>
+                      <div className={ui.heroTop}>
+                        <div className={ui.heroLead}>
+                          <CoreSymbol coreId={core.id} />
+                          <div className={ui.heroIdentity}>
+                            <div className={ui.heroTitleRow}>
+                              <h3 className={ui.heroTitle}>{core.name}</h3>
+                              <span className={ui.panelCount}>{`v${core.version}`}</span>
+                            </div>
+                            <p className={ui.heroDesc}>{en ? `Tenant / ${target.name} · ${targetStatusLabel}` : `当前租户 / ${target.name} · ${targetStatusLabel}`}</p>
+                          </div>
+                        </div>
+                        <DataTableStatus variant="soft" tone={targetStatusTone}>{targetStatusLabel}</DataTableStatus>
+                      </div>
+                    </section>
+                    <div className={ui.splitGrid}>
+                      <CoreDeploymentAdmissionPanel core={core} />
+                      <CoreTenantGrantPanel tenant={target} core={core} />
+                    </div>
+                  </>
                   : <CoreMemberAssignmentPanel member={target} core={core} />
                 : <>
                   {audience === "saas" && core && <CoreDeploymentAdmissionPanel core={core} />}

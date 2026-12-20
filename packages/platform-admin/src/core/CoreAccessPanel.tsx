@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
-import { Blocks, Box, ChevronDown, ChevronRight, ChevronUp, RefreshCw, ShieldAlert, ShieldCheck, Truck, Users } from "lucide-react";
+import { Blocks, Box, Building2, ChevronDown, ChevronRight, ChevronUp, RefreshCw, Server, ShieldAlert, ShieldCheck, Truck, Users } from "lucide-react";
 import { ChangeCoreDeploymentAdmissionSchema, ChangeMemberCoreAssignmentSchema, ChangeTenantCoreGrantSchema,
   type ChangeMemberCoreAssignment, type ChangeTenantCoreGrant, type CoreDeploymentAdmissionState,
   type CoreSessionContext, type MemberCoreAssignment, type TenantCoreGrant } from "@rental-os/core-contracts";
@@ -382,8 +382,9 @@ function CoreAccessEditor(props: Panel) {
     <div className={ui.panelHeader}>
       <div className={ui.panelTitleBlock}>
         <div className={ui.panelTitleGroup}>
+          {props.kind === "deployment" ? <Server size={15} aria-hidden="true" /> : props.kind === "tenant" ? <Building2 size={15} aria-hidden="true" /> : null}
           <h3 className={ui.panelTitle}>{titleText}</h3>
-          {!query.isPending && !query.error && <DataTableStatus tone={enabled ? "success" : "neutral"}>{state}</DataTableStatus>}
+          {!query.isPending && !query.error && <DataTableStatus variant="soft" tone={enabled ? "success" : "neutral"}>{state}</DataTableStatus>}
           {fact && <span className={ui.panelCount}>{text(`修订 v${fact.revision}`, `Rev v${fact.revision}`)}</span>}
         </div>
         <p className={ui.panelSubtitle}>{subtitleText}</p>
@@ -400,7 +401,7 @@ function CoreAccessEditor(props: Panel) {
         </div>
         <div className={ui.factCell}>
           <span className={ui.factLabel}>{props.kind === "deployment" ? text("部署准入状态", "Admission state") : text("当前授权状态", "Access state")}</span>
-          <span className={ui.factValue}><DataTableStatus tone={enabled ? "success" : "neutral"}>{state}</DataTableStatus></span>
+          <span className={ui.factValue}><DataTableStatus variant="soft" tone={enabled ? "success" : "neutral"}>{state}</DataTableStatus></span>
           <span className={ui.factSub}>{props.kind === "deployment" ? text("作用于当前部署实例", "Deployment-wide") : props.core.name}</span>
         </div>
         <div className={ui.factCell}>

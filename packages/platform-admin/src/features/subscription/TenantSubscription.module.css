@@ -403,3 +403,72 @@
   padding-top: 4px;
   min-width: 0;
 }
+
+.planCellValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--rental-content-primary);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.planCellValue > :global(.uxd-symbol) {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.periodProgressRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.periodTrack {
+  flex: 1 1 auto;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.periodFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-solid, var(--accent));
+}
+
+.periodFill[data-warn="true"] {
+  background: var(--rental-status-warning-ink);
+}
+
+.periodRemain {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--rental-content-secondary);
+}
+
+.periodRemain[data-warn="true"] {
+  color: var(--rental-status-warning-ink);
+}
+
+.catalogLink {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent-strong, var(--accent));
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.catalogLink:hover {
+  text-decoration: underline;
+}

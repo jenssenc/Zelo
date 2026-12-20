@@ -375,3 +375,229 @@
     margin-inline-start: 0;
   }
 }
+
+/* 第八批：自助开通工作空间双栏与 390px 移动端适配（08/23-29, 08/51） */
+.onboardingScreen {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 48%);
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+.onboardingLeft {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px 40px 40px;
+}
+
+.onboardingHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 24px;
+}
+
+.onboardingBody {
+  width: 100%;
+  max-width: 480px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.onboardingStepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.onboardingStepItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.onboardingStepItem:not(:last-child) {
+  flex: 1 1 auto;
+}
+
+.onboardingStepBadge {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+
+.onboardingStepItem[data-state="active"] .onboardingStepBadge {
+  background: var(--accent-solid, var(--accent));
+  color: var(--accent-foreground, #fff);
+}
+
+.onboardingStepItem[data-state="active"] .onboardingStepLabel {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.onboardingStepItem[data-state="done"] .onboardingStepBadge {
+  background: var(--rental-status-success-surface);
+  color: var(--rental-status-success-ink);
+}
+
+.onboardingStepLine {
+  flex: 1 1 16px;
+  height: 1px;
+  background: var(--border);
+}
+
+.onboardingDoneFacts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--ux-head);
+}
+
+.onboardingDoneFacts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.onboardingDoneFacts span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.onboardingDoneFacts strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.onboardingFooterRow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.onboardingShowcase {
+  margin: 16px;
+  padding: 40px 36px 28px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--ux-head);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 28px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.onboardingShowcaseHead h2 {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--foreground);
+}
+
+.onboardingShowcaseCards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.onboardingShowcaseCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--ux-panel-shadow);
+}
+
+.onboardingShowcaseCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.onboardingShowcaseCopy strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.onboardingShowcaseCopy span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.onboardingShowcaseDone {
+  color: var(--rental-status-success-ink);
+  flex: none;
+}
+
+.onboardingShowcaseArt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.onboardingShowcaseFoot {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 960px) {
+  .onboardingScreen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .onboardingShowcase {
+    display: none;
+  }
+  .onboardingLeft {
+    padding: 16px 20px 32px;
+  }
+}
+
+@media (max-width: 480px) {
+  .onboardingStepper {
+    gap: 6px;
+  }
+  .onboardingStepLabel {
+    font-size: 12px;
+  }
+  .onboardingStepLine {
+    flex-basis: 8px;
+  }
+}
