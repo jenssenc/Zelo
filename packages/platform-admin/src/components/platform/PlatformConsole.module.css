@@ -1323,4 +1323,33 @@
   .factCell:first-child {
     border-top: 0;
   }
+  .securityHero,
+  .secondConfirmBar,
+  .addCoreCta,
+  .toggleBanner,
+  .timelineCard,
+  .liveSummaryCard,
+  .stepFlowCard,
+  .coreCard {
+    padding: 16px;
+  }
+  .securityHeroMetrics {
+    width: 100%;
+    gap: 14px 20px;
+  }
+  .heroActions {
+    width: 100%;
+  }
+  .heroActions > button {
+    flex: 1 1 auto;
+  }
+  .kvRow {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+  .kvPreview {
+    text-align: start;
+    order: 3;
+    flex-basis: 100%;
+  }
 }

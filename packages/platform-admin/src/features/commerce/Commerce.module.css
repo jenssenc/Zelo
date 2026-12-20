@@ -353,4 +353,25 @@
   .grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .heroCard,
+  .occupancyCard,
+  .policyCard {
+    padding: 16px;
+  }
+  .heroTop {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .heroPrice {
+    text-align: start;
+  }
+  .heroActions {
+    width: 100%;
+  }
+  .heroActions > button {
+    flex: 1 1 auto;
+  }
+  .policyCard p {
+    margin-inline-start: 0;
+  }
 }

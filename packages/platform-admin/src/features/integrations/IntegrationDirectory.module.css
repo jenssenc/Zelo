@@ -76,6 +76,17 @@
   .providerToggles { grid-template-columns: 1fr; }
   .providerForm :global(.ant-row) > :global(.ant-col) { flex: 0 0 100%; max-width: 100%; }
 }
+
+@media (max-width: 640px) {
+  .tools { flex-direction: column; align-items: stretch; gap: 10px; }
+  .toolsLeft { width: 100%; }
+  .toolsLeft > :first-child { width: 100%; flex: 1 1 100%; }
+  .toolsRight { width: 100%; justify-content: space-between; }
+  .providerFooter { flex-direction: column-reverse; align-items: stretch; }
+  .providerFooter > button, .footerRight { width: 100%; }
+  .footerRight > button { flex: 1 1 0; }
+  .pageFooter { flex-direction: column; align-items: flex-start; }
+}
 .status { display: inline-flex; align-items: center; gap: 6px; color: var(--rental-content-secondary); font-size: var(--rental-list-secondary-size); font-weight: 500; }
 .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--text-muted); opacity: .55; }
 .status[data-state="pending"] { color: var(--rental-status-warning-ink); }

@@ -133,4 +133,15 @@
   .flowSteps { grid-template-columns: minmax(0, 1fr); }
   .flowArrow { display: none; }
 }
-@media (max-width: 640px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .ssoTabBar { align-items: stretch; }
+  .ssoTabBar > button { width: 100%; margin-bottom: 10px; }
+  .tenantLinkBanner { padding: 14px 16px; }
+  .tenantLinkActions { width: 100%; justify-content: space-between; }
+  .providerRow { flex-wrap: wrap; gap: 10px; }
+  .flowCard, .policyCard { padding: 16px; }
+  .policyCard p { margin-inline-start: 0; }
+  .sectionBar { align-items: stretch; }
+  .sectionBar > button { width: 100%; }
+}

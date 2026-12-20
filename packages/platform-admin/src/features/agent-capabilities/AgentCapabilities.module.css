@@ -63,3 +63,17 @@
 .footerNote > svg {
   flex: none;
 }
+
+@media (max-width: 640px) {
+  .titleRow {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .selector,
+  .actions {
+    width: 100%;
+  }
+  .actions > button {
+    flex: 1 1 auto;
+  }
+}

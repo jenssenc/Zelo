@@ -149,3 +149,23 @@
   justify-content: flex-end;
   gap: 10px;
 }
+
+@media (max-width: 640px) {
+  .headerRow {
+    align-items: stretch;
+  }
+  .headerRow > button {
+    width: 100%;
+  }
+  .toolbar > * {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+  .drawerFooter {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .drawerFooter > button {
+    width: 100%;
+  }
+}

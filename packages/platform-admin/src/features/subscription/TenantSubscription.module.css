@@ -157,7 +157,20 @@
 }
 
 @container subscription (max-width: 500px) {
+  .heroTop {
+    padding: 14px 16px;
+  }
+
+  .heroActions {
+    width: 100%;
+  }
+
+  .heroNoticeStrip {
+    padding: 10px 16px;
+  }
+
   .factCell {
+    padding: 11px 16px;
     border-inline-start: 0;
     border-top: 1px solid var(--rental-content-divider);
   }

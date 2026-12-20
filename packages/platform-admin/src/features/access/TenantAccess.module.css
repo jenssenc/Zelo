@@ -147,3 +147,8 @@
   .moduleNav button { flex: 0 0 auto; width: auto; }
   .permissionList { max-height: none; overflow-y: visible; }
 }
+@media (max-width: 640px) {
+  .matrixToolbar { flex-wrap: wrap; }
+  .accountSummary span:first-of-type { border-inline-start: 0; padding-inline-start: 0; }
+  .draftBar .draftSummary { flex-basis: 100%; }
+}

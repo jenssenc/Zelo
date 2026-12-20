@@ -1162,6 +1162,32 @@
   .modeGrid {
     grid-template-columns: 1fr;
   }
+  .swatchBar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .actionFooter {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .actionFooter > button {
+    width: 100%;
+  }
+  .radiusHeader {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .radiusHeaderActions {
+    width: 100%;
+  }
+  .radiusHeaderActions > button {
+    flex: 1 1 0;
+  }
+  .soundFieldRow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
   .soundSampleGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
