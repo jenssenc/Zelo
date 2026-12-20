@@ -121,7 +121,7 @@ export function TransportDetailPage() {
   return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} initialValues={{ evidence: "" }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={record?.title ?? "运输资源资料"} onBack={() => { const back = record ? listDestination(record) : destination("transport"); navigate(back.pageId, back.params); }} status={record && <TransportStatus state={record.state} />}
-      header={<CorePage<DecisionValues> title={record?.title ?? "运输资源资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "资料与办理" }, { key: "versions", label: "版本历史" }]} />}>{null}</CorePage>}>
+      header={<CorePage<DecisionValues> title={record?.title ?? "运输资源资料"} actions={actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "资料与办理" }, { key: "versions", label: "版本历史" }]} />}>{null}</CorePage>}>
       {operation.receipt && <Alert type="success" title="办理已记录" description={`已保存版本 ${operation.receipt.record.revision}，本次原收据可继续核对。`} />}
       {operation.unknown && <Alert type="warning" title="原结果待核对" description={`操作号 ${operation.operationId}；不要换号重复办理。`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="本次办理未保存" description={transportOperationFailure(operation.failure || editor.error)} />}

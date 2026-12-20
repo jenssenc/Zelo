@@ -180,7 +180,7 @@ function BenefitsWorkspaceView() {
     { title: "操作", ...columnRole.actions(104), render: (_, row) => "assetId" in row && row.state === "awarded" ? <RowActions><RowAction danger disabled={blocked || !can("benefits:reward")} onClick={() => open({ kind: "reward", value: row })}>撤回奖励</RowAction></RowActions> : null },
   ];
 
-  return <CorePage actions={actions} view={<Tabs activeKey={tab} items={options(tabLabels).map(value => ({ key: value.value, label: value.label }))}
+  return <CorePage actions={actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} items={options(tabLabels).map(value => ({ key: value.value, label: value.label }))}
     onChange={value => setTab(value as keyof typeof tabLabels)} />}>
     {operation.unknown && !action && <><UnsavedChangesGuard dirty busy={operation.busy} /><Alert type="warning" title="有一笔权益提交待核对" description={`原操作号 ${operation.operationId}`} /></>}
     {query.fetchStatus === "paused" && <Alert type="info" title="权益资料读取已暂停" description="恢复连接后请重新读取当前资料。" />}

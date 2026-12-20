@@ -38,7 +38,7 @@ export function NotificationVersionHistory({ notification, disabled = false, onB
       columns={[
         { title: "记录版本", dataIndex: "revision" },
         { title: "通知材料", key: "title", render: (_, value) => <DataTableText primary={title(value)} secondary={value.correction ?? undefined} /> },
-        { title: "当时状态", dataIndex: "state", render: value => <DataTableStatus tone="neutral">{publishingStates[value as NotificationDraft["state"]]}</DataTableStatus> },
+        { title: "当时状态", dataIndex: "state", render: value => <DataTableStatus variant="soft" tone="neutral">{publishingStates[value as NotificationDraft["state"]]}</DataTableStatus> },
         { title: "记录时间", dataIndex: "updatedAt", render: value => at(value) },
         { title: "操作", key: "view", render: (_, value) => <Button disabled={query.isFetching || checkingOriginal} onClick={() => setSelectedRevision(value.revision)}>查看记录</Button> }
       ]} />}

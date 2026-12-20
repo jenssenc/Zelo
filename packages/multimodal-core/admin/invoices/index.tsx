@@ -56,7 +56,7 @@ function InvoiceWorkspace({ files, direct }: { files?: InvoiceAdminFiles; direct
     { id: "prepare", kind: "navigate", label: "准备开票／红冲", emphasis: "primary", permissions: permit("invoices:prepare"), to: invoiceAction(enterpriseId, "request") },
     { id: "register", kind: "navigate", label: "登记真实外部票", permissions: permit("invoices:register"), to: invoiceAction(enterpriseId, "register") },
     invoiceRedCorrectionTaskAction(enterpriseId)];
-  return <CorePage actions={observer ? actions.filter(item => ["back","refresh","source-funds","adjusted-receipt"].includes(item.id)) : actions} view={<Tabs activeKey={tab} items={[{ key: "requests", label: "开票与红冲申请" }, { key: "books", label: "销项及来票账簿" }, { key: "observations", label: "同号待核差异" }]} onChange={value => { setInvalid({}); setTab(value); }} />}>
+  return <CorePage actions={observer ? actions.filter(item => ["back","refresh","source-funds","adjusted-receipt"].includes(item.id)) : actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} items={[{ key: "requests", label: "开票与红冲申请" }, { key: "books", label: "销项及来票账簿" }, { key: "observations", label: "同号待核差异" }]} onChange={value => { setInvalid({}); setTab(value); }} />}>
     {(invalid.chargeId || invalid.counterpartyId) && <Alert type="warning" title={`请填写完整的${[invalid.counterpartyId && "往来方", invalid.chargeId && "费用"].filter(Boolean).join("、")}编号，该条件仍按上次有效值查询`} />}
     <MultimodalList<InvoiceRequest | InvoiceBook | InvoiceObservation> key={tab} query={query} queryKey={key} rowKey="id"
       caption={tab === "requests" ? "开票与红冲申请" : tab === "books" ? "销项及来票账簿" : "同号待核差异"}

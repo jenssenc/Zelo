@@ -85,7 +85,7 @@ export function CommissionReceiving({ enterpriseId, commission, navigationDisabl
     navigate("handovers-detail", { enterpriseId, kind: row.kind, recordId: row.id });
   };
   return <ListSection title="本委托接收记录">
-    <Tabs activeKey={kind} items={kinds.map(key => ({ key, label: labels[key] }))}
+    <Tabs className="uxd-section-tabs" activeKey={kind} items={kinds.map(key => ({ key, label: labels[key] }))}
       onChange={key => { const next = kinds.find(value => value === key); if (next) setKind(next); }} />
     <CoreList<ReceivingRow> queryKey={key} rowKey="id" query={{ data, error: query.error, isPending: !data && !query.error,
       isFetching: query.isFetching, refetch: query.refetch }} pagination={{ offset, limit,

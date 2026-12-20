@@ -219,7 +219,7 @@ function EnterpriseWaybills({ direct }: { direct?: string } = {}) {
   };
 
   return <CorePage title="运单与调度"
-    view={<Tabs activeKey={view} items={Object.entries({ ...waybillKinds, tasks: "承运任务" }).map(([key, label]) => ({ key, label }))} onChange={next => navigate("waybills-view", { enterpriseId, listView: next })} />}
+    view={<Tabs className="uxd-section-tabs" activeKey={view} items={Object.entries({ ...waybillKinds, tasks: "承运任务" }).map(([key, label]) => ({ key, label }))} onChange={next => navigate("waybills-view", { enterpriseId, listView: next })} />}
     actions={[
       ...(direct || allowed ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("waybills") }]),
       ...(allowed && view === "waybill" ? [{ id: "event-drafts", kind: "navigate" as const, label: "本人物流材料", to: destination("transport-event-drafts", { enterpriseId }) }] : []),

@@ -321,7 +321,7 @@ function TransportList({ scope, kind, navigate }: { scope: "public" | "enterpris
     { params: { enterpriseId, kind, offset, limit, search, state, mode, region: kind === "node" ? region : undefined, sort }, signal })) });
   const kinds: TransportKind[] = scope === "public" ? ["node", "reference_route"] : scope === "enterprise" ? ["service_route", "resource", "schedule"] : ["service_route", "schedule"];
   return <CorePage title={scope === "review" ? `审核${kindLabels[kind]}` : kindLabels[kind]}
-    view={<Tabs activeKey={kind} onChange={next => navigate(scope === "public" ? "transport-public" : scope === "enterprise" ? "transport-enterprise" : "transport-review", { kind: next, ...(enterpriseId ? { enterpriseId } : {}) })}
+    view={<Tabs className="uxd-section-tabs" activeKey={kind} onChange={next => navigate(scope === "public" ? "transport-public" : scope === "enterprise" ? "transport-enterprise" : "transport-review", { kind: next, ...(enterpriseId ? { enterpriseId } : {}) })}
       items={kinds.map(value => ({ key: value, label: kindLabels[value] }))} />}
     actions={[{ id: "back", kind: "navigate", label: "线路与运力", slot: "navigation", to: destination("transport") }, ...(scope !== "review" ? [{ id: "new", kind: "navigate" as const, label: `新增${kindLabels[kind]}`, emphasis: "primary" as const,
       permissions: permit(scope === "public" ? "transport-public:manage" : "transport:manage"), to: destination("transport-edit", { owner: enterpriseId ?? "public", kind, recordId: "new" }) }] : [])]}>

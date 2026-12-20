@@ -107,7 +107,7 @@ export function WaybillHandoverResults({ bill, enterpriseId, sourceKey, navigati
     navigate(row.kind === "delivery" ? "exceptions-detail" : "handovers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id });
   }
   return <ListSection title="本运单交接与签收">
-    {tabs.length > 1 && <Tabs activeKey={kind} items={tabs.map(({ key, label }) => ({ key, label }))}
+    {tabs.length > 1 && <Tabs className="uxd-section-tabs" activeKey={kind} items={tabs.map(({ key, label }) => ({ key, label }))}
       onChange={next => { const target = tabs.find(tab => tab.key === next); if (target) setKind(target.key); }} />}
     <CoreList<ResultRow> query={{ data: page, error: query.error, isPending: !page && !query.error,
       isFetching: query.isFetching, refetch: query.refetch }} queryKey={key} rowKey={row => row.value.id}

@@ -133,7 +133,7 @@ function EnterpriseHandovers({ enterpriseId, direct }: { enterpriseId: string; d
     ),
   };
   return <CorePage title={kinds[kind]}
-    view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as HandoverRecordKind); setDraft(undefined); }} />}
+    view={<Tabs className="uxd-section-tabs" activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as HandoverRecordKind); setDraft(undefined); }} />}
     actions={[
       ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("handovers") }]),
       ...(allowed && active ? [{ id: "new", kind: "navigate" as const, label: createLabels[kind], emphasis: "primary" as const, permissions: permit(kind === "quality" ? "handovers:inspect" : "handovers:manage"), to: destination("handovers-edit", { enterpriseId, kind, recordId: "new" }) }] : [])

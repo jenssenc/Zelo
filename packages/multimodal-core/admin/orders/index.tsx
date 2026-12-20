@@ -355,7 +355,7 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
 
   return <CorePage title={kind === "demand" ? "待受理需求" : businessLists[kind]} actions={pool || direct || !can("platform-operations:read") ? []
     : [{ id: "back", kind: "navigate", label: "返回企业选择", slot: "navigation", to: destination("orders") }]}
-    view={!pool && <Tabs activeKey={kind} onChange={next => direct ? setLocalKind(next as BusinessList) : navigate("orders-enterprise", { enterpriseId: enterpriseId!, kind: next })}
+    view={!pool && <Tabs className="uxd-section-tabs" activeKey={kind} onChange={next => direct ? setLocalKind(next as BusinessList) : navigate("orders-enterprise", { enterpriseId: enterpriseId!, kind: next })}
       items={Object.entries(businessLists).map(([key, label]) => ({ key, label }))} />}>
     {inputError && <Alert type="warning" title={`请填写完整的${referenceLabel}`} description="可从原业务详情复制编号。已应用的查询条件不变。" />}
     <MultimodalList<OrderDocument> key={kind} query={query} queryKey={key} rowKey={record => record.value.id}

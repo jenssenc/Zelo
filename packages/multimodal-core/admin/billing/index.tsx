@@ -143,7 +143,7 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
     </>,
   };
   const observer = useFinanceObserver();
-  return <CorePage view={<Tabs activeKey={kind} onChange={value => navigate(`billing-${value}`, { enterpriseId })} items={options(kindLabels).map(item => ({ key: item.value, label: item.label }))} />}
+  return <CorePage view={<Tabs className="uxd-section-tabs" activeKey={kind} onChange={value => navigate(`billing-${value}`, { enterpriseId })} items={options(kindLabels).map(item => ({ key: item.value, label: item.label }))} />}
     actions={[{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("billing") },
       ...(!observer && can("billing:manage") ? [{ id: "new", kind: "navigate" as const, label: kind === "charges" ? "新增收费项" : kind === "taxes" ? "新建税务配置" : "新建计费规则", emphasis: "primary" as const, permissions: permit("billing:manage"),
         to: destination(`billing-${kind}-edit`, { enterpriseId, recordId: "new", baseId: "none" }) }] : [])]}>

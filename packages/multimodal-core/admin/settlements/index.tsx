@@ -77,7 +77,7 @@ function SettlementsWorkspace({ direct, focus }: { direct?: string; focus?: "cha
     actions.push(...originals.map(targetAction => ({ ...targetAction, id: `${targetAction.id}:${row.id}`,
       slot: `content:prepaid-${row.id}` as const, disabled: query.isFetching })));
   }
-  return <CorePage actions={observer ? actions.filter(item => ["back","payments","closeout"].includes(item.id)) : actions} view={<Tabs activeKey={tab} items={options(settlementTabs).map(value => ({ key: value.value, label: value.label }))}
+  return <CorePage actions={observer ? actions.filter(item => ["back","payments","closeout"].includes(item.id)) : actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} items={options(settlementTabs).map(value => ({ key: value.value, label: value.label }))}
     onChange={value => { setInvalid(undefined); setInvalidParty(undefined); setTab(value as SettlementTab); }} />}>
     {invalidParty && <Alert type="warning" title="请输入完整往来方编号，当前仍显示上次查询结果" />}
     {invalid && <Alert type="warning" title="请填写完整的合同或独立服务编号，列表仍保留上次查询结果" />}

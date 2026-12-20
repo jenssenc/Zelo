@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
 import { Alert, Button, CorePage, QueryState, useCorePageHost, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
 import { ListSection, RecordFacts } from "@rental-os/platform-admin/ui";
+import styles from "./list-ui.module.css";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
 import type { Workplace } from "../src/enterprise-workspace/contracts";
@@ -76,16 +77,22 @@ function BusinessCount({kind, workplace}: {kind: Kind; workplace: Workplace}) {
     if (kind === "order" || kind === "inquiry") params.kind = kind;
     host.navigate(resolveCorePageLocation(host.pages,{coreId:"multimodal",pageId,params}));
   };
-  return <RecordFacts items={[{key:kind,label,value:<QueryState loading={query.isPending || query.isFetching}
-    error={query.error} onRetry={() => query.refetch({throwOnError:true})}>
-    {query.isSuccess && query.isFetchedAfterMount && !query.isPlaceholderData && <Button type="link" onClick={open}>{query.data} · 查看{label}</Button>}
-  </QueryState>}]}/>;
+  return <div className={styles.kpiCard}>
+    <span className={styles.kpiLabel}>{label}</span>
+    <QueryState loading={query.isPending || query.isFetching}
+      error={query.error} onRetry={() => query.refetch({throwOnError:true})}>
+      {query.isSuccess && query.isFetchedAfterMount && !query.isPlaceholderData && <div className={styles.kpiAction}>
+        <strong className={styles.kpiValue}>{query.data}</strong>
+        <Button type="link" size="small" onClick={open}>查看{label}</Button>
+      </div>}
+    </QueryState>
+  </div>;
 }
 export function BusinessOverview({workplace}: {workplace: Workplace}) {
   const session = useCoreSession();
   const kinds = views[workplace.role].filter(k => session.canAccess("multimodal",[{resource:lists[k][1],action:"read"}]));
   return <CorePage title="本企业业务"><EnterpriseGuide workplace={workplace}/><ListSection title="当前可见记录">
-    {kinds.length ? kinds.map(kind => <BusinessCount key={kind} kind={kind} workplace={workplace} />)
+    {kinds.length ? <div className={styles.overviewGrid}>{kinds.map(kind => <BusinessCount key={kind} kind={kind} workplace={workplace} />)}</div>
       : <Alert type="info" title="当前岗位没有可展示的业务列表，请从已授权菜单办理"/>}
   </ListSection></CorePage>;
 }

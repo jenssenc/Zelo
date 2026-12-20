@@ -12,7 +12,7 @@ const stateLabels = { pending: "差额待处理", resolved: "本项已核平" };
 const eventLabels = { opened: "首次形成待办", updated: "追加核对", resolved: "本项差额核平", reopened: "再次出现阻断" };
 const money = (value: string) => <DataTableMoney formatted={`CNY ${value}`} />;
 function TaskStatus({ value }: { value: InvoiceRedCorrectionTask }) {
-  return <DataTableStatus tone={value.state === "pending" ? "warning" : "success"}>{stateLabels[value.state]}</DataTableStatus>;
+  return <DataTableStatus variant="soft" tone={value.state === "pending" ? "warning" : "success"}>{stateLabels[value.state]}</DataTableStatus>;
 }
 export function invoiceRedCorrectionTaskAction(enterpriseId: string): CoreAdminPageAction<unknown> {
   return { id: "red-correction-tasks", kind: "navigate", label: "待红冲处理", permissions: permit("invoices:read"),
@@ -93,7 +93,7 @@ function Task() {
   ];
   return <RecordDetailLayout title="红冲待办" onBack={() => navigate("invoice-red-correction-tasks", { enterpriseId })}
     status={current && <TaskStatus value={current.value} />} facts={[{ key: "id", label: "原费用", value: recordId }]}
-    header={<CorePage actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "current", label: "最近核对" }, { key: "origin", label: "首次差额" }, { key: "history", label: "完整历史" }]} />}>{null}</CorePage>}>
+    header={<CorePage actions={actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[{ key: "current", label: "最近核对" }, { key: "origin", label: "首次差额" }, { key: "history", label: "完整历史" }]} />}>{null}</CorePage>}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {current && <RecordDetailStack>
         <RecordFacts items={[{ key: "business", label: "原合同", value: current.value.current.business.id }, { key: "party", label: "原购买方", value: current.value.current.counterpartyId },

@@ -66,7 +66,7 @@ export function SettlementPaymentsWorkspace() {
     { id: "prepare", kind: "navigate", label: "准备付款", permissions: permit("settlements:prepare"), to: formTo(enterpriseId, "prepare") },
     { id: "allocate", kind: "navigate", label: "准备受益分配", permissions: permit("settlements:money"), to: formTo(enterpriseId, "allocate") }
   ];
-  return <CorePage actions={observer ? workspaceActions.filter(item => item.id === "back") : workspaceActions} view={<Tabs activeKey={kind} items={[{ key: "payment-items", label: "本方商户子单" }, { key: "payment-orders", label: "获权付款总单" }, { key: "payment-allocations", label: "受益分配" }]}
+  return <CorePage actions={observer ? workspaceActions.filter(item => item.id === "back") : workspaceActions} view={<Tabs className="uxd-section-tabs" activeKey={kind} items={[{ key: "payment-items", label: "本方商户子单" }, { key: "payment-orders", label: "获权付款总单" }, { key: "payment-allocations", label: "受益分配" }]}
     onChange={value => { setLookup(""); setInvalid(false); setKind(value as typeof kind); }} />}>
     {invalid && <Alert type="warning" title={`请填写完整的${subject}编号`} />}
     <MultimodalList<Row> key={kind} controls={<SearchField label={`按编号打开${subject}`} placeholder={`输入完整${subject}编号，回车查看`}

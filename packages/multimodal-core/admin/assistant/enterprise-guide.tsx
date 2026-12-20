@@ -70,7 +70,7 @@ export function EnterpriseGuide({workplace}:{workplace:Workplace}) {
   const matches=options.filter(scene=>!question.trim() || scene.pattern.test(question));
   const selected=matches.find(scene=>scene.title===chosen)??(matches.length===1?matches[0]:undefined);
   return <ListSection title="物流企业助手">
-    <Tabs activeKey={mode} onChange={setMode} items={[{key:"assist",label:"辅助办理"},{key:"automation",label:"自动办理"}]}/>
+    <Tabs className="uxd-section-tabs" activeKey={mode} onChange={setMode} items={[{key:"assist",label:"辅助办理"},{key:"automation",label:"自动办理"}]}/>
     {mode==="assist" ? <>
       <Input placeholder="查询本岗位的询价、合同、运输或开票情况" aria-label="查询本企业业务" value={question} maxLength={100}
         onChange={e=>{setQuestion(e.target.value);setChosen("");}} />

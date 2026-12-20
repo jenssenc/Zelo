@@ -39,7 +39,7 @@ function Detail({ id }: { id: string }) {
   return <Form form={form} layout="vertical" disabled={blocked} {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title="知识来源绑定" status={value ? states[value.state] : undefined} onBack={() => navigate("knowledge-bindings")}
-      header={<CorePage<Values> title="知识来源绑定" actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "current", label: "资料与办理" }, { key: "history", label: "原版本" }]} />}>{null}</CorePage>}>
+      header={<CorePage<Values> title="知识来源绑定" actions={actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[{ key: "current", label: "资料与办理" }, { key: "history", label: "原版本" }]} />}>{null}</CorePage>}>
       <BindingOperationState operation={operation} error={editor.error} />
       {tab === "current" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {preview && value && <RecordDetailStack><Alert type={preview.status === "ready" ? "info" : "warning"} title={reasons[preview.reason]} />

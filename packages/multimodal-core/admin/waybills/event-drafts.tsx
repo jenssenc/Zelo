@@ -35,7 +35,7 @@ export function TransportEventDraftsPage() {
           placeholder="按运单编号查找" onSearch={setSearch} onChange={next => { setWaybillId(next); setSelected(choices.find(value => value.value === next)); setOffset(0); }} /></ListFilterItem></ListFilterBar>}
       columns={[{ title: "物流材料", key: "draft", render: (_, value) => <DataTableText primary={`${eventKindLabels[value.kind]} · ${value.source.trip.number}`}
         secondary={value.source.affected.find(bill => bill.id === value.source.selectedWaybillId)?.number} /> },
-        { title: "状态", key: "state", render: (_, value) => <DataTableStatus tone={value.state === "submitted" ? "success" : "neutral"}>{eventDraftStateLabels[value.state]}</DataTableStatus> },
+        { title: "状态", key: "state", render: (_, value) => <DataTableStatus variant="soft" tone={value.state === "submitted" ? "success" : "neutral"}>{eventDraftStateLabels[value.state]}</DataTableStatus> },
         { title: "整趟影响", key: "scope", render: (_, value) => `${value.source.affected.length} 张运单` },
         { title: "发生时间", key: "occurred", render: (_, value) => at(value.occurrence.occurredAt) },
         { title: "保存时间", dataIndex: "updatedAt", render: at },

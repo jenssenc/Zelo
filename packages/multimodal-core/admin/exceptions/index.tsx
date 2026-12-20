@@ -124,7 +124,7 @@ function OrderWorkspace() {
         <ContractFulfillmentItems enterpriseId={enterpriseId} status={fulfillment.data} locked={fulfillment.isFetching || !!fulfillment.error} /></>}
     </QueryState></ListSection>}
     {owner && kind === "policy" && <InsuranceCoveragePanel enterpriseId={enterpriseId} orderId={orderId} />}
-    <ListSection title="签收与异常记录"><Tabs activeKey={kind} onChange={value => setPage({ kind: value as ExceptionRecordKind, offset: 0, limit })}
+    <ListSection title="签收与异常记录"><Tabs className="uxd-section-tabs" activeKey={kind} onChange={value => setPage({ kind: value as ExceptionRecordKind, offset: 0, limit })}
       items={Object.entries(exceptionKinds).filter(([key]) => owner || ["delivery", "incident", "emergency", "emergency_plan", "change_request"].includes(key)).map(([key, label]) => ({ key, label }))} />
       <CoreList<ExceptionRecord> query={query} queryKey={key} rowKey={record => record.value.id} pagination={{ offset, limit, onChange: (offset, limit) => setPage({ kind, offset, limit }) }} columns={[
         { title: "业务", key: "kind", render: (_, record) => <DataTableText primary={record.kind === "authority" ? record.value.signerName : exceptionKinds[record.kind]} secondary={`修订 ${record.value.revision}`} /> },

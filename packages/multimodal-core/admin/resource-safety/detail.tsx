@@ -136,7 +136,7 @@ export function SafetyDetailPage() {
   return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} initialValues={{ evidence: "", occurredAt: null, reviewInspection: null }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={record?.title ?? "安全资料"} onBack={() => record ? navigate("resource-safety-list", { owner: record.enterpriseId ?? "public", kind: record.kind }) : navigate("resource-safety")} status={record && <SafetyStatus state={record.state} />}
-      header={<CorePage<Decision> title={record?.title ?? "安全资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "事实与办理" }, { key: "history", label: "原版本历史" }]} />}>{null}</CorePage>}>
+      header={<CorePage<Decision> title={record?.title ?? "安全资料"} actions={actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "事实与办理" }, { key: "history", label: "原版本历史" }]} />}>{null}</CorePage>}>
       {operation.receipt && <Alert type="success" title="原安全办理已记录" description={`版本 ${operation.receipt.safety.revision} 的结果已保存。`} />}
       {operation.unknown && <Alert type="warning" title="原办理结果待核对" description={`保留操作号 ${operation.operationId}，不换号重做。`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="本次办理未保存" description={safetyOperationFailure(operation.failure || editor.error)} />}

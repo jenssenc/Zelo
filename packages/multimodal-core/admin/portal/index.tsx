@@ -146,7 +146,7 @@ function PortalList({ workplace }: { workplace?: Workplace }) {
       ? (can("portal:manage") ? <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("portal-category", { id: row.id }))}>编辑分类</NativeButton> : null)
       : <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("portal-detail", { kind: row.kind, id: row.id }))}>查看详情</NativeButton>,
   } : undefined;
-  return <CorePage title="官网内容与合作" view={<Tabs activeKey={kind} onChange={value => { setInvalid(""); setKind(value); }} items={tabs} />}
+  return <CorePage title="官网内容与合作" view={<Tabs className="uxd-section-tabs" activeKey={kind} onChange={value => { setInvalid(""); setKind(value); }} items={tabs} />}
     actions={create ? [{ id: "new", kind: "navigate", label: kind === "category" ? "新增分类" : "新建内容",
       to: destination(kind === "category" ? "portal-category" : "portal-edit", { id: "new" }), emphasis: "primary" }] : []}>
     {invalid && <Alert type="warning" title={invalid} />}

@@ -29,7 +29,7 @@ export function EventWorkItemsPanel(props: EventWorkItemsProps) {
             </> : view.value?.items.map(item => {
               const display = eventWorkItemPresentation(item, locale), navigate = props.navigation?.[item.target.kind];
               return <ListSection key={item.key} title={display.title} extra={<>
-                <DataTableStatus tone={item.state === "changed" ? "warning" : item.state === "pending" ? "info" : "neutral"}>{display.status}</DataTableStatus>
+                <DataTableStatus variant="soft" tone={item.state === "changed" ? "warning" : item.state === "pending" ? "info" : "neutral"}>{display.status}</DataTableStatus>
                 {navigate && <Button htmlType="button" disabled={disabled} onClick={event => {
                   event.stopPropagation(); void controls.run(() => navigate(item));
                 }}>{display.openLabel}</Button>}

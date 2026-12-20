@@ -184,7 +184,7 @@ function LegacyOrderPlans() {
       { title: "在库／可分配", key: "node", ...columnRole.compact(108), render: (_, value) => <TabularText>{`${value.atNodes} / ${value.available}`}</TabularText> }, { title: "运单保管", dataIndex: "inCustody", ...columnRole.compact(84) }, { title: "净交付", dataIndex: "delivered", ...columnRole.compact(84) },
       { title: "退回／损失", key: "closed", ...columnRole.compact(96), render: (_, value) => <TabularText>{`${value.returned} / ${value.lost}`}</TabularText> }, { title: "预留／冻结", key: "holds", ...columnRole.compact(96), render: (_, value) => <TabularText>{`${value.reserved} / ${value.frozen}`}</TabularText> }
     ]} />}</QueryState></ListSection>
-    <Tabs activeKey={kind} onChange={next => setKind(next as PlanRecordKind)} items={Object.entries(planKinds).map(([key, label]) => ({ key, label }))} />
+    <Tabs className="uxd-section-tabs" activeKey={kind} onChange={next => setKind(next as PlanRecordKind)} items={Object.entries(planKinds).map(([key, label]) => ({ key, label }))} />
       <MultimodalList<PlanRecord> key={kind} query={query} queryKey={key} rowKey={record => record.value.id} caption={planKinds[kind]}
         controls={stateFilter(planFilters[kind], state, state => update({ ...filters, state, offset: 0 }))}
         cardView={{

@@ -160,7 +160,7 @@ function CarryoverForm() {
   if (operation.receipt) pageActions.push({ id: "result", kind: "navigate", label: "查看原结果并继续", to: destination("settlement-prepaid-record", { enterpriseId, recordId, action: "view" }) });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title="原预收结转" onBack={() => record ? navigate("settlement-prepaid-carryovers", { enterpriseId, customerId: record.customerId, kind: record.plan.business.kind, businessId: record.plan.business.id }) : navigate("settlements-enterprise", { enterpriseId })}
-      header={<CorePage actions={pageActions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "方案与余额" }, { key: "history", label: "原确认与历史" }]} />}>{null}</CorePage>}>
+      header={<CorePage actions={pageActions} view={<Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "方案与余额" }, { key: "history", label: "原确认与历史" }]} />}>{null}</CorePage>}>
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>
       {changed && <Alert type="warning" title="原方案或用途余额已变化" description="本页输入已保留，请返回原记录重新核对后办理。" />}
       {current?.value.sourceChanged && <Alert type="warning" title="最终义务或资金来源已变化" description="旧确认不能直接执行，请撤回原方案并重新准备；历史仍保留。" />}

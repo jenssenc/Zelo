@@ -104,7 +104,7 @@ function ChannelForm({ initial, reload }: { initial: View; reload(): Promise<Vie
       setTab(key === "sections" ? "sections" : key === "faq" ? "faq" : key === "corridors" ? "routes" : ["headline","subheading","introduction","serviceTitle","serviceIntro","closingTitle","closingIntro","heroImage","assistantImage","closingImage"].includes(key) ? "home" : ["email","footer","phone","operator","address","filing","policeFiling","hours"].includes(key) ? "contact" : "brand");
     }}>
     <UnsavedChangesGuard dirty={editor.dirty || op.unknown} busy={editor.busy || op.busy} />
-    <CorePage<WebsiteChannel> title="客户端渠道管理" actions={actions} view={<Tabs items={tabs} activeKey={tab} onChange={setTab} />}>
+    <CorePage<WebsiteChannel> title="客户端渠道管理" actions={actions} view={<Tabs className="uxd-section-tabs" items={tabs} activeKey={tab} onChange={setTab} />}>
       <PortalOperationState operation={op} error={editor.error} />
       <div>{state} · {model.revision ? "版本 " + model.revision : "尚未保存"}　{model.publishedRevision ? "官网使用版本 " + model.publishedRevision : "官网使用默认内容"}</div>
       <fieldset disabled={busy || editor.busy || !can("portal:manage")} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>

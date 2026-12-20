@@ -165,7 +165,7 @@ function Enterprise({ direct }: { direct?: string } = {}) {
     ...(allowed && active && kind === "container" ? [{ id: "create", kind: "navigate" as const, label: "登记箱档案", emphasis: "primary" as const, permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "container" }) }] : []),
     ...(allowed && active && kind === "binding" ? [{ id: "pack", kind: "navigate" as const, label: "办理装箱", emphasis: "primary" as const, permissions: permit("handovers:manage"), to: destination("containers-pack", { enterpriseId }) }] : []),
     ...(allowed && kind === "tracking" ? [{ id: "tracking", kind: "navigate" as const, label: "登记来源轨迹", emphasis: "primary" as const, permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "tracking" }) }] : [])
-  ]} view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as ContainerRecordKind); setError(undefined); }} />}>
+  ]} view={<Tabs className="uxd-section-tabs" activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as ContainerRecordKind); setError(undefined); }} />}>
     {error && <Alert type="warning" title={error === "targetId" ? "请输入完整的定位对象编号" : error === "containerId" ? "请输入完整的箱档案编号" : "请输入完整的合同编号"} />}
     <MultimodalList<ContainerRecord> key={kind} caption={kinds[kind]} cardView={containerCardView} controls={<>
       <AppliedListSearch key={"keyword-"+kind+reset} label={hint} placeholder={hint} maxLength={100} value={search}

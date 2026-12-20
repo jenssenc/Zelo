@@ -73,14 +73,14 @@ export function WaybillFacts({ record }: { record: WaybillRecord }) {
       { key: "from", label: "装货", value: `${record.value.sender.region} ${record.value.sender.address} · ${record.value.sender.contactName} ${record.value.sender.contactPhone}`, wide: true },
       { key: "to", label: "卸货", value: `${record.value.receiver.region} ${record.value.receiver.address} · ${record.value.receiver.contactName} ${record.value.receiver.contactPhone}`, wide: true },
       { key: "departure", label: "实际发运", value: at(record.value.departedAt) }, { key: "arrival", label: "实际到达", value: at(record.value.arrivedAt) }]} /></ListSection>
-      <ListSection title="本单货物"><Table rowKey="lineId" pagination={false} dataSource={record.value.cargo} columns={[
+      <ListSection title="本单货物"><Table rowKey="lineId" pagination={false} scroll={{ x: "max-content" }} dataSource={record.value.cargo} columns={[
         { title: "货物", dataIndex: "title", ...columnRole.primary(180) },
         { title: "数量", key: "quantity", ...columnRole.code(116), render: (_, line) => <TabularText>{`${line.quantity} ${transportUnit(line.unit)}`}</TabularText> },
         { title: "重量（吨）", dataIndex: "weightTonnes", ...columnRole.compact(96), render: value => <TabularText>{value ?? "待核"}</TabularText> },
         { title: "体积（立方米）", dataIndex: "volumeM3", ...columnRole.compact(112), render: value => <TabularText>{value ?? "待核"}</TabularText> },
         { title: "包装", dataIndex: "packaging", ...columnRole.text(140) }
       ]} /></ListSection>
-      <ListSection title="发到与装卸记录"><Table rowKey={value => `${value.action}:${value.recordedAt}`} pagination={false} dataSource={record.value.occurrences} columns={[
+      <ListSection title="发到与装卸记录"><Table rowKey={value => `${value.action}:${value.recordedAt}`} pagination={false} scroll={{ x: "max-content" }} dataSource={record.value.occurrences} columns={[
         { title: "动作", dataIndex: "action", ...columnRole.status(88), render: value => <StatusPill tone={value === "arrive" ? "success" : value === "unload" ? "warning" : "info"}>{({ load: "装载", unload: "卸回", depart: "发运", arrive: "到达" }[value as string] ?? value)}</StatusPill> },
         { title: "实际发生", dataIndex: "occurredAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
         { title: "记录时间", dataIndex: "recordedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },

@@ -148,7 +148,7 @@ function Page({ enterpriseId, connectionId }: { enterpriseId: string; connection
     ])
   ]}>
     <CommunicationFeedback operation={supportOperation} />
-    <Tabs activeKey={kind} items={[{ key: "original", label: "原号核对" }, { key: "history", label: "历史窗口" }]} onChange={value => {
+    <Tabs className="uxd-section-tabs" activeKey={kind} items={[{ key: "original", label: "原号核对" }, { key: "history", label: "历史窗口" }]} onChange={value => {
       if (value !== "original" && value !== "history") return;
       clear(); mode.current = value; setKind(value);
     }} />

@@ -68,7 +68,7 @@ function useNavigation() {
 function OnboardingReview() {
   const { queryKey } = useCoreRequest();
   const [kind, select] = useMultimodalListState<string>(queryKey, "application-kind", "customer");
-  return <CorePage view={<Tabs activeKey={kind} onChange={select} items={[
+  return <CorePage view={<Tabs className="uxd-section-tabs" activeKey={kind} onChange={select} items={[
     { key: "customer", label: "客户开户" }, { key: "enterprise", label: "物流企业入驻" }
   ]} />}>
     <Alert type="info" title={kind === "customer" ? "官网客户开户申请尚未接入" : "官网物流企业入驻申请尚未接入"} />

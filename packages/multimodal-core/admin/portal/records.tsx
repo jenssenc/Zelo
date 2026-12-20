@@ -180,7 +180,7 @@ function Detail({ kind, id }: { kind: string; id: string }) {
   return <Form form={form} layout="vertical" disabled={Boolean(record) && tab === "current" && disabled} {...editor.formProps} initialValues={{ note: "", requestedMaterials: [], training: "", files: [], completionEvidence: "", delayReason: "", agreement: { evidence: [], signedAt: null, evidenceNote: "" } }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={operation.busy || editor.busy} />
     <RecordDetailLayout title={record ? recordTitle(record) : "官网资料"} onBack={() => navigate("portal")} status={record && "state" in record ? states[record.state] : undefined}
-      header={<CorePage<Values> title={record ? recordTitle(record) : "官网资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "current", label: "资料与办理" }, ...(kind === "content" ? [{ key: "preview", label: "正文预览" }] : []), { key: "history", label: "原版本" }]} />}>{null}</CorePage>}>
+      header={<CorePage<Values> title={record ? recordTitle(record) : "官网资料"} actions={actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[{ key: "current", label: "资料与办理" }, ...(kind === "content" ? [{ key: "preview", label: "正文预览" }] : []), { key: "history", label: "原版本" }]} />}>{null}</CorePage>}>
       <PortalOperationState operation={operation} error={editor.error} />
       {tab === "preview" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {record?.kind === "content" && <ListSection title={record.title}>

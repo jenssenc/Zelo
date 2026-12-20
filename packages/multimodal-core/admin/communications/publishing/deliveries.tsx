@@ -39,7 +39,7 @@ export function ReportSubscriptionDeliveries({ subscription, disabled = false, o
         { title: "原报告", key: "report", render: (_, value) => <DataTableText primary={value.communications.report!.title}
           secondary={`${at(value.communications.report!.query.from)} 至 ${at(value.communications.report!.query.until)}`} /> },
         { title: "数据截止", key: "cutoff", render: (_, value) => at(value.communications.report!.query.cutoff) },
-        { title: "实际状态", key: "state", render: () => <DataTableStatus tone="success">站内接收已记录</DataTableStatus> },
+        { title: "实际状态", key: "state", render: () => <DataTableStatus variant="soft" tone="success">站内接收已记录</DataTableStatus> },
         { title: "操作", key: "view", render: (_, value) => <Button disabled={query.isFetching} onClick={() => setSelectedOperation(value.operationId)}>查看原结果</Button> }
       ]} />}
     {selected && report && <ListSection title="原报告与投递依据" extra={<Button disabled={!can("reporting:read")} onClick={() =>

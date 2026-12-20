@@ -170,7 +170,7 @@ function SafetyList({ kind }: { kind: SafetyKind }) {
     { title: "操作", ...columnRole.actions(116), render: (_, row) => <RowActions><RowAction onClick={() => navigate("resource-safety-detail", { recordId: row.id })}>查看事实与办理</RowAction></RowActions> },
   ];
   return <CorePage title={safetyKindLabels[kind]}
-    view={<Tabs activeKey={kind} onChange={value => navigate("resource-safety-list", { owner: params.owner, kind: value })} items={options(safetyKindLabels).filter(item => enterpriseId || item.value !== "driver_work").map(item => ({ key: item.value, label: item.label }))} />}
+    view={<Tabs className="uxd-section-tabs" activeKey={kind} onChange={value => navigate("resource-safety-list", { owner: params.owner, kind: value })} items={options(safetyKindLabels).filter(item => enterpriseId || item.value !== "driver_work").map(item => ({ key: item.value, label: item.label }))} />}
     actions={[{ id: "back", kind: "navigate", label: "选择安全范围", slot: "navigation", to: destination("resource-safety") },
       { id: "new", kind: "navigate", label: `新增${safetyKindLabels[kind]}`, permissions: permit("resource-safety:manage"), emphasis: "primary", to: destination("resource-safety-edit", { owner: params.owner, kind, recordId: "new" }) }]}>
     <MultimodalList<SafetyRecord> query={query} queryKey={key} rowKey="id" caption={safetyKindLabels[kind]}
