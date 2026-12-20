@@ -5,7 +5,7 @@ import { RoleScope } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, Row, Typography } from "antd";
 import { KeyRound, LockKeyhole, Mail, Pencil, UserCog } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
 import { formSnapshotFingerprint } from "../../forms";
@@ -56,6 +56,7 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
   const users = useQuery({ queryKey: [...key, "users"], queryFn: ({ signal }) => api.users(signal), meta: { liveRefresh: false } });
   const roles = useQuery({ queryKey: [...key, "roles"], queryFn: ({ signal }) => api.roles(signal), meta: { liveRefresh: false } });
   const accountFilter = useListFilter(users.data, { fields: row => [row.account, row.displayName, row.phone, row.organizationName], status: row => row.isActive ? "active" : "disabled" });
+  const accountFormId = useId();
   const [form] = Form.useForm<AccountForm>();
   const [editing, setEditing] = useState<SystemUserRow>();
   const [drawerOpen, setDrawerOpen] = useState(false), [invitationOpen, setInvitationOpen] = useState(false);
@@ -214,17 +215,20 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
     </QueryState>
     <Drawer
       headerIcon={<span className="uxd-symbol" aria-hidden="true"><UserCog size={19} /></span>}
+      headerDescription={editing ? editing.account : t("运营账号")}
       title={editing ? t("编辑运营账号") : t("新增运营账号")}
       open={drawerOpen}
       size="large"
       destroyOnHidden
+      keyboard={!save.isPending}
+      maskClosable={!save.isPending}
       onClose={closeEditor}
       footer={<div className={accessStyles.drawerFooter}>
         <Button disabled={save.isPending} onClick={closeEditor}>{t("取消")}</Button>
-        <SaveButton label={t(business ? "保存账号与空间权限" : "保存账号")} form={form} pending={save.isPending} disabled={failed || !ready} onSave={submit} />
+        <SaveButton label={t(business ? "保存账号与空间权限" : "保存账号")} form={form} formId={accountFormId} pending={save.isPending} disabled={failed || !ready} onSave={submit} />
       </div>}>
       {dirty && <div className={accessStyles.dirtyBadge} role="status"><i aria-hidden="true" /><span>{t("有未保存的更改")}</span></div>}
-      <Form<AccountForm> form={form} layout="vertical"
+      <Form<AccountForm> id={accountFormId} form={form} layout="vertical"
         onValuesChange={() => setDirty(formSnapshotFingerprint(form.getFieldsValue(true)) !== draftBaseline.current)}
         onFinish={values => { void submit(values).catch(() => undefined); }}>
         <SettingsWorkspace variant="tabs" sections={[

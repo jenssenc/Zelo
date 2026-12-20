@@ -5,7 +5,7 @@ import { RoleScope } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, Row, Space, Tag } from "antd";
 import { AlertCircle, Check, Info, Minus, Plus, ShieldCheck, Users } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
 import { canManagePublicResource } from "../../application-access";
@@ -59,6 +59,7 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
   const roles = useQuery({ queryKey: roleKey, queryFn: ({ signal }) => api.roles(signal), enabled: allowed, meta: { liveRefresh: false } });
   const permissions = useQuery({ queryKey: ["public-management", epoch, "permission-tree"], queryFn: ({ signal }) => api.permissionTree(signal), enabled: allowed, meta: { liveRefresh: false } });
   const roleFilter = useListFilter(roles.data, { fields: row => [row.name, row.code], status: row => row.isActive ? "active" : "disabled" });
+  const roleFormId = useId();
   const [form] = Form.useForm<SaveSystemRoleRequest>();
   const [editing, setEditing] = useState<SystemRoleRow>();
   const [open, setOpen] = useState(false);
@@ -217,16 +218,19 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
 
     <Drawer
       headerIcon={<span className="uxd-symbol" aria-hidden="true"><ShieldCheck size={19} /></span>}
+      headerDescription={editing ? editing.code : t("角色权限")}
       title={reviewChanges ? t("核对权限修改") : readOnlyRole ? t("查看角色") : editing ? t("编辑角色") : t("新增角色")}
       open={open}
       size={reviewChanges ? 540 : "large"}
       destroyOnHidden
+      keyboard={!save.isPending}
+      maskClosable={!save.isPending}
       onClose={() => { if (!pending.current) { setOpen(false); if (routeEdit) navigate("/settings/roles"); } }}
       footer={readOnlyRole ? <div className={accessStyles.drawerFooter}><Button onClick={() => setOpen(false)}>{t("关闭")}</Button></div> : <div className={accessStyles.drawerFooter}>
         <Button disabled={save.isPending} onClick={() => { if (!pending.current) { setOpen(false); if (routeEdit) navigate("/settings/roles"); } }}>
           {reviewChanges ? t("返回对照表") : t("取消")}
         </Button>
-        <SaveButton label={reviewChanges ? t("保存权限") : t("保存角色")} form={form} pending={save.isPending} disabled={failed} onSave={submit} />
+        <SaveButton label={reviewChanges ? t("保存权限") : t("保存角色")} form={form} formId={roleFormId} pending={save.isPending} disabled={failed} onSave={submit} />
       </div>}>
       {reviewChanges && editing ? <div className={accessStyles.reviewPanel}>
         <div className={accessStyles.reviewHeader}>
@@ -305,7 +309,7 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
           }} />} />}
         {editing && readOnlyRole && <Alert type="info" showIcon style={{ marginBottom: 16 }} title={t("系统预设角色的权限不可修改。")} />}
       </>}
-      <Form<SaveSystemRoleRequest> form={form} layout="vertical" disabled={readOnlyRole || save.isPending || failed} onFinish={values => { void submit(values).catch(() => undefined); }}>
+      <Form<SaveSystemRoleRequest> id={roleFormId} form={form} layout="vertical" disabled={readOnlyRole || save.isPending || failed} onFinish={values => { void submit(values).catch(() => undefined); }}>
         <div hidden={Boolean(reviewChanges)}>
         <SettingsWorkspace variant="tabs" value={editorSection} onChange={setEditorSection} sections={[
           { key: "profile", label: t("基本资料"), content: <FormSection title={t("基本资料")}>

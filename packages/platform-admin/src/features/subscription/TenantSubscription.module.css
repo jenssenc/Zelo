@@ -216,7 +216,7 @@
 }
 
 .heroNoticeIcon[data-tone="warning"] {
-  color: var(--warning);
+  color: var(--rental-status-warning-ink);
 }
 
 /* 概览页签不对称双栏：左申请办理记录 + 右标准套餐年费参考 */

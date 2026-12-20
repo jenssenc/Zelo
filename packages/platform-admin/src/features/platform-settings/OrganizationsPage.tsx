@@ -1,7 +1,7 @@
 /** 原组织列表与编辑器。请求、范围和缓存代次来自宿主，原后台可嵌入同一组件。 */
 import type { OrganizationSummary, SaveOrganizationRequest } from "@rental-os/platform-contracts";
 import { Building2, ChevronDown, ChevronRight, Info, Lock, MapPin, Network, Store } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale } from "../../app/locale";
 import { resolveAdminBrandName } from "../../app/branding";
@@ -91,6 +91,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<OrganizationSummary>();
   const [dirty, setDirty] = useState(false);
+  const formId = useId();
   const [form] = Form.useForm<SaveOrganizationRequest>();
   const watchedType = Form.useWatch("type", form);
   const watchedStatus = Form.useWatch("status", form);
@@ -134,6 +135,14 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
     },
     onError: () => message.error(t("组织保存失败，请检查编码和层级"))
   });
+  useEffect(() => {
+    if (!open && !save.isPending) {
+      setEditing(undefined);
+      setDirty(false);
+      form.resetFields();
+    }
+  }, [open, save.isPending, form]);
+
   const status = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => {
       const current = runtime.getSession();
@@ -297,22 +306,23 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
 
     <Drawer
       headerIcon={<OrgTypeSymbol type={watchedType ?? editing?.type ?? "store"} />}
+      headerDescription={`${resolveAdminBrandName(tenant, user)} / ${t("组织管理")}`}
       title={t(editing ? "编辑组织" : "新增组织")}
       open={open}
       size={480}
       destroyOnHidden
-      closable={!save.isPending}
+      keyboard={!save.isPending}
+      maskClosable={!save.isPending}
       onClose={() => { if (!save.isPending) setOpen(false); }}
-      afterOpenChange={visible => { if (!visible) { setEditing(undefined); setDirty(false); form.resetFields(); } }}
       footer={<div className={styles.drawerFooter}>
         {dirty ? <ConfirmAction tone="neutral" label={en ? "Cancel" : "取消"}
           prompt={en ? "Discard unsaved edits?" : "放弃未保存的修改？"}
           disabled={save.isPending} onConfirm={() => { setDirty(false); setOpen(false); }} />
           : <Button disabled={save.isPending} onClick={() => setOpen(false)}>{en ? "Cancel" : "取消"}</Button>}
-        <SaveButton label={t("保存")} form={form} pending={save.isPending} disabled={!canWrite || !source} onSave={submit} />
+        <SaveButton label={t("保存")} form={form} formId={formId} pending={save.isPending} disabled={!canWrite || !source} onSave={submit} />
       </div>}
     >
-      <Form form={form} layout="vertical" disabled={!canWrite || save.isPending}
+      <Form id={formId} form={form} layout="vertical" disabled={!canWrite || save.isPending}
         onValuesChange={() => setDirty(formSnapshotFingerprint(form.getFieldsValue(true)) !== baseline.current)}
         onFinish={values => { void submit(values).catch(() => undefined); }}>
         <Form.Item name="tenantId" hidden><Input /></Form.Item>

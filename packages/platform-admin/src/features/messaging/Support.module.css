@@ -129,23 +129,23 @@
 }
 
 .avatar[data-tone="amber"] {
-  background: color-mix(in srgb, var(--ux-amber, #d97706) 14%, transparent);
-  color: var(--ux-amber, #d97706);
+  background: var(--rental-status-warning-surface);
+  color: var(--rental-status-warning-ink);
 }
 
 .avatar[data-tone="violet"] {
-  background: color-mix(in srgb, var(--ux-violet, #7c3aed) 13%, transparent);
-  color: var(--ux-violet, #7c3aed);
+  background: var(--ux-violet-soft);
+  color: var(--ux-violet);
 }
 
 .avatar[data-tone="success"] {
-  background: color-mix(in srgb, var(--ux-jade, #16a34a) 13%, transparent);
-  color: var(--ux-jade, #16a34a);
+  background: var(--rental-status-success-surface);
+  color: var(--rental-status-success-ink);
 }
 
 .avatar[data-tone="sky"] {
-  background: color-mix(in srgb, var(--ux-cyan, #0891b2) 13%, transparent);
-  color: var(--ux-cyan, #0891b2);
+  background: var(--ux-jade-soft);
+  color: var(--ux-jade);
 }
 
 .rowMain {
@@ -411,17 +411,17 @@
 }
 
 .attachIcon[data-tone="danger"] {
-  background: color-mix(in srgb, var(--ux-rose, #dc2626) 12%, transparent);
-  color: var(--ux-rose, #dc2626);
+  background: var(--rental-status-error-surface);
+  color: var(--rental-status-error-ink);
 }
 
 .attachIcon[data-tone="success"] {
-  background: color-mix(in srgb, var(--ux-jade, #16a34a) 12%, transparent);
-  color: var(--ux-jade, #16a34a);
+  background: var(--rental-status-success-surface);
+  color: var(--rental-status-success-ink);
 }
 
 .attachIcon[data-tone="accent"] {
-  background: color-mix(in srgb, var(--accent-solid, var(--accent)) 12%, transparent);
+  background: color-mix(in srgb, var(--accent-solid, var(--accent)) 12%, var(--surface));
   color: var(--accent-strong, var(--accent));
 }
 

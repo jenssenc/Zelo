@@ -181,7 +181,7 @@ function InvitationWorkspace({ open, onClose, roles, organizations, businessAcce
   const currentPending = [...pending.filter(item => !records.some(row => row.id === item.key)),
     ...records.filter(row => row.status === "pending" || row.status === "accepted").map(row => asPending(row, `history:${row.id}`))];
 
-  return <><Drawer headerIcon={<span className="uxd-symbol" aria-hidden="true"><UserPlus size={19} /></span>} title={t(title)} open={open} onClose={() => { if (!sending) onClose(); }} size={720}>
+  return <><Drawer headerIcon={<span className="uxd-symbol" aria-hidden="true"><UserPlus size={19} /></span>} headerDescription={tenant?.tenantName ? `${tenant.tenantName} / ${t("运营账号")}` : undefined} title={t(title)} open={open} destroyOnHidden keyboard={!sending} maskClosable={!sending} onClose={() => { if (!sending) onClose(); }} size={720}>
     <div className={styles.host}>
       {invitations.error && <div className={styles.loadFailure}>
         <Alert type="warning" title={t("邀请记录暂时无法读取")} description={failureMessage(invitations.error)} />
@@ -227,7 +227,7 @@ function InvitationWorkspace({ open, onClose, roles, organizations, businessAcce
       </div>}
     </div>
   </Drawer>
-    <Drawer headerIcon={<span className="uxd-symbol" aria-hidden="true"><Mail size={19} /></span>} title={t("邀请邮件预览")} open={open && Boolean(preview)} onClose={clearPreview} size={640} zIndex={1100} destroyOnHidden>
+    <Drawer headerIcon={<span className="uxd-symbol" aria-hidden="true"><Mail size={19} /></span>} headerDescription={tenant?.tenantName ? `${tenant.tenantName} / ${t("邀请邮件预览")}` : undefined} title={t("邀请邮件预览")} open={open && Boolean(preview)} onClose={clearPreview} size={640} destroyOnHidden>
       {preview && <div className={styles.preview}><h3>{preview.subject}</h3>
         <iframe className={styles.email} title={t("邀请邮件预览")} sandbox="" referrerPolicy="no-referrer" srcDoc={preview.renderedHtml} />
       </div>}
