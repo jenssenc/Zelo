@@ -571,10 +571,10 @@ function TenantSetting() {
   return allowed ? <TenantProfilePage /> : <PageRecovery status="403" />;
 }
 
-function AccountSecurity() {
+function AccountSecurity({ accountBindingAvailable = false }: { accountBindingAvailable?: boolean } = {}) {
   const { session, brandName } = usePlatformApplication(), { locale } = useLocale();
   return <><PageHeading brandName={brandName} title={locale === "en-US" ? "Account security" : "账号安全"} />
-    <AdminPasswordPage embedded onChange={session.changePassword} /></>;
+    <AdminPasswordPage embedded accountBindingAvailable={accountBindingAvailable} onChange={session.changePassword} /></>;
 }
 
 function SaasPage({ permission, children }: { permission: string; children: ReactNode }) {
@@ -623,7 +623,7 @@ export function createPlatformAdminApplication(input: ApplicationOptions) {
   { element: <ProtectedLayout />, children: [{ errorElement: <RouteFailure />, children: [
     { path: "/", element: <Home /> }, { path: "/work", element: <WorkbenchPage /> },
     { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage accountBindingAvailable={Boolean(EnterpriseAccountPage)} /> },
-    { path: "/settings/security", element: <AccountSecurity /> },
+    { path: "/settings/security", element: <AccountSecurity accountBindingAvailable={Boolean(EnterpriseAccountPage)} /> },
     ...(AutomationPage ? [{ path: `${AUTOMATION_PAGE_PATH}/*`, element: <AutomationPage /> }] : []),
     ...(ExternalIntegrationsPage ? [{ path: EXTERNAL_INTEGRATIONS_PATH, element: <ExternalIntegrationsPage /> }] : []),
     ...(EnterpriseAccountPage ? [{ path: "/settings/enterprise-login", element: <EnterpriseAccountPage /> }] : []),

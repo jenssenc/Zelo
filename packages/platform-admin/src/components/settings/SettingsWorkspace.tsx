@@ -12,9 +12,10 @@ export interface SettingsSection {
   key: string;
   label: string;
   description?: string;
+  icon?: ReactNode;
   content: ReactNode;
 }
-export function SettingsWorkspace({ sections, value, onChange, footer }: { sections: SettingsSection[]; value?: string; onChange?: (key: string) => void; footer?: ReactNode }) {
+export function SettingsWorkspace({ sections, value, onChange, footer, variant = "sidebar" }: { sections: SettingsSection[]; value?: string; onChange?: (key: string) => void; footer?: ReactNode; variant?: "sidebar" | "tabs" }) {
   const uid = useId();
   const { t } = useLocale();
   const root = useRef<HTMLDivElement>(null);
@@ -23,6 +24,8 @@ export function SettingsWorkspace({ sections, value, onChange, footer }: { secti
   const reduced = usePrefersReducedMotion();
   const [internal, setInternal] = useState(sections[0]?.key);
   const active = sections.some(s => s.key === (value ?? internal)) ? value ?? internal : sections[0]?.key;
+  const activeSection = sections.find(s => s.key === active) ?? sections[0];
+  const tabsMode = variant === "tabs";
   const previousActive = useRef(active);
   const transition = useContentTransition();
   const select = (key: string) => { setInternal(key); onChange?.(key); };
@@ -77,8 +80,21 @@ export function SettingsWorkspace({ sections, value, onChange, footer }: { secti
     observer.observe(host, {subtree:true,childList:true,attributes:true,attributeFilter:["class"]});
     return () => observer.disconnect();
   }, [onChange]);
-  return <div ref={root} className={styles.workspace} data-compact={compact || undefined}>
-    <nav ref={navigation} className={styles.nav} role="tablist" aria-label={t("设置分区")} aria-orientation={compact ? "horizontal" : "vertical"}>
+  return <div ref={root} className={tabsMode ? styles.tabsWorkspace : styles.workspace} data-compact={compact || undefined}>
+    {tabsMode ? <div className={styles.tabsHeader}>
+      <nav ref={navigation} className={styles.tabList} role="tablist" aria-label={t("设置分区")} aria-orientation="horizontal">
+        {sections.map((section, index) => <button key={section.key} type="button" role="tab" id={`${uid}-tab-${section.key}`} aria-controls={`${uid}-panel-${section.key}`} aria-selected={active === section.key} tabIndex={active === section.key ? 0 : -1}
+          onClick={() => select(section.key)} onKeyDown={event => {
+            const next = event.key === "Home" ? 0 : event.key === "End" ? sections.length - 1 : ["ArrowRight", "ArrowDown"].includes(event.key) ? (index + 1) % sections.length : ["ArrowLeft", "ArrowUp"].includes(event.key) ? (index - 1 + sections.length) % sections.length : undefined;
+            if (next === undefined) return;
+            event.preventDefault(); select(sections[next].key); document.getElementById(`${uid}-tab-${sections[next].key}`)?.focus();
+          }}>
+          <span>{section.label}</span>
+          {active === section.key && <motion.span className={styles.tabIndicator} layoutId={`${uid}-tab-indicator`} transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 460, damping: 38 }} />}
+        </button>)}
+      </nav>
+      {activeSection?.description && <span className={styles.tabScope}>{activeSection.icon}{activeSection.description}</span>}
+    </div> : <nav ref={navigation} className={styles.nav} role="tablist" aria-label={t("设置分区")} aria-orientation={compact ? "horizontal" : "vertical"}>
       {sections.map((section, index) => <button key={section.key} type="button" role="tab" id={`${uid}-tab-${section.key}`} aria-controls={`${uid}-panel-${section.key}`} aria-selected={active === section.key} tabIndex={active === section.key ? 0 : -1}
         onClick={() => select(section.key)} onKeyDown={event => {
           const next = event.key === "Home" ? 0 : event.key === "End" ? sections.length - 1 : ["ArrowDown", "ArrowRight"].includes(event.key) ? (index + 1) % sections.length : ["ArrowUp", "ArrowLeft"].includes(event.key) ? (index - 1 + sections.length) % sections.length : undefined;
@@ -88,7 +104,7 @@ export function SettingsWorkspace({ sections, value, onChange, footer }: { secti
         {active === section.key && <motion.span className={styles.active} layoutId={`${uid}-active`} transition={reduced ? {duration:0} : {type:"spring",stiffness:420,damping:38}} />}
         <span className={styles.label}>{section.label}{section.description && <small>{section.description}</small>}</span>
       </button>)}
-    </nav>
+    </nav>}
     <div className={styles.content}>
       {sections.map(section => <section key={section.key} data-settings-panel={section.key} id={`${uid}-panel-${section.key}`} role="tabpanel" aria-labelledby={`${uid}-tab-${section.key}`} hidden={active !== section.key} className={styles.panel}><WorkspaceHeaderScope active={active === section.key}>{section.content}</WorkspaceHeaderScope></section>)}
       {footer && <div className={styles.footer}>{footer}</div>}

@@ -1,12 +1,14 @@
 /** 原浏览器会话的选装联邦呈现。协议回调仅触发显式同源exchange，失败不回退密码、不自动重派。 */
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ArrowLeft, ArrowUpRight, Building2, Info, Link2, MessageSquare } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { LoginRequest, PlatformLoginResponse } from "@rental-os/platform-contracts";
 import type { FederationBrowserStart, FederationDiscovery } from "@rental-os/platform-contracts/federation";
 import { ActionButton, Alert, Button, Form, Input, Result, SaveButton } from "../../components/ui";
 import { PageHeading, QueryState } from "../../shell";
 import { resolveAdminBrandName } from "../../app/branding";
+import { ADMIN_DEFAULT_USER_AVATAR } from "../../app/userAvatar";
 import { createExternalIntegrationsApi, useExternalIntegrationsApi } from "./client";
 import { useAdminRuntime, useAdminSession, type createBrowserAdminSession } from "../../runtime";
 import { CommandError, useExternalCommand, useExternalText } from "./shared";
@@ -78,15 +80,86 @@ export function EnterpriseAccountPage() {
   const providers = useQuery({ queryKey: ["external", runtime.currentSessionEpoch(), "my-federation"], enabled: Boolean(permitted && session.tenant?.tenantCode),
     queryFn: ({ signal }) => api.memberLoginProviders(signal), retry: false, meta: { liveRefresh: false } });
   if (!permitted) return <Result status="403" title={text("请使用本租户成员账号", "Use your tenant member account")} />;
-  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("登录方式", "Sign-in methods")}
-      navigation={<Button onClick={() => navigate("/settings/profile")}>{text("返回个人中心", "Back to personal center")}</Button>} /><CommandError value={command.error} />
-    <p>{text("绑定当前账号：", "Bind current account: ")}{session.user?.displayName ?? session.user?.id}</p>
-    <p className={styles.note}>{text("继续后需在可信提供方验证本人；外部角色不改变本地权限。", "Continue to verify your identity with the trusted provider. External roles do not change your local permissions.")}</p>
-    <QueryState loading={providers.isPending} error={providers.error} onRetry={() => providers.refetch()}>
-      {!providers.data?.items.length && <Alert type="info" title={text("管理员尚未启用外部登录方式", "Your administrator has not enabled external sign-in")} />}
-      {providers.data?.items.map(provider => <ActionButton key={provider.id} variant="secondary" disabled={command.locked}
-        label={text("验证并绑定", "Verify and bind") + ` · ${provider.name} (${provider.protocol.toUpperCase()})`}
-        onAction={() => command.run(() => api.startBinding(provider.id), continueFederation)} />)}
-    </QueryState>
+  const user = session.user!;
+  const tenant = session.tenant;
+  const loginHref = tenant?.tenantCode ? `/login/${encodeURIComponent(tenant.tenantCode)}` : undefined;
+  return <div className={styles.bindingPage}>
+    <PageHeading brandName={resolveAdminBrandName(tenant, user)} title={text("登录方式", "Sign-in methods")} />
+    <div className={styles.backBar}>
+      <button type="button" className={styles.backLink} onClick={() => navigate("/settings/profile")}>
+        <ArrowLeft size={15} aria-hidden="true" />
+        <span>{text("返回个人中心", "Back to personal center")}</span>
+      </button>
+    </div>
+    <CommandError value={command.error} />
+    <header className={styles.bindingHead}>
+      <h2>{text("绑定当前账号", "Bind current account")}</h2>
+      <p>{text("选择企业已启用的登录方式，验证后即可用它登录这个运营账号。", "Choose a sign-in method enabled by your enterprise. After verifying, you can sign in to this operator account with it.")}</p>
+    </header>
+
+    <section className={styles.bindingCard} aria-label={text("绑定关系", "Account binding summary")}>
+      <div className={styles.bindingEndpoint}>
+        <img width={52} height={52} src={ADMIN_DEFAULT_USER_AVATAR} alt="" />
+        <div>
+          <strong>{user.displayName ?? user.id}</strong>
+          <span>{[user.account, tenant?.tenantName].filter(Boolean).join(" · ")}</span>
+          <small>{text("当前运营账号", "Current operator account")}</small>
+        </div>
+      </div>
+      <div className={styles.bindingBridge} aria-hidden="true">
+        <span className={styles.bindingLine} />
+        <span className={styles.bindingNode}><Link2 size={15} /></span>
+        <span className={styles.bindingLine} />
+      </div>
+      <div className={styles.bindingTarget}>
+        <span className={`uxd-symbol ${styles.targetIcon}`} aria-hidden="true"><Building2 size={20} /></span>
+        <div>
+          <strong>{text("企业身份", "Enterprise identity")}</strong>
+          <span>{text("由所选提供方验证本人", "Verified by the chosen provider")}</span>
+        </div>
+        <span className={styles.pendingPill}><i aria-hidden="true" />{text("待验证", "Pending verification")}</span>
+      </div>
+    </section>
+
+    <section className={styles.providerSection} aria-label={text("可选登录方式", "Available sign-in methods")}>
+      <h3>{text("可选登录方式", "Available sign-in methods")}</h3>
+      <QueryState loading={providers.isPending} error={providers.error} onRetry={() => providers.refetch()}>
+        {!providers.data?.items.length
+          ? <Alert type="info" showIcon title={text("管理员尚未启用外部登录方式", "Your administrator has not enabled external sign-in")} />
+          : <ul className={styles.providerList}>
+            {providers.data.items.map((provider, index) => {
+              const isWechat = /wechat|weixin/i.test(provider.protocol) || /微信/.test(provider.name);
+              return <li key={provider.id} className={styles.providerRow}>
+                <span className="uxd-symbol" data-tone={isWechat ? "jade" : undefined} aria-hidden="true">
+                  {isWechat ? <MessageSquare size={19} /> : <Building2 size={19} />}
+                </span>
+                <div className={styles.providerCopy}>
+                  <strong>{provider.name}</strong>
+                  <span>{isWechat ? text("在微信中确认身份", "Confirm your identity in WeChat")
+                    : `${text("企业单点登录", "Enterprise SSO")} · ${provider.protocol.toUpperCase()}`}</span>
+                </div>
+                <ActionButton
+                  variant={index === 0 ? "primary" : "secondary"}
+                  disabled={command.locked}
+                  icon={<ArrowUpRight size={14} aria-hidden="true" />}
+                  label={text("验证并绑定", "Verify and bind")}
+                  onAction={() => command.run(() => api.startBinding(provider.id), continueFederation)}
+                />
+              </li>;
+            })}
+          </ul>}
+      </QueryState>
+    </section>
+
+    <footer className={styles.bindingFooter}>
+      <p className={styles.bindingNotice}>
+        <Info size={14} aria-hidden="true" />
+        <span>{text("绑定后保留当前账号的权限和业务范围。相同邮箱不会自动合并账号。", "Binding preserves your current permissions and scope. Matching emails never merge accounts automatically.")}</span>
+      </p>
+      {loginHref && <Link to={loginHref} className={styles.loginEntryLink}>
+        <span>{text("查看企业登录入口", "View enterprise sign-in")}</span>
+        <ArrowUpRight size={14} aria-hidden="true" />
+      </Link>}
+    </footer>
   </div>;
 }

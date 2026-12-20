@@ -1,0 +1,209 @@
+.page {
+  max-width: 1120px;
+  min-width: 0;
+}
+.backBar {
+  padding-bottom: 14px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  transition: color 140ms ease;
+}
+.backLink:hover {
+  color: var(--foreground);
+}
+.backLink:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(260px, 1fr);
+  gap: 0;
+  align-items: start;
+}
+.main {
+  min-width: 0;
+  padding-inline-end: 44px;
+}
+.side {
+  min-width: 0;
+  padding-inline-start: 44px;
+  border-inline-start: 1px solid var(--border-subtle);
+}
+.heading {
+  margin-bottom: 22px;
+}
+.heading h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.heading p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+}
+.accountCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container);
+  background: var(--surface-muted);
+}
+.accountCard img {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+.accountText {
+  min-width: 0;
+  flex: 1;
+}
+.accountText strong {
+  display: block;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.accountText span {
+  display: block;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.accountTenant {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.errorAlert {
+  margin-bottom: 16px;
+}
+.formFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-subtle);
+}
+.ruleIcon {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 16px;
+}
+.side h3 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.checklist li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+.checklist li svg {
+  flex: none;
+  color: var(--text-muted);
+  transition: color 140ms ease;
+}
+.checklist li[data-met="true"] {
+  color: var(--foreground);
+}
+.checklist li[data-met="true"] svg {
+  color: var(--ux-jade);
+}
+.sideDivider {
+  height: 1px;
+  margin: 26px 0;
+  background: var(--border-subtle);
+}
+.ssoTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.ssoTitle svg {
+  color: var(--text-secondary);
+}
+.ssoCopy {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--text-muted);
+}
+.ssoLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent-strong);
+  text-decoration: none;
+}
+.ssoLink:hover {
+  text-decoration: underline;
+}
+@container admin-content (max-width: 860px) {
+  .layout {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .main {
+    padding-inline-end: 0;
+  }
+  .side {
+    padding-inline-start: 0;
+    padding-top: 24px;
+    border-inline-start: 0;
+    border-top: 1px solid var(--border-subtle);
+  }
+}
+@container admin-content (max-width: 560px) {
+  .formFooter {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .formFooter button {
+    width: 100%;
+  }
+}
