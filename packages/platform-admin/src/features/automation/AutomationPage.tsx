@@ -2,9 +2,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ArrowLeft, ArrowUpRight, Plus, Search } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bell, Plus, Search } from "lucide-react";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
-import { ActionButton, Alert, Button, ConfirmAction, ContentTransition, ListSection, Result, Table, Tabs } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, ContentTransition, DataTableStatus, DataTableText, EmptyScene, ListSection, Result, Table, Tabs } from "../../components/ui";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { AUTOMATION_PAGE_PATH, canManageAutomation, useAutomationApi, type Rule, type ExecutionRow } from "./client";
 import { AutomationRuleForm } from "./RuleForm";
@@ -182,14 +182,16 @@ function Overview() {
     <Button disabled={!selected.data?.nextCursor || selected.isFetching} onClick={() => setCursors(value => ({ ...value, [view]: [...(value[view] ?? []), selected.data!.nextCursor!] }))}>{text("下一页", "Next")}</Button></div>;
   return <div className={styles.stack}>
     <div className={`${styles.overviewBar} page-toolbar-view`}>
-    <Tabs activeKey={view} onChange={key => navigate(`${AUTOMATION_PAGE_PATH}?view=${key}`)} items={[
+    <Tabs className="uxd-section-tabs" activeKey={view} onChange={key => navigate(`${AUTOMATION_PAGE_PATH}?view=${key}`)} items={[
       { key: "rules", label: text("规则", "Rules") }, { key: "executions", label: text("执行记录", "Runs") },
       { key: "events", label: text("来源事件", "Events") }, { key: "inbox", label: text("我的通知", "My notifications") }
     ]} />
     <QueryState loading={state.isPending} error={state.error} onRetry={() => state.refetch()}>{state.data && <div className={styles.actions}>
-      <p className={styles.worker} data-running={state.data.worker === "running" && !state.data.paused}>{state.data.worker === "disabled" ? text("后台调度未启用", "Scheduler disabled")
-        : state.data.worker === "running" ? text("后台调度运行中。", "Background scheduling is running.") : text("后台调度已停止。", "Background scheduling is stopped.")}
-        {state.data.paused && ` ${text("本租户已暂停派发。", "Dispatch is paused for this tenant.")}`}</p>
+      <DataTableStatus variant="soft" tone={state.data.worker === "running" && !state.data.paused ? "success" : state.data.paused ? "warning" : "neutral"}>
+        {state.data.worker === "disabled" ? text("后台调度未启用", "Scheduler disabled")
+          : state.data.worker === "running" ? text("后台调度运行中", "Scheduler running") : text("后台调度已停止", "Scheduler stopped")}
+        {state.data.paused ? ` · ${text("已暂停派发", "Paused")}` : ""}
+      </DataTableStatus>
       <div className={styles.actions}>
         <ConfirmAction tone="neutral" label={text("推进一轮", "Advance one cycle")} disabled={command.busy || state.data.paused}
           onConfirm={() => command.run(api.advance, async result => { setAdvance(result); await refresh(); })} />
@@ -198,7 +200,7 @@ function Overview() {
       </div></div>}</QueryState>
     </div>
     {command.error && <Alert type="error" title={command.error} />}
-    {advance && <p>{text("本轮已领取", "Claimed this cycle")} {advance.claimed} · {text("原结果核对", "Result checks")} {advance.reconciled}
+    {advance && <p className={styles.note}>{text("本轮已领取", "Claimed this cycle")} {advance.claimed} · {text("原结果核对", "Result checks")} {advance.reconciled}
       · {text("已确认成功", "Confirmed success")} {advance.succeeded} · {text("待后续处理", "Deferred")} {advance.deferred}</p>}
     <ContentTransition value={view}>
     <QueryState loading={selected.isPending} error={selected.error} onRetry={() => selected.refetch()}>
@@ -210,19 +212,45 @@ function Overview() {
           {row.enabled && <ConfirmAction tone="neutral" label={text("停用", "Disable")} disabled={command.busy}
             onConfirm={() => command.run(() => api.disable(row), refresh)} />}
         </>} />}
-      {view === "executions" && <Table<ExecutionRow> rowKey="id" dataSource={executions.data?.rows ?? []} pagination={false} onRefresh={refresh} refreshing={executions.isFetching} sorting={false} locale={{ emptyText: text("暂无执行记录", "No runs") }} columns={[
-        { title: text("登记时间", "Created"), dataIndex: "createdAt", render: localTime }, { title: text("状态", "Status"), render: (_, row) => <ExecutionBadge state={row.state} /> },
-        { title: text("原因", "Reason"), render: (_, row) => text(...reasonLabels[row.reason]) },
-        { title: text("尝试", "Attempts"), render: (_, row) => `${row.attempt}/${row.maxAttempts}` },
-        { title: text("操作", "Action"), render: (_, row) => <Button type="link" onClick={() => navigate(executionPath(row.id))}>{text("查看详情", "View details")}</Button> }]} />}
-      {view === "events" && <Table<PlatformEventSummary> rowKey="id" dataSource={events.data?.rows ?? []} pagination={false} onRefresh={refresh} refreshing={events.isFetching} sorting={false} columns={[
-        { title: text("事件", "Event"), render: (_, row) => `${row.sourceKind === "platform" ? `Platform / ${row.source}` : row.coreId} · ${row.type} v${row.version}` },
-        { title: text("对象与版本", "Object and version"), render: (_, row) => `${row.objectType} · ${row.objectId} · ${row.objectVersion}` },
-        { title: text("状态", "State"), render: (_, row) => ({ recorded: text("已登记", "Recorded"), late: text("迟到", "Late"), sequence_gap: text("序号缺失", "Sequence gap"), unsupported_version: text("版本不兼容", "Unsupported version") })[row.state] },
-        { title: text("发生时间", "Occurred"), dataIndex: "occurredAt" }, { title: text("关联标识", "Correlation"), render: (_, row) => <p className={styles.value}>{row.id}<br />{row.rootEventId}</p> }]} />}
-      {view === "inbox" && <Table rowKey="id" dataSource={inbox.data?.rows ?? []} pagination={false} onRefresh={refresh} refreshing={inbox.isFetching} sorting={false} columns={[
-        { title: text("标题", "Title"), dataIndex: "title" }, { title: text("内容", "Message"), render: (_, row) => <p className={styles.value}>{row.text}</p> },
-        { title: text("送达时间", "Delivered"), dataIndex: "sentAt" }, { title: text("操作", "Action"), render: (_, row) => <Button type="link" onClick={() => navigate(executionPath(row.executionId))}>{text("查看来源", "View source")}</Button> }]} />}
+      {view === "executions" && <>
+        <div className={styles.sectionHead}><h2>{text("执行记录", "Runs")}</h2><small>{text("本地时间", "Local time")}</small></div>
+        <Table<ExecutionRow> rowKey="id" dataSource={executions.data?.rows ?? []} pagination={false} onRefresh={refresh} refreshing={executions.isFetching} sorting={false}
+          locale={{ emptyText: <EmptyScene scene="empty" title={text("暂无执行记录", "No runs")} description={text("规则触发并登记后，执行实例与原结果状态会显示在此。", "Triggered automation runs and outcomes will appear here.")} /> }}
+          columns={[
+          { title: text("规则 / 执行编号", "Rule / run ID"), render: (_, row) => <DataTableText primary={row.ruleId} secondary={row.id} /> },
+          { title: text("版本", "Version"), render: (_, row) => `v${row.ruleVersion}` },
+          { title: text("登记时间", "Created"), dataIndex: "createdAt", render: localTime },
+          { title: text("状态", "Status"), render: (_, row) => <ExecutionBadge state={row.state} /> },
+          { title: text("原因", "Reason"), render: (_, row) => text(...reasonLabels[row.reason]) },
+          { title: text("尝试", "Attempts"), render: (_, row) => `${row.attempt} / ${row.maxAttempts}` },
+          { title: text("操作", "Action"), render: (_, row) => <Button type="link" onClick={() => navigate(executionPath(row.id))}>{text("查看详情", "View details")}</Button> }]} />
+      </>}
+      {view === "events" && <>
+        <div className={styles.sectionHead}><h2>{text("来源事件", "Events")}</h2><small>{text("按当前租户获权范围列出", "Listed within authorized tenant scope")}</small></div>
+        <Table<PlatformEventSummary> rowKey="id" dataSource={events.data?.rows ?? []} pagination={false} onRefresh={refresh} refreshing={events.isFetching} sorting={false}
+          locale={{ emptyText: <EmptyScene scene="empty" title={text("暂无来源事件", "No source events")} description={text("业务与平台事件登记后将展示在此列表。", "Recorded business and platform events will appear here.")} /> }}
+          columns={[
+          { title: text("事件", "Event"), render: (_, row) => <DataTableText primary={`${row.type} v${row.version}`} secondary={row.sourceKind === "platform" ? `Platform / ${row.source}` : row.coreId} /> },
+          { title: text("对象与版本", "Object and version"), render: (_, row) => `${row.objectType} · ${row.objectId} · v${row.objectVersion}` },
+          { title: text("状态", "State"), render: (_, row) => <DataTableStatus variant="soft" tone={row.state === "recorded" ? "success" : row.state === "late" ? "warning" : "error"}>
+            {({ recorded: text("已登记", "Recorded"), late: text("迟到", "Late"), sequence_gap: text("序号缺失", "Sequence gap"), unsupported_version: text("版本不兼容", "Unsupported version") })[row.state]}
+          </DataTableStatus> },
+          { title: text("发生时间", "Occurred"), dataIndex: "occurredAt", render: localTime },
+          { title: text("关联标识", "Correlation"), render: (_, row) => <p className={styles.value}>{row.id}<br />{row.rootEventId}</p> }]} />
+      </>}
+      {view === "inbox" && <>
+        <div className={styles.sectionHead}><h2>{text("我的通知", "My notifications")}</h2><small>{text("仅本人可见", "Visible only to you")}</small></div>
+        <Table rowKey="id" dataSource={inbox.data?.rows ?? []} pagination={false} onRefresh={refresh} refreshing={inbox.isFetching} sorting={false}
+          locale={{ emptyText: <EmptyScene scene="empty" title={text("暂无自动化通知", "No notifications")} description={text("由您委托执行的规则发送通知时，将显示在此处。", "Notifications sent by rules you delegated will appear here.")} /> }}
+          columns={[
+          { title: text("标题", "Title"), dataIndex: "title", render: (value: string, _, index: number) => <span className={styles.inboxTitle}>
+            <span className="uxd-symbol" data-tone={index === 0 ? "violet" : "neutral"}><Bell size={16} aria-hidden /></span>
+            <strong>{value}</strong>
+          </span> },
+          { title: text("内容", "Message"), render: (_, row) => <p className={styles.value}>{row.text}</p> },
+          { title: text("送达时间", "Delivered"), dataIndex: "sentAt", render: localTime },
+          { title: text("操作", "Action"), render: (_, row) => <Button type="link" onClick={() => navigate(executionPath(row.executionId))}>{text("查看来源", "View source")}</Button> }]} />
+      </>}
       {(cursor || selected.data?.nextCursor) && pager}
     </QueryState></ContentTransition></div>;
 }

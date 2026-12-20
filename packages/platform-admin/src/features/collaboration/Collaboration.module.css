@@ -1,4 +1,193 @@
-.stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--space-3); }
-.reference { overflow-wrap: anywhere; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-3); }
+.reference { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.tabsBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.tabsBar > :first-child { flex: 1 1 auto; min-width: 0; }
+.tabsBar :global(.uxd-section-tabs) { border-bottom: 0; margin-bottom: 0; }
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.sectionTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.sectionTitle h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.sectionHint {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.identityCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.targetCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.targetArrow { color: var(--text-muted); font-weight: 400; }
+.mutedValue { color: var(--text-secondary); }
+.pagerRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+}
+.detailToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.detailTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.detailHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.detailHeading h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.bridgeCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-5);
+  padding: 22px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container);
+  background: var(--surface);
+}
+.endpoint {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.endpointBody {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.endpointLabel {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.endpointId {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.endpointSub {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.bridgeConnector {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.bridgeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-muted);
+}
+.bridgeDotSource { background: var(--accent-solid, var(--accent)); }
+.bridgeDotLinked { background: var(--rental-status-success-ink); }
+.bridgeLine {
+  flex: 1 1 auto;
+  height: 0;
+  border-top: 1px dashed var(--border-strong);
+}
+.bridgePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bridgePillMuted {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.formCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container);
+  background: var(--surface);
+}
+.conflictNote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.conflictNote svg { color: var(--rental-status-warning-ink); flex: none; }
+.footerHint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.footerHint svg { color: var(--text-muted); flex: none; }
+@media (max-width: 860px) {
+  .bridgeCard {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+}

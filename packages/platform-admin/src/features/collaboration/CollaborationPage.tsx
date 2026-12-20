@@ -2,16 +2,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
+import { AlertTriangle, ArrowLeft, Blocks, Building2, Link2, Link2Off, ListChecks, Network, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { CollaborationIdSchema, SaveCollaborationMappingSchema, type CollaborationMapping, type CollaborationReference, type CollaborationRun } from "@rental-os/core-contracts/collaboration";
 import { useLocale } from "../../app/locale";
 import { usePlatformApplication } from "../../application-context";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
-import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, Form, Input, ListSection, RecordFacts, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, DataTableText, EmptyScene, Form, Input, ListSection, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
 import { UnsavedChangesGuard } from "../../core";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { COLLABORATION_PAGE_PATH, canManageCollaboration, useCollaborationApi, type MappingQuery, type MappingSaveResult } from "./client";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "../automation/client";
 import styles from "./Collaboration.module.css";
+
+function formatLocalTime(value: string | null | undefined) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
+}
 
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
 function useCommand(failureText?: string) {
@@ -43,12 +50,15 @@ function useCommand(failureText?: string) {
 function State({ value }: { value: string }) {
   const text = useText(); const labels: Record<string, [string, string]> = {
     waiting_mapping: ["待建立关联", "Needs a mapping"], mapping_conflict: ["关联冲突", "Mapping conflict"], linked: ["已关联", "Linked"],
-    mapping_changed: ["映射已变化", "Mapping changed"], stopped: ["已停止", "Stopped"], unknown: ["原结果待核", "Outcome unknown"],
+    mapping_changed: ["关联有变化", "Mapping changed"], stopped: ["已停止", "Stopped"], unknown: ["原结果待核", "Outcome unknown"],
     success: ["已成功", "Succeeded"], succeeded: ["全部完成", "Completed"], partial: ["部分完成", "Partially completed"], pending: ["待处理", "Pending"],
     manual: ["待人工处理", "Needs attention"], not_started: ["尚未开始", "Not started"], denied: ["权限已拒绝", "Denied"], failed: ["确定失败", "Failed"],
     queued: ["等待执行", "Queued"], running: ["处理中", "Running"], waiting_approval: ["等待原批准", "Awaiting approval"], cancelled: ["已取消", "Cancelled"] };
-  return <DataTableStatus tone={value === "success" || value === "succeeded" ? "success" : ["unknown", "partial", "mapping_conflict"].includes(value) ? "warning" : "neutral"}>
-    {labels[value] ? text(...labels[value]) : value}</DataTableStatus>;
+  const tone = ["linked", "success", "succeeded"].includes(value) ? "success"
+    : ["mapping_conflict", "failed", "denied"].includes(value) ? "error"
+    : ["waiting_mapping", "mapping_changed", "unknown", "partial", "manual", "pending", "waiting_approval"].includes(value) ? "warning"
+    : ["queued", "running"].includes(value) ? "info" : "neutral";
+  return <DataTableStatus variant="soft" tone={tone}>{labels[value] ? text(...labels[value]) : value}</DataTableStatus>;
 }
 type MappingFields = { definition: string; sourceId: string; sourceRevision: string; sourceContainer?: string;
   targetId: string; targetRevision: string; targetContainer?: string; active: boolean; reason: string };
@@ -188,6 +198,7 @@ function MappingPanel({ sourceRun }: { sourceRun?: CollaborationRun }) {
       description={text("安装双方Core并完成成员授权后，这里显示正式协作。", "Install both Cores and grant membership to see their registered collaborations.")} /> : <>
       <Alert type="info" title={text("明确选择双方对象", "Choose both objects explicitly")}
         description={text("姓名、电话或邮箱不会自动建立客户或关系。填写原对象编号和当前版本。", "Names, phone numbers and email addresses never create customers or mappings automatically. Use original IDs and current revisions.")} />
+      <div className={styles.formCard}>
       <Form form={form} layout="vertical" initialValues={{ active: true, ...(sourceRun ? {
         definition: `${sourceRun.definitionId}@${sourceRun.definitionVersion}`, sourceId: sourceRun.source.objectId,
         sourceRevision: sourceRun.source.revision, sourceContainer: sourceRun.source.container?.id
@@ -208,22 +219,27 @@ function MappingPanel({ sourceRun }: { sourceRun?: CollaborationRun }) {
             acceptPage(value.applied, [], value.result); })} />
           <Button disabled={saveBlocked || command.busy || dirty} onClick={() => { setEditing(undefined); form.resetFields(); setHistory([]); setHistoryPage(undefined); }}>{text("建立另一条关联", "New mapping")}</Button></div>
       </Form>
-      <ListSection title={text("显式关联", "Mappings")}><Table<CollaborationMapping> rowKey="id" dataSource={rows} pagination={false} columns={[
-        { title: text("关联编号", "Mapping ID"), dataIndex: "id" },
-        { title: text("来源", "Source"), render: (_, row) => `${row.source.objectId} · ${row.source.revision}` },
-        { title: text("目标", "Target"), render: (_, row) => `${row.target.objectId} · ${row.target.revision}` },
-        { title: text("版本 / 状态", "Revision / state"), render: (_, row) => `${row.revision} · ${row.active ? text("有效", "Active") : text("已停用", "Disabled")}` },
-        { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button disabled={saveBlocked || command.busy || dirty} onClick={() => edit(row)}>{text("修正", "Edit")}</Button>
+      </div>
+      <ListSection title={text("显式关联", "Mappings")}><Table<CollaborationMapping> rowKey="id" dataSource={rows} pagination={false} sorting={false}
+        locale={{ emptyText: <EmptyScene scene="empty" title={text("尚未读取或建立显式关联", "No explicit mappings loaded")} description={text("填写来源信息后点击“读取此来源关联”，或直接保存一条新关联。", "Read mappings for a source or save a new explicit mapping above.")} /> }}
+        columns={[
+        { title: text("关联编号", "Mapping ID"), dataIndex: "id", render: (value: string) => <strong className={styles.reference}>{value}</strong> },
+        { title: text("来源及版本", "Source & rev"), render: (_, row) => `${row.source.objectId} · v${row.source.revision}` },
+        { title: text("目标及版本", "Target & rev"), render: (_, row) => `${row.target.objectId} · v${row.target.revision}` },
+        { title: text("关联版本", "Revision"), dataIndex: "revision" },
+        { title: text("状态", "State"), render: (_, row) => <DataTableStatus variant="soft" tone={row.active ? "success" : "neutral"}>{row.active ? text("有效", "Active") : text("已停用", "Disabled")}</DataTableStatus> },
+        { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button type="link" disabled={saveBlocked || command.busy || dirty} onClick={() => edit(row)}>{text("修正", "Edit")}</Button>
           <ActionButton variant="secondary" label={text("历史", "History")} disabled={command.busy} onAction={() => historyMove(row.id, undefined, [])} /></div> }
-      ]} />{mappingPage && <div className={styles.actions} aria-label={text("关联翻页", "Mapping pages")}>
+      ]} />{mappingPage && <div className={styles.pagerRow} aria-label={text("关联翻页", "Mapping pages")}>
         <ActionButton variant="secondary" label={text("关联上一页", "Previous mappings")} disabled={command.busy || !mappingPage.previous.length}
           onAction={() => mappingMove(mappingPage.previous.at(-1), mappingPage.previous.slice(0, -1))} />
         <ActionButton variant="secondary" label={text("关联下一页", "Next mappings")} disabled={command.busy || !mappingPage.next}
           onAction={() => mappingMove(mappingPage.next!, [...mappingPage.previous, mappingPage.query.cursor])} /></div>}</ListSection>
-      {historyPage && <ListSection title={text("获权历史版本", "Authorized history")}><Table<CollaborationMapping> rowKey="revision" dataSource={history} pagination={false} columns={[
+      {historyPage && <ListSection title={text("获权历史版本", "Authorized history")}><Table<CollaborationMapping> rowKey="revision" dataSource={history} pagination={false} sorting={false} columns={[
         { title: text("版本", "Revision"), dataIndex: "revision" }, { title: text("目标", "Target"), render: (_, row) => row.target.objectId },
-        { title: text("原因", "Reason"), dataIndex: "reason" }, { title: text("操作人", "Changed by"), dataIndex: "updatedBy" }, { title: text("时间", "Time"), dataIndex: "updatedAt" }
-      ]} /><div className={styles.actions} aria-label={text("历史翻页", "History pages")}>
+        { title: text("原因", "Reason"), dataIndex: "reason" }, { title: text("操作人", "Changed by"), dataIndex: "updatedBy" },
+        { title: text("时间", "Time"), dataIndex: "updatedAt", render: (value: string) => formatLocalTime(value) }
+      ]} /><div className={styles.pagerRow} aria-label={text("历史翻页", "History pages")}>
         <ActionButton variant="secondary" label={text("历史上一页", "Previous history")} disabled={command.busy || !historyPage.previous.length}
           onAction={() => historyMove(historyPage.id, historyPage.previous.at(-1), historyPage.previous.slice(0, -1))} />
         <ActionButton variant="secondary" label={text("历史下一页", "Next history")} disabled={command.busy || historyPage.next === null}
@@ -232,7 +248,7 @@ function MappingPanel({ sourceRun }: { sourceRun?: CollaborationRun }) {
   </QueryState></div>;
 }
 /** 仅从原协作的受权来源读取候选；用户明确确认后仍由原服务核全局唯一性和未派发状态。 */
-function RunMappings({ run, onSelected }: { run: CollaborationRun; onSelected(): Promise<void> }) {
+function RunMappings({ run, onSelected, onManage }: { run: CollaborationRun; onSelected(): Promise<void>; onManage(): void }) {
   const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText(), command = useCommand();
   const [cursors, setCursors] = useState<string[]>([]), cursor = cursors.at(-1);
   const [uncertain, setUncertain] = useState(false), submitted = useRef(false);
@@ -248,26 +264,35 @@ function RunMappings({ run, onSelected }: { run: CollaborationRun; onSelected():
     try { return await api.select(run.id, { revision: run.revision, mappingId: mapping.id, mappingRevision: mapping.revision }); }
     catch (error) { if (command.isCurrent()) setUncertain(true); throw error; }
   }, onSelected);
-  return <ListSection title={text("选择此来源的显式关联", "Choose a mapping for this source")}>
-    <p>{text("确认采用前请核对目标。若有多个有效关联，请先修正；确认时会再次核对唯一性。", "Check the target before confirming. Resolve multiple active mappings first; uniqueness is checked again when confirming.")}</p>
+  return <ListSection title={text("可采用的关联", "Available mappings")}
+    extra={<Button icon={<SlidersHorizontal size={15} />} onClick={onManage}>{text("管理关联", "Manage mappings")}</Button>}>
+    {query.data?.conflict ? <p className={styles.conflictNote}><AlertTriangle size={15} aria-hidden />{text("同一来源有多个有效目标。请核实后修正或停用多余关联。", "This page contains multiple active mappings. Resolve or disable extra mappings first.")}</p>
+      : <p className={styles.sectionHint}>{text("确认采用前请核对目标。若有多个有效关联，请先修正；确认时会再次核对唯一性。", "Check the target before confirming. Resolve multiple active mappings first; uniqueness is checked again when confirming.")}</p>}
     {command.error && <Alert type="error" title={command.error} />}
     {uncertain && <Alert type="warning" title={text("确认结果待核，请刷新原协作记录。当前不会再次提交关联。", "The selection is unconfirmed. Refresh the original collaboration; this page will not submit another selection.")} />}
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
-      {query.data?.conflict && <Alert type="warning" title={text("当前页有多个有效关联，请先修正。", "This page contains multiple active mappings. Resolve them first.")} />}
-      <Table<CollaborationMapping> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false} columns={[
-        { title: text("关联编号", "Mapping ID"), dataIndex: "id" },
-        { title: text("目标对象 / 版本", "Target / revision"), render: (_, mapping) => `${mapping.target.objectId} · ${mapping.target.revision}` },
-        { title: text("关联版本", "Mapping revision"), dataIndex: "revision" },
-        { title: text("状态", "State"), render: (_, mapping) => mapping.active ? text("有效", "Active") : text("已停用", "Disabled") },
-        { title: text("操作", "Action"), render: (_, mapping) => uncertain ? text("待核对原记录", "Check the original record") : <ConfirmAction tone="neutral" label={text("采用此关联", "Use this mapping")}
+      <Table<CollaborationMapping> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false} sorting={false}
+        locale={{ emptyText: <EmptyScene scene="empty" title={text("本页没有可见关联", "No visible mappings on this page")} description={text("可查看下一页，或先建立／修正此来源的关联。", "Check the next page or create or correct a mapping for this source.")} /> }}
+        columns={[
+        { title: text("关联编号", "Mapping ID"), dataIndex: "id", render: (value: string) => <strong className={styles.reference}>{value}</strong> },
+        { title: text("目标对象", "Target"), render: (_, mapping) => mapping.target.objectId },
+        { title: text("目标版本", "Target rev"), render: (_, mapping) => mapping.target.revision },
+        { title: text("关联版本", "Mapping rev"), dataIndex: "revision" },
+        { title: text("状态", "State"), render: (_, mapping) => <DataTableStatus variant="soft" tone={mapping.active ? "success" : "neutral"}>{mapping.active ? text("有效", "Active") : text("已停用", "Disabled")}</DataTableStatus> },
+        { title: text("操作", "Action"), render: (_, mapping) => uncertain ? <span className={styles.mutedValue}>{text("待核对原记录", "Check original record")}</span>
+          : query.data?.conflict ? <span className={styles.mutedValue}>{text("暂不可用", "Unavailable")}</span>
+          : <ConfirmAction tone="neutral" label={text("采用此关联", "Use this mapping")}
           disabled={!mapping.active || command.busy || query.isFetching || uncertain || submitted.current || Boolean(query.data?.conflict)}
           onConfirm={() => select(mapping)} /> }
       ]} />
-      {query.data && !query.data.rows.length && <p>{text("本页没有可见关联。可查看下一页，或先建立／修正此来源的关联。", "No visible mappings on this page. Check the next page or create or correct a mapping for this source.")}</p>}
-      <div className={styles.actions}><Button disabled={command.busy || query.isFetching || !cursors.length}
-        onClick={() => setCursors(value => value.slice(0, -1))}>{text("上一页", "Previous")}</Button>
-        <Button disabled={command.busy || query.isFetching || !query.data?.nextCursor}
-          onClick={() => { if (query.data?.nextCursor) setCursors(value => [...value, query.data!.nextCursor!]); }}>{text("下一页", "Next")}</Button>
+      <div className={styles.pagerRow}>
+        {(cursors.length > 0 || query.data?.nextCursor) && <>
+          <Button disabled={command.busy || query.isFetching || !cursors.length}
+            onClick={() => setCursors(value => value.slice(0, -1))}>{text("上一页", "Previous")}</Button>
+          <Button disabled={command.busy || query.isFetching || !query.data?.nextCursor}
+            onClick={() => { if (query.data?.nextCursor) setCursors(value => [...value, query.data!.nextCursor!]); }}>{text("下一页", "Next")}</Button>
+        </>}
+        {query.data?.conflict && <Button type="primary" onClick={onManage}>{text("修正多余关联", "Resolve extra mappings")}</Button>}
       </div>
     </QueryState>
   </ListSection>;
@@ -279,27 +304,67 @@ function RunDetail({ id }: { id: string }) {
   const row = query.data, refresh = async () => { await query.refetch({ throwOnError: true }); };
   const executionPath = (executionId: string | null) => automationPage && canManageAutomation(runtime.getSession().user)
     && executionId && /^auto_[a-f0-9-]{36}$/u.test(executionId) ? `${AUTOMATION_PAGE_PATH}/executions/${encodeURIComponent(executionId)}` : null;
-  return <div className={styles.stack}><div className={styles.actions}><Button onClick={() => navigate(COLLABORATION_PAGE_PATH)}>{text("返回协作列表", "Back to collaborations")}</Button>
-    <ActionButton label={text("刷新原记录", "Refresh original record")} onAction={refresh} /></div>
+  const openMappings = () => { if (row) navigate(`${COLLABORATION_PAGE_PATH}?view=mappings&run=${encodeURIComponent(row.run.id)}`); };
+  return <div className={styles.stack}>
+    <div className={styles.detailToolbar}>
+      <Button type="text" icon={<ArrowLeft size={16} />} onClick={() => navigate(COLLABORATION_PAGE_PATH)}>{text("协作记录", "Collaborations")}</Button>
+      <ActionButton variant="secondary" label={text("刷新原记录", "Refresh original record")} onAction={refresh} />
+    </div>
     {command.error && <Alert type="error" title={command.error} />}
-    <QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{row && <><State value={row.state} />
-      <RecordFacts items={[{ key: "id", label: text("协作编号", "Collaboration ID"), value: row.run.id, wide: true },
-        { key: "source", label: text("来源对象 / 原事件", "Source / original event"), value: `${row.run.source.objectId} · ${row.run.sourceEventId}`, wide: true },
-        { key: "sourceRevision", label: text("来源版本 / 范围", "Source revision / scope"), value: `${row.run.source.revision} · ${row.run.source.container?.id ?? "—"}`, wide: true },
-        { key: "target", label: text("冻结目标", "Pinned target"), value: row.run.mapping?.target.objectId ?? text("待显式关联", "Needs a mapping") },
-        { key: "mapping", label: text("采用映射版本", "Mapping revision"), value: row.run.mapping ? `${row.run.mapping.id} · ${row.run.mapping.revision}` : "—", wide: true }]} />
+    <QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{row && <>
+      <div className={styles.detailTitleRow}>
+        <div className={styles.detailHeading}>
+          <h2>{text("协作", "Collaboration")} {row.run.id}</h2>
+          <State value={row.state} />
+        </div>
+      </div>
+      <section className={styles.bridgeCard} aria-label={text("协作来源与目标", "Collaboration source and target")}>
+        <div className={styles.endpoint}>
+          <span className="uxd-symbol" data-tone="info"><Blocks size={18} aria-hidden /></span>
+          <div className={styles.endpointBody}>
+            <span className={styles.endpointLabel}>{text("来源对象", "Source object")}</span>
+            <strong className={styles.endpointId}>{row.run.source.objectId}</strong>
+            <span className={styles.endpointSub}>
+              {[row.run.source.container?.id, `${text("版本", "Rev")} ${row.run.source.revision}`, `${text("原事件", "Event")} ${row.run.sourceEventId}`].filter(Boolean).join(" · ")}
+            </span>
+          </div>
+        </div>
+        <div className={styles.bridgeConnector}>
+          <span className={`${styles.bridgeDot} ${styles.bridgeDotSource}`} aria-hidden />
+          <span className={styles.bridgeLine} aria-hidden />
+          <span className={row.run.mapping ? styles.bridgePill : `${styles.bridgePill} ${styles.bridgePillMuted}`}>
+            {row.run.mapping ? <><Link2 size={14} aria-hidden />{row.run.mapping.id} · v{row.run.mapping.revision}</>
+              : <><Link2Off size={14} aria-hidden />{text("尚未采用关联", "Not linked yet")}</>}
+          </span>
+          <span className={styles.bridgeLine} aria-hidden />
+          <span className={row.run.mapping ? `${styles.bridgeDot} ${styles.bridgeDotLinked}` : styles.bridgeDot} aria-hidden />
+        </div>
+        <div className={styles.endpoint}>
+          <span className="uxd-symbol" data-tone={row.run.mapping ? "success" : "neutral"}><Building2 size={18} aria-hidden /></span>
+          <div className={styles.endpointBody}>
+            <span className={styles.endpointLabel}>{text("目标对象", "Target object")}</span>
+            <strong className={styles.endpointId}>{row.run.mapping?.target.objectId ?? text("尚未指定", "Not selected")}</strong>
+            <span className={styles.endpointSub}>
+              {row.run.mapping
+                ? [row.run.mapping.target.container?.id, `${text("版本", "Rev")} ${row.run.mapping.target.revision}`].filter(Boolean).join(" · ")
+                : text("需明确选择目标", "Select target explicitly")}
+            </span>
+          </div>
+        </div>
+      </section>
       {["partial", "unknown"].includes(row.state) && <Alert type="warning" title={text("已完成步骤保持原结果", "Completed steps keep their original results")}
         description={text("核对结果不明的原动作，或接续未派发步骤。取消和超时不表示业务已回滚。", "Check an unknown original result or continue an undispatched step. Cancellation and timeout do not prove rollback.")} />}
-      {!row.run.mapping && <>
-        <Button onClick={() => navigate(`${COLLABORATION_PAGE_PATH}?view=mappings&run=${encodeURIComponent(row.run.id)}`)}>{text("建立或修正此来源关联", "Create or correct source mappings")}</Button>
-        {row.steps.some(step => step.recovery === "read_original_result")
-          ? <Alert type="warning" title={text("原步骤可能已经派发，请先核对原结果。", "An original step may have been dispatched. Check its original result first.")} />
-          : <RunMappings key={`${row.run.id}:${row.run.revision}`} run={row.run} onSelected={refresh} />}
-      </>}
-      <ListSection title={text("原业务步骤", "Original business steps")}><Table rowKey="stepId" dataSource={row.steps} pagination={false} columns={[
-        { title: text("步骤", "Step"), dataIndex: "stepId" }, { title: text("状态", "State"), render: (_, step) => <State value={step.state} /> },
+      {!row.run.mapping && (row.steps.some(step => step.recovery === "read_original_result")
+        ? <>
+            <Alert type="warning" title={text("原步骤可能已经派发，请先核对原结果。", "An original step may have been dispatched. Check its original result first.")} />
+            <div className={styles.actions}><Button onClick={openMappings}>{text("建立或修正此来源关联", "Create or correct source mappings")}</Button></div>
+          </>
+        : <RunMappings key={`${row.run.id}:${row.run.revision}`} run={row.run} onSelected={refresh} onManage={openMappings} />)}
+      <ListSection title={text("原业务步骤", "Original business steps")}><Table rowKey="stepId" dataSource={row.steps} pagination={false} sorting={false} columns={[
+        { title: text("步骤", "Step"), dataIndex: "stepId", render: (value: string) => <strong>{value}</strong> },
+        { title: text("状态", "State"), render: (_, step) => <State value={step.state} /> },
         { title: text("原动作键", "Original action key"), render: (_, step) => <span className={styles.reference}>{step.actionKey ?? "—"}</span> },
-        { title: text("原结果", "Original result"), render: (_, step) => <span className={styles.reference}>{step.originalResult ? `${step.originalResult.type} · ${step.originalResult.id}` : "—"}</span> },
+        { title: text("原结果", "Original result"), render: (_, step) => <span className={step.originalResult ? styles.reference : styles.mutedValue}>{step.originalResult ? `${step.originalResult.type} · ${step.originalResult.id}` : text("暂无", "None")}</span> },
         { title: text("处理", "Action"), render: (_, step) => {
           const path = executionPath(step.executionId);
           // 与原执行页使用相同的恢复入口；当前权限、次数及停派发仍由原服务核定。
@@ -316,9 +381,11 @@ function RunDetail({ id }: { id: string }) {
               label={text("安排原结果核对", "Schedule result check")} onAction={() => command.run(() => api.step(id, step.stepId, action), refresh)} />}
             {action === "resume" && <ConfirmAction tone="neutral" disabled={command.busy}
               label={text("接续原步骤", "Continue original step")} onConfirm={() => command.run(() => api.step(id, step.stepId, action), refresh)} />}
-          </div> : "—";
+          </div> : <span className={styles.mutedValue}>—</span>;
         } }
-      ]} /></ListSection></>}</QueryState>
+      ]} /></ListSection>
+      {row.run.mapping && <p className={styles.footerHint}><Link2 size={14} aria-hidden />{text("本次协作已锁定目标版本。执行结果见各原业务步骤。", "This collaboration pins the target revision. Check each original business step for execution results.")}</p>}
+    </>}</QueryState>
   </div>;
 }
 function Overview() {
@@ -329,21 +396,53 @@ function Overview() {
   const source = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "mapping-source-run", sourceId],
     queryFn: ({ signal }) => api.detail(sourceId!, signal), enabled: view === "mappings" && validSource.success, refetchOnWindowFocus: false });
   const query = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "runs", cursor], queryFn: ({ signal }) => api.runs(cursor, signal), enabled: view === "runs" });
-  return <><Tabs activationMode="manual" activeKey={view} onChange={next => navigate(`${COLLABORATION_PAGE_PATH}?view=${next}`)} items={[{ key: "runs", label: text("协作记录", "Collaborations") }, { key: "mappings", label: text("业务关联", "Business mappings") }]} />
+  return <>
+    <div className={styles.tabsBar}>
+      <Tabs className="uxd-section-tabs" activationMode="manual" activeKey={view} onChange={next => navigate(`${COLLABORATION_PAGE_PATH}?view=${next}`)}
+        items={[{ key: "runs", label: text("协作记录", "Collaborations") }, { key: "mappings", label: text("业务关联", "Business mappings") }]} />
+      {view === "runs" && <Button type="text" icon={<RefreshCw size={16} />} aria-label={text("刷新协作记录", "Refresh collaborations")}
+        loading={query.isFetching} onClick={() => { void query.refetch(); }} />}
+    </div>
     {view === "mappings" ? sourceId ? !validSource.success ? <Alert type="error" title={text("协作编号无效，请从协作列表重新进入。", "Invalid collaboration reference. Reopen it from the list.")} />
       : <QueryState loading={source.isPending} error={source.error} onRetry={() => source.refetch()}>{source.data && <>
-        <Button onClick={() => navigate(`${COLLABORATION_PAGE_PATH}/runs/${encodeURIComponent(source.data.run.id)}`)}>{text("返回来源协作", "Back to source collaboration")}</Button>
-        <p>{text("来源信息已从当前获权协作带入。请明确填写目标，保存后返回协作确认采用。", "Source details come from the authorized collaboration. Choose the target explicitly, then return to confirm the mapping.")}</p>
+        <div><Button type="text" icon={<ArrowLeft size={16} />} onClick={() => navigate(`${COLLABORATION_PAGE_PATH}/runs/${encodeURIComponent(source.data.run.id)}`)}>{text("返回来源协作", "Back to source collaboration")}</Button></div>
+        <div className={styles.sectionHead}>
+          <div className={styles.sectionTitle}>
+            <h2>{text("业务关联", "Business mappings")}</h2>
+            <span className={styles.sectionHint}>{text("来源信息已从当前获权协作带入。明确填写目标，保存后返回协作确认采用。", "Source details come from the authorized collaboration. Choose the target explicitly, then return to confirm the mapping.")}</span>
+          </div>
+        </div>
         <MappingPanel key={source.data.run.id} sourceRun={source.data.run} /></>}</QueryState>
-      : <MappingPanel /> : <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
-      <Table<CollaborationRun> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false} columns={[
-        { title: text("来源对象", "Source object"), render: (_, row) => row.source.objectId },
-        { title: text("关联目标", "Target"), render: (_, row) => row.mapping?.target.objectId ?? "—" },
+      : <>
+        <div className={styles.sectionHead}>
+          <div className={styles.sectionTitle}>
+            <h2>{text("业务关联", "Business mappings")}</h2>
+            <span className={styles.sectionHint}>{text("显式维护跨业务对象对应关系与历史修订", "Explicitly maintain cross-business object mappings and history")}</span>
+          </div>
+        </div>
+        <MappingPanel />
+      </> : <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
+      <div className={styles.sectionHead}>
+        <div className={styles.sectionTitle}>
+          <h2>{text("协作记录", "Collaborations")}</h2>
+          <span className={styles.sectionHint}>{text("按当前有权查看的来源和目标列出", "Listed by currently authorized sources and targets")}</span>
+        </div>
+      </div>
+      <Table<CollaborationRun> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false} sorting={false}
+        locale={{ emptyText: <EmptyScene scene="empty" title={text("暂无协作记录", "No collaboration records")} description={text("启用跨业务协作后，当前有权查看的来源与目标协作将展示在此。", "Authorized cross-business collaboration runs will appear here.")} /> }}
+        columns={[
+        { title: text("来源对象", "Source object"), render: (_, row) => <span className={styles.identityCell}>
+          <span className="uxd-symbol" data-tone={["waiting_mapping", "mapping_conflict"].includes(row.status) ? "violet" : "info"}><Network size={18} aria-hidden /></span>
+          <DataTableText primary={row.source.objectId} secondary={`${text("协作", "Run")} ${row.id}`} />
+        </span> },
+        { title: text("关联目标", "Target"), render: (_, row) => row.mapping?.target.objectId
+          ? <span className={styles.targetCell}><span className={styles.targetArrow} aria-hidden>→</span>{row.mapping.target.objectId}</span>
+          : <span className={styles.mutedValue}>{row.status === "mapping_conflict" ? text("有多个候选", "Multiple candidates") : row.status === "waiting_mapping" ? text("待选择", "Awaiting selection") : "—"}</span> },
         { title: text("关联状态", "Mapping state"), render: (_, row) => <State value={row.status} /> },
-        { title: text("更新时间", "Updated"), dataIndex: "updatedAt" },
-        { title: text("操作", "Action"), render: (_, row) => <Button onClick={() => navigate(`${COLLABORATION_PAGE_PATH}/runs/${encodeURIComponent(row.id)}`)}>{text("查看步骤与结果", "View steps and results")}</Button> }
+        { title: text("更新时间", "Updated"), dataIndex: "updatedAt", render: (value: string) => formatLocalTime(value) },
+        { title: text("操作", "Action"), render: (_, row) => <Button type="link" icon={<ListChecks size={15} />} onClick={() => navigate(`${COLLABORATION_PAGE_PATH}/runs/${encodeURIComponent(row.id)}`)}>{text("步骤与结果", "Steps & results")}</Button> }
       ]} />
-      <div className={styles.actions}><Button disabled={!cursor} onClick={() => setCursor(undefined)}>{text("返回首页", "First page")}</Button>
+      <div className={styles.pagerRow}><Button disabled={!cursor} onClick={() => setCursor(undefined)}>{text("返回首页", "First page")}</Button>
         <Button disabled={!query.data?.nextCursor} onClick={() => setCursor(query.data!.nextCursor!)}>{text("下一页", "Next page")}</Button></div>
     </QueryState>}</>;
 }

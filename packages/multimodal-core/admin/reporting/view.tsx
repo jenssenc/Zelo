@@ -18,7 +18,7 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
       { key: "zone", label: "业务时区", value: value.query.timeZone }, { key: "cutoff", label: "来源截止", value: time(value.query.cutoff) },
       { key: "enterprises", label: "企业范围", value: value.scope.enterpriseIds.join("、"), wide: true }]} />
       {value.missing.length > 0 && <Alert type="warning" title="数据尚不完整" description={value.missing.join("；")} />}</ListSection>
-    <Tabs activeKey={display.group} onChange={group => change({ ...display, group })} items={[
+    <Tabs className="uxd-section-tabs" activeKey={display.group} onChange={group => change({ ...display, group })} items={[
       { key: "metrics", label: "业务指标" }, { key: "orders", label: "项目与合同" }, { key: "capacity", label: "运力" },
       { key: "trips", label: "趟次消耗" }, { key: "modes", label: "分段与中转" }, { key: "performance", label: "运输绩效" }
     ]} />

@@ -389,7 +389,7 @@ function TenantLoginAlias() {
 
 function Home() {
   const { brandName, pages, initialPage, agentInitialPage, agentPage, agentLanding, agentWorkspace, agentWorkspaceChat, agentTaskSources,
-    onboardingPage, platformAiPage, saasPages } = usePlatformApplication();
+    agentDemo, agentCapabilitySource, agentCapabilities, onboardingPage, platformAiPage, saasPages } = usePlatformApplication();
   const location = useLocation();
   const cores = useCoreSession(), { locale } = useLocale(), en = locale === "en-US";
   const { user, tenant } = useAdminSession();
@@ -412,8 +412,11 @@ function Home() {
       return <Navigate to={agentTarget.path} replace />;
     if (tenant && agentPage && agentLanding && canManagePublicResource(user, "tenant", AI_PUBLIC_WORK_CENTER_PERMISSION))
       return <PublicAgentLanding readers={agentLanding} fallback={fallback} />;
-    if (tenant && user && agentWorkspace && !agentPage && (agentWorkspaceChat || agentTaskSources?.length))
-      return <SharedAgentLanding fallback={fallback} />;
+    if (tenant && user && agentWorkspace && !agentPage) {
+      if (agentWorkspaceChat || agentTaskSources?.length) return <SharedAgentLanding fallback={fallback} />;
+      if (agentDemo && agentCapabilitySource === "preview" && agentCapabilities?.length)
+        return <Navigate to="/agent" replace />;
+    }
   }
   if (!user?.isSaasAdmin || fallback !== "/work") return <Navigate to={fallback} replace />;
   return <><PageHeading title={en ? "Workbench" : "工作台"} brandName={brandName} />
