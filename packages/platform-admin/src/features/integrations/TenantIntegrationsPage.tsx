@@ -15,7 +15,7 @@ import type {
   TenantIntegrationProviderDefinition
 } from "@rental-os/platform-contracts/tenant-integrations";
 import { Col, Row } from "antd";
-import { App, DataTableStatus, Empty, Select } from "../../components/ui";
+import { App, DataTableStatus, Empty, Segmented, Select, Tabs } from "../../components/ui";
 import { Form, FormSection } from "../../components/ui";
 import { Alert } from "../../components/ui";
 import { Input, Switch } from "../../components/ui";
@@ -203,18 +203,13 @@ function ProviderCard({
         </div>
 
         {isSmtp ? <>
-          <div className={directoryStyles.drawerTabs} role="tablist" aria-label={t("邮箱配置分区")}>
-            {([
-              ["send", t("发件设置")],
-              ...(receiveFields.length ? [["receive", t("收件设置")] as const] : []),
-              ...(secretFields.length ? [["credentials", t("访问凭据")] as const] : []),
-            ] as const).map(([key, label]) => (
-              <button key={key} type="button" role="tab" aria-selected={smtpTab === key}
-                className={directoryStyles.drawerTabBtn} onClick={() => setSmtpTab(key)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <Tabs className="uxd-section-tabs" aria-label={t("邮箱配置分区")} activeKey={smtpTab}
+            onChange={key => setSmtpTab(key as "send" | "receive" | "credentials")}
+            items={[
+              { key: "send", label: t("发件设置") },
+              ...(receiveFields.length ? [{ key: "receive", label: t("收件设置") }] : []),
+              ...(secretFields.length ? [{ key: "credentials", label: t("访问凭据") }] : []),
+            ]} />
           <div hidden={smtpTab !== "send"}>{renderFields(sendFields)}</div>
           {receiveFields.length > 0 && <div hidden={smtpTab !== "receive"}>{renderFields(receiveFields)}</div>}
           {secretFields.length > 0 && <div hidden={smtpTab !== "credentials"}>{renderFields(secretFields)}</div>}
@@ -312,17 +307,14 @@ function TenantIntegrationsContent() {
       action={<Button onClick={() => selectProvider()}>{t("返回服务目录")}</Button>} />}
 
     <div className={directoryStyles.tabBar}>
-      <nav className={directoryStyles.capTabs} role="tablist" aria-label={t("服务能力分类")}>
-        <button type="button" role="tab" aria-selected={filter === "all"} className={directoryStyles.capTabBtn} onClick={() => setFilter("all")}>
-          <span>{t("全部")}</span><small>{allProviders.length}</small>
-        </button>
-        {CAPABILITY_ORDER.map(cap => {
-          const count = allProviders.filter(item => item.capability === cap).length;
-          return <button key={cap} type="button" role="tab" aria-selected={filter === cap} className={directoryStyles.capTabBtn} onClick={() => setFilter(cap)}>
-            <span>{t(CAPABILITY_LABELS[cap])}</span><small>{count}</small>
-          </button>;
-        })}
-      </nav>
+      <Tabs className="uxd-section-tabs" aria-label={t("服务能力分类")} activeKey={filter} onChange={setFilter}
+        items={[
+          { key: "all", label: `${t("全部")} ${allProviders.length}` },
+          ...CAPABILITY_ORDER.map(cap => ({
+            key: cap,
+            label: `${t(CAPABILITY_LABELS[cap])} ${allProviders.filter(item => item.capability === cap).length}`,
+          })),
+        ]} />
       <Button type="text" size="small" icon={<RefreshCw size={15} />} aria-label={t("刷新")} disabled={catalog.isFetching} onClick={() => void catalog.refetch()} />
     </div>
 
@@ -347,10 +339,12 @@ function TenantIntegrationsContent() {
             <i aria-hidden="true" />
             <span className={directoryStyles.pendingCount}><em aria-hidden="true" />{t("待验证")} {pendingTotal} {t("项")}</span>
           </span>
-          <div className={directoryStyles.layoutToggle} role="group" aria-label={t("视图切换")}>
-            <button type="button" aria-pressed={layout === "cards"} aria-label={t("卡片视图")} onClick={() => setLayout("cards")}><LayoutGrid size={15} /></button>
-            <button type="button" aria-pressed={layout === "list"} aria-label={t("列表视图")} onClick={() => setLayout("list")}><List size={15} /></button>
-          </div>
+          <Segmented iconOnly aria-label={t("视图切换")} value={layout}
+            onChange={value => setLayout(value as "cards" | "list")}
+            options={[
+              { value: "cards", icon: <LayoutGrid size={15} />, label: t("卡片视图") },
+              { value: "list", icon: <List size={15} />, label: t("列表视图") },
+            ]} />
         </div>
       </div>
 
@@ -372,7 +366,7 @@ function TenantIntegrationsContent() {
                 </div>
                 <span className={directoryStyles.capSubLabel}>{t(CAPABILITY_LABELS[definition.capability])}</span>
               </div>
-              <DataTableStatus tone={statusTone}>{statusLabel}</DataTableStatus>
+              <DataTableStatus variant="soft" tone={statusTone}>{statusLabel}</DataTableStatus>
             </div>
             <p className={directory.cardText}>{t(definition.description)}</p>
           </div>

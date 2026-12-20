@@ -5,7 +5,7 @@ import { ArrowUpRight, Building2, ChevronRight, Info, Link2, MessageSquare, Plus
 import { Link } from "react-router-dom";
 import type { FederationOverview, FederationProviderSummary } from "@rental-os/platform-contracts/federation";
 import { FederationProviderDefinitionSchema, isFederationSocialProvider, type FederationProtocol } from "@rental-os/core-contracts/federation";
-import { Alert, Button, ConfirmAction, CopyButton, DataTableStatus, Form, FormSection, Input, Result, SaveButton, Select, Table } from "../../components/ui";
+import { Alert, Button, ConfirmAction, CopyButton, DataTableStatus, Form, FormSection, Input, Result, SaveButton, Select, Table, Tabs } from "../../components/ui";
 import { PageHeading, QueryState } from "../../shell";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { resolveAdminBrandName } from "../../app/branding";
@@ -179,18 +179,13 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
 
   return <div className={styles.ssoPage}>
     <div className={styles.ssoTabBar}>
-      <nav className={styles.ssoTabs} role="tablist" aria-label={text("登录设置分区", "Sign-in settings sections")}>
-        {([
-          ["providers", text("登录提供方", "Sign-in providers")],
-          ["policy", text("登录政策", "Sign-in policy")],
-          ["bindings", text("账号绑定", "Account bindings")],
-        ] as const).map(([key, label]) => (
-          <button key={key} type="button" role="tab" aria-selected={tab === key}
-            className={styles.ssoTabBtn} onClick={() => setTab(key)}>
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
+      <Tabs className="uxd-section-tabs" aria-label={text("登录设置分区", "Sign-in settings sections")} activeKey={tab}
+        onChange={key => setTab(key as "providers" | "policy" | "bindings")}
+        items={[
+          { key: "providers", label: text("登录提供方", "Sign-in providers") },
+          { key: "policy", label: text("登录政策", "Sign-in policy") },
+          { key: "bindings", label: text("账号绑定", "Account bindings") },
+        ]} />
       {tab === "providers" && <Button type="primary" icon={<Plus size={15} />}
         disabled={allProviders.length >= 13} onClick={() => setEditor("new")}>
         {text("添加登录提供方", "Add sign-in provider")}
@@ -247,7 +242,7 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
 
         <div className={styles.localPolicyBar}>
           <strong>{text("本地密码登录", "Local password sign-in")}</strong>
-          <DataTableStatus tone={policyAllowed ? "neutral" : "warning"}>
+          <DataTableStatus variant="soft" tone={policyAllowed ? "neutral" : "warning"}>
             {policyAllowed ? text("已保留", "Retained") : text("仅维护者恢复", "Maintainer recovery only")}
           </DataTableStatus>
           <span>{policyAllowed
@@ -269,7 +264,7 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
         <Table rowKey="id" pagination={false} dataSource={bindings.data?.items ?? []} columns={[
           { title: text("成员账号", "Member account"), dataIndex: "userId" },
           { title: text("提供方", "Provider"), render: (_, row) => allProviders.find(provider => provider.id === row.providerId)?.name ?? row.providerId },
-          { title: text("状态", "Status"), render: (_, row) => <DataTableStatus tone={row.enabled ? "success" : "neutral"}>{text(row.enabled ? "有效" : "已撤销", row.enabled ? "Active" : "Revoked")}</DataTableStatus> },
+          { title: text("状态", "Status"), render: (_, row) => <DataTableStatus variant="soft" tone={row.enabled ? "success" : "neutral"}>{text(row.enabled ? "有效" : "已撤销", row.enabled ? "Active" : "Revoked")}</DataTableStatus> },
           { title: text("操作", "Actions"), render: (_, row) => <ConfirmAction tone="neutral" label={text(row.enabled ? "撤销绑定" : "恢复原绑定", row.enabled ? "Revoke binding" : "Restore binding")}
             disabled={command.locked} onConfirm={() => command.run(() => api.bindingAction(row.id, row.revision, row.enabled ? "revoke" : "restore"), refresh)} /> }
         ]} />

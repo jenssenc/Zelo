@@ -53,17 +53,8 @@
 .loginEntryLink:hover { text-decoration: underline; }
 .ssoPage { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
 .ssoTabBar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--border-subtle); }
-.ssoTabs { display: flex; align-items: center; gap: 28px; }
-.ssoTabBtn {
-  position: relative; padding: 6px 0 13px; border: 0; background: none; cursor: pointer;
-  font: inherit; font-size: 14px; font-weight: 500; color: var(--text-secondary);
-}
-.ssoTabBtn:hover { color: var(--foreground); }
-.ssoTabBtn[aria-selected="true"] { color: var(--foreground); font-weight: 600; }
-.ssoTabBtn[aria-selected="true"]::after {
-  content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 2px;
-  border-radius: 999px; background: var(--accent-solid, var(--accent));
-}
+.ssoTabBar > :first-child { flex: 1 1 auto; min-width: 0; }
+.ssoTabBar :global(.uxd-section-tabs) { border-bottom: 0; margin-bottom: 0; }
 .tenantLinkBanner {
   display: flex; align-items: center; flex-wrap: wrap; gap: 14px;
   padding: 16px 20px; border: 1px solid var(--border);

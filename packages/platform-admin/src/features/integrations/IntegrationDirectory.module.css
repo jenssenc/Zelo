@@ -1,12 +1,7 @@
 .root { width: 100%; max-width: none; border-radius: var(--rental-ui-radius-container); font-family: var(--rental-typography-font-family); }
 .tabBar { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 16px; }
-.capTabs { display: flex; align-items: center; gap: 26px; overflow-x: auto; scrollbar-width: none; }
-.capTabs::-webkit-scrollbar { display: none; }
-.capTabBtn { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 6px 0 13px; border: 0; background: none; cursor: pointer; font: inherit; font-size: 14px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; }
-.capTabBtn:hover { color: var(--foreground); }
-.capTabBtn[aria-selected="true"] { color: var(--foreground); font-weight: 600; }
-.capTabBtn[aria-selected="true"]::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 2px; border-radius: 999px; background: var(--accent-solid, var(--accent)); }
-.capTabBtn small { font-size: 12px; font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.tabBar > :first-child { flex: 1 1 auto; min-width: 0; }
+.tabBar :global(.uxd-section-tabs) { border-bottom: 0; margin-bottom: 0; }
 .tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); padding: 0 0 16px; }
 .toolsLeft { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
 .toolsLeft > :first-child { min-width: min(100%, 220px); width: 260px; }
@@ -15,9 +10,6 @@
 .summaryCounts > i { width: 1px; height: 12px; background: var(--border); }
 .pendingCount { display: inline-flex; align-items: center; gap: 6px; }
 .pendingCount em { width: 6px; height: 6px; border-radius: 50%; background: var(--rental-status-warning-ink); }
-.layoutToggle { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--rental-ui-radius-button); background: var(--surface); }
-.layoutToggle button { display: grid; place-items: center; width: 30px; height: 28px; border: 0; border-radius: calc(var(--rental-ui-radius-button) - 2px); background: transparent; color: var(--text-muted); cursor: pointer; }
-.layoutToggle button[aria-pressed="true"] { background: var(--ux-selected); color: var(--foreground); }
 .tabs { padding: 0 var(--space-5) var(--space-4); overflow-x: auto; }
 .cardHeaderRow { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .cardTitleMeta { min-width: 0; flex: 1; }
@@ -37,11 +29,6 @@
 .switchRow + .switchRow { border-top: 1px solid var(--border-subtle); }
 .switchRow strong { display: block; font-size: 14px; font-weight: 600; color: var(--foreground); }
 .switchRow span { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-muted); }
-.drawerTabs { display: flex; align-items: center; gap: 24px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 4px; }
-.drawerTabBtn { position: relative; padding: 4px 0 12px; border: 0; background: none; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--text-secondary); }
-.drawerTabBtn:hover { color: var(--foreground); }
-.drawerTabBtn[aria-selected="true"] { color: var(--foreground); font-weight: 600; }
-.drawerTabBtn[aria-selected="true"]::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 2px; border-radius: 999px; background: var(--accent-solid, var(--accent)); }
 .verifiedCard { padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); background: var(--surface-muted); }
 .verifiedHead { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--foreground); }
 .verifiedHead svg { color: var(--rental-status-success-ink); flex: none; }
