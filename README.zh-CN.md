@@ -1,8 +1,8 @@
-# Zelo
+# Tandem
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="packages/platform-admin/public/brand/zelo-logo-white.svg">
-  <img src="packages/platform-admin/public/brand/zelo-logo-black.svg" alt="Zelo" width="210">
+  <source media="(prefers-color-scheme: dark)" srcset="packages/platform-admin/public/brand/tandem-logo-white.svg">
+  <img src="packages/platform-admin/public/brand/tandem-logo-black.svg" alt="Tandem" width="228">
 </picture>
 
 **面向自主业务 Core 协同、以 Agent 为主入口的开源多租户企业业务操作系统底座。**
@@ -18,9 +18,9 @@
 
 ---
 
-基础模型解决通用推理问题；**Zelo** 解决智能如何安全、受控、可核验地进入企业真实业务。
+基础模型解决通用推理问题；**Tandem** 解决智能如何安全、受控、可核验地进入企业真实业务。
 
-Zelo 提供零行业耦合的多租户内核（身份认证、组织 RBAC、跨 Core 对象引用、同事务可靠事件、Model Gateway 与统一前端外壳），让租赁（Rental）、CRM、多式联运／TMS、工单等垂直业务以独立 **Business Core（业务包）** 插装运行。每个安装到 Zelo 的 Core 同时承担两重职责：
+Tandem 提供零行业耦合的多租户内核（身份认证、组织 RBAC、跨 Core 对象引用、同事务可靠事件、Model Gateway 与统一前端外壳），让租赁（Rental）、CRM、多式联运／TMS、工单等垂直业务以独立 **Business Core（业务包）** 插装运行。每个安装到 Tandem 的 Core 同时承担两重职责：
 
 1. **面向 Agent 的结构化能力扩展包** — 在企业受控配置与标准模板约束下，暴露强类型的 `read / simulate / draft / commit` 能力、领域刚性检查点与版本化审批目标。
 2. **面向人的完整业务管理 GUI** — 在同一外壳下与 Agent 主工作台并存（上方 Agent 导航、下方业务管理折叠菜单组、左上角切换 Core 与经营空间、右侧按需展开独立成果侧窗），随时支持审批、监督、手工接管或无 AI 独立运行。
@@ -28,7 +28,7 @@ Zelo 提供零行业耦合的多租户内核（身份认证、组织 RBAC、跨 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/media/zelo-agent-workbench-dark.png">
-    <img src=".github/media/zelo-agent-workbench-light.png" alt="Zelo 工作台" width="100%">
+    <img src=".github/media/zelo-agent-workbench-light.png" alt="Tandem 工作台" width="100%">
   </picture>
 </p>
 
@@ -42,7 +42,7 @@ flowchart TD
   Runtime --> Cap[受控能力层 · 能力发现、实时 ACL、版本化审批与 OAuth MCP]
   GUI --> Cap
   Cap --> Cores[自主业务 Core · Rental / CRM / 工单 / 行业扩展包]
-  Kernel[Zelo 内核 · 多租户身份、组织 RBAC、CoreObjectReference、可靠事件、Model Gateway、审计]
+  Kernel[Tandem 内核 · 多租户身份、组织 RBAC、CoreObjectReference、可靠事件、Model Gateway、审计]
   Kernel -.统一底座权威.-> Runtime
   Kernel -.统一底座权威.-> Cap
   Kernel -.统一底座权威.-> Cores
@@ -130,10 +130,10 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zel
 ## 验证与兼容约定
 
 - **静态与构建校验**：`npm run lint` · `npm run build` · `npm run contract:validate` · `npm run dto:validate` · `node scripts/check-selected-prisma-types.cjs --mode <platform|rental|rental-ai>` · 独立打包与部署规程见 [scripts/ops/deployment](scripts/ops/deployment/README.md)。
-- **发行与包名兼容**：生态发现统一使用 GitHub Topic `zelo-core`；官方底座发行清单保留 `https://github.com/JinPen-G/Nativark` 作为稳定 `source.repository` 及 `@rental-os/*` workspace 作用域以兼容存量部署锁（详见[稳定发行来源](packages/core-contracts/README.md#stable-release-source)）。
+- **发行与包名兼容**：生态发现统一使用 GitHub Topic `zelo-core`；官方底座发行清单保留 `https://github.com/JinPen-G/Nativark` 作为稳定 `source.repository`、`zelo-*` 协议格式及 `@rental-os/*` workspace 作用域以兼容存量部署锁（详见[稳定发行来源](packages/core-contracts/README.md#stable-release-source)）。
 
 ## 贡献、安全与许可
 
 - **开发协作**：请保持底座零行业耦合（`platform-*` 与 `core-*` 不得反向依赖具体业务 Core）；使用 AI 编码工具前须先阅读 [AGENTS.md](AGENTS.md)（[CLAUDE.md](CLAUDE.md)）。
 - **安全报告**：鉴权、跨租户隔离、凭据或 Core 越权问题请通过 **GitHub Private Vulnerability Reporting** 私密提交，切勿开启公开 Issue。
-- **开源许可**：自有公开源码与文档采用 **[MIT License](LICENSE)**（原名 Nativark）。第三方组件保留原许可：[UIArc](packages/ui-arc/LICENSE) · [Motiq](packages/ui-motiq/LICENSE) · [Tablecn](packages/ui-tablecn/README.md) · [Animate UI](packages/platform-admin/src/components/animate-sidebar/LICENSE.md)。
+- **开源许可**：自有公开源码与文档采用 **[MIT License](LICENSE)**（原名 Zelo / Nativark）。第三方组件保留原许可：[UIArc](packages/ui-arc/LICENSE) · [Motiq](packages/ui-motiq/LICENSE) · [Tablecn](packages/ui-tablecn/README.md) · [Animate UI](packages/platform-admin/src/components/animate-sidebar/LICENSE.md)。

@@ -1,14 +1,13 @@
 /** Shared image-only branding. Never inject uploaded SVG into the document DOM.
  * Simple neutral artwork can be recolored; complex/multicolor SVG stays original.
  * This is a conservative paint classifier, not a general-purpose SVG sanitizer. */
-import defaultIconBlack from "../../public/brand/zelo-icon-black.svg?raw";
-import defaultIconWhite from "../../public/brand/zelo-icon-white.svg?raw";
+import defaultIcon from "../../public/brand/tandem-icon.svg?raw";
 
 const svgDataUrl = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 const ink = (dark: boolean) => dark ? "#ffffff" : "#000000";
-export function defaultAdminBrandIcon(dark: boolean) {
-  // Choose the original black/white asset without rewriting its paths or paint.
-  return svgDataUrl(dark ? defaultIconWhite : defaultIconBlack);
+export function defaultAdminBrandIcon(_dark: boolean) {
+  // The approved Tandem squircle mark carries its own tri-tone blue wings and white base across light/dark surfaces.
+  return svgDataUrl(defaultIcon);
 }
 
 /** Reject active/non-image URLs; relative and signed image URLs keep their exact source. */

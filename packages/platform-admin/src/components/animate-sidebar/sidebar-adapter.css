@@ -718,17 +718,12 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
 /* Standard brand lockup is shared by the two admin frames. */
 :root:has(.app-frame-stage[data-reference-sidebar]) .rental-sidebar-colors {
   & [data-sidebar="brand-mark"][data-platform-logo] {
-    background: var(--ux-brand-tile);
+    background: transparent;
     border-radius: 11px; width: 35px; height: 35px; flex: none;
-    box-shadow: var(--ux-brand-shadow);
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 8%));
   }
-  & [data-platform-logo] img { display: none; }
-  & [data-sidebar="brand-mark"][data-platform-logo]::after {
-    content: ""; width: 29px; height: 29px;
-    mask: url("/brand/zelo-icon-white.svg") center / contain no-repeat;
-    background: var(--accent-solid-foreground);
-  }
-  & .tenant-wordmark { display: block; height: 25px; width: auto; max-width: 100%; margin: -3px 0 -1px -1px; }
+  & [data-platform-logo] img { display: block; width: 35px; height: 35px; max-width: 100%; max-height: 100%; object-fit: contain; }
+  & .tenant-wordmark { display: block; height: 22px; width: auto; max-width: 100%; margin: -1px 0 0 -1px; }
   & .rental-workspace-tenant-name:has(.tenant-wordmark) { line-height: 24px; overflow: visible; }
   & .rental-workspace-name { font-size: 11px; line-height: 15px; font-weight: 500; color: var(--rental-shell-muted); }
 }
@@ -769,7 +764,7 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
   & .business-space-mark[data-scoped] { color: var(--ux-jade); background: var(--rental-sidebar-selected-bg); }
   & .assistant-nav-icon { width: 21px; height: 21px; flex: none; margin-inline: -2px; }
 }
-:root[data-theme="dark"] .tenant-wordmark { content: url("/brand/zelo-wordmark-white.svg"); }
+:root[data-theme="dark"] .tenant-wordmark { content: url("/brand/tandem-wordmark-white.svg"); }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors:not([data-collapsible="icon"] *) {
   & [data-sidebar="menu-button"].business-space-trigger { height: 54px; }
   & .business-space-copy[data-inline] { grid-template-columns: 1fr; gap: 0; }

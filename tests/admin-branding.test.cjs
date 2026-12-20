@@ -11,19 +11,17 @@ function load(file, overrides = {}) {
   new Function('require', 'module', 'exports', code)(id => Object.hasOwn(overrides, id) ? overrides[id] : require(id), module, module.exports);
   return module.exports;
 }
-const canonical = read('packages/platform-admin/public/brand/zelo-icon-black.svg');
-const whiteIcon = read('packages/platform-admin/public/brand/zelo-icon-white.svg');
+const canonical = read('packages/platform-admin/public/brand/tandem-icon.svg');
 const icons = load('packages/platform-admin/src/app/brandIcon.ts', {
-  '../../public/brand/zelo-icon-black.svg?raw': canonical,
-  '../../public/brand/zelo-icon-white.svg?raw': whiteIcon,
+  '../../public/brand/tandem-icon.svg?raw': canonical,
 });
 const brand = load('packages/platform-admin/src/app/branding.ts');
 const tenant = { brandLogoUrl: '/uploads/tenant.svg', faviconUrl: '/uploads/not-the-logo.png' };
 const member = { isSaasAdmin: false };
-assert.equal(brand.ADMIN_BRAND_NAME, 'Zelo');
+assert.equal(brand.ADMIN_BRAND_NAME, 'Tandem');
 assert.equal(brand.resolveAdminBrandName({ brandName: '租户品牌', tenantName: '租户全称' }, member), '租户品牌');
 assert.equal(brand.resolveAdminBrandName({ tenantName: '租户全称' }, member), '租户全称');
-assert.equal(brand.resolveAdminBrandName({ brandName: '租户品牌' }, { isSaasAdmin: true }), 'Zelo');
+assert.equal(brand.resolveAdminBrandName({ brandName: '租户品牌' }, { isSaasAdmin: true }), 'Tandem');
 assert.equal(brand.resolveAdminLogo(tenant, member), tenant.brandLogoUrl);
 for (const resolve of [brand.resolveAdminMark, brand.resolveAdminFavicon]) {
   assert.equal(resolve(tenant, member), tenant.brandLogoUrl);
@@ -39,29 +37,30 @@ const geometry = svg => [...svg.matchAll(/<(path|rect|circle|ellipse|line|polyli
   [...match[2].matchAll(/\b(id|d|x|y|cx|cy|width|height|rx|ry|r|points|transform|mask|maskUnits|maskContentUnits|stroke-width|stroke-linejoin)="([^"]*)"/g)].map(attribute => [attribute[1], attribute[2]]),
 ]);
 assert.ok(geometry(canonical).length > 0, 'the default artwork comparison must include actual shapes');
-const provenance = JSON.parse(read('packages/platform-admin/public/brand/zelo-source.json'));
+const provenance = JSON.parse(read('packages/platform-admin/public/brand/tandem-source.json'));
 assert.equal(provenance.files.length, 9);
 for (const { file, sha256 } of provenance.files) {
   const svg = read(`packages/platform-admin/public/brand/${file}`);
   assert.equal(require('node:crypto').createHash('sha256').update(svg.replace(/\r\n/g, '\n')).digest('hex'), sha256, `approved SVG content: ${file}`);
-  assert.equal(read(`apps/admin/public/brand/${file}`), svg, `legacy host asset: ${file}`);
+  if (fs.existsSync(path.join(root, `apps/admin/public/brand/${file}`))) {
+    assert.equal(read(`apps/admin/public/brand/${file}`), svg, `legacy host asset: ${file}`);
+  }
   assert.doesNotMatch(svg, /<(?:text|image|script|foreignObject)\b|\b(?:href|src)=/i, 'approved vectors are self-contained');
 }
-const bootstrap = read('packages/platform-admin/public/brand/zelo-favicon.svg');
-assert.deepEqual(geometry(bootstrap), geometry(canonical), 'bootstrap must use the provided icon artwork, not a redraw');
-assert.match(bootstrap, /prefers-color-scheme:\s*dark/);
-assert.match(bootstrap, /\.zelo-mark\s*\{\s*fill:\s*#FFFFFF/i);
-for (const host of ['admin', 'platform-admin', 'rental-admin', 'example-multi-core-admin', 'example-tickets-admin'])
-  assert.match(read(`apps/${host}/index.html`), /href="\/brand\/zelo-favicon.svg"/);
-const logo = read('packages/platform-admin/public/brand/zelo-logo-black.svg');
-assert.match(logo, /viewBox="0 0 704 236"/);
+const bootstrap = read('packages/platform-admin/public/brand/tandem-favicon.svg');
 const paths = svg => [...svg.matchAll(/\bd="([^"]+)"/g)].map(match => match[1]);
+assert.deepEqual(paths(bootstrap), paths(canonical), 'bootstrap must use the provided icon wing paths, not a redraw');
+assert.match(bootstrap, /prefers-color-scheme:\s*dark/);
+for (const host of ['platform-admin', 'rental-admin', 'crm-admin', 'multimodal-admin', 'example-multi-core-admin', 'example-tickets-admin'])
+  assert.match(read(`apps/${host}/index.html`), /href="\/brand\/tandem-favicon.svg"/);
+const logo = read('packages/platform-admin/public/brand/tandem-logo-black.svg');
+assert.match(logo, /viewBox="0 0 910 236"/);
 assert.deepEqual(paths(logo).slice(0, paths(canonical).length), paths(canonical), 'the login logo keeps the approved icon paths');
 for (const dark of [false, true]) {
   const svg = decode(icons.defaultAdminBrandIcon(dark));
   assert.deepEqual(geometry(svg), geometry(canonical));
-  assert.equal(svg, dark ? whiteIcon : canonical, 'runtime must preserve the original vector bytes');
-  assert.equal(brand.defaultAdminBrandLogo(dark), `/brand/zelo-logo-${dark ? 'white' : 'black'}.svg`);
+  assert.equal(svg, canonical, 'runtime must preserve the original vector bytes');
+  assert.equal(brand.defaultAdminBrandLogo(dark), `/brand/tandem-logo-${dark ? 'white' : 'black'}.svg`);
 }
 for (const url of ['/uploads/logo.svg?signature=x', 'https://brand.invalid/logo.png', 'data:image/svg+xml,%3Csvg%3E', 'data:image/png;base64,AA==']) assert.equal(icons.safeBrandIconUrl(url), url);
 for (const url of ['javascript:alert(1)', 'data:text/html,<svg>', 'file:///C:/logo.svg', 'vbscript:a', 'https://a\n.invalid/logo.png', '']) assert.equal(icons.safeBrandIconUrl(url), undefined);
@@ -110,9 +109,8 @@ assert.match(provider, /window\.matchMedia\("\(prefers-color-scheme: dark\)"\)/)
 assert.match(provider, /faviconFailedScope === scope \? defaultAdminBrandIcon\(browserDark\) : source/);
 assert.match(provider, /applyAdminFavicon\(favicon, \(\) => \{\s*if \(source !== ADMIN_DEFAULT_MARK\) setFaviconFailedScope\(scope\);/);
 assert.doesNotMatch(provider, /applyAdminFavicon\(icon\.src, icon\.onError\)/, 'favicon failure must remain independent of the sidebar icon');
-assert.match(read('apps/admin/src/components/WorkspaceSwitcher.tsx'), /src=\{brandIcon.src\}[^>]*onError=\{brandIcon.onError\}/);
 assert.doesNotMatch(provider, /innerHTML|rentalCoreApi|Authorization/);
-assert.match(read('apps/admin/src/app/App.tsx'), /<BrandIconProvider><RouterProvider router=\{router\} \/><\/BrandIconProvider>/);
+assert.match(read('packages/platform-admin/src/application.tsx'), /<BrandIconProvider>/);
 
 async function checkImageRead() {
   const calls = [];

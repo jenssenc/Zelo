@@ -1,13 +1,13 @@
 import type { AuthUser, TenantIdentity } from "@rental-os/platform-contracts";
 
-export const ADMIN_BRAND_NAME = "Zelo";
+export const ADMIN_BRAND_NAME = "Tandem";
 // Use the approved vector originals; site and browser contrast stay independent.
 // Tenant-uploaded artwork keeps priority and is never replaced by platform styling.
-export const ADMIN_DEFAULT_LOGO = "/brand/zelo-logo-black.svg";
-export const ADMIN_DEFAULT_MARK = "/brand/zelo-icon-black.svg";
-export const ADMIN_DEFAULT_FAVICON = "/brand/zelo-favicon.svg";
+export const ADMIN_DEFAULT_LOGO = "/brand/tandem-logo-black.svg";
+export const ADMIN_DEFAULT_MARK = "/brand/tandem-icon.svg";
+export const ADMIN_DEFAULT_FAVICON = "/brand/tandem-favicon.svg";
 export function defaultAdminBrandLogo(dark: boolean) {
-  return dark ? "/brand/zelo-logo-white.svg" : ADMIN_DEFAULT_LOGO;
+  return dark ? "/brand/tandem-logo-white.svg" : ADMIN_DEFAULT_LOGO;
 }
 export const ADMIN_LOGIN_DEFAULTS = {
   title: "你的租赁业务，\n有了 Rental Agent。",

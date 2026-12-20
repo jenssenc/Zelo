@@ -26,6 +26,7 @@ import { isTransientRefreshError, useAdminRuntime, useAdminSession } from "./run
 import { useCoreSession } from "./core/useCoreSession";
 import type { CoreRouteComponent } from "./core/CoreRoutes";
 import { ADMIN_SHELL_METRICS } from "./app/designTokens";
+import { ADMIN_BRAND_NAME } from "./app/branding";
 import { useLocale } from "./app/locale";
 import { useAdminBrandIcon } from "./app/BrandIconProvider";
 import { AppearanceSwitcher } from "./components/AppearanceSwitcher";
@@ -1174,7 +1175,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       onChange={async id => { await chooseBusiness(id); }} secondary={workspaceSwitch} onError={notifyWorkspaceFailure} />
       : (sidebarPicker ? undefined : contextSwitcher) ?? <NativeContextSwitcher title={saas || platformIdentity ? brandName : session.tenant?.tenantName || brandName}
       subtitle={platformIdentity ? session.tenant!.tenantName : t(saas ? "平台管理面" : "管理后台")}
-      brand={brand} platformLogo={brandIcon.isPlatformMark && brandName === "Zelo"} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
+      brand={brand} platformLogo={brandIcon.isPlatformMark && brandName === ADMIN_BRAND_NAME} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
     account={<><NativeAccountMenuView version={versionInfo} role={session.user?.roleNames?.filter(Boolean).join(" · ") || session.user?.organizationName} name={session.user?.displayName ?? ""} account={session.user?.account ?? ""}
       compact
       billingAction={hasSubscriptionPermission(session.user, billingPermission) ? {

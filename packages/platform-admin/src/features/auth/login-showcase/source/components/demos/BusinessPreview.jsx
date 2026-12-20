@@ -1669,7 +1669,7 @@ export function BusinessPreview({ paused = false, initialScene = 'booking' } = {
             src: defaultAdminBrandLogo(appearanceMode === 'dark'),
             alt: ADMIN_BRAND_NAME,
             className: 'rentalos-preview-logo',
-            width: 704,
+            width: 910,
             height: 236,
           }),
         ),

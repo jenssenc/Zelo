@@ -1,8 +1,8 @@
-# Zelo
+# Tandem
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="packages/platform-admin/public/brand/zelo-logo-white.svg">
-  <img src="packages/platform-admin/public/brand/zelo-logo-black.svg" alt="Zelo" width="210">
+  <source media="(prefers-color-scheme: dark)" srcset="packages/platform-admin/public/brand/tandem-logo-white.svg">
+  <img src="packages/platform-admin/public/brand/tandem-logo-black.svg" alt="Tandem" width="228">
 </picture>
 
 **Open-source, Agent-first multi-tenant Business OS foundation for autonomous Business Cores.**
@@ -18,9 +18,9 @@
 
 ---
 
-Foundation models solve general reasoning; **Zelo** solves how reasoning executes safely inside real enterprise operations.
+Foundation models solve general reasoning; **Tandem** solves how reasoning executes safely inside real enterprise operations.
 
-Zelo provides an industry-agnostic multi-tenant kernel (identity, org RBAC, cross-Core object references, transactional events, Model Gateway, and shared UI shell) onto which vertical domains—Rental, CRM, Multimodal/TMS, Ticketing, or custom packages—mount as isolated **Business Cores**. Every installed Core acts simultaneously as:
+Tandem provides an industry-agnostic multi-tenant kernel (identity, org RBAC, cross-Core object references, transactional events, Model Gateway, and shared UI shell) onto which vertical domains—Rental, CRM, Multimodal/TMS, Ticketing, or custom packages—mount as isolated **Business Cores**. Every installed Core acts simultaneously as:
 
 1. **A structured capability pack for Agents** — exposing typed `read / simulate / draft / commit` capabilities, mandatory domain checkpoints, and versioned proposal targets under enterprise-governed templates.
 2. **A complete operational GUI for humans** — mounted in the same unified shell beneath the Agent Workbench for supervision, approval, manual takeover, or zero-AI operation without re-login.
@@ -28,7 +28,7 @@ Zelo provides an industry-agnostic multi-tenant kernel (identity, org RBAC, cros
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/media/zelo-agent-workbench-dark.png">
-    <img src=".github/media/zelo-agent-workbench-light.png" alt="Zelo Workspace" width="100%">
+    <img src=".github/media/zelo-agent-workbench-light.png" alt="Tandem Workspace" width="100%">
   </picture>
 </p>
 
@@ -42,7 +42,7 @@ flowchart TD
   Runtime --> Cap[Governed Capability Layer · Discovery, Live ACLs, Proposals & OAuth MCP]
   GUI --> Cap
   Cap --> Cores[Autonomous Business Cores · Rental / CRM / Tickets / Custom Cores]
-  Kernel[Zelo Kernel · Multi-Tenancy, Org RBAC, CoreObjectReference, Reliable Events, Model Gateway, Audit]
+  Kernel[Tandem Kernel · Multi-Tenancy, Org RBAC, CoreObjectReference, Reliable Events, Model Gateway, Audit]
   Kernel -.Shared Authority.-> Runtime
   Kernel -.Shared Authority.-> Cap
   Kernel -.Shared Authority.-> Cores
@@ -132,10 +132,10 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zel
 ## Verification & Compatibility
 
 - **Checks**: `npm run lint` · `npm run build` · `npm run contract:validate` · `npm run dto:validate` · `node scripts/check-selected-prisma-types.cjs --mode <platform|rental|rental-ai>` · deployment & packaging docs in [scripts/ops/deployment](scripts/ops/deployment/README.md).
-- **Release Identity**: Discovery uses GitHub topic `zelo-core`. Official base manifests retain `https://github.com/JinPen-G/Nativark` as stable `source.repository` and `@rental-os/*` package scopes for upgrade lock compatibility ([details](packages/core-contracts/README.md#stable-release-source)).
+- **Release Identity**: Discovery uses GitHub topic `zelo-core`. Official base manifests retain `https://github.com/JinPen-G/Nativark` as stable `source.repository`, `zelo-*` wire formats, and `@rental-os/*` package scopes for upgrade lock compatibility ([details](packages/core-contracts/README.md#stable-release-source)).
 
 ## Contributing, Security & License
 
 - **Contributing**: Keep `platform-*` and `core-*` strictly domain-agnostic. Coding agents must read [AGENTS.md](AGENTS.md) ([CLAUDE.md](CLAUDE.md)) before editing.
 - **Security**: Report auth, tenant-isolation, credential, or Core-boundary issues via **GitHub Private Vulnerability Reporting**—never in public Issues.
-- **License**: **[MIT](LICENSE)** (formerly Nativark). Third-party notices: [UIArc](packages/ui-arc/LICENSE) · [Motiq](packages/ui-motiq/LICENSE) · [Tablecn](packages/ui-tablecn/README.md) · [Animate UI](packages/platform-admin/src/components/animate-sidebar/LICENSE.md).
+- **License**: **[MIT](LICENSE)** (formerly Zelo / Nativark). Third-party notices: [UIArc](packages/ui-arc/LICENSE) · [Motiq](packages/ui-motiq/LICENSE) · [Tablecn](packages/ui-tablecn/README.md) · [Animate UI](packages/platform-admin/src/components/animate-sidebar/LICENSE.md).

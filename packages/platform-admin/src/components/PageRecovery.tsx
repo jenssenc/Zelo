@@ -2,6 +2,7 @@
  * verify identity, and the router owns every destination. */
 import { useState } from "react";
 import { useNavigate, useRouteError } from "react-router-dom";
+import { ADMIN_BRAND_NAME } from "../app/branding";
 import { usePlatformApplication } from "../application-context";
 import { useLocale } from "../app/locale";
 import { AppearanceSwitcher } from "./AppearanceSwitcher";
@@ -21,7 +22,7 @@ export function SessionCheck({ error }: { error?: unknown }) {
   const status = (error as { response?: { status?: number } })?.response?.status;
   const denied = status === 401 || status === 403;
   return <div className="workspace-check">
-    <header><strong>Zelo</strong><div>
+    <header><strong>{ADMIN_BRAND_NAME}</strong><div>
       <Button type="text" onClick={() => setLocale(en ? "zh-CN" : "en-US")}>{en ? "简体中文" : "English"}</Button>
       <AppearanceSwitcher iconOnly />
     </div></header>

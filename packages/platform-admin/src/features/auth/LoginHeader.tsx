@@ -17,7 +17,7 @@ export function LoginHeader({ name: loginBrandName, logo: loginBrandLogo = ADMIN
       <div className={`login-brand login-brand--compact${platformBrand ? " login-brand--platform" : " login-brand--tenant"}`}>
         {platformBrand ? <>
           <span className="zelo-brand-tile" aria-hidden="true" />
-          <img src={mode === "dark" ? "/brand/zelo-wordmark-white.svg" : "/brand/zelo-wordmark-black.svg"} alt={ADMIN_BRAND_NAME} />
+          <img src={mode === "dark" ? "/brand/tandem-wordmark-white.svg" : "/brand/tandem-wordmark-black.svg"} alt={ADMIN_BRAND_NAME} />
         </> : <img key={loginBrandLogo} src={loginBrandLogo} alt={loginBrandName} onError={() => setFailedLogo(loginBrandLogo)} />}
       </div>
       <div className="login-appearance">

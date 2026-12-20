@@ -1,0 +1,76 @@
+{
+  "adaptations" : [
+    "9枚SVG均为自包含纯矢量路径，无外部字体、外链或脚本依赖。",
+    "圆角白底双翼图标（#10B0EB / #2563EB / 叠透 #1946AF）在浅色与深色界面保持一致品牌色彩识别；字标按站内主题切换深色/纯白原稿。",
+    "浏览器favicon自带媒体查询边框适配，租户自定义品牌与图标继续优先。"
+  ],
+  "brand" : "Tandem",
+  "files" : [
+    {
+      "file" : "tandem-icon.svg",
+      "sha256" : "4d0e25b5b3d4ffc3837c46ad1f50b6ec752186be8e3c0b5f1eb95d285c2cec91"
+    },
+    {
+      "file" : "tandem-mark.svg",
+      "sha256" : "641f4727b46b5cf8d39876b251b5229dcbdb779b6ec5ae07cb3e6b2820775acb"
+    },
+    {
+      "file" : "tandem-favicon.svg",
+      "sha256" : "569bd34cda4073a3726f42703b869c1246b857c036f94e85a0ec02d934c4bce1"
+    },
+    {
+      "file" : "tandem-icon-black.svg",
+      "sha256" : "dde30572d282fc1aae346a4e0cc5b1657f26e31b212c107420bcdfacf5a7c196"
+    },
+    {
+      "file" : "tandem-icon-white.svg",
+      "sha256" : "aca3d9f6a3491f47219de43cb3c4a4f6227cbaa52b177ee2713a82fa55fa52cf"
+    },
+    {
+      "file" : "tandem-wordmark-black.svg",
+      "sha256" : "2b639589a7327766fca2ac5c3c851df4a0860b666cc0a2024723a111a190d77a"
+    },
+    {
+      "file" : "tandem-wordmark-white.svg",
+      "sha256" : "e770408ba7028086736e104cffcb9cb93c7a50a5be0c481361a9e3f82b13f0f8"
+    },
+    {
+      "file" : "tandem-logo-black.svg",
+      "sha256" : "079ef82b74360053f564aef15212d158956c98c4abf9007b60730a04302e4e66"
+    },
+    {
+      "file" : "tandem-logo-white.svg",
+      "sha256" : "529ddabc6a53ffbaa84c6fa732c9ec7f41b9106c064732754ab56dd9a86c4e6b"
+    }
+  ],
+  "hashEncoding" : "UTF-8, CRLF normalised to LF for Git checkout portability",
+  "source" : {
+    "authorization" : "负责人确认切换项目品牌名称与标志为 Tandem",
+    "selection" : "Tandem 蓝青双翼叠透圆角徽章与无外部字体依赖纯矢量轮廓字标",
+    "storage" : "维护者确认定稿；构建使用本目录中的纯矢量运行资源"
+  },
+  "usage" : {
+    "favicon" : "tandem-favicon.svg",
+    "logo" : {
+      "dark" : "tandem-logo-white.svg",
+      "height" : 24,
+      "light" : "tandem-logo-black.svg",
+      "viewBox" : "0 0 910 236"
+    },
+    "mark" : {
+      "dark" : "tandem-icon.svg",
+      "light" : "tandem-icon.svg",
+      "monoDark" : "tandem-icon-white.svg",
+      "monoLight" : "tandem-icon-black.svg",
+      "size" : 35,
+      "unframed" : "tandem-mark.svg",
+      "viewBox" : "0 0 512 512"
+    },
+    "wordmark" : {
+      "dark" : "tandem-wordmark-white.svg",
+      "height" : 20,
+      "light" : "tandem-wordmark-black.svg",
+      "viewBox" : "0 0 650 220"
+    }
+  }
+}

@@ -1174,9 +1174,9 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .login-brand--compact.login-brand--platform img { filter: none; }
 .login-brand .zelo-brand-tile {
   display: grid; place-items: center; width: 39px; height: 39px; flex: none;
-  background: var(--accent-solid); border-radius: 11px;
+  background: url("/brand/tandem-icon.svg") center / contain no-repeat; border-radius: 11px;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 8%));
 }
-.login-brand .zelo-brand-tile::after { content: ""; width: 84%; height: 84%; background: var(--accent-solid-foreground); mask: url("/brand/zelo-icon-white.svg") center / contain no-repeat; }
 /* The heading and method track stay anchored regardless of form height. */
 .login-form-content { width: min(100%, 392px); align-self: center; padding-block: clamp(24px, 50svh - 382px, 168px) 8px; }
 .login-form-content:has(.login-company) { padding-block-start: clamp(24px, 50svh - 345px, 200px); }
