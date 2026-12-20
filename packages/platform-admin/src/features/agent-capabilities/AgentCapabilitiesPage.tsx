@@ -1,13 +1,14 @@
 /** 公共工作能力管理页：原Core目录选择精确模板，企业只能分配和收紧；不创建或运行任务。 */
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { Sparkles } from "lucide-react";
 import { corePageText } from "@rental-os/core-contracts";
 import { CoreAiPresetReferenceSchema, type CoreAiPresetReference } from "@rental-os/core-contracts/ai";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { useCoreSession } from "../../core";
 import { useLocale } from "../../app/locale";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
-import { ActionButton, Alert, Button, ConfirmAction, DataTableText, Empty, Form, ListSection, Result, SaveButton, Select, Table, Tabs } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableText, EmptyScene, Form, ListSection, Result, SaveButton, Select, Table, Tabs } from "../../components/ui";
 import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
 import { capabilityLocation, canManageAgentCapabilities, useAgentCapabilitiesApi, type TemplateEntry } from "./client";
 import { CapabilityFields } from "./CapabilityFields";
@@ -34,12 +35,12 @@ function TemplateDirectory({ coreId }: { coreId: string }) {
       <ListSection title={text("标准工作能力", "Standard capabilities")}>
         <Table<TemplateEntry> rowKey={row => `${row.template.id}@${row.template.version}`} dataSource={query.data ?? []} pagination={false}
           onRefresh={() => query.refetch()} refreshing={query.isFetching} columns={[
-            { title: text("能力", "Capability"), key: "name", render: (_, row) => <DataTableText primary={label(row.template.title)} secondary={label(row.template.description)} /> },
-            { title: text("模板版本", "Template version"), key: "version", render: (_, row) => row.template.version },
-            { title: text("操作", "Actions"), key: "actions", render: (_, row) => <Button type="link" onClick={() => navigate(capabilityLocation({
+            { title: text("能力", "Capability"), key: "name", render: (_, row) => <div className={styles.identity}><span className="uxd-symbol" aria-hidden="true"><Sparkles size={16} /></span><DataTableText primary={label(row.template.title)} secondary={label(row.template.description)} /></div> },
+            { title: text("模板版本", "Template version"), key: "version", render: (_, row) => `v${row.template.version}` },
+            { title: text("操作", "Actions"), key: "actions", render: (_, row) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => navigate(capabilityLocation({
               coreId, presetId: row.template.id, templateVersion: row.template.version,
             }))}>{text("配置", "Configure")}</Button> },
-          ]} locale={{ emptyText: text("此业务应用没有已登记的标准工作能力。", "This application has no registered standard capabilities.") }} />
+          ]} locale={{ emptyText: <EmptyScene compact scene="empty" title={text("此业务应用没有已登记的标准工作能力。", "This application has no registered standard capabilities.")} /> }} />
       </ListSection>
     </QueryState>
   </>;
@@ -101,7 +102,7 @@ function CapabilityManagement({ journalKey }: { journalKey: string }) {
   </div>;
   return <div className={styles.stack}>
     <RecoveryNotice journalKey={journalKey} />
-    <Tabs activeKey={roles ? "roles" : templates ? "templates" : "configurations"} destroyOnHidden
+    <Tabs className="uxd-section-tabs" activeKey={roles ? "roles" : templates ? "templates" : "configurations"} destroyOnHidden
       onChange={view => setParams(view === "templates" ? { view, ...(coreId ? { core: coreId } : {}) } : view === "roles" ? { view } : {})}
       items={[
         ...(assistants.length ? [{ key: "roles", label: text("岗位助手", "Assistants"), children: <div className={styles.stack}>
@@ -121,7 +122,7 @@ function CapabilityManagement({ journalKey }: { journalKey: string }) {
           </ListSection>)}
         </div> }] : []),
         { key: "configurations", label: text("已有配置", "Existing configurations"),
-          children: <ConfigurationDirectory names={new Map(cores.map(core => [core.id, core.name]))} /> },
+          children: <ConfigurationDirectory names={new Map(cores.map(core => [core.id, core.name]))} onOpenTemplates={() => setParams({ view: "templates", ...(cores[0]?.id ? { core: cores[0].id } : {}) })} /> },
         { key: "templates", label: text("标准模板", "Standard templates"), children: <div className={styles.stack}>
           <div className={styles.selector}>
             <label htmlFor="agent-capability-core">{text("业务应用", "Business application")}</label>
@@ -131,7 +132,7 @@ function CapabilityManagement({ journalKey }: { journalKey: string }) {
           </div>
           <QueryState loading={context.isPending} error={context.error} onRetry={() => context.refetch()}>
             {coreId && cores.some(core => core.id === coreId) ? <TemplateDirectory key={coreId} coreId={coreId} />
-              : <Empty description={!cores.length
+              : <EmptyScene compact scene="empty" title={!cores.length
                 ? text("当前没有可管理的业务应用。", "There are no applications you can manage.")
                 : text("选择业务应用，查看其标准工作能力。", "Choose an application to view its standard capabilities.")} />}
           </QueryState>

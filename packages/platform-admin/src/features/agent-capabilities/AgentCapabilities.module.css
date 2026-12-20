@@ -1,4 +1,65 @@
-.stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.selector { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.note { color: var(--muted-foreground); margin: 0; overflow-wrap: anywhere; }
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.selector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.note {
+  color: var(--text-secondary);
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.identity > :global(.uxd-symbol) {
+  flex: none;
+}
+
+.titleRow {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.titleRow small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.footerNote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.footerNote > svg {
+  flex: none;
+}

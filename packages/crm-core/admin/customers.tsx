@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard,
   useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection } from "@rental-os/platform-admin/ui";
+import { DataTableStatus, FormSection, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { CrmExportPreparation, crmExportPermissions, useCrmExportAccess } from "./exports";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
@@ -20,6 +20,17 @@ import { CRM_CORE_ID, CreateCrmCustomerSchema, CrmCustomerOptionsSchema, CrmCust
 const permissions = (action: string) => [{ resource: "customer", action }];
 const page = (pageId: string, customerId?: string) => ({ coreId: CRM_CORE_ID, pageId, ...(customerId ? { params: { customerId } } : {}) });
 const lifecycleNames = { prospect: ["潜在客户", "Prospect"], customer: ["成交客户", "Customer"], inactive: ["暂不经营", "Inactive"] } as const;
+const lifecycleTones: Record<CrmCustomer["lifecycle"], DataTableStatusTone> = {
+  customer: "success",
+  prospect: "info",
+  inactive: "neutral",
+};
+const customerAvatarTones = [undefined, "violet", "jade", "success", "warning"] as const;
+function customerAvatarTone(seed: string) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return customerAvatarTones[hash % customerAvatarTones.length];
+}
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
 function useNavigation() {
   const host = useCorePageHost();
@@ -59,12 +70,27 @@ export function CrmCustomersPage() {
           options={[{ value: "current", label: text("经营中客户", "Active customers") }, { value: "history", label: text("包含归档客户", "Include archived customers") }]}
           onChange={value => { setIncludeArchived(value === "history"); setOffset(0); }} /></>}
       columns={[
-        { title: text("客户", "Customer"), key: "name", render: (_, row) => <DataTableText primary={row.name} secondary={row.archived ? text("已归档", "Archived") : row.region || undefined} /> },
+        {
+          title: text("客户名称", "Customer"),
+          key: "name",
+          render: (_, row) => <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <span className="uxd-symbol" data-shape="circle" data-tone={row.archived ? "neutral" : customerAvatarTone(row.name || row.id)} aria-hidden="true">
+              {(row.name || "?").slice(0, 1)}
+            </span>
+            <DataTableText primary={row.name} secondary={row.archived ? text("已归档", "Archived") : row.region || undefined} />
+          </div>
+        },
         { title: text("类型", "Type"), dataIndex: "kind", render: value => value === "person" ? text("个人", "Person") : text("企业", "Organization") },
-        { title: text("经营阶段", "Lifecycle"), dataIndex: "lifecycle", render: (value: CrmCustomer["lifecycle"]) => text(lifecycleNames[value][0], lifecycleNames[value][1]) },
-        { title: text("行业", "Industry"), dataIndex: "industry" },
-        { title: text("标签", "Tags"), dataIndex: "tags", render: (value: string[]) => value.join("、") },
-        { title: text("操作", "Actions"), key: "actions", render: (_, row) => <Button onClick={() => navigate(row.id)}>{text("查看", "View")}</Button> }
+        {
+          title: text("经营阶段", "Lifecycle"),
+          dataIndex: "lifecycle",
+          render: (value: CrmCustomer["lifecycle"]) => <DataTableStatus variant="soft" tone={lifecycleTones[value]}>
+            {text(lifecycleNames[value][0], lifecycleNames[value][1])}
+          </DataTableStatus>
+        },
+        { title: text("行业", "Industry"), dataIndex: "industry", render: value => value || "—" },
+        { title: text("标签", "Tags"), dataIndex: "tags", render: (value: string[]) => value.length ? value.join("、") : "—" },
+        { title: text("操作", "Actions"), key: "actions", render: (_, row) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => navigate(row.id)}>{text("查看详情", "View")}</Button> }
       ]} />
   </CorePage>;
 }

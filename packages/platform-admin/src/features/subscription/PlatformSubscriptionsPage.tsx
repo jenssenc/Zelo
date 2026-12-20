@@ -1,5 +1,4 @@
 import { PlusOutlined } from "../../components/ui/icons";
-import { Tag } from "antd";
 import { DataTableStatus, DataTableText, ListSection, ListFilterItem, Modal, type DataTableStatusTone } from "../../components/ui";
 import { Alert, Table } from "../../components/ui";
 import { SearchField, Select } from "../../components/ui";
@@ -60,11 +59,13 @@ export function PlatformSubscriptionsPage() {
 
   const columns: ColumnsType<TenantSubscriptionOverview> = [
     { title: t("租户"), key: "tenant", render: (_, row) => <DataTableText primary={row.tenantName} secondary={row.tenantCode} /> },
-    { title: t("当前套餐"), dataIndex: "plan", key: "plan", render: (value: SubscriptionPlan) => <Tag color={value === SubscriptionPlan.Pro ? "gold" : "default"}>{t(PLAN_LABEL[value])}</Tag> },
-    { title: t("服务状态"), dataIndex: "serviceStatus", key: "status", render: (value: SubscriptionServiceStatus) => <DataTableStatus tone={SERVICE_STATUS_TONE[value] ?? "neutral"}>{t(SERVICE_STATUS_LABEL[value])}</DataTableStatus> },
+    { title: t("当前套餐"), dataIndex: "plan", key: "plan", render: (value: SubscriptionPlan) => value === SubscriptionPlan.Pro
+      ? <DataTableStatus variant="soft" tone="info">{t(PLAN_LABEL[value])}</DataTableStatus>
+      : <span>{t(PLAN_LABEL[value])}</span> },
+    { title: t("服务状态"), dataIndex: "serviceStatus", key: "status", render: (value: SubscriptionServiceStatus) => <DataTableStatus variant="soft" tone={SERVICE_STATUS_TONE[value] ?? "neutral"}>{t(SERVICE_STATUS_LABEL[value])}</DataTableStatus> },
     { title: t("统一截止"), key: "endAt", render: (_, row) => formatSubscriptionDate(row.endAt, row.timeZone, t) },
     { title: t("待生效"), key: "next", render: (_, row) => row.next ? `${t(PLAN_LABEL[row.next.plan])} · ${formatSubscriptionDate(row.next.effectiveAt, row.timeZone, t)}` : t("—") },
-    { title: t("操作"), key: "action", render: (_, row) => <Button type="text" size="small" onClick={() => openDetail(row.tenantId)}>{t("查看详情")}</Button> }
+    { title: t("操作"), key: "action", render: (_, row) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => openDetail(row.tenantId)}>{t("查看详情")}</Button> }
   ];
   return <>
     <PageHeader title="租户订阅"

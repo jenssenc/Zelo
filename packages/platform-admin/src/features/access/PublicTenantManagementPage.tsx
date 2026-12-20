@@ -3,8 +3,8 @@
 import type { CreatePlatformTenantRequest, PlatformTenantSummary, SystemUserRow, UpdateTenantStatusRequest } from "@rental-os/platform-contracts";
 import { TenantStatus } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Descriptions, Space, Tag, Typography, type DescriptionsProps, type FormInstance } from "antd";
-import { Boxes, Building2, KeyRound, Pencil, ShieldCheck } from "lucide-react";
+import { Descriptions, Space, Typography, type DescriptionsProps, type FormInstance } from "antd";
+import { Boxes, Building2, ExternalLink, Info, KeyRound, Pencil, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ADMIN_TABLE_COLUMN_WIDTH } from "../../app/designTokens";
@@ -12,8 +12,8 @@ import { useLocale } from "../../app/locale";
 import { canManagePublicResource } from "../../application-access";
 import { QueryState } from "../../components/QueryState";
 import { SettingsWorkspace, type SettingsSection } from "../../components/settings/SettingsWorkspace";
-import { Alert, App, Button, CopyButton, DataTableRowActions, DataTableText, Form, FormSection, Input,
-  ListFilterItem, ListFilters, ListSection, Modal, Result, SaveButton, Select, Table, useListFilter } from "../../components/ui";
+import { Alert, App, Button, CopyButton, DataTableRowActions, DataTableStatus, DataTableText, Form, FormSection, Input,
+  ListFilterItem, ListFilters, ListSection, Modal, Result, SaveButton, Select, Table, useListFilter, type DataTableStatusTone } from "../../components/ui";
 import { PlusOutlined } from "../../components/ui/icons";
 import { useModalDismissal } from "../../components/ui/useModalDismissal";
 import { useAdminSession } from "../../runtime";
@@ -39,11 +39,20 @@ export interface PublicTenantBusiness<Tenant extends PlatformTenantSummary = Pla
   openWorkspaces(tenant: Tenant): void;
   workspaceManager: ReactNode;
 }
-const statusMeta = {
-  [TenantStatus.Active]: { label: "正常", color: "success" },
-  [TenantStatus.Frozen]: { label: "冻结", color: "warning" },
-  [TenantStatus.Disabled]: { label: "停用", color: "default" },
-} as const;
+const statusMeta: Record<TenantStatus, { label: string; tone: DataTableStatusTone }> = {
+  [TenantStatus.Active]: { label: "正常", tone: "success" },
+  [TenantStatus.Frozen]: { label: "冻结", tone: "warning" },
+  [TenantStatus.Disabled]: { label: "停用", tone: "neutral" },
+};
+
+const TENANT_ICON_TONES = [undefined, "violet", "success", "warning", "jade", "neutral"] as const;
+function tenantSymbolTone(code: string, status: TenantStatus) {
+  if (status === TenantStatus.Frozen) return "warning" as const;
+  if (status === TenantStatus.Disabled) return "neutral" as const;
+  let hash = 0;
+  for (let i = 0; i < code.length; i += 1) hash = (hash * 31 + code.charCodeAt(i)) >>> 0;
+  return TENANT_ICON_TONES[hash % TENANT_ICON_TONES.length];
+}
 
 type Editor<Tenant> = { type: "create" } | { type: "edit"; tenant: Tenant } | { type: "status"; tenant: Tenant } | undefined;
 export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary = PlatformTenantSummary>({
@@ -146,22 +155,28 @@ export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary 
     routeOpened.current = target;
     if (row) { if (routeStatus) openStatus(row); else openEdit(row); } else openCreate();
   }, [routeEdit, routeStatus, id, tenants.data, tenants.error]);
+  const allBusinessTenants = useMemo(() => (tenants.data ?? []).filter(tenant => tenant.tenantCode !== "platform"), [tenants.data]);
+  const activeCount = useMemo(() => allBusinessTenants.filter(tenant => tenant.tenantStatus === TenantStatus.Active).length, [allBusinessTenants]);
+  const summaryText = tenants.data ? `${t("共")} ${allBusinessTenants.length} ${t("家")} · ${t("正常")} ${activeCount} ${t("家")}` : undefined;
   const saving = createTenant.isPending || saveTenant.isPending || changeStatus.isPending;
   if (routeEdit && id && tenants.data && !tenants.data.some(row => row.tenantId === id)) return <Result status="404" title="404" />;
   return <>
-    <Heading title={t("SaaS 租户")} extra={canCreate ? <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t("新增 SaaS 租户")}</Button> : undefined} />
+    <Heading title={t("SaaS 租户")} description={summaryText} extra={canCreate ? <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t("新增 SaaS 租户")}</Button> : undefined} />
     <QueryState loading={tenants.isLoading} error={tenants.error} onRetry={() => tenants.refetch({ throwOnError: true })}>
       <ListSection controls={<><ListFilters filter={tenantFilter} placeholder="租户名称或编码" hasFilters={filter !== "all"} onClear={() => { tenantFilter.clear(); setFilter("all"); }} /><ListFilterItem label={t("租户状态")} priority active={filter !== "all"}><Select aria-label={t("租户状态")} value={filter}
         onChange={value => { setFilter(String(value)); tenantFilter.pagination.onChange(1, tenantFilter.pagination.pageSize); }} options={[
           { label: t("全部状态"), value: "all" }, { label: t("正常"), value: TenantStatus.Active }, { label: t("冻结"), value: TenantStatus.Frozen }, { label: t("停用"), value: TenantStatus.Disabled },
         ]} /></ListFilterItem></>}>
         <Table<Tenant> rowKey="tenantId" onRefresh={() => tenants.refetch()} loading={tenants.isLoading} refreshing={tenants.isFetching} dataSource={tenantFilter.rows} pagination={tenantFilter.pagination} scroll={{ x: 1120 }} columns={[
-          { title: t("租户"), fixed: "left", minWidth: ADMIN_TABLE_COLUMN_WIDTH.identity, render: (_, row) => <DataTableText primary={row.tenantName} secondary={row.tenantCode} /> },
+          { title: t("租户"), fixed: "left", minWidth: ADMIN_TABLE_COLUMN_WIDTH.identity, render: (_, row) => <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <span className="uxd-symbol" data-tone={tenantSymbolTone(row.tenantCode, row.tenantStatus)} aria-hidden="true"><Building2 size={16} /></span>
+            <DataTableText primary={row.tenantName} secondary={row.tenantCode} />
+          </div> },
           ...(business ? [{ title: t("经营空间"), minWidth: ADMIN_TABLE_COLUMN_WIDTH.identity, render: (_: unknown, row: Tenant) => business.renderWorkspaceSummary(row) }] : []),
-          { title: t("状态"), width: 100, dataIndex: "tenantStatus", render: (value: TenantStatus) => <Tag color={statusMeta[value].color}>{t(statusMeta[value].label)}</Tag> },
-          { title: t("专属登录链接"), width: 280, render: (_, row) => {
+          { title: t("状态"), width: 108, dataIndex: "tenantStatus", render: (value: TenantStatus) => <DataTableStatus variant="soft" tone={statusMeta[value].tone}>{t(statusMeta[value].label)}</DataTableStatus> },
+          { title: t("专属登录链接"), width: 220, render: (_, row) => {
             const url = new URL("/login/" + encodeURIComponent(row.tenantCode), window.location.origin).href;
-            return <Space size={4}><a href={url} target="_blank" rel="noopener noreferrer" title={url}>{t("登录页")}</a><CopyButton allowManualSelection value={url} label={t("复制登录链接")} /></Space>;
+            return <Space size={6}><a href={url} target="_blank" rel="noopener noreferrer" title={url} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>{t("登录页")}<ExternalLink size={12} aria-hidden="true" /></a><CopyButton allowManualSelection value={url} label={t("复制登录链接")} /></Space>;
           } },
           { title: t("组织"), width: 90, dataIndex: "organizationCount" },
           { title: t("账号"), width: 90, dataIndex: "userCount" },
@@ -176,6 +191,10 @@ export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary 
               ...(coreAccess ? [{ id: "core-access", label: t("Core 授权"), icon: Boxes, onSelect: () => navigate("/platform/core-access?" + new URLSearchParams({ target: row.tenantId })) }] : []),
             ]} /> },
         ]} />
+        <p style={{ display: "flex", alignItems: "center", gap: 6, margin: "12px 0 0", color: "var(--text-secondary)", fontSize: 12 }}>
+          <Info size={14} aria-hidden="true" />
+          <span>{t("选择租户的更多操作，可管理登录状态与 Core 授权。")}</span>
+        </p>
       </ListSection>
     </QueryState>
     <Modal presentation={editor?.type === "create" ? "side" : "dialog"} title={editor?.type === "create" ? t("初始化 SaaS 租户") : editor?.type === "edit" ? t("编辑租户资料") : t("变更租户状态")}

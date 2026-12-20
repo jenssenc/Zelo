@@ -4,8 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { CoreList, CorePage, UnsavedChangesGuard, useCoreForm, useCorePageHost, useCoreRequest, useLocale } from "@rental-os/platform-admin/core";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
-import { ActionButton, Alert, Button, ConfirmAction, DataTableText, Form, FormSection, Input, ListSection,
-  QueryState, RecordDetailLayout, RecordFacts, SaveButton, Select, Table } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, DataTableText, Form, FormSection, Input, ListSection,
+  QueryState, RecordDetailLayout, RecordFacts, SaveButton, Select, Table, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { CRM_CORE_ID, CrmIdSchema, AssignCrmLeadSchema, ClaimCrmLeadSchema, CreateCrmLeadSchema,
   CrmCustomerAccessCandidatesSchema, CrmLeadHistorySchema, CrmLeadOptionsSchema, CrmLeadPageSchema,
   CrmLeadPoolPageSchema, CrmLeadSchema, CrmLeadContactPointPageSchema, FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema,
@@ -19,6 +19,12 @@ import type { z } from "zod";
 const permissions = (...actions: string[]) => actions.map(action => ({ resource: "lead", action }));
 const page = (pageId: string, leadId?: string) => ({ coreId: CRM_CORE_ID, pageId, ...(leadId ? { params: { leadId } } : {}) });
 const states = { new: ["新建", "New"], following: ["跟进中", "Following"], invalid: ["无效", "Invalid"], converted: ["已转化", "Converted"] } as const;
+const stateTones: Record<CrmLead["state"], DataTableStatusTone> = {
+  new: "info",
+  following: "warning",
+  converted: "success",
+  invalid: "neutral",
+};
 const actions = { created: ["建档", "Created"], updated: ["修改资料", "Updated"], following: ["开始跟进", "Following"],
   invalidated: ["标记无效", "Invalidated"], restored: ["恢复", "Restored"], assigned: ["分配", "Assigned"], returned: ["退回公海", "Returned"], claimed: ["领取", "Claimed"], converted: ["转化", "Converted"],
   "correction-noted": ["追加纠错说明", "Correction noted"], "history-handed-over": ["交接历史管理", "History management handed over"],
@@ -80,10 +86,16 @@ function LeadList() {
       </>}
       columns={[
         { title: text("线索", "Lead"), render: (_, row) => <DataTableText primary={row.name} secondary={row.demand} /> },
-        { title: text("状态", "State"), render: (_, row) => <DataTableText primary={text(states[row.state][0], states[row.state][1])} secondary={row.archived ? text("已归档", "Archived") : undefined} /> },
+        {
+          title: text("状态", "State"),
+          render: (_, row) => <DataTableText
+            primary={<DataTableStatus variant="soft" tone={stateTones[row.state]}>{text(states[row.state][0], states[row.state][1])}</DataTableStatus>}
+            secondary={row.archived ? text("已归档", "Archived") : undefined}
+          />
+        },
         { title: text("负责人", "Owner"), render: (_, row) => row.ownerId === session.user?.id ? text("本人", "Me") : row.ownerId ?? text("未分配", "Unassigned") },
         { title: text("下次联系", "Next contact"), render: (_, row) => row.nextContactAt && options.data ? taskWallTime(row.nextContactAt, options.data.timeZone).replace("T", " ") : text("未安排", "Not scheduled") },
-        { title: text("操作", "Actions"), render: (_, row) => <Button onClick={() => navigate("lead-detail", row.id)}>{text("查看", "View")}</Button> }
+        { title: text("操作", "Actions"), render: (_, row) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => navigate("lead-detail", row.id)}>{text("查看详情", "View")}</Button> }
       ]} />
   </CorePage>;
 }

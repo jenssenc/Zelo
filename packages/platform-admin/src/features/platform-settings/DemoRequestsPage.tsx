@@ -16,6 +16,13 @@ import { useListQueryIdentity } from "../../components/ui/LiveRefresh";
 import ui from "../../components/platform/PlatformConsole.module.css";
 import styles from "./DemoRequestsPage.module.css";
 
+const DEMO_AVATAR_TONES = [undefined, "violet", "success", "warning", "jade"] as const;
+function demoAvatarTone(seed: string) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return DEMO_AVATAR_TONES[hash % DEMO_AVATAR_TONES.length];
+}
+
 export function DemoRequestsPage() {
   const { user, sessionVerified } = useAdminSession();
   const runtime = useAdminRuntime();
@@ -47,7 +54,15 @@ function DemoRequestsWorkspace() {
   const totalCount = query.data?.total ?? 0;
 
   const columns: ColumnsType<DemoRequestRow> = [
-    { title: t("姓名"), render: (_, row) => <DataTableText primary={row.name} secondary={row.company} /> },
+    {
+      title: t("姓名"),
+      render: (_, row) => <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        <span className="uxd-symbol" data-shape="circle" data-tone={demoAvatarTone(row.name || row.id)} aria-hidden="true">
+          {(row.name || "?").slice(0, 1)}
+        </span>
+        <DataTableText primary={row.name} secondary={row.company} />
+      </div>
+    },
     { title: t("联系方式"), render: (_, row) => <DataTableText primary={row.contactValue} secondary={<DataTableStatus tone="neutral">{t(contactLabels[row.contactType])}</DataTableStatus>} /> },
     { title: t("需求说明"), dataIndex: "message", render: (value: string) => <span className={styles.excerpt}>{value || "—"}</span> },
     { title: t("提交时间"), dataIndex: "createdAt", render: timestamp },

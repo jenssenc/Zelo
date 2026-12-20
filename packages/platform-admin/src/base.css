@@ -1439,7 +1439,10 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .uxd-symbol[data-tone="orange"] { color: var(--ux-orange); background: var(--ux-orange-soft); }
 .uxd-symbol[data-tone="success"] { color: var(--rental-status-success-ink); background: var(--rental-status-success-surface); }
 .uxd-symbol[data-tone="warning"] { color: var(--rental-status-warning-ink); background: var(--rental-status-warning-surface); }
+.uxd-symbol[data-tone="danger"] { color: var(--rental-status-error-ink); background: var(--rental-status-error-surface); }
+.uxd-symbol[data-tone="info"] { color: var(--rental-status-info-ink); background: var(--rental-status-info-surface); }
 .uxd-symbol[data-tone="violet"] { color: var(--ux-violet); background: var(--ux-violet-soft); }
 .uxd-symbol[data-tone="neutral"] { color: var(--text-secondary); background: var(--surface-muted); }
+.uxd-symbol[data-shape="circle"] { border-radius: 999px; font-size: 13px; font-weight: 600; }
 .rental-arc-drawer .arc-drawer-icon { display: inline-flex; flex: none; align-items: center; }
 .rental-arc-drawer .arc-drawer-icon .uxd-symbol { width: 40px; height: 40px; }
