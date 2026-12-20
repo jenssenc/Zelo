@@ -7,9 +7,10 @@ import { Modal, type ModalPresentation } from "./Modal";
 import { Button } from "./Button";
 import { captureOverlayFocus, hasOpenFormPopup } from "./overlayPopups";
 
-function HeaderActions({ children, closeLabel }: { children: ReactNode; closeLabel: string }) {
+function HeaderChrome({ icon, children, closeLabel }: { icon?: ReactNode; children: ReactNode; closeLabel: string }) {
   const anchor = useRef<HTMLSpanElement>(null);
   const [header, setHeader] = useState<Element | null>(null);
+  const [iconSlot, setIconSlot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const content = anchor.current?.closest<HTMLElement>('[data-rental-arc-drawer]');
     if (content) {
@@ -19,13 +20,27 @@ function HeaderActions({ children, closeLabel }: { children: ReactNode; closeLab
       if (overlay instanceof HTMLElement) overlay.style.zIndex = String(919 + Math.max(0, level) * 20);
       content.querySelector('button[aria-label="Close drawer"]')?.setAttribute("aria-label", closeLabel);
     }
-    setHeader(content?.querySelector(':scope > div') ?? null);
-  }, [closeLabel]);
-  return <><span ref={anchor} hidden />{header && children != null && children !== false && createPortal(<div className="arc-drawer-actions">{children}</div>, header)}</>;
+    const headerNode = content?.querySelector(':scope > div') ?? null;
+    setHeader(headerNode);
+    if (!headerNode || !icon) { setIconSlot(null); return; }
+    let slot = headerNode.querySelector<HTMLElement>(':scope > .arc-drawer-icon');
+    if (!slot) {
+      slot = document.createElement("span");
+      slot.className = "arc-drawer-icon";
+      headerNode.prepend(slot);
+    }
+    setIconSlot(slot);
+    return () => { slot?.remove(); };
+  }, [closeLabel, Boolean(icon)]);
+  return <>
+    <span ref={anchor} hidden />
+    {iconSlot && icon && createPortal(icon, iconSlot)}
+    {header && children != null && children !== false && createPortal(<div className="arc-drawer-actions">{children}</div>, header)}
+  </>;
 }
 
 /** Arc owns entrance/exit/drag, backdrop, focus trap and Escape. The adapter preserves business headers and form popups. */
-export function Drawer(props: DrawerProps & { presentation?: ModalPresentation; headerDescription?: string }) {
+export function Drawer(props: DrawerProps & { presentation?: ModalPresentation; headerDescription?: string; headerIcon?: ReactNode }) {
   const { t } = useLocale();
   const popupAnchor = useRef<HTMLSpanElement>(null);
   const wasOpen = useRef(false);
@@ -44,7 +59,7 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation; 
   }
   // Preserve keep-alive drawers and special shell/loading/custom-container behavior rather than silently changing it.
   if (!props.destroyOnHidden || props.closable === false || props.mask === false || props.forceRender || props.loading || props.getContainer !== undefined || props.afterOpenChange || props.closeIcon || props.zIndex || props.rootStyle || props.classNames || typeof styles === "function" || styles?.header || styles?.mask || styles?.wrapper || styles?.root || typeof title !== "string") {
-    const { presentation: _presentation, headerDescription: _description, ...nativeProps } = props;
+    const { presentation: _presentation, headerDescription: _description, headerIcon: _icon, ...nativeProps } = props;
     return <AntDrawer {...nativeProps} />;
   }
   const dimension = typeof size === "number" ? size : size === "large" ? 736 : width ?? 480;
@@ -63,7 +78,7 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation; 
       {...(!props.headerDescription && { "aria-describedby": undefined })}>
       <ConfigProvider getPopupContainer={trigger => trigger?.closest<HTMLElement>('[data-rental-arc-drawer]') ?? popupAnchor.current?.closest<HTMLElement>('[data-rental-arc-drawer]') ?? document.body}>
         <span hidden ref={popupAnchor} />
-        <HeaderActions closeLabel={t("关闭")}>{extra}</HeaderActions>
+        <HeaderChrome icon={props.headerIcon} closeLabel={t("关闭")}>{extra}</HeaderChrome>
         <div className="arc-drawer-fields" style={styles?.body}>{children}</div>
         {footer && <div className="arc-drawer-footer" style={styles?.footer}>{footer}</div>}
       </ConfigProvider>

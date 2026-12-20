@@ -535,12 +535,13 @@
 .agent-quick-roles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); padding: 8px 0; background: var(--surface); }
 .agent-quick-roles button {
   --role-ink: var(--accent-strong);
-  --role-fill: color-mix(in srgb, var(--accent-solid,var(--accent)) 11%, var(--surface));
+  --role-fill: color-mix(in srgb, var(--accent-solid,var(--accent)) 12%, var(--surface));
   background: none; isolation: isolate; position: relative; display: flex; align-items: center; text-align: start;
   gap: 13px; border: none; cursor: pointer; padding: 0 clamp(12px,1.45vw,28px); min-height: 62px;
   border-radius: var(--rental-ui-radius-button); min-width: 0; color: inherit;
 }
-[data-theme="dark"] .agent-quick-roles button { --role-fill: color-mix(in srgb,var(--accent-strong) 26%,var(--surface)); }
+[data-theme="dark"] .agent-quick-roles button { --role-fill: color-mix(in srgb, var(--accent-strong) 24%, var(--surface)); }
+.agent-quick-roles button[data-tone="blue"] { --role-ink: var(--ux-blue); --role-fill: var(--ux-blue-soft); }
 .agent-quick-roles button[data-tone="violet"] { --role-ink: var(--ux-violet); --role-fill: var(--ux-violet-soft); }
 .agent-quick-roles button[data-tone="jade"] { --role-ink: var(--ux-jade); --role-fill: var(--ux-jade-soft); }
 .agent-quick-roles button[data-tone="orange"] { --role-ink: var(--ux-orange); --role-fill: var(--ux-orange-soft); }
@@ -550,14 +551,18 @@
   z-index: -1; border-radius: var(--rental-ui-radius-button); pointer-events: none;
 }
 .agent-quick-roles button:is(:hover,:focus-visible,:active)::after { opacity: .6; }
-.agent-quick-roles button:is(:hover,:focus-visible,:active) strong { color: var(--role-ink); }
+.agent-quick-roles button:is(:hover,:focus-visible,:active) strong,
+.agent-quick-roles button:is(:hover,:focus-visible,:active) > :is(span:last-child, svg:last-child) { color: var(--role-ink); }
 :root:not([data-reduced-motion="true"]) .agent-quick-roles button::after { transition: opacity .18s; }
-:root:not([data-reduced-motion="true"]) .agent-quick-roles button > img { transition: transform .18s; }
-:root:not([data-reduced-motion="true"]) .agent-quick-roles button:is(:hover,:focus-visible) > img { transform: translateY(-2px); }
+:root:not([data-reduced-motion="true"]) .agent-quick-roles button strong,
+:root:not([data-reduced-motion="true"]) .agent-quick-roles button > :is(span:last-child, svg:last-child) { transition: color .14s; }
+:root:not([data-reduced-motion="true"]) .agent-quick-roles button > :is(img, svg.home-directory-icon) { transition: transform .18s; }
+:root:not([data-reduced-motion="true"]) .agent-quick-roles button:is(:hover,:focus-visible) > :is(img, svg.home-directory-icon) { transform: translateY(-2px); }
 .agent-quick-roles button:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
 .agent-quick-links li:is(:hover,:focus-within) strong { color: var(--accent-strong); }
 .agent-quick-roles button > span:first-of-type { min-width: 0; flex: 1; }
-.agent-quick-roles button > span:last-child { color: var(--rental-shell-muted); transform: rotate(-45deg); }
+.agent-quick-roles button > span:last-child { color: var(--rental-shell-muted); transform: rotate(-45deg); flex: none; }
+.agent-quick-links li button:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
 .agent-quick-roles strong, .agent-quick-roles small, .agent-quick-links small {
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -611,7 +616,7 @@
 
 .agent-home-page { container: agent-home / inline-size; }
 .agent-quick-roles button > svg:last-child { width: 15px; color: var(--rental-shell-muted); transform: rotate(-45deg); }
-.agent-quick-roles .home-directory-icon { width: 38px; height: 38px; flex: none; padding: 8px; color: var(--ux-jade); background: var(--rental-status-success-surface); border-radius: var(--rental-ui-radius-button); }
+.agent-quick-roles .home-directory-icon { width: 38px; height: 38px; flex: none; padding: 8px; color: var(--role-ink, var(--ux-jade)); background: var(--role-fill, var(--ux-jade-soft)); border-radius: var(--rental-ui-radius-button); }
 .agent-home-page .agent-results { margin: 0; border: 0; }
 .home-progress { display: grid; grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr); gap: 24px; }
 .home-progress > section { min-width: 0; display: flex; flex-direction: column; }
@@ -696,8 +701,9 @@
   display: flex; align-items: center; border: none; background: none; cursor: pointer; color: var(--rental-shell-muted);
   font-size: 12.5px; padding-inline: 0; gap: 5px;
 }
-.home-reload { padding: 5px; }
-.home-more:hover, .home-reload:hover, .home-entry:hover { color: var(--rental-sidebar-selected-ink); }
+.home-reload { padding: 5px; border-radius: 6px; }
+.home-reload:is(:hover,:focus-visible):not(:disabled) { background: var(--ux-hover); color: var(--foreground); }
+.home-more:hover, .home-entry:hover { color: var(--rental-sidebar-selected-ink); }
 .home-section-title .agent-work-scope { width: min(55%,158px); }
 .home-source { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 53px; }
 .home-source-title { margin: 0; }
@@ -766,6 +772,12 @@
   .agent-welcome h1 { font-size: 19px; }
   .agent-welcome::before { background-size: 41% auto; }
   .agent-welcome h1 { max-width: 59%; }
+}
+@media (min-height: 880px) and (min-width: 1201px) {
+  .agent-quick-roles button { min-height: 68px; }
+  .home-work-grid, .home-shelf { margin-top: 30px; }
+  .home-business-list li { padding-block: 20px; }
+  .agent-quick-links li button { padding: 16px; }
 }
 @media (max-height: 830px) and (min-width: 1120px) {
   .agent-welcome { min-height: 112px; }

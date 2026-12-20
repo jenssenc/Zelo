@@ -1,12 +1,9 @@
+import { Info } from "lucide-react";
 import { LoginHeader } from "./LoginHeader";
 import { LoginIllustration } from "./LoginIllustration";
 import { ADMIN_BRAND_NAME } from "../../app/branding";
 import { Typography } from "antd";
-import { App } from "../../components/ui";
-import { Form } from "../../components/ui";
-import { Alert } from "../../components/ui";
-import { Input } from "../../components/ui";
-import { SaveButton } from "../../components/ui";
+import { App, Form, Alert, PasswordField, PasswordStrength, SaveButton } from "../../components/ui";
 import { useRef, useState } from "react";
 import { useLocale } from "../../app/locale";
 import type { ChangePasswordRequest } from "@rental-os/platform-contracts";
@@ -55,14 +52,13 @@ export function PasswordChangeGate({ onChange, name = ADMIN_BRAND_NAME, logo }: 
             <div className="login-panel-heading">
               <Typography.Title level={2}>{t("首次登录，请设置新密码")}</Typography.Title>
               <Typography.Paragraph type="secondary">
-                {t("临时密码只能用于首次登录。更新后，其他旧会话会立即失效。")}
+                {t("临时密码只能用于首次登录。")}
               </Typography.Paragraph>
             </div>
-            <Alert type="info" showIcon title={t("至少 8 位，并同时包含字母、数字和特殊字符")} />
             {error && <Alert type="error" showIcon title={t("密码修改失败，请检查当前密码和新密码强度")} />}
             <Form<PasswordForm> form={form} layout="vertical" requiredMark={false} disabled={submitting} scrollToFirstError={{ focus: true }} onFinish={(values) => { void submit(values).catch(() => undefined); }}>
               <Form.Item name="currentPassword" label={t("当前临时密码")} rules={[{ required: true }]}>
-                <Input.Password autoComplete="current-password" />
+                <PasswordField placeholder={t("请输入当前临时密码")} autoComplete="current-password" />
               </Form.Item>
               <Form.Item
                 name="newPassword"
@@ -75,7 +71,7 @@ export function PasswordChangeGate({ onChange, name = ADMIN_BRAND_NAME, logo }: 
                   { pattern: /[^a-z0-9]/i, message: t("必须包含特殊字符") }
                 ]}
               >
-                <Input.Password autoComplete="new-password" />
+                <PasswordStrength label="" placeholder={t("请设置新密码")} autoComplete="new-password" />
               </Form.Item>
               <Form.Item
                 name="confirmation"
@@ -92,8 +88,11 @@ export function PasswordChangeGate({ onChange, name = ADMIN_BRAND_NAME, logo }: 
                   })
                 ]}
               >
-                <Input.Password autoComplete="new-password" />
+                <PasswordField placeholder={t("请再次输入新密码")} autoComplete="new-password" />
               </Form.Item>
+              <p className="login-support" style={{ justifyContent: "flex-start", marginBottom: 14 }}>
+                <Info size={15} aria-hidden="true" />{t("更新后，其他旧会话将立即失效。")}
+              </p>
               <SaveButton className="login-submit" focusFirstError form={form} label={t("保存并进入系统")} pending={submitting} onSave={submit} style={{ width: "100%" }} />
             </Form>
           </div>

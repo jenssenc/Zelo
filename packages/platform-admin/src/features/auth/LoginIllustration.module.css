@@ -27,8 +27,12 @@
   border-radius: 2.3cqw;
   border: 1px solid var(--border);
   background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 5%);
   font-size: 2.06cqw;
   line-height: 1.5;
+}
+:global(:root[data-theme="dark"]) .example {
+  box-shadow: 0 12px 28px rgb(0 0 0 / 34%);
 }
 .example::after { content: ""; position: absolute; top: 29%; right: 8%; width: .9cqw; height: .9cqw; background: var(--ux-jade); border-radius: 50%; }
 .example[data-role="blue"] { left: 11%; top: 36%; transform: rotate(-2.3deg); }
@@ -39,6 +43,26 @@
 .example small { display: block; color: var(--text-secondary); font-size: 1.64cqw; }
 .example:lang(en) { width: 38%; font-size: 1.82cqw; }
 .harbor { position: absolute; width: 95%; left: 2.5%; bottom: 9.3%; }
+.stepCard {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 1.9cqw;
+  width: 36%;
+  min-height: 9.8%;
+  padding: 1.6cqw 2.4cqw;
+  border-radius: 2.2cqw;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 5%);
+  font-size: 2.06cqw;
+  line-height: 1.5;
+}
+:global(:root[data-theme="dark"]) .stepCard { box-shadow: 0 12px 28px rgb(0 0 0 / 34%); }
+.stepCard small { display: block; color: var(--text-secondary); font-size: 1.64cqw; }
+.stepCard[data-step="first"] { left: 9%; top: 35%; }
+.stepCard[data-step="second"] { right: 9%; top: 48%; }
+.caption { position: absolute; bottom: 3.8%; color: var(--text-secondary); font-size: 13px; }
 .more { position: absolute; bottom: 3.4%; display: flex; align-items: center; gap: 4px; padding: 8px; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 13px; }
 .more:hover { color: var(--accent-strong); }
 .more:focus-visible { outline: 2px solid var(--accent); }

@@ -3,8 +3,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { TenantDispatchRow, TenantDispatchStatus } from "@rental-os/platform-contracts";
 import { useLocale } from "../../app/locale";
-import { ActionButton, Button, DataTableStatus, Drawer, Tabs } from "../../components/ui";
-import { Info } from "lucide-react";
+import { ActionButton, Alert, Button, DataTableStatus, Drawer, Tabs } from "../../components/ui";
+import { Info, Mail, MessageSquare } from "lucide-react";
 import { QueryState } from "../../components/QueryState";
 import { RecordFacts } from "../../components/RecordFacts";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
@@ -44,8 +44,9 @@ export function DispatchDetail({ selected, onClose, businessScopeLabel = "业务
     } });
   const data = allowed && selected && detail.isSuccess && !detail.isFetching ? detail.data : undefined;
   const uncertain = data?.status === 'delivery_uncertain' || data?.status === 'delivery_pending' || data?.status === 'queued';
-  return <Drawer title={t(email ? "邮件详情" : "短信详情")}
+  return <Drawer title={t("寄件详情")}
     headerDescription={t("寄件中心") + " / " + t(email ? "邮件" : "短信")}
+    headerIcon={<span className="uxd-symbol" data-tone={email ? undefined : "violet"} aria-hidden="true">{email ? <Mail size={18} /> : <MessageSquare size={18} />}</span>}
     className={styles.drawer} open={allowed && Boolean(selected)} size={680} destroyOnHidden onClose={onClose}
     footer={<Button onClick={onClose}>{t("返回列表")}</Button>}>
     <QueryState transitionKey={JSON.stringify(identity)} hasData={!!data || detail.isFetching && !!detail.data}
@@ -56,11 +57,13 @@ export function DispatchDetail({ selected, onClose, businessScopeLabel = "业务
         <RecordFacts layout="inline" items={[
           { key: "recipient", label: "收件人", value: data.recipient }, { key: "sender", label: "发件人", value: data.sender ?? "—" },
           { key: "workspace", label: businessScopeLabel, value: data.workspaceName ?? t("租户通知") }, { key: "provider", label: "发送服务", value: data.provider },
-          { key: "sentAt", label: "发送时间", value: data.sentAt ? new Date(data.sentAt).toLocaleString(locale) : "—" },
-          { key: "attempts", label: "发送次数", value: data.attempts }, { key: "template", label: "模板版本", value: data.templateVersion ?? "—" },
+          { key: "sentAt", label: "发送时间", value: data.sentAt ? new Date(data.sentAt).toLocaleString(locale) : t("暂未确认") },
+          { key: "attempts", label: "发送次数", value: locale === "en-US" ? String(data.attempts) : `${data.attempts} 次` }, { key: "template", label: "模板版本", value: data.templateVersion ?? "—" },
           { key: "business", label: "关联对象", value: data.businessId ?? "—" }
         ]} />
-        {data.errorMessage && <p className={styles.failure} role="status">{data.errorMessage}</p>}
+        {data.errorMessage && <Alert type="error" showIcon
+          title={t(email ? "邮箱服务未接受这次请求" : "短信服务未接受这次请求")}
+          description={data.errorMessage} />}
         {uncertain && <div className={styles.pending} role="status">
           <span>{t('尚未确认送达。核对原记录不会重新发送。')}</span>
           <ActionButton variant="secondary" label={t('核对原投递')} onAction={() => detail.refetch({ throwOnError: true })} />

@@ -118,7 +118,8 @@ function WorkPages({ homeScope }: { homeScope?: string }) {
       const entry = registered.get(key);
       if (!entry || entry.path.includes(":") || (homeScope !== "*" && homeScope !== entry.coreId) || !destination(key)) continue;
       const Icon = favorites.includes(key) ? Star : recent.includes(key) ? History : FolderOpen;
-      shortcuts.push(<button key={key} type="button" title={entry.coreName + " · " + entry.label} onClick={() => open(key)}>
+      const tone = ([undefined, "violet", "jade"] as const)[shortcuts.length];
+      shortcuts.push(<button key={key} type="button" data-tone={tone} title={entry.coreName + " · " + entry.label} onClick={() => open(key)}>
         <Icon className="home-directory-icon" aria-hidden="true" />
         <span><strong>{entry.label}</strong><small>{entry.coreName}</small></span>
         <ArrowRight aria-hidden="true" />

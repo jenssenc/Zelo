@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ChevronRight, ChevronLeft } from "lucide-react";
+import { ChevronRight, ChevronLeft, KeyRound, ShieldCheck } from "lucide-react";
 import { useLocale } from "../../app/locale";
 import { useAppearance } from "../../app/theme";
 import { Button } from "../../components/ui";
@@ -21,9 +21,9 @@ export function LoginIllustration({ name, children, custom, firstLogin }: { name
   </div>;
   return <aside className={styles.scene}>
     <div className={styles.art}>
-      <strong className={styles.company} title={name}>{name}</strong>
-      <div className={styles.welcome}>{firstLogin ? en ? "Get started," : "从这里开始，" : greeting}<br/>
-        {firstLogin ? en ? "Work with your team" : "和团队一起工作" : en ? "Welcome back" : "欢迎回到工作台"}</div>
+      {!firstLogin && <strong className={styles.company} title={name}>{name}</strong>}
+      <div className={styles.welcome}>{firstLogin ? en ? "Set a password" : "先换一个" : greeting}<br/>
+        {firstLogin ? en ? "only you know" : "只有你知道的密码" : en ? "Welcome back" : "欢迎回到工作台"}</div>
       <svg className={styles.route} viewBox="0 0 728 854" aria-hidden="true">
         <path d="M70 532 C-8 417 232 370 344 404 C452 436 440 484 392 470 C309 437 444 319 542 208"
           fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="6 8" strokeLinecap="round"/>
@@ -37,7 +37,16 @@ export function LoginIllustration({ name, children, custom, firstLogin }: { name
         <circle cx="586" cy="266" r="3" fill="var(--ux-jade)"/>
         <path fill="none" stroke="var(--text-muted)" strokeWidth="1.5" d="M450 181q0 8 8 8-8 0-8 8 0-8-8-8 8 0 8-8ZM657 255q0 8 8 8-8 0-8 8 0-8-8-8 8 0 8-8Z"/>
       </svg>
-      {[
+      {firstLogin ? <>
+        <div className={styles.stepCard} data-step="first">
+          <span className="uxd-symbol" aria-hidden="true"><KeyRound size={18} /></span>
+          <div><b>{en ? "Verify temporary password" : "验证临时密码"}</b><small>{en ? "First sign-in only" : "仅限首次登录使用"}</small></div>
+        </div>
+        <div className={styles.stepCard} data-step="second">
+          <span className="uxd-symbol" data-tone="jade" aria-hidden="true"><ShieldCheck size={18} /></span>
+          <div><b>{en ? "Set new password" : "设置新密码"}</b><small>{en ? "Older sessions will end" : "更新后旧会话将失效"}</small></div>
+        </div>
+      </> : [
         ["blue", en ? "Customer follow-up" : "客户回访", en ? "Sales · Prepare a call outline" : "销售助手 · 准备回访提纲"],
         ["violet", en ? "Compare shipping plans" : "运输方案比选", en ? "Transport · Check time and cost" : "运输助手 · 核对时效与费用"],
         ["jade", en ? "Weekly business report" : "本周经营简报", en ? "Finance · Review performance" : "财务助手 · 汇总经营数据"],
@@ -47,7 +56,8 @@ export function LoginIllustration({ name, children, custom, firstLogin }: { name
       </div>)}
       <img className={styles.harbor} src={mode === "dark" ? "/brand/harbor-night.svg" : "/brand/harbor.svg"} alt=""/>
     </div>
-    {children && <button type="button" className={styles.more} onClick={() => setDemo(true)}>
+    {firstLogin ? <span className={styles.caption}>{en ? `${name} Workspace` : `${name} 工作台`}</span>
+      : children && <button type="button" className={styles.more} onClick={() => setDemo(true)}>
       {en ? "See the assistants at work" : "岗位助手工作示例"}<ChevronRight size={13} aria-hidden="true"/>
     </button>}
   </aside>;

@@ -296,6 +296,7 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
     "--border-subtle": palette.subtleBorder, "--border-strong": palette.strongBorder,
     "--ux-body": palette.body, "--ux-sidebar": palette.sidebar,
     "--ux-hover": palette.hover, "--ux-selected": palette.selected, "--ux-head": palette.head,
+    "--ux-blue": dark ? "#88B4FF" : "#2563EB", "--ux-blue-soft": dark ? "#233C65" : "#E7EFFF",
     "--ux-jade": dark ? "#64DFBE" : "#087762", "--ux-violet": dark ? "#BFAAFF" : "#7049CD",
     "--ux-violet-soft": dark ? "#302A4C" : "#F1EDFF", "--ux-amber": dark ? "#FFC478" : "#9B5508",
     "--ux-jade-soft": dark ? "#163F3B" : "#E2F8F0", "--ux-orange": dark ? "#FFB56F" : "#AA4A08",

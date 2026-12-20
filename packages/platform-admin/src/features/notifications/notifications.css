@@ -44,7 +44,7 @@
 .inbox-filterbar .inbox-category { min-width: 8.5em; }
 .inbox-panel .inbox-triage_message__PUpc_ { border: 0; }
 .inbox-panel > div + div:not(:has(.inbox-trigger[aria-expanded=true])) > .inbox-triage_message__PUpc_ { border-block-start: 1px solid var(--border-subtle); }
-.inbox-trigger { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) auto; gap: var(--space-3); align-items: center; padding: 12px 14px; text-align: start; border: 0; background: transparent; color: var(--foreground); font: inherit; cursor: pointer; min-height: 68px; margin-block: 3px; border-radius: var(--rental-ui-radius-button); }
+.inbox-trigger { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) auto; gap: var(--space-3); align-items: center; padding: 12px 14px; text-align: start; border: 0; background: transparent; color: var(--foreground); font: inherit; cursor: pointer; min-height: 68px; margin-block: 3px; border-radius: var(--rental-ui-radius-button); transition: background-color .14s ease; }
 .inbox-trigger:hover { background: var(--ux-hover); }
 .inbox-trigger[aria-expanded=true] { background: var(--ux-selected); }
 /* On narrow viewports the same commands are available below the message.
@@ -72,7 +72,8 @@
 .inbox-reader header small { display: block; margin-top: var(--space-1); }
 .inbox-reader .inbox-commands { margin-inline-start: auto; }
 .inbox-reader > h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--foreground); margin: var(--space-6) 0 var(--space-4); font-size: 20px; font-weight: 600; }
-.inbox-reader > h2 small { font-size: 12px; font-weight: 500; padding: 3px 8px; background: var(--rental-status-warning-surface); color: var(--rental-status-warning-ink); border-radius: 6px; }
+.inbox-reader > h2 small { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 3px 8px; background: var(--rental-status-warning-surface); color: var(--rental-status-warning-ink); border-radius: 6px; }
+.inbox-reader > h2 small::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .inbox-reader > p { color: var(--text-secondary); line-height: 1.7; margin: 0 0 var(--space-5); white-space: pre-line; }
 .inbox-reader > footer { margin-top: auto; padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 12px; }
 .inbox-panes .notification-business--inbox { max-width: none; margin-block: 0 var(--space-5); padding: 0; border: 0; }

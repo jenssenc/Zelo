@@ -1366,6 +1366,7 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
   width: auto; height: 31px; padding: 0 11px; gap: 6px; cursor: pointer;
   border: none; border-radius: var(--rental-ui-radius-button); background: var(--ux-violet-soft);
   color: var(--ux-violet); font-family: inherit; font-size: 13px; font-weight: 500;
+  transition: box-shadow 140ms ease, background-color 140ms ease;
 }
 .workspace-header :is(.workspace-ask-assistant,.workspace-copilot-entry[data-companion]):hover { box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--ux-violet) 25%,transparent); }
 .workspace-ask-assistant:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1433,7 +1434,12 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
   color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   border-radius: var(--rental-ui-radius-button);
 }
+.uxd-symbol[data-tone="blue"] { color: var(--ux-blue); background: var(--ux-blue-soft); }
+.uxd-symbol[data-tone="jade"] { color: var(--ux-jade); background: var(--ux-jade-soft); }
+.uxd-symbol[data-tone="orange"] { color: var(--ux-orange); background: var(--ux-orange-soft); }
 .uxd-symbol[data-tone="success"] { color: var(--rental-status-success-ink); background: var(--rental-status-success-surface); }
 .uxd-symbol[data-tone="warning"] { color: var(--rental-status-warning-ink); background: var(--rental-status-warning-surface); }
 .uxd-symbol[data-tone="violet"] { color: var(--ux-violet); background: var(--ux-violet-soft); }
 .uxd-symbol[data-tone="neutral"] { color: var(--text-secondary); background: var(--surface-muted); }
+.rental-arc-drawer .arc-drawer-icon { display: inline-flex; flex: none; align-items: center; }
+.rental-arc-drawer .arc-drawer-icon .uxd-symbol { width: 40px; height: 40px; }

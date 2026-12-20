@@ -17,7 +17,7 @@ export interface ShellNavigationSection {
   label: string;
   displayLabel?: string;
   icon?: ReactNode;
-  routes: Array<{ path: string; label: string; displayLabel?: string; icon?: ReactNode; badge?: string; badgeLabel?: string }>;
+  routes: Array<{ path: string; label: string; displayLabel?: string; icon?: ReactNode; badge?: string; badgeLabel?: string; badgeTone?: "accent" | "orange" }>;
 }
 
 export function filterSidebarWorkspaces(group: ShellContextGroup | undefined, query: string) {
@@ -99,7 +99,9 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
         event.preventDefault(); onNavigate(route.path);
       }}>
         {flat ? route.icon : route.icon ?? <AnimatedIcon name={route.path === "/workbench" ? "dashboard" : route.path === "/notifications" ? "messages" : "report"} />}<span>{t(route.displayLabel ?? route.label)}</span>
-      </SidebarMenuButton></div></HighlightItem>{route.badge && !collapsed && <SidebarMenuBadge aria-hidden="true">{route.badge}</SidebarMenuBadge>}</SidebarMenuItem>)}
+      </SidebarMenuButton></div></HighlightItem>{route.badge && (collapsed
+        ? <span className="rental-sidebar-collapsed-dot" data-tone={route.badgeTone} aria-hidden="true" />
+        : <SidebarMenuBadge data-tone={route.badgeTone} aria-hidden="true">{route.badge}</SidebarMenuBadge>)}</SidebarMenuItem>)}
     </SidebarMenu>}</SidebarGroup>}
     {!flat && (groups.length > 0 || workspaces.length > 0 || beforeHeading) && <SidebarGroup>
       {beforeHeading}

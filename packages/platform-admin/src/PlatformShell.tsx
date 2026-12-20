@@ -483,10 +483,13 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   }, []);
   const decisionBadge = (id: string) => {
     const count = new Set([...decisions.values()].flat().filter(item => item.role === id).map(item => item.key)).size;
-    return count ? { badge: String(count), badgeLabel: english ? count + " decisions on this page" : "当前页有 " + count + " 项待决定" } : {};
+    return count ? { badge: String(count), badgeTone: "orange" as const, badgeLabel: english ? count + " decisions on this page" : "当前页有 " + count + " 项待决定" } : {};
   };
+  const totalDecisions = new Set([...decisions.values()].flat().map(item => item.key)).size;
   const workRoutes = [
-    { path: "/agent?view=tasks", label: english ? "My tasks" : "我的任务", icon: <AnimatedIcon name="orders" /> },
+    { path: "/agent?view=tasks", label: english ? "My tasks" : "我的任务", icon: <AnimatedIcon name="orders" />,
+      ...(totalDecisions > 0 ? { badge: totalDecisions > 99 ? "99+" : String(totalDecisions), badgeTone: "orange" as const,
+        badgeLabel: english ? totalDecisions + " decisions on this page" : "当前页有 " + totalDecisions + " 项待决定" } : {}) },
     { path: "/agent?view=deliveries", label: english ? "Deliverables" : "工作成果", icon: <AnimatedIcon name="folder" /> },
     { path: "/agent?view=mandates", label: english ? "Standing instructions" : "持续委托", icon: <AnimatedIcon name="refresh" /> },
   ];
@@ -603,7 +606,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const primarySections: ShellNavigationSection[] = [{ key: "tenant-start", label: t("常用"), routes: [
     { path: workbenchPath, label: t("首页"), icon: <AnimatedIcon name="house" /> },
     ...(inboxEntry || platformInbox ? [{ path: inboxPath, label: t("消息中心"), icon: <Bell size={18} strokeWidth={1.65} />,
-      ...(unread > 0 ? { badge: unread > 99 ? "99+" : String(unread), badgeLabel: locale === "en-US" ? `${unread} unread` : `${unread} 条未读` } : {}) }] : []),
+      ...(unread > 0 ? { badge: unread > 99 ? "99+" : String(unread), badgeTone: "accent" as const, badgeLabel: locale === "en-US" ? `${unread} unread` : `${unread} 条未读` } : {}) }] : []),
   ] }];
   const selectedEntries = useMemo(() => entries.filter(entry => entry.coreId === selectedCoreId), [entries, selectedCoreId]);
   useEffect(() => {

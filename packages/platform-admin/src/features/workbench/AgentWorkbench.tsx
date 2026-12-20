@@ -764,7 +764,7 @@ function HomeAssignment() {
         <span><strong>{item.name}</strong><small>{workspace.hasRoleGoal?.(item) ? en ? "Open draft" : "查看草稿" : item.description.split("，")[0]}</small></span>
         <ArrowRightOutlined />
       </button>)}
-      {quick.length < 4 && <button type="button" onClick={() => navigate("/agent?view=new")}>
+      {quick.length < 4 && <button type="button" data-tone="jade" onClick={() => navigate("/agent?view=new")}>
         <LayoutGrid className="home-directory-icon" aria-hidden="true"/>
         <span><strong>{en ? "All assistants" : "全部助手"}</strong><small>{en ? "Choose another role" : "选择其他岗位"}</small></span>
         <ArrowRightOutlined />
