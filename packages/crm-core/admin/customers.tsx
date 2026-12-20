@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard,
   useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DataTableStatus, FormSection, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
+import { DataTableStatus, FormSection, RecordFacts, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
+import "./crm-admin.css";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { CrmExportPreparation, crmExportPermissions, useCrmExportAccess } from "./exports";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
@@ -231,32 +232,116 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
   else if (canSave) actions.push({ id: "save", kind: "save", emphasis: "primary", label: text("保存客户", "Save customer"), form, onSave: editor.submit, disabled: blocked || editor.busy });
   const sources = [...(options.data?.sources ?? [])];
   if (query.data && !sources.some(source => source.id === query.data.sourceId)) sources.push({ id: query.data.sourceId, name: text("原来源（已停用）", "Original source (inactive)") });
+  const goSubPage = (pageId: string) => {
+    if (!customerId) return;
+    const target = host.pages.get(corePageKey(CRM_CORE_ID, pageId));
+    if (!target || !host.canAccess(CRM_CORE_ID, target.definition.permissions)) return;
+    host.navigate(resolveCorePageLocation(host.pages, page(pageId, customerId)));
+  };
+  const quickLinks: Array<{ id: string; pageId: string; label: string }> = [];
+  if (customerId && !redirected && query.data && !query.error) {
+    if (own && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: "task", action: "read" }]))
+      quickLinks.push({ id: "tasks", pageId: "customer-tasks", label: text("客户待办与下一步行动", "Customer tasks") });
+    if (own && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: "activity", action: "read" }]))
+      quickLinks.push({ id: "activities", pageId: "customer-activities", label: text("活动记录", "Activities") });
+    if (own && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: "activity", action: "read" }, { resource: "task", action: "read" }]))
+      quickLinks.push({ id: "timeline", pageId: "customer-timeline", label: text("服务记录与跟进", "Services and follow-ups") });
+    if (own && host.canAccess(CRM_CORE_ID, crmOpportunityPagePermissions))
+      quickLinks.push({ id: "opportunities", pageId: "customer-opportunities", label: text("进行中的商机", "Opportunities") });
+    if (own && query.data.kind === "organization" && host.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "read" }, { resource: "contact", action: "read" }]))
+      quickLinks.push({ id: "contacts", pageId: "customer-contacts", label: text("企业联系人", "Contacts") });
+    if (own && host.canAccess(CRM_CORE_ID, contactPointPermissions(false)))
+      quickLinks.push({ id: "contact-points", pageId: "customer-contact-points", label: text("联系方式与偏好", "Contact points") });
+    if (host.canAccess(CRM_CORE_ID, crmCustomerHandoffPermissions))
+      quickLinks.push({ id: "handoff", pageId: "customer-handoff", label: text("交接客户与跟进", "Hand off customer") });
+    if (own && host.canAccess(CRM_CORE_ID, permissions("read")))
+      quickLinks.push({ id: "history", pageId: "customer-history", label: text("客户时间线", "History") });
+  }
+  const sourceName = query.data ? (sources.find(s => s.id === query.data?.sourceId)?.name ?? "—") : "—";
   return <Form form={form} layout="vertical" initialValues={{ kind: "organization", lifecycle: "prospect", region: "", industry: "", tagsText: "" }} {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(journal.pending)} busy={editor.busy || reconciling} />
     <CorePage<Values> actions={actions}>
-      {journal.blocked && <Alert type="error" title={text("无法读取原操作记录，已暂停保存", "Original operation storage is unavailable; saving is paused")} />}
-      {journal.pending && <Alert type="warning" title={text("保存结果待核对", "Save result needs confirmation")} description={journal.pending.operationId} />}
-      {failure && <Alert type="warning" title={text("操作未完成，请核对输入、权限或原结果", "Check the input, access or original result")} />}
-      {receipt && <Alert type="success" title={text("保存已确认", "Save confirmed")} />}
-      {query.data?.archived && !query.error && <Alert type="info" title={text("客户已归档，恢复后才能继续经营", "This customer is archived; restore it before resuming business")} />}
-      {redirected && <Alert type="info" title={text("客户已并入主记录", "This customer has been merged")}
-        description={journal.pending ? text("先核对旧客户的原操作，再进入当前主记录。", "Reconcile the original operation before opening the retained customer.")
-          : text("正在打开当前获权的主客户。", "Opening the currently authorized retained customer.")} />}
-      <QueryState loading={Boolean(customerId && query.isPending) || options.isPending} error={query.error || options.error}
-        onRetry={async () => { await options.refetch(); if (customerId) await query.refetch(); }}>
-        {!redirected && <FormSection title={text("客户资料", "Customer details")} description={text("新客户由你负责；企业联系人和联系偏好将在对应入口维护。", "You own new customers. Contacts and contact preferences use their dedicated workflows.")}>
-          <Form.Item name="kind" label={text("客户类型", "Customer type")} rules={[{ required: true }]}>
-            <Select disabled={Boolean(customerId) || blocked || editor.busy} options={[{ value: "organization", label: text("企业", "Organization") }, { value: "person", label: text("个人", "Person") }]} />
-          </Form.Item>
-          <Form.Item name="name" label={text("客户名称", "Customer name")} rules={[{ required: true, whitespace: true, max: 160 }]}><Input maxLength={160} disabled={blocked || editor.busy} /></Form.Item>
-          <Form.Item name="sourceId" label={text("来源", "Source")} rules={[{ required: true }]}><Select disabled={blocked || editor.busy} options={sources.map(source => ({ value: source.id, label: source.name }))} /></Form.Item>
-          <Form.Item name="lifecycle" label={text("经营阶段", "Lifecycle")} rules={[{ required: true }]}><Select disabled={blocked || editor.busy}
-            options={Object.entries(lifecycleNames).map(([value, labels]) => ({ value, label: text(labels[0], labels[1]) }))} /></Form.Item>
-          <Form.Item name="region" label={text("地区", "Region")}><Input maxLength={120} disabled={blocked || editor.busy} /></Form.Item>
-          <Form.Item name="industry" label={text("行业", "Industry")}><Input maxLength={120} disabled={blocked || editor.busy} /></Form.Item>
-          <Form.Item name="tagsText" label={text("标签", "Tags")} extra={text("使用逗号分隔，最多 20 个", "Separate with commas; up to 20 tags")}><Input maxLength={820} disabled={blocked || editor.busy} /></Form.Item>
-        </FormSection>}
-      </QueryState>
+      <div className="crm-uxd-stack">
+        {journal.blocked && <Alert type="error" title={text("无法读取原操作记录，已暂停保存", "Original operation storage is unavailable; saving is paused")} />}
+        {journal.pending && <Alert type="warning" title={text("保存结果待核对", "Save result needs confirmation")} description={journal.pending.operationId} />}
+        {failure && <Alert type="warning" title={text("操作未完成，请核对输入、权限或原结果", "Check the input, access or original result")} />}
+        {receipt && <Alert type="success" title={text("保存已确认", "Save confirmed")} />}
+        {query.data?.archived && !query.error && <Alert type="info" title={text("客户已归档，恢复后才能继续经营", "This customer is archived; restore it before resuming business")} />}
+        {redirected && <Alert type="info" title={text("客户已并入主记录", "This customer has been merged")}
+          description={journal.pending ? text("先核对旧客户的原操作，再进入当前主记录。", "Reconcile the original operation before opening the retained customer.")
+            : text("正在打开当前获权的主客户。", "Opening the currently authorized retained customer.")} />}
+        <QueryState loading={Boolean(customerId && query.isPending) || options.isPending} error={query.error || options.error}
+          onRetry={async () => { await options.refetch(); if (customerId) await query.refetch(); }}>
+          {!redirected && <>
+            {customerId && query.data && <section className="crm-uxd-hero" aria-label={text("客户概览", "Customer summary")}>
+              <div className="crm-uxd-hero-lead">
+                <span className="uxd-symbol" data-shape="circle" data-tone={query.data.archived ? "neutral" : customerAvatarTone(query.data.name || query.data.id)} aria-hidden="true">
+                  {(query.data.name || "?").slice(0, 1)}
+                </span>
+                <div className="crm-uxd-hero-copy">
+                  <div className="crm-uxd-hero-title">
+                    <h2>{query.data.name}</h2>
+                    <DataTableStatus variant="soft" tone={lifecycleTones[query.data.lifecycle]}>
+                      {text(lifecycleNames[query.data.lifecycle][0], lifecycleNames[query.data.lifecycle][1])}
+                    </DataTableStatus>
+                    {query.data.archived && <DataTableStatus variant="soft" tone="neutral">{text("已归档", "Archived")}</DataTableStatus>}
+                  </div>
+                  <p className="crm-uxd-hero-meta">
+                    {[
+                      query.data.kind === "person" ? text("个人客户", "Personal") : text("企业客户", "Enterprise"),
+                      query.data.industry || null,
+                      query.data.region || null,
+                      `${text("修订", "Rev")} v${query.data.revision}`,
+                    ].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+              </div>
+            </section>}
+            <div className={customerId && query.data ? "crm-uxd-detail-grid" : "crm-uxd-stack"}>
+              <div className="crm-uxd-main-col">
+                <FormSection title={text("客户资料", "Customer details")} description={text("新客户由你负责；企业联系人和联系偏好将在对应入口维护。", "You own new customers. Contacts and contact preferences use their dedicated workflows.")}>
+                  <div className="crm-uxd-form-grid">
+                    <Form.Item name="kind" label={text("客户类型", "Customer type")} rules={[{ required: true }]}>
+                      <Select disabled={Boolean(customerId) || blocked || editor.busy} options={[{ value: "organization", label: text("企业", "Organization") }, { value: "person", label: text("个人", "Person") }]} />
+                    </Form.Item>
+                    <Form.Item name="lifecycle" label={text("经营阶段", "Lifecycle")} rules={[{ required: true }]}><Select disabled={blocked || editor.busy}
+                      options={Object.entries(lifecycleNames).map(([value, labels]) => ({ value, label: text(labels[0], labels[1]) }))} /></Form.Item>
+                    <Form.Item className="crm-uxd-form-full" name="name" label={text("客户名称", "Customer name")} rules={[{ required: true, whitespace: true, max: 160 }]}><Input maxLength={160} disabled={blocked || editor.busy} /></Form.Item>
+                    <Form.Item name="sourceId" label={text("来源", "Source")} rules={[{ required: true }]}><Select disabled={blocked || editor.busy} options={sources.map(source => ({ value: source.id, label: source.name }))} /></Form.Item>
+                    <Form.Item name="industry" label={text("行业", "Industry")}><Input maxLength={120} disabled={blocked || editor.busy} /></Form.Item>
+                    <Form.Item name="region" label={text("地区", "Region")}><Input maxLength={120} disabled={blocked || editor.busy} /></Form.Item>
+                    <Form.Item name="tagsText" label={text("标签", "Tags")} extra={text("使用逗号分隔，最多 20 个", "Separate with commas; up to 20 tags")}><Input maxLength={820} disabled={blocked || editor.busy} /></Form.Item>
+                  </div>
+                </FormSection>
+              </div>
+              {customerId && query.data && <aside className="crm-uxd-side-col" aria-label={text("档案摘要与关联入口", "Customer summary and links")}>
+                <section className="crm-uxd-card">
+                  <h3 className="crm-uxd-card-title">{text("档案摘要", "Customer facts")}</h3>
+                  <RecordFacts items={[
+                    { key: "kind", label: text("类型", "Type"), value: query.data.kind === "person" ? text("个人", "Personal") : text("企业", "Enterprise") },
+                    { key: "source", label: text("来源", "Source"), value: sourceName },
+                    { key: "industry", label: text("行业", "Industry"), value: query.data.industry || "—" },
+                    { key: "region", label: text("地区", "Region"), value: query.data.region || "—" },
+                    { key: "tags", label: text("标签", "Tags"), value: query.data.tags.length ? query.data.tags.join("、") : "—" },
+                    { key: "revision", label: text("修订版本", "Revision"), value: `v${query.data.revision}` },
+                  ]} />
+                </section>
+                {quickLinks.length > 0 && <section className="crm-uxd-card">
+                  <h3 className="crm-uxd-card-title">{text("跟进与关联业务", "Related workflows")}</h3>
+                  <ul className="crm-uxd-quick-links">
+                    {quickLinks.map(item => <li key={item.id}>
+                      <button type="button" className="crm-uxd-quick-link-btn" onClick={() => goSubPage(item.pageId)}>
+                        <span>{item.label}</span>
+                        <span className="crm-uxd-quick-link-arrow" aria-hidden="true">→</span>
+                      </button>
+                    </li>)}
+                  </ul>
+                </section>}
+              </aside>}
+            </div>
+          </>}
+        </QueryState>
+      </div>
     </CorePage>
   </Form>;
 }

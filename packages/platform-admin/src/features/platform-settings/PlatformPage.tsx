@@ -1,7 +1,7 @@
-import { ListFilters, useListFilter } from "../../components/ui";
+import { DataTableStatus, DataTableText, ListFilters, useListFilter } from "../../components/ui";
 import { DeleteOutlined, EditOutlined, KeyOutlined, PlusOutlined } from "../../components/ui/icons";
 import type { OrganizationSummary, SaveOrganizationRequest, SaveSystemRoleRequest, SaveSystemUserRequest, SystemRoleRow, SystemUserRow } from "@rental-os/platform-contracts";
-import { Col, Row, Space, Tag, Typography } from "antd";
+import { Col, Row, Space, Typography } from "antd";
 import { ListSection, App } from "../../components/ui";
 import { Form } from "../../components/ui";
 import { Table } from "../../components/ui";
@@ -20,6 +20,14 @@ import { canManagePublicResource } from "../../application-access";
 import { Result } from "../../components/ui";
 
 type EditorKind = "organization" | "user" | "role" | undefined;
+const staffTones = [undefined, "violet", "jade", "warning", "success"] as const;
+function staffTone(seed: string) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return staffTones[hash % staffTones.length];
+}
+const DATA_SCOPE_LABEL: Record<string, string> = { all: "全部", organization: "所属组织", store: "所属门店", own: "仅本人" };
+const ORG_TYPE_LABEL: Record<string, string> = { operator: "营运中心", car_shop: "业务公司", store: "门店", station: "履约点" };
 
 /** SaaS 账号、组织、角色和审计入口，复用公共客户端及当前会话权限。 */
 export function PlatformPage() {
@@ -117,16 +125,21 @@ function PlatformWorkspace() {
       } />
       <QueryState loading={loading} error={error}>
         <ListSection>
-          <Tabs className="standalone-tabs" activeKey={activeKey} onChange={setActiveKey} items={[
+          <Tabs className="uxd-section-tabs" activeKey={activeKey} onChange={setActiveKey} items={[
             {
               key: "users",
               label: `${t("账号")} (${users.data?.length ?? 0})`,
               children: <><Table<SystemUserRow> toolbar={<><ListFilters filter={userFilter} placeholder="账号、姓名或手机号" options={[{ value: "active", label: "已启用" }, { value: "disabled", label: "已停用" }]} /></>} rowKey="id" onRefresh={() => users.refetch()} loading={users.isLoading} refreshing={users.isFetching} dataSource={userFilter.rows} pagination={userFilter.pagination} scroll={{ x: 1080 }} columns={[
-                { title: t("账号"), render: (_, record) => <><b>{record.account}</b><br /><span className="muted">{record.displayName}</span></> },
+                { title: t("账号"), render: (_, record) => <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                  <span className="uxd-symbol" data-shape="circle" data-tone={record.isActive ? staffTone(record.displayName || record.account) : "neutral"} aria-hidden="true">
+                    {(record.displayName || record.account || "?").slice(0, 1)}
+                  </span>
+                  <DataTableText primary={record.displayName || record.account} secondary={record.account} />
+                </div> },
                 { title: t("组织"), dataIndex: "organizationName", render: (value) => value ?? t("未分配") },
                 { title: t("角色"), dataIndex: "roleNames", render: (values: string[]) => values.join("、") || t("未分配") },
-                { title: t("数据范围"), dataIndex: "dataScope", render: (value) => <Tag>{t(String(value))}</Tag> },
-                { title: t("租户管理员"), dataIndex: "isPlatformAdmin", render: (value) => value ? <Tag color="purple">{t("是")}</Tag> : t("否") },
+                { title: t("数据范围"), dataIndex: "dataScope", render: (value) => t(DATA_SCOPE_LABEL[String(value)] ?? String(value)) },
+                { title: t("租户管理员"), dataIndex: "isPlatformAdmin", render: (value) => value ? <DataTableStatus variant="soft" tone="info">{t("是")}</DataTableStatus> : <span className="text-meta">{t("否")}</span> },
                 { title: t("启用"), render: (_, record) => <Switch checked={record.isActive} loading={toggleUser.isPending} disabled={record.id === user?.id} onChange={(checked) => toggleUser.mutate({ id: record.id, isActive: checked })} /> },
                 { title: t("操作"), fixed: "right", render: (_, record) => <Space size={0}><Button type="link" icon={<EditOutlined />} onClick={() => openUser(record)}>{t("编辑")}</Button><Button type="link" icon={<KeyOutlined />} onClick={() => confirmReset(record)}>{t("重置密码")}</Button></Space> }
               ]} /></>
@@ -135,8 +148,8 @@ function PlatformWorkspace() {
               key: "organizations",
               label: `${t("组织")} (${organizations.data?.length ?? 0})`,
               children: <><Table<OrganizationSummary> toolbar={<><ListFilters filter={organizationFilter} placeholder="组织名称或编码" /></>} rowKey="id" onRefresh={() => organizations.refetch()} loading={organizations.isLoading} refreshing={organizations.isFetching} dataSource={organizationFilter.rows} pagination={organizationFilter.pagination} columns={[
-                { title: t("组织"), render: (_, record) => <><b>{record.name}</b><br /><span className="muted">{record.code}</span></> },
-                { title: t("类型"), dataIndex: "type", render: (value) => <Tag>{t(String(value))}</Tag> },
+                { title: t("组织"), render: (_, record) => <DataTableText primary={record.name} secondary={record.code} /> },
+                { title: t("类型"), dataIndex: "type", render: (value) => <DataTableStatus variant="soft" tone="neutral">{t(ORG_TYPE_LABEL[String(value)] ?? String(value))}</DataTableStatus> },
                 { title: t("上级组织"), dataIndex: "parentId", render: (value) => organizations.data?.find((item) => item.id === value)?.name ?? t("根组织") },
                 { title: t("状态"), render: (_, record) => <Switch checked={record.status === "enabled"} loading={toggleOrganization.isPending} onChange={(checked) => toggleOrganization.mutate({ id: record.id, status: checked ? "enabled" : "disabled" })} /> },
                 { title: t("操作"), render: (_, record) => <Button type="link" icon={<EditOutlined />} onClick={() => openOrganization(record)}>{t("编辑")}</Button> }
@@ -146,13 +159,13 @@ function PlatformWorkspace() {
               key: "roles",
               label: `${t("角色权限")} (${roles.data?.length ?? 0})`,
               children: <><Table<SystemRoleRow> toolbar={<><ListFilters filter={roleFilter} placeholder="角色名称或编码" /></>} rowKey="id" onRefresh={() => roles.refetch()} loading={roles.isLoading} refreshing={roles.isFetching} dataSource={roleFilter.rows} pagination={roleFilter.pagination} scroll={{ x: 1080 }} columns={[
-                { title: t("角色"), render: (_, record) => <><b>{record.name}</b><br /><span className="muted">{record.code}</span></> },
-                { title: t("作用域"), dataIndex: "scope", render: (value) => <Tag>{t(String(value))}</Tag> },
-                { title: t("数据范围"), dataIndex: "dataScope", render: (value) => <Tag color="blue">{t(String(value))}</Tag> },
+                { title: t("角色"), render: (_, record) => <DataTableText primary={record.name} secondary={record.code} /> },
+                { title: t("作用域"), dataIndex: "scope", render: (value) => <DataTableStatus variant="soft" tone="neutral">{t(ORG_TYPE_LABEL[String(value)] ?? String(value))}</DataTableStatus> },
+                { title: t("数据范围"), dataIndex: "dataScope", render: (value) => <DataTableStatus variant="soft" tone="info">{t(DATA_SCOPE_LABEL[String(value)] ?? String(value))}</DataTableStatus> },
                 { title: t("权限数"), render: (_, record) => record.fixedAllPermissions ? t("全部") : record.permissions.length + record.buttonPermissions.length },
                 { title: t("业务范围"), dataIndex: "enabledBusinessScopes", render: (values: string[]) => values.join("、") },
-                { title: t("状态"), dataIndex: "isActive", render: (value) => <Tag color={value ? "success" : "default"}>{value ? t("启用") : t("停用")}</Tag> },
-                { title: t("操作"), fixed: "right", render: (_, record) => record.fixedAllPermissions ? <Tag>{t("预设角色")}</Tag> : <Space size={0}><Button type="link" icon={<EditOutlined />} onClick={() => openRole(record)}>{t("编辑")}</Button><ConfirmAction label={t("删除")} icon={<DeleteOutlined />} prompt={<>{`${t("删除角色")} ${record.name}？`} {t("预设角色或仍分配给账号的角色无法删除。删除操作不可撤销。")}</>} onConfirm={() => deleteRole.mutateAsync(record.id)} /></Space> }
+                { title: t("状态"), dataIndex: "isActive", render: (value) => <DataTableStatus variant="soft" tone={value ? "success" : "neutral"}>{value ? t("启用") : t("停用")}</DataTableStatus> },
+                { title: t("操作"), fixed: "right", render: (_, record) => record.fixedAllPermissions ? <DataTableStatus variant="soft" tone="neutral">{t("预设角色")}</DataTableStatus> : <Space size={0}><Button type="link" icon={<EditOutlined />} onClick={() => openRole(record)}>{t("编辑")}</Button><ConfirmAction label={t("删除")} icon={<DeleteOutlined />} prompt={<>{`${t("删除角色")} ${record.name}？`} {t("预设角色或仍分配给账号的角色无法删除。删除操作不可撤销。")}</>} onConfirm={() => deleteRole.mutateAsync(record.id)} /></Space> }
               ]} /></>
             },
             {
@@ -160,7 +173,7 @@ function PlatformWorkspace() {
               label: `${t("审计日志")} (${audit.data?.total ?? 0})`,
               children: <Table rowKey="id" onRefresh={() => audit.refetch()} loading={audit.isLoading} refreshing={audit.isFetching} dataSource={audit.data?.rows ?? []} scroll={{ x: 1000 }} columns={[
                 { title: t("时间"), dataIndex: "createdAt" },
-                { title: t("动作"), dataIndex: "action", render: (value) => <Tag>{t(String(value))}</Tag> },
+                { title: t("动作"), dataIndex: "action", render: (value) => <DataTableStatus variant="soft" tone="neutral">{t(String(value))}</DataTableStatus> },
                 { title: t("操作人"), dataIndex: "operator" },
                 { title: t("对象"), render: (_, record) => `${record.targetType}${record.targetId ? ` / ${record.targetId}` : ""}` },
                 { title: t("说明"), dataIndex: "detail" }

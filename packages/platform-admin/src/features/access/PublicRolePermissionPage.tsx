@@ -3,7 +3,7 @@
 import type { SaveSystemRoleRequest, SystemDataScope, SystemRoleRow } from "@rental-os/platform-contracts";
 import { RoleScope } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, Row, Space, Tag } from "antd";
+import { Col, Row, Space } from "antd";
 import { AlertCircle, Check, Info, Minus, Plus, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -12,7 +12,7 @@ import { canManagePublicResource } from "../../application-access";
 import { ContentTransition } from "../../components/workspace/ContentTransition";
 import { QueryState } from "../../components/QueryState";
 import { SettingsWorkspace } from "../../components/settings/SettingsWorkspace";
-import { Alert, App, Button, ConfirmAction, DataTableText, Drawer, Form, FormSection, Input,
+import { Alert, App, Button, ConfirmAction, DataTableStatus, DataTableText, Drawer, Form, FormSection, Input,
   ListFilters, ListSection, Result, SaveButton, Tabs, Select, Switch, Table, useListFilter } from "../../components/ui";
 import { EditOutlined, PlusOutlined } from "../../components/ui/icons";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
@@ -37,7 +37,7 @@ const SCOPE_LABELS: Record<string, string> = {
 };
 
 function dataScopeTag(scope: SystemDataScope, translate: (value: string) => string) {
-  return <Tag color={scope === "all" ? "purple" : scope === "own" ? "default" : "blue"}>{translate(DATA_SCOPE_OPTIONS.find(item => item.value === scope)?.label ?? scope)}</Tag>;
+  return <DataTableStatus variant="soft" tone={scope === "all" ? "info" : scope === "own" ? "neutral" : "info"}>{translate(DATA_SCOPE_OPTIONS.find(item => item.value === scope)?.label ?? scope)}</DataTableStatus>;
 }
 
 export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defaults, routeEdit = false, routeAction = false }: {
@@ -196,7 +196,7 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
 
   return <>
     <Heading title={t("角色权限")} toolsPlacement="view"
-      view={<Tabs aria-label={t("角色视图")} activeKey={roleView} onChange={setRoleView} items={[{ key: "matrix", label: t("权限对照") }, { key: "list", label: t("角色列表") }]} />}
+      view={<Tabs className="uxd-section-tabs" aria-label={t("角色视图")} activeKey={roleView} onChange={setRoleView} items={[{ key: "matrix", label: t("权限对照") }, { key: "list", label: t("角色列表") }]} />}
       tools={<Button type="primary" icon={<PlusOutlined />} disabled={save.isPending || !roles.data || !permissions.data || Boolean(roles.error || permissions.error)} onClick={() => openEditor()}>{t("新增角色")}</Button>} />
     <QueryState loading={roles.isLoading || permissions.isLoading} error={roles.error ?? permissions.error}>
       <ContentTransition value={roleView}>
@@ -205,11 +205,11 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
       {roleView === "list" && <ListSection controls={<ListFilters filter={roleFilter} placeholder="角色名称或编码" options={[{ value: "active", label: "已启用" }, { value: "disabled", label: "已停用" }]} />}>
         <Table<SystemRoleRow> toolbarNote={false} rowKey="id" onRefresh={() => roles.refetch()} loading={roles.isLoading} refreshing={roles.isFetching} dataSource={roleFilter.rows} pagination={roleFilter.pagination} scroll={{ x: 980 }} columns={[
           { title: t("角色"), width: 220, render: (_, record) => <DataTableText primary={record.name} secondary={record.code} /> },
-          { title: t("适用层级"), dataIndex: "scope", width: 130, render: (value) => <Tag>{t(SCOPE_LABELS[value] ?? value)}</Tag> },
+          { title: t("适用层级"), dataIndex: "scope", width: 130, render: (value) => <DataTableStatus variant="soft" tone="neutral">{t(SCOPE_LABELS[value] ?? value)}</DataTableStatus> },
           { title: t("默认数据范围"), dataIndex: "dataScope", width: 200, render: (value: SystemDataScope) => dataScopeTag(value, t) },
-          { title: t("操作权限"), width: 130, render: (_, record) => record.fixedAllPermissions ? <Tag color="purple">{t("全部权限")}</Tag> : `${new Set([...record.permissions, ...record.buttonPermissions]).size} ${t("项")}` },
-          { title: t("状态"), dataIndex: "isActive", width: 100, render: (value) => <Tag color={value ? "success" : "default"}>{t(value ? "启用" : "停用")}</Tag> },
-          { title: t("操作"), fixed: "right", width: 170, render: (_, record) => record.fixedAllPermissions ? <Tag>{t("系统预设")}</Tag> : <Space size={0}><Button type="link" icon={<EditOutlined />} onClick={() => openEditor(record)}>{t("编辑")}</Button><ConfirmAction label={t("删除")} disabled={remove.isPending} prompt={<>{`${t("删除角色")} ${record.name}？`} {t("已分配给账号或空间的角色不能删除。")}</>} onConfirm={() => remove.mutateAsync(record.id)} /></Space> }
+          { title: t("操作权限"), width: 130, render: (_, record) => record.fixedAllPermissions ? <DataTableStatus variant="soft" tone="info">{t("全部权限")}</DataTableStatus> : `${new Set([...record.permissions, ...record.buttonPermissions]).size} ${t("项")}` },
+          { title: t("状态"), dataIndex: "isActive", width: 100, render: (value) => <DataTableStatus variant="soft" tone={value ? "success" : "neutral"}>{t(value ? "启用" : "停用")}</DataTableStatus> },
+          { title: t("操作"), fixed: "right", width: 170, render: (_, record) => record.fixedAllPermissions ? <DataTableStatus variant="soft" tone="neutral">{t("系统预设")}</DataTableStatus> : <Space size={0}><Button type="link" icon={<EditOutlined />} onClick={() => openEditor(record)}>{t("编辑")}</Button><ConfirmAction label={t("删除")} disabled={remove.isPending} prompt={<>{`${t("删除角色")} ${record.name}？`} {t("已分配给账号或空间的角色不能删除。")}</>} onConfirm={() => remove.mutateAsync(record.id)} /></Space> }
         ]} />
       </ListSection>}
       </ContentTransition>

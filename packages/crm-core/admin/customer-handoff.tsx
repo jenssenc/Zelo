@@ -12,6 +12,7 @@ import { CRM_CORE_ID, CrmIdSchema, CommitCrmCustomerHandoffSchema, CrmCustomerAc
   type CrmCustomerHandoffScope, type CrmCustomerHandoffReceipt } from "@rental-os/crm-core/contracts";
 import { Table } from "@rental-os/platform-admin/ui";
 import type { z } from "zod";
+import "./crm-admin.css";
 
 export const crmCustomerHandoffPermissions = [{ resource: "customer", action: "read" }, { resource: "customer", action: "transfer" },
   { resource: "opportunity", action: "read" }, { resource: "opportunity", action: "transfer" },
@@ -145,56 +146,119 @@ function Handoff({ customerId, tenantId, userId }: { customerId: string; tenantI
     {failure && <Alert type="error" title={text("方案未确认，请核对接收资格、对象修订和待办处置；未知结果需核对原操作。", "Check recipient access, object revisions and task decisions. Reconcile any unknown result.")} />}
     {confirmed && <Alert type="success" title={text("交接已确认", "Handoff confirmed")} description={`${confirmed.operationId} · ${text("商机", "Opportunities")} ${confirmed.opportunityCount} · ${text("待办", "Tasks")} ${confirmed.taskCount}`} />}
     {!journal.pending && !journal.blocked && !confirmed && <QueryState loading={scope.isPending} error={scope.error} onRetry={async () => { await scope.refetch(); }}>
-      {scope.data && !scope.error && draft && <>
-        <p><DataTableText primary={scope.data.customer.name} secondary={`${text("当前负责人", "Current owner")}：${scope.data.customer.ownerId}`} /></p>
-        <label>{text("查找接收人", "Find a recipient")}<Input maxLength={80} value={search} disabled={locked} onChange={event => { setSearch(event.target.value); setAfter(undefined); }} /></label>
-        {candidates.error && <Alert type="warning" title={text("接收人列表暂不可用", "Recipient list unavailable")} />}
-        {candidates.data?.next && <Button disabled={locked} onClick={() => setAfter(candidates.data?.next)}>{text("下一批成员", "More members")}</Button>}
-        {after && <Button disabled={locked} onClick={() => setAfter(undefined)}>{text("首批成员", "First members")}</Button>}
-        <label>{text("客户交接后的负责人", "Customer owner after handoff")}<Select value={draft.customerOwnerId} options={options} disabled={locked}
-          onChange={value => edit(current => ({ ...current, customerOwnerId: value }))} /></label>
+      {scope.data && !scope.error && draft && <div className="crm-uxd-stack">
+        <section className="crm-uxd-hero" aria-label={text("交接客户", "Handoff customer")}>
+          <div className="crm-uxd-hero-lead">
+            <span className="uxd-symbol" data-tone="violet" aria-hidden="true">⇄</span>
+            <div className="crm-uxd-hero-copy">
+              <div className="crm-uxd-hero-title"><h2>{scope.data.customer.name}</h2></div>
+              <p className="crm-uxd-hero-meta">{text("客户与跟进交接", "Customer & follow-up handoff")} · {text("当前负责人", "Current owner")} {choices.get(scope.data.customer.ownerId) ?? scope.data.customer.ownerId}</p>
+            </div>
+          </div>
+        </section>
         {scope.data.serviceHandoffRequired && <Alert type="warning" title={text("仍有原服务跟进待办。更换客户负责人前须由原获权来源处理。", "Source service tasks must be handled before changing the customer owner.")} />}
-        <ListSection title={text("商机管理归属", "Opportunity ownership")}>
-          <Table rowKey="id" pagination={false} dataSource={scope.data.opportunities} columns={[
-            { title: text("商机", "Opportunity"), render: (_: unknown, row: CrmCustomerHandoffScope["opportunities"][number]) => <DataTableText primary={row.title}
-              secondary={row.status === "open" ? text("开放", "Open") : row.status === "won" ? text("已赢单，保留关闭快照", "Won; closing snapshot retained") : text("已失单，保留关闭快照", "Lost; closing snapshot retained")} /> },
-            { title: text("交接后的负责人", "Owner after handoff"), render: (_: unknown, row: CrmCustomerHandoffScope["opportunities"][number]) => <Select
-              aria-label={`${row.title} ${text("负责人", "owner")}`} options={options} value={draft.opportunityOwners[row.id]} disabled={locked}
-              onChange={value => edit(current => ({ ...current, opportunityOwners: { ...current.opportunityOwners, [row.id]: value } }))} /> },
-            { title: text("保留商机时的关系范围", "Limited relationship access"), render: (_: unknown, row: CrmCustomerHandoffScope["opportunities"][number]) =>
-              <DataTableText primary={row.contacts.map(contact => contact.displayName).join("、") || text("客户名称", "Customer name")}
-                secondary={row.points.map(point => point.value).join("、") || text("未指定联系点", "No selected contact points")} /> }
-          ]} />
-        </ListSection>
-        <ListSection title={text("未完待办逐项处置", "Pending task decisions")}>
-          <Table rowKey={row => `${row.kind}:${row.id}`} pagination={false} dataSource={scope.data.tasks} columns={[
-            { title: text("待办", "Task"), render: (_: unknown, row: CrmCustomerHandoffScope["tasks"][number]) => <DataTableText primary={row.title}
-              secondary={row.kind === "customer" ? text("客户待办", "Customer task") : scope.data!.opportunities.find(item => item.id === row.opportunityId)?.title} /> },
-            { title: text("处置", "Decision"), render: (_: unknown, row: CrmCustomerHandoffScope["tasks"][number]) => <Select<Decision>
-              aria-label={`${row.title} ${text("处置", "decision")}`} options={decisionOptions} value={draft.tasks[`${row.kind}:${row.id}`].decision} disabled={locked}
-              onChange={decision => edit(current => ({ ...current, tasks: { ...current.tasks, [`${row.kind}:${row.id}`]: { decision, note: "" } } }))} /> },
-            { title: text("实际完成情况或取消原因", "Completion details or cancellation reason"), render: (_: unknown, row: CrmCustomerHandoffScope["tasks"][number]) => {
-              const value = draft.tasks[`${row.kind}:${row.id}`];
-              return value.decision === "completed" || value.decision === "cancelled" ? <Input maxLength={240} disabled={locked} value={value.note}
-                aria-label={`${row.title} ${text("处置说明", "decision note")}`} onChange={event => edit(current => ({ ...current, tasks: {
-                  ...current.tasks, [`${row.kind}:${row.id}`]: { ...value, note: event.target.value }
-                } }))} /> : text("按交接后的对象权限核定", "Validated against the object's current access");
-            } }
-          ]} />
-        </ListSection>
-        <label>{text("交接原因", "Handoff reason")}<Input maxLength={240} value={draft.reason} disabled={locked} onChange={event => edit(current => ({ ...current, reason: event.target.value }))} /></label>
-        <ActionButton label={text("核定交接预览", "Review handoff")} disabled={locked || scope.isFetching || !draft.reason.trim()} onAction={inspect} />
-        <ActionButton label={text("重新读取方案", "Reload plan")} disabled={locked} onAction={async () => {
-          const result = await scope.refetch(); if (result.error || !result.data) throw Error("CRM handoff refresh failed");
-          if (active.current) { setDraft(start(result.data)); setPreview(undefined); setDirty(false); }
-        }} />
-        {preview && <section>
-          <p>{text("接收资格已核定", "Recipients validated")}：{preview.members.map(row => row.displayName).join("、")}</p>
-          <p>{text("仅保留商机投影", "Limited opportunity projections")}：{preview.projectedOpportunities.map(id => preview.scope.opportunities.find(row => row.id === id)!.title).join("、") || text("无", "None")}</p>
-          <ConfirmAction label={text("确认交接", "Confirm handoff")} prompt={text("按此预览交接全部选定对象？当前负责人可能立即失去相应读取权。", "Apply this plan? Current owners may immediately lose access.")}
-            disabled={locked || scope.isFetching} onConfirm={commit} />
-        </section>}
-      </>}
+        <div className="crm-uxd-detail-grid">
+          <div className="crm-uxd-main-col">
+            <section className="crm-uxd-card" aria-label={text("交接范围", "Handoff scope")}>
+              <h3 className="crm-uxd-card-title">{text("交接范围", "Handoff scope")}</h3>
+              <div className="crm-uxd-form-grid">
+                <label className="crm-uxd-field">
+                  <span>{text("查找接收人", "Find a recipient")}</span>
+                  <Input maxLength={80} value={search} disabled={locked} placeholder={text("输入姓名筛选候选成员", "Filter candidates")} onChange={event => { setSearch(event.target.value); setAfter(undefined); }} />
+                </label>
+                <label className="crm-uxd-field">
+                  <span>{text("交接后的客户负责人", "Customer owner after handoff")}</span>
+                  <Select value={draft.customerOwnerId} options={options} disabled={locked} style={{ width: "100%" }}
+                    onChange={value => edit(current => ({ ...current, customerOwnerId: value }))} />
+                </label>
+              </div>
+              {(candidates.error || candidates.data?.next || after) && <div className="crm-uxd-toolbar">
+                {candidates.error && <Alert type="warning" title={text("接收人列表暂不可用", "Recipient list unavailable")} />}
+                {candidates.data?.next && <Button size="small" disabled={locked} onClick={() => setAfter(candidates.data?.next)}>{text("下一批成员", "More members")}</Button>}
+                {after && <Button size="small" disabled={locked} onClick={() => setAfter(undefined)}>{text("首批成员", "First members")}</Button>}
+              </div>}
+              <ListSection title={text("商机管理归属", "Opportunity ownership")}>
+                <Table rowKey="id" size="small" pagination={false} scroll={{ x: "max-content" }} dataSource={scope.data.opportunities} columns={[
+                  { title: text("商机", "Opportunity"), render: (_: unknown, row: CrmCustomerHandoffScope["opportunities"][number]) => <DataTableText primary={row.title}
+                    secondary={row.status === "open" ? text("开放", "Open") : row.status === "won" ? text("已赢单，保留关闭快照", "Won; closing snapshot retained") : text("已失单，保留关闭快照", "Lost; closing snapshot retained")} /> },
+                  { title: text("交接后的负责人", "Owner after handoff"), render: (_: unknown, row: CrmCustomerHandoffScope["opportunities"][number]) => <Select
+                    aria-label={`${row.title} ${text("负责人", "owner")}`} options={options} value={draft.opportunityOwners[row.id]} disabled={locked} style={{ minWidth: 160 }}
+                    onChange={value => edit(current => ({ ...current, opportunityOwners: { ...current.opportunityOwners, [row.id]: value } }))} /> },
+                  { title: text("保留商机时的关系范围", "Limited relationship access"), render: (_: unknown, row: CrmCustomerHandoffScope["opportunities"][number]) =>
+                    <DataTableText primary={row.contacts.map(contact => contact.displayName).join("、") || text("客户名称", "Customer name")}
+                      secondary={row.points.map(point => point.value).join("、") || text("未指定联系点", "No selected contact points")} /> }
+                ]} />
+              </ListSection>
+              <ListSection title={text("未完待办逐项处置", "Pending task decisions")}>
+                <Table rowKey={row => `${row.kind}:${row.id}`} size="small" pagination={false} scroll={{ x: "max-content" }} dataSource={scope.data.tasks} columns={[
+                  { title: text("待办", "Task"), render: (_: unknown, row: CrmCustomerHandoffScope["tasks"][number]) => <DataTableText primary={row.title}
+                    secondary={row.kind === "customer" ? text("客户待办", "Customer task") : scope.data!.opportunities.find(item => item.id === row.opportunityId)?.title} /> },
+                  { title: text("处置", "Decision"), render: (_: unknown, row: CrmCustomerHandoffScope["tasks"][number]) => <Select<Decision>
+                    aria-label={`${row.title} ${text("处置", "decision")}`} options={decisionOptions} value={draft.tasks[`${row.kind}:${row.id}`].decision} disabled={locked} style={{ minWidth: 168 }}
+                    onChange={decision => edit(current => ({ ...current, tasks: { ...current.tasks, [`${row.kind}:${row.id}`]: { decision, note: "" } } }))} /> },
+                  { title: text("实际完成情况或取消原因", "Completion details or cancellation reason"), render: (_: unknown, row: CrmCustomerHandoffScope["tasks"][number]) => {
+                    const value = draft.tasks[`${row.kind}:${row.id}`];
+                    return value.decision === "completed" || value.decision === "cancelled" ? <Input maxLength={240} disabled={locked} value={value.note}
+                      aria-label={`${row.title} ${text("处置说明", "decision note")}`} onChange={event => edit(current => ({ ...current, tasks: {
+                        ...current.tasks, [`${row.kind}:${row.id}`]: { ...value, note: event.target.value }
+                      } }))} /> : <span className="crm-uxd-note">{text("按交接后的对象权限核定", "Validated against the object's current access")}</span>;
+                  } }
+                ]} />
+              </ListSection>
+              <label className="crm-uxd-field">
+                <span>{text("交接原因", "Handoff reason")}</span>
+                <Input maxLength={240} value={draft.reason} disabled={locked} placeholder={text("填写交接原因（核定预览前必填）", "Enter handoff reason")} onChange={event => edit(current => ({ ...current, reason: event.target.value }))} />
+              </label>
+              <div className="crm-uxd-toolbar" style={{ justifyContent: "space-between", paddingTop: 4 }}>
+                <span className="crm-uxd-note">{text("预览只核对接收资格和影响范围。", "Preview validates recipient eligibility and impact scope only.")}</span>
+                <div className="crm-uxd-toolbar">
+                  <ActionButton variant="secondary" label={text("重新读取方案", "Reload plan")} disabled={locked} onAction={async () => {
+                    const result = await scope.refetch(); if (result.error || !result.data) throw Error("CRM handoff refresh failed");
+                    if (active.current) { setDraft(start(result.data)); setPreview(undefined); setDirty(false); }
+                  }} />
+                  <ActionButton label={text("核定交接预览", "Review handoff")} disabled={locked || scope.isFetching || !draft.reason.trim()} onAction={inspect} />
+                </div>
+              </div>
+            </section>
+          </div>
+          <aside className="crm-uxd-side-col" aria-label={text("交接摘要", "Handoff summary")}>
+            <section className="crm-uxd-card">
+              <h3 className="crm-uxd-card-title">{text("负责人变化", "Owner change")}</h3>
+              <div className="crm-uxd-owner-transfer">
+                <div className="crm-uxd-owner-node">
+                  <span className="uxd-symbol" data-shape="circle" aria-hidden="true">
+                    {(choices.get(scope.data.customer.ownerId) ?? scope.data.customer.ownerId).slice(0, 1)}
+                  </span>
+                  <strong>{choices.get(scope.data.customer.ownerId) ?? scope.data.customer.ownerId}</strong>
+                </div>
+                <span className="crm-uxd-owner-arrow" aria-hidden="true">→</span>
+                <div className="crm-uxd-owner-node">
+                  <span className="uxd-symbol" data-shape="circle" data-tone="violet" aria-hidden="true">
+                    {(choices.get(draft.customerOwnerId) ?? draft.customerOwnerId).slice(0, 1)}
+                  </span>
+                  <strong>{choices.get(draft.customerOwnerId) ?? draft.customerOwnerId}</strong>
+                </div>
+              </div>
+              <p className="crm-uxd-note">{text("接收资格以交接预览为准。", "Recipient eligibility is confirmed during preview.")}</p>
+            </section>
+            <section className="crm-uxd-card">
+              <h3 className="crm-uxd-card-title">{text("本次涉及", "Impact summary")}</h3>
+              <ul className="crm-uxd-kv-list">
+                <li className="crm-uxd-kv-row"><span>{text("客户", "Customer")}</span><strong>{text("1 家", "1")}</strong></li>
+                <li className="crm-uxd-kv-row"><span>{text("商机", "Opportunities")}</span><strong>{text(`${scope.data.opportunities.length} 项`, String(scope.data.opportunities.length))}</strong></li>
+                <li className="crm-uxd-kv-row"><span>{text("未完待办", "Pending tasks")}</span><strong>{text(`${scope.data.tasks.length} 项`, String(scope.data.tasks.length))}</strong></li>
+              </ul>
+            </section>
+            {preview && <section className="crm-uxd-card" aria-label={text("交接预览确认", "Confirmed preview")}>
+              <h3 className="crm-uxd-card-title">{text("交接预览已核定", "Preview verified")}</h3>
+              <p className="crm-uxd-note">{text("接收资格已核定", "Recipients validated")}：{preview.members.map(row => row.displayName).join("、")}</p>
+              <p className="crm-uxd-note">{text("仅保留商机投影", "Limited opportunity projections")}：{preview.projectedOpportunities.map(id => preview.scope.opportunities.find(row => row.id === id)!.title).join("、") || text("无", "None")}</p>
+              <ConfirmAction label={text("确认交接", "Confirm handoff")} prompt={text("按此预览交接全部选定对象？当前负责人可能立即失去相应读取权。", "Apply this plan? Current owners may immediately lose access.")}
+                disabled={locked || scope.isFetching} onConfirm={commit} />
+            </section>}
+          </aside>
+        </div>
+      </div>}
     </QueryState>}
   </CorePage>;
 }

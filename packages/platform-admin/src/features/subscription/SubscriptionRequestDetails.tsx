@@ -1,12 +1,18 @@
-import { Space, Tag } from "antd";
-import { ListSection, Table } from "../../components/ui";
+import { Space } from "antd";
+import { DataTableStatus, ListSection, Table, type DataTableStatusTone } from "../../components/ui";
 import { RecordFacts } from "../../components/RecordFacts";
-import type { SubscriptionRequestRecord } from "@rental-os/platform-contracts/subscription";
+import { SubscriptionRequestStatus, type SubscriptionRequestRecord } from "@rental-os/platform-contracts/subscription";
 import { useLocale } from "../../app/locale";
-import { formatMoney, formatSubscriptionDate, PLAN_LABEL, REQUEST_STATUS_LABEL, REQUEST_STATUS_TONE, REQUEST_TYPE_LABEL } from "./subscriptionLabels";
+import { formatMoney, formatSubscriptionDate, PLAN_LABEL, REQUEST_STATUS_LABEL, REQUEST_TYPE_LABEL } from "./subscriptionLabels";
 import { useSubscriptionCategoryLabels } from "./useSubscriptionCategoryLabels";
 
 type RequestDetails = SubscriptionRequestRecord & { moduleIntent?: string[]; contactName?: string; contactPhone?: string; note?: string };
+const STATUS_TONE: Record<SubscriptionRequestStatus, DataTableStatusTone> = {
+  [SubscriptionRequestStatus.Pending]: "warning",
+  [SubscriptionRequestStatus.Processed]: "success",
+  [SubscriptionRequestStatus.Rejected]: "error",
+  [SubscriptionRequestStatus.Cancelled]: "neutral",
+};
 
 /** The tenant and platform views share the same public request facts; internal notes are never inferred. */
 export function SubscriptionRequestDetails({ request, timeZone }: { request: RequestDetails; timeZone?: string }) {
@@ -15,7 +21,7 @@ export function SubscriptionRequestDetails({ request, timeZone }: { request: Req
   return <Space orientation="vertical" size={16} style={{ width: "100%" }}>
     <RecordFacts items={[
       { key: "type", label: "申请类型", value: t(REQUEST_TYPE_LABEL[request.type]) },
-      { key: "status", label: "状态", value: <Tag color={REQUEST_STATUS_TONE[request.status]}>{t(REQUEST_STATUS_LABEL[request.status])}</Tag> },
+      { key: "status", label: "状态", value: <DataTableStatus variant="soft" tone={STATUS_TONE[request.status] ?? "neutral"}>{t(REQUEST_STATUS_LABEL[request.status])}</DataTableStatus> },
       { key: "target", label: "目标套餐", value: request.targetPlan ? t(PLAN_LABEL[request.targetPlan]) : t("不变更套餐 / 咨询意向") },
       { key: "amount", label: "实际办理金额", value: t(formatMoney(request.handledAmount)) },
       { key: "id", label: "申请编号", value: request.id, wide: true },
@@ -29,7 +35,7 @@ export function SubscriptionRequestDetails({ request, timeZone }: { request: Req
     <ListSection title={t("处理过程")}>
       {request.timeline?.length ? <Table rowKey={row => row.key} dataSource={request.timeline.map((item, index) => ({ ...item, key: `${item.at}-${index}` }))} pagination={{ defaultPageSize: 10 }} columns={[
         { title: t("时间"), dataIndex: "at", render: value => formatSubscriptionDate(value, timeZone, t) },
-        { title: t("状态"), dataIndex: "status", render: (value: SubscriptionRequestRecord["status"]) => <Tag color={REQUEST_STATUS_TONE[value]}>{t(REQUEST_STATUS_LABEL[value])}</Tag> },
+        { title: t("状态"), dataIndex: "status", render: (value: SubscriptionRequestRecord["status"]) => <DataTableStatus variant="soft" tone={STATUS_TONE[value] ?? "neutral"}>{t(REQUEST_STATUS_LABEL[value])}</DataTableStatus> },
         { title: t("说明"), dataIndex: "note", render: value => value || "—" },
       ]} /> : <span className="text-meta">{t("暂无处理过程记录")}</span>}
     </ListSection>

@@ -14,6 +14,7 @@ import { CRM_CORE_ID, CrmCustomerSchema, CrmLeadSchema, CrmIdSchema, ChangeCrmMa
   type CrmManualActivityVersion, type CrmManualActivityScope, type CrmManualActivityReceipt } from "@rental-os/crm-core/contracts";
 import { CrmOpportunityDetailSchema } from "@rental-os/crm-core/opportunity-contracts";
 import { CrmActivityAttachments } from "./activity-attachments";
+import "./crm-admin.css";
 
 const readPermissions = [{ resource: "customer", action: "read" }, { resource: "activity", action: "read" }];
 const storage = () => { try { return window.localStorage; } catch { return undefined; } };
@@ -200,49 +201,60 @@ function ManualActivities({ scope, customerId, tenantId, userId }: {
         {context.data?.archived && <Alert type="info" title={text("客户已归档，仅可读取历史活动", "The customer is archived; activities are read-only")} />}
         {scope.objectType === "lead" && context.data?.readOnly && !context.data.archived &&
           <Alert type="info" title={text("线索已无效或转化，仅可读取原活动及附件", "This lead is invalid or converted; its activities and attachments are read-only")} />}
-        <Select<"active" | "all"> aria-label={text("活动状态", "Activity status")} value={includeRevoked ? "all" : "active"} disabled={busy || Boolean(draft)}
-          options={[{ value: "active", label: text("有效活动", "Active activities") }, { value: "all", label: text("包含撤销活动", "Include revoked activities") }]}
-          onChange={value => { setIncludeRevoked(value === "all"); setBefore(undefined); }} />
-        {context.data?.archived && <Button disabled={busy || Boolean(draft) || includeArchived} onClick={() => { setIncludeArchived(true); setBefore(undefined); }}>
-          {text("读取归档历史", "Read archived history")}</Button>}
-        <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
-          <ListSection title={text("活动记录", "Activities")}><Table<CrmManualActivity> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false} columns={[
-            { title: text("类型", "Type"), render: (_, row) => kindName(row.kind) },
-            { title: text("发生时间", "Occurred"), render: (_, row) => at(row.occurredAt) },
-            { title: text("沟通摘要", "Summary"), dataIndex: "summary" },
-            { title: text("参与者", "Participants"), render: (_, row) => row.participants.join("、") || "—" },
-            { title: text("状态", "Status"), render: (_, row) => <DataTableStatus tone={row.revoked ? "neutral" : "success"}>{row.revoked ? text("已撤销", "Revoked") : text("有效", "Active")}</DataTableStatus> },
-            { title: text("操作", "Actions"), render: (_, row) => <>
-              <Button disabled={busy || Boolean(draft)} onClick={() => { setSelected(row.id); setHistoryBefore(undefined); }}>{text("版本历史", "History")}</Button>
-              {canReadAttachments && <Button disabled={busy || Boolean(draft) || query.isFetching}
-                onClick={() => setAttachmentOf(row.id)}>{text("附件", "Attachments")}</Button>}
-              {!row.revoked && !context.data?.readOnly && can("update") && <>
-                <Button disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "correct", activity: row })}>{text("修正摘要", "Correct summary")}</Button>
-                <Button disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "revoke", activity: row })}>{text("撤销", "Revoke")}</Button>
-              </>}
-            </> }
-          ]} /></ListSection>
-          {before && <Button disabled={busy || Boolean(draft)} onClick={() => setBefore(undefined)}>{text("第一页", "First page")}</Button>}
-          {query.data?.next && <Button disabled={busy || Boolean(draft)} onClick={() => setBefore(query.data?.next)}>{text("更早活动", "Earlier activities")}</Button>}
-        </QueryState>
+        <div className="crm-uxd-stack">
+          <div className="crm-uxd-toolbar">
+            <Select<"active" | "all"> aria-label={text("活动状态", "Activity status")} value={includeRevoked ? "all" : "active"} disabled={busy || Boolean(draft)}
+              options={[{ value: "active", label: text("有效活动", "Active activities") }, { value: "all", label: text("包含撤销活动", "Include revoked activities") }]}
+              onChange={value => { setIncludeRevoked(value === "all"); setBefore(undefined); }} />
+            {context.data?.archived && <Button disabled={busy || Boolean(draft) || includeArchived} onClick={() => { setIncludeArchived(true); setBefore(undefined); }}>
+              {text("读取归档历史", "Read archived history")}</Button>}
+          </div>
+          <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
+            <ListSection title={text("活动记录", "Activities")}><Table<CrmManualActivity> rowKey="id" size="small" scroll={{ x: "max-content" }} dataSource={query.data?.rows ?? []} pagination={false} columns={[
+              { title: text("类型", "Type"), render: (_, row) => kindName(row.kind) },
+              { title: text("发生时间", "Occurred"), render: (_, row) => at(row.occurredAt) },
+              { title: text("沟通摘要", "Summary"), dataIndex: "summary" },
+              { title: text("参与者", "Participants"), render: (_, row) => row.participants.join("、") || "—" },
+              { title: text("状态", "Status"), render: (_, row) => <DataTableStatus variant="soft" tone={row.revoked ? "neutral" : "success"}>{row.revoked ? text("已撤销", "Revoked") : text("有效", "Active")}</DataTableStatus> },
+              { title: text("操作", "Actions"), render: (_, row) => <span className="crm-uxd-row-actions">
+                <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={busy || Boolean(draft)} onClick={() => { setSelected(row.id); setHistoryBefore(undefined); }}>{text("版本历史", "History")}</Button>
+                {canReadAttachments && <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={busy || Boolean(draft) || query.isFetching}
+                  onClick={() => setAttachmentOf(row.id)}>{text("附件", "Attachments")}</Button>}
+                {!row.revoked && !context.data?.readOnly && can("update") && <>
+                  <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "correct", activity: row })}>{text("修正摘要", "Correct summary")}</Button>
+                  <Button type="link" danger size="small" style={{ paddingInline: 0 }} disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "revoke", activity: row })}>{text("撤销", "Revoke")}</Button>
+                </>}
+              </span> }
+            ]} /></ListSection>
+            {(before || query.data?.next) && <div className="crm-uxd-pager">
+              {before && <Button disabled={busy || Boolean(draft)} onClick={() => setBefore(undefined)}>{text("第一页", "First page")}</Button>}
+              {query.data?.next && <Button disabled={busy || Boolean(draft)} onClick={() => setBefore(query.data?.next)}>{text("更早活动", "Earlier activities")}</Button>}
+            </div>}
+          </QueryState>
+        </div>
       </QueryState>
       {attachmentActivity && !draft && <CrmActivityAttachments key={attachmentActivity.id} activityId={attachmentActivity.id}
         tenantId={tenantId} userId={userId} readOnly={Boolean(attachmentActivity.revoked || context.data?.readOnly)}
         close={() => setAttachmentOf(undefined)} />}
-      {draft && <FormSection title={draft.action === "create" ? text("登记已发生的活动", "Record an activity") : draft.action === "correct" ? text("修正活动摘要", "Correct summary") : text("撤销活动", "Revoke activity")}>
-        {draft.action === "create" && <>
-          <Form.Item name="kind" label={text("活动类型", "Type")} rules={[{ required: true }]}><Select disabled={disabled || editor.busy}
-            options={["call", "meeting", "communication"].map(value => ({ value, label: kindName(value as CrmManualActivity["kind"]) }))} /></Form.Item>
-          <Form.Item name="occurredAt" label={text("发生时间（本机时区）", "Occurred at (your local time)")} rules={[{ required: true },
-            { validator: async (_, value: string) => { const time = new Date(value); if (!Number.isFinite(time.valueOf()) || time > new Date()) throw Error(text("请输入已发生的时间", "Enter a time in the past")); } }]}>
-            <Input type="datetime-local" disabled={disabled || editor.busy} /></Form.Item>
-          <Form.Item name="participantsText" label={text("参与者（逗号分隔）", "Participants (comma-separated)")}><Input maxLength={2420} disabled={disabled || editor.busy} /></Form.Item>
-        </>}
-        {draft.action !== "revoke" && <Form.Item name="summary" label={text("沟通摘要", "Summary")} rules={[{ required: true, whitespace: true, max: 1000 }]}>
-          <Input maxLength={1000} disabled={disabled || editor.busy} /></Form.Item>}
-        {draft.action !== "create" && <Form.Item name="reason" label={text("修改原因", "Reason")} rules={[{ required: true, whitespace: true, max: 240 }]}>
-          <Input maxLength={240} disabled={disabled || editor.busy} /></Form.Item>}
-      </FormSection>}
+      {draft && <div className="crm-uxd-card" style={{ marginTop: 16 }}>
+        <FormSection title={draft.action === "create" ? text("登记已发生的活动", "Record an activity") : draft.action === "correct" ? text("修正活动摘要", "Correct summary") : text("撤销活动", "Revoke activity")}>
+          <div className="crm-uxd-form-grid">
+            {draft.action === "create" && <>
+              <Form.Item name="kind" label={text("活动类型", "Type")} rules={[{ required: true }]}><Select disabled={disabled || editor.busy}
+                options={["call", "meeting", "communication"].map(value => ({ value, label: kindName(value as CrmManualActivity["kind"]) }))} /></Form.Item>
+              <Form.Item name="occurredAt" label={text("发生时间 · 本机时区", "Occurred at (your local time)")} rules={[{ required: true },
+                { validator: async (_, value: string) => { const time = new Date(value); if (!Number.isFinite(time.valueOf()) || time > new Date()) throw Error(text("请输入已发生的时间", "Enter a time in the past")); } }]}>
+                <Input type="datetime-local" disabled={disabled || editor.busy} /></Form.Item>
+              <Form.Item className="crm-uxd-form-full" name="participantsText" label={text("参与者（逗号分隔）", "Participants (comma-separated)")}><Input maxLength={2420} disabled={disabled || editor.busy} /></Form.Item>
+            </>}
+            {draft.action !== "revoke" && <Form.Item className="crm-uxd-form-full" name="summary" label={text("沟通摘要", "Summary")} rules={[{ required: true, whitespace: true, max: 1000 }]}>
+              <Input.TextArea rows={3} maxLength={1000} disabled={disabled || editor.busy} /></Form.Item>}
+            {draft.action !== "create" && <Form.Item className="crm-uxd-form-full" name="reason" label={text("修改原因", "Reason")} rules={[{ required: true, whitespace: true, max: 240 }]}>
+              <Input maxLength={240} disabled={disabled || editor.busy} /></Form.Item>}
+          </div>
+          {draft.action === "create" && <p className="crm-uxd-note">{text("这条记录不会自动完成今天的跟进待办。", "Recording an activity does not automatically complete pending follow-up tasks.")}</p>}
+        </FormSection>
+      </div>}
       {selected && <QueryState loading={history.isPending} error={history.error} onRetry={() => history.refetch()}>
         <ListSection title={text("版本历史", "Version history")}><Table<CrmManualActivityVersion> rowKey={row => String(row.activity.revision)} dataSource={history.data?.entries ?? []} pagination={false} columns={[
           { title: text("版本", "Revision"), render: (_, row) => row.activity.revision },
