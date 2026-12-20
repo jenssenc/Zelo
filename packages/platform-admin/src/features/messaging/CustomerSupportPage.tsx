@@ -97,7 +97,9 @@ function SupportWorkspace({ renderHeader }: TenantMessagingPageProps) {
   };
   const current = detail.data;
   const storageError = (emails.error as { response?: { data?: { message?: string } } } | undefined)?.response?.data?.message;
-  const heading = { title: t("客服中心"), description: t("邮件客诉"), tools: <>
+  const heading = { title: t("客服中心"), description: t("邮件客诉"), toolsPlacement: "view" as const,
+    view: <span className={styles.sectionTab}><strong>{t("客诉邮件")}</strong><em>{emails.data?.total ?? 0}</em></span>,
+    tools: <>
       <Button icon={<SlidersHorizontal size={14} />} onClick={() => navigate("/tenant/integrations")}>{t("邮箱配置")}</Button>
       <ActionButton label={t("同步邮件")} intent="refresh" variant="primary" pending={sync.isPending} disabled={!emails.data?.receiverConfigured}
         onAction={() => sync.mutateAsync()} />

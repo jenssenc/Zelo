@@ -342,8 +342,8 @@ function TenantIntegrationsContent() {
           <Segmented iconOnly aria-label={t("视图切换")} value={layout}
             onChange={value => setLayout(value as "cards" | "list")}
             options={[
-              { value: "cards", icon: <LayoutGrid size={15} />, label: t("卡片视图") },
-              { value: "list", icon: <List size={15} />, label: t("列表视图") },
+              { value: "cards", label: <span title={t("卡片视图")} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}><LayoutGrid size={15} aria-hidden="true" /><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>{t("卡片视图")}</span></span> },
+              { value: "list", label: <span title={t("列表视图")} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}><List size={15} aria-hidden="true" /><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>{t("列表视图")}</span></span> },
             ]} />
         </div>
       </div>

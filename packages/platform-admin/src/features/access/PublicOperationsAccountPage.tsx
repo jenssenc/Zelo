@@ -200,15 +200,15 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
               { label: t("租户基础角色"), value: row.roleNames.join("、") || t("未分配") }, ...(business ? [{ label: t("可访问空间"), value: business.renderAccess(row) }] : [])]} />,
             actions: (row, close) => <><Button onClick={() => close(() => openEditor(row))}>{t("编辑授权")}</Button>
               <Button onClick={() => close(() => confirmReset(row))}>{t("重置密码")}</Button></>,
-          }} scroll={{ x: 1120 }} columns={[
-          { title: t("账号"), width: 190, render: (_, record) => <span className={accessStyles.accountIdentity}>
+          }} scroll={{ x: "max-content" }} columns={[
+          { title: t("账号"), width: 220, render: (_, record) => <span className={accessStyles.accountIdentity}>
             {record.id === currentUserId ? <img alt="" src={ADMIN_DEFAULT_USER_AVATAR} /> : <span aria-hidden="true">{Array.from(record.displayName || record.account)[0]}</span>}
-            <DataTableText primary={<>{record.displayName}{record.id === currentUserId && <small>{t("我")}</small>}</>} secondary={record.account} /></span> },
-          { title: t("手机"), dataIndex: "phone", width: 140, render: listPhone },
-          { title: t("归属组织"), dataIndex: "organizationName", width: 160, render: value => value || t("未分配") },
-          { title: t("租户基础角色"), dataIndex: "roleNames", width: 180, render: (values: string[]) => values.join("、") || t("未分配") },
-          ...(business ? [{ title: t("可访问空间"), width: 250, render: (_: unknown, record: SystemUserRow) => business.renderAccess(record) }] : []),
-          { title: t("启用"), width: 100, render: (_, record) => <span className={accessStyles.enabled}><Switch aria-label={`${record.displayName} · ${t("启用")}`} checked={record.isActive} disabled={record.id === currentUserId} loading={toggleStatus.isPending} onChange={isActive => toggleStatus.mutate({ id: record.id, isActive })} />{record.id === currentUserId && <LockKeyhole size={14} aria-hidden="true" />}</span> },
+            <DataTableText primary={<span className={accessStyles.accountNameRow}><span>{record.displayName}</span>{record.id === currentUserId && <small>{t("我")}</small>}</span>} secondary={record.account} /></span> },
+          { title: t("手机"), dataIndex: "phone", width: 120, render: listPhone },
+          { title: t("归属组织"), dataIndex: "organizationName", width: 180, render: value => value || t("未分配") },
+          { title: t("租户基础角色"), dataIndex: "roleNames", width: 140, render: (values: string[]) => values.join("、") || t("未分配") },
+          ...(business ? [{ title: t("可访问空间"), width: 210, render: (_: unknown, record: SystemUserRow) => business.renderAccess(record) }] : []),
+          { title: t("启用"), width: 88, render: (_, record) => <span className={accessStyles.enabled}><Switch aria-label={`${record.displayName} · ${t("启用")}`} checked={record.isActive} disabled={record.id === currentUserId} loading={toggleStatus.isPending} onChange={isActive => toggleStatus.mutate({ id: record.id, isActive })} />{record.id === currentUserId && <LockKeyhole size={14} aria-hidden="true" />}</span> },
           { title: t("操作"), fixed: "right", render: (_, record) => <DataTableRowActions primary={{ id: "edit", label: t("编辑授权"), presentation: "link", icon: Pencil, onSelect: () => openEditor(record) }} details={() => openEditor(record)} detailLabel={t("编辑授权")} menuLabel={record.account + " · " + t("更多操作")} actions={[{ id: "reset", label: t("重置密码"), icon: KeyRound, onSelect: () => confirmReset(record) }]} /> },
         ]} />
       </ListSection>

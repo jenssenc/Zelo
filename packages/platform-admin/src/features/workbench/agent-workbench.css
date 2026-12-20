@@ -545,7 +545,7 @@
   content: ""; position: absolute; inset: 0 7px; background: var(--role-fill); opacity: 0;
   z-index: -1; border-radius: var(--rental-ui-radius-button); pointer-events: none;
 }
-.agent-quick-roles button:is(:hover,:focus-visible,:active)::after { opacity: .6; }
+.agent-quick-roles button:is(:hover,:focus-visible,:active)::after { opacity: 1; }
 .agent-quick-roles button:is(:hover,:focus-visible,:active) strong,
 .agent-quick-roles button:is(:hover,:focus-visible,:active) > :is(span:last-child, svg:last-child) { color: var(--role-ink); }
 :root:not([data-reduced-motion="true"]) .agent-quick-roles button::after { transition: opacity .18s; }
@@ -579,18 +579,20 @@
   }
 }
 .agent-quick-links img { width: 32%; max-width: 116px; height: auto; border-radius: var(--rental-ui-radius-button); }
-@container (max-width: 900px) {
+@container (min-width: 581px) and (max-width: 900px) {
   .agent-quick-roles { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0,1fr)); }
   .agent-quick-roles button:nth-child(odd)::before { display: none; }
+}
+@container (max-width: 900px) {
   .agent-welcome { min-height: 116px; }
   .agent-welcome::before { background-size: 48% auto; }
   .agent-welcome > div { max-width: 55%; }
 }
 @container (max-width: 580px) {
-  .agent-welcome::before { background-position: right 7px; background-size: 47% auto; }
+  .agent-welcome::before { background-position: right 7px; background-size: 45% auto; }
   .agent-welcome { min-height: 110px; padding: 9px 0 14px; align-items: start; }
   .agent-welcome > div { max-width: 100%; width: 100%; }
-  .agent-welcome h1 { font-size: 21px; max-width: 53%; gap: 5px; margin-bottom: 19px; }
+  .agent-welcome h1 { font-size: 20px; max-width: 66%; gap: 5px; margin-bottom: 19px; }
   .agent-welcome h1 img { width: 25px; }
   .agent-welcome-actions { font-size: 13px; }
   .agent-quick-roles { grid-template-columns: none; grid-auto-flow: column; padding: 10px 2px; }

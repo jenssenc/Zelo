@@ -12,7 +12,7 @@
 .failure { margin: 0; color: var(--danger); font-size: 13px; line-height: 20px; }
 @media (max-width: 480px) { .email { min-height: 400px; } .messageHeading { flex-wrap: wrap; } }
 .subject { display: block; max-width: 28ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.drawer :global(.arc-drawer-footer) { display: flex; justify-content: flex-end; margin-top: 20px; border-top: 1px solid var(--border); }
+.drawer :global(.arc-drawer-footer) { display: flex; justify-content: flex-end; }
 .drawer :global(.arc-drawer-footer) button { min-width: 124px; }
 .phoneFilters { display: grid; gap: 12px; min-width: 0; }
 .phoneFilters > :first-child { width: 100%; }

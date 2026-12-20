@@ -5,7 +5,8 @@
 .accountSummary span:last-of-type::before { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--rental-status-success-ink); margin-inline-end: var(--space-2); vertical-align: middle; content: ''; }
 .accountIdentity { min-height: 44px; }
 .accountIdentity > :first-child { display: grid; place-items: center; flex: none; border-radius: 50%; width: 32px; height: 32px; color: var(--text-secondary); background: var(--surface-muted); font-weight: 500; }
-.accountIdentity small { display: inline-block; padding: 1px 6px; margin-inline-start: var(--space-2); border-radius: 5px; font-size: var(--rental-list-secondary-size); background: var(--surface-muted); color: var(--text-secondary); }
+.accountNameRow { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+.accountIdentity small { display: inline-flex; align-items: center; flex: none; white-space: nowrap; padding: 1px 6px; border-radius: 5px; font-size: var(--rental-list-secondary-size); line-height: 16px; background: var(--surface-muted); color: var(--text-secondary); }
 .enabled { color: var(--text-muted); }
 .matrixWorkspace { container: permission-matrix / inline-size; min-width: 0; }
 .matrix { --matrix-label: var(--matrix-label-default); --matrix-role: var(--matrix-role-default); }

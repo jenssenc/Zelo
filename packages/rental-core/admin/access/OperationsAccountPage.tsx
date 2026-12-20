@@ -114,8 +114,8 @@ function RentalAccountContents({ assertCore, ...props }: Omit<ComponentProps<typ
     renderAccess(record) {
       const accessible = memberRows.filter(member => member.userId === record.id && member.isActive);
       const names = accessible.map(member => workspaceMap.get(member.workspaceId)?.name ?? member.workspaceId);
-      return names.length ? <Space size={6}><Building2 size={15} aria-hidden="true" />{names[0]}
-        {names.length > 1 && <Tooltip title={names.join("、")}><Tag tabIndex={0} aria-label={names.join("、")}>+{names.length - 1}</Tag></Tooltip>}</Space>
+      return names.length ? <Space size={6} style={{ flexWrap: "nowrap", whiteSpace: "nowrap" }}><Building2 size={15} style={{ flexShrink: 0 }} aria-hidden="true" /><span>{names[0]}</span>
+        {names.length > 1 && <Tooltip title={names.join("、")}><Tag tabIndex={0} aria-label={names.join("、")} style={{ marginInlineEnd: 0, whiteSpace: "nowrap", flexShrink: 0 }}>+{names.length - 1}</Tag></Tooltip>}</Space>
         : <Typography.Text type="secondary">{t("未授权")}</Typography.Text>;
     },
     editorSection({ editing, currentUserId, activeRoles, roles, classNames }) {

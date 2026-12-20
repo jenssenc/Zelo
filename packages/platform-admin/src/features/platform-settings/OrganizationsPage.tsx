@@ -214,7 +214,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
     </div>}
     <QueryState loading={organizations.isLoading} error={organizations.error} onRetry={() => organizations.refetch({ throwOnError: true })}>
       <Table<TreeRow>
-        toolbar={<div className={styles.toolbar}>
+        toolbar={<>
           <SearchField label={t("搜索组织名称或编码")} placeholder={en ? "Search name or code" : "搜索组织名称或编码"} value={keyword} onValueChange={setKeyword} />
           <Select aria-label={en ? "Organization type" : "组织类型"} value={typeFilter} style={{ width: 136 }}
             onChange={setTypeFilter}
@@ -232,7 +232,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
               { value: "enabled", label: en ? "Enabled" : "已启用" },
               { value: "disabled", label: en ? "Disabled" : "已停用" },
             ]} />
-        </div>}
+        </>}
         rowKey="id"
         onRefresh={() => organizations.refetch({ throwOnError: true })}
         loading={organizations.isLoading}
@@ -267,7 +267,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
           {
             title: t("状态"),
             key: "status",
-            render: (_, record) => <DataTableStatus tone={record.status === "enabled" ? "success" : "neutral"}>
+            render: (_, record) => <DataTableStatus variant="soft" tone={record.status === "enabled" ? "success" : "neutral"}>
               {record.status === "enabled" ? (en ? "Enabled" : "已启用") : (en ? "Disabled" : "已停用")}
             </DataTableStatus>
           },
