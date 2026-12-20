@@ -47,7 +47,7 @@ function PlatformModelWorkspace({ identity, views }: { identity: string; views: 
   const { t } = useLocale(), id = useId();
   const [target, setTarget] = useState("");
   const [selected, setSelected] = useState("");
-  return <Tabs aria-label={t("平台 AI 配置")} items={[
+  return <Tabs className="uxd-section-tabs" aria-label={t("平台 AI 配置")} items={[
     { key: "models", label: t("模型配置"), forceRender: true, children: <section className={styles.stack} aria-label={t("模型配置")}>
       <FormSection title={t("选择平台配置")}>
         <PlatformModelDirectory identity={identity} onSelect={value => { setTarget(value); setSelected(value); }}
@@ -146,7 +146,7 @@ function ProfileHost({ profileId, identity, prices }: { profileId: string; ident
     </div>
     {state.pending && <p role="status">{t("原操作编号")}: <code>{state.pending.operationKey}</code></p>}
     {!canManage && <p role="status">{t("仅可读取，当前没有平台 AI 配置管理权限。")}</p>}
-    <Tabs aria-label={t("所选配置的管理视图")} items={[
+    <Tabs className="uxd-section-tabs" aria-label={t("所选配置的管理视图")} items={[
       { key: "connection", label: t("连接设置"), forceRender: true, children: (state.summary || state.creating)
         ? <ProfileEditor key={JSON.stringify([state.summary, state.creating])} session={session}
           disabled={state.busy || !!state.pending || state.feedback === 'reference_unavailable' || !canManage} />

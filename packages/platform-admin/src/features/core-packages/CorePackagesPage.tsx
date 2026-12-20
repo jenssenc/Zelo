@@ -2,8 +2,8 @@
  * 未授权租户在挂载查询前拒绝。 */
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Blocks } from "lucide-react";
-import type { CoreRegisteredSummary } from "@rental-os/core-contracts";
+import { useNavigate } from "react-router-dom";
+import { AlertTriangle, ArrowUpRight, Blocks, Car, CheckCircle2, Compass, Contact, Info, KeyRound, Lock, RefreshCw, Truck } from "lucide-react";
 import { GitHubCoreDiscoveryQuerySchema, type GitHubCoreDiscoveryPage } from "@rental-os/core-contracts/github-discovery";
 import type { GitHubRepositoryCore } from "@rental-os/core-contracts/github-repository";
 import type { GitHubCoreReleasePin } from "@rental-os/core-contracts/github";
@@ -37,46 +37,104 @@ type VersionRow = {
   update: CorePackageUpdateTarget;
 };
 
+function CoreSymbol({ id }: { id: string }) {
+  const lower = id.toLowerCase();
+  if (lower.includes("multimodal")) return <span className="uxd-symbol" data-tone="info"><Truck size={19} aria-hidden /></span>;
+  if (lower.includes("rental")) return <span className="uxd-symbol" data-tone="success"><Car size={19} aria-hidden /></span>;
+  if (lower.includes("crm")) return <span className="uxd-symbol" data-tone="violet"><Contact size={19} aria-hidden /></span>;
+  return <span className="uxd-symbol" data-tone="info"><Blocks size={19} aria-hidden /></span>;
+}
+
 function Availability({ value, en }: { value?: CorePackageAvailability; en: boolean }) {
   const ready = value?.status === "available";
-  return <DataTableText primary={<DataTableStatus tone={ready ? "success" : "warning"}>
+  return <DataTableText primary={<DataTableStatus variant="soft" tone={ready ? "success" : "warning"}>
     {ready ? en ? "Ready" : "就绪" : en ? "Unavailable" : "不可用"}</DataTableStatus>}
     secondary={value?.status === "unavailable" ? value.issues.map(issue => issue.message).join(" · ")
       : !value ? en ? "Deployment evidence is missing" : "缺少部署证据" : undefined} />;
 }
 
-function Catalogue({ data, busy, refresh }: { data: CorePackageCatalogue; busy: boolean; refresh: () => Promise<unknown> }) {
+function Catalogue({ data, onInspectVersions, onOpenDiscover, onOpenPrivate, onOpenCoreAccess }: {
+  data: CorePackageCatalogue;
+  onInspectVersions: () => void;
+  onOpenDiscover: () => void;
+  onOpenPrivate: () => void;
+  onOpenCoreAccess: () => void;
+}) {
   const { locale } = useLocale(), en = locale === "en-US";
   const versions = data.versions.status === "observed" ? data.versions.cores : [];
-  return <section className={ui.panelCard}>
-    <div className={ui.panelHeader}>
-      <div className={ui.panelTitleBlock}>
-        <div className={ui.panelTitleGroup}>
-          <h3 className={ui.panelTitle}>{en ? "Registered Cores" : "当前已注册 Core 目录"}</h3>
-          <span className={ui.panelCount}>{data.registered.length}</span>
-        </div>
-        <p className={ui.panelSubtitle}>{en ? "Registered business Cores and their deployment verification evidence." : "展示当前部署实例已注册的业务 Core、源码发行来源与实际包校验状态。"}</p>
+  return <div className={ui.root}>
+    <div className={ui.sectionHeadingRow}>
+      <div className={ui.sectionHeadingLead}>
+        <h2>{en ? "Current deployment" : "当前部署"}</h2>
+        <span>{data.registered.length} {en ? "business Cores registered" : "个业务 Core 已注册"}</span>
       </div>
+      <Button icon={<KeyRound size={15} />} onClick={onOpenCoreAccess}>{en ? "Tenant access" : "租户授权"}</Button>
     </div>
-    <div className={ui.panelBody}>
-      {data.versions.status === "unavailable" && <Alert type="warning" showIcon title={data.versions.error.message} />}
-      <Table<CoreRegisteredSummary> rowKey="id" dataSource={data.registered} refreshing={busy} onRefresh={refresh}
-        columns={[
-          { key: "core", title: "Core", render: (_, core) => <DataTableText primary={core.name} secondary={core.id} /> },
-          { dataIndex: "version", title: en ? "Registered version" : "注册版本" },
-          { key: "source", title: en ? "Source" : "来源", render: (_, core) => <DataTableText primary={core.source.repository} secondary={<ShortHash value={core.source.commit} label={en ? "Copy commit SHA" : "复制提交哈希"} />} /> },
-          { dataIndex: "license", title: en ? "License" : "许可" },
-          { key: "installation", title: en ? "Package" : "实际包", render: (_, core) => {
-            const version = versions.find(item => item.locked.manifest.id === core.id);
-            return version?.current ? <DataTableText primary={en ? "Verified" : "已校验"} secondary={<ShortHash value={version.current.sha256} label={en ? "Copy SHA-256" : "复制包摘要"} />} />
-              : <DataTableStatus tone="warning">{en ? "Unverified" : "待核验"}</DataTableStatus>;
-          } },
-          { key: "availability", title: en ? "Availability" : "可用状态", render: (_, core) =>
-            <Availability value={versions.find(item => item.locked.manifest.id === core.id)?.availability} en={en} /> }
-        ]}
-        locale={{ emptyText: <Empty description={en ? "No Core is registered in this deployment." : "当前部署尚未注册业务 Core。"} /> }} />
-    </div>
-  </section>;
+    {data.versions.status === "unavailable" && <Alert type="warning" showIcon title={data.versions.error.message} />}
+    {data.registered.length === 0
+      ? <section className={ui.panelCard}><div className={ui.panelBody}><Empty description={en ? "No Core is registered in this deployment." : "当前部署尚未注册业务 Core。"} /></div></section>
+      : <div className={ui.coreCardGrid}>
+        {data.registered.map(core => {
+          const version = versions.find(item => item.locked.manifest.id === core.id);
+          const ready = version?.availability.status === "available";
+          return (
+            <article className={ui.coreCard} key={core.id}>
+              <div className={ui.coreCardTop}>
+                <div className={ui.coreCardLead}>
+                  <CoreSymbol id={core.id} />
+                  <div className={ui.heroIdentity}>
+                    <h3 className={ui.coreCardTitle}>{core.name}</h3>
+                    <span className={ui.coreCardId}>{core.id}</span>
+                  </div>
+                </div>
+                <DataTableStatus variant="soft" tone={ready ? "success" : "warning"}>
+                  {ready ? (en ? "Ready" : "就绪") : (en ? "Unavailable" : "不可用")}
+                </DataTableStatus>
+              </div>
+              <div className={ui.coreCardFacts}>
+                <div className={ui.coreCardFact}>
+                  <span className={ui.coreCardFactLabel}>{en ? "Registered version" : "注册版本"}</span>
+                  <strong className={ui.coreCardFactValue}>v{core.version}</strong>
+                </div>
+                <div className={ui.coreCardFact}>
+                  <span className={ui.coreCardFactLabel}>{en ? "Source" : "来源"}</span>
+                  <span className={ui.coreCardFactValue}>
+                    <span>{core.source.repository.includes("github.com") ? "GitHub" : core.source.repository}</span>
+                    <span>·</span>
+                    <ShortHash value={core.source.commit} label={en ? "Copy commit SHA" : "复制提交哈希"} />
+                  </span>
+                </div>
+                <div className={ui.coreCardFact}>
+                  <span className={ui.coreCardFactLabel}>{en ? "License" : "声明许可"}</span>
+                  <span className={ui.coreCardFactValue}>{core.license}</span>
+                </div>
+                <div className={ui.coreCardFact}>
+                  <span className={ui.coreCardFactLabel}>{en ? "Package" : "实际包"}</span>
+                  {version?.current
+                    ? <span className={ui.kvEnabled}><CheckCircle2 size={14} aria-hidden />{en ? "Verified" : "已校验"}<CopyButton value={version.current.sha256} label={en ? "Copy SHA-256" : "复制包摘要"} /></span>
+                    : <DataTableStatus variant="soft" tone="warning">{en ? "Unverified" : "待核验"}</DataTableStatus>}
+                </div>
+              </div>
+              <button type="button" className={ui.coreCardLink} onClick={onInspectVersions}>
+                <span>{en ? "Inspect independent versions" : "核对独立版本"}</span>
+                <ArrowUpRight size={15} aria-hidden />
+              </button>
+            </article>
+          );
+        })}
+      </div>}
+    <section className={ui.addCoreCta} aria-label={en ? "Add a new Core" : "添加新的 Core"}>
+      <div className={ui.heroIdentity}>
+        <h3 className={ui.panelTitle}>{en ? "Add a new Core" : "添加新的 Core"}</h3>
+        <p className={ui.heroDesc}>{en ? "Select a pinned release from a public repository or use a private source. Prepare candidates before deployment." : "从公开仓库选择固定发行，或使用私有来源。准备候选组合后，由部署人员完成安装。"}</p>
+      </div>
+      <div className={ui.heroActions}>
+        <Button icon={<Lock size={15} />} onClick={onOpenPrivate}>{en ? "Private source" : "私有来源"}</Button>
+        <Button type="primary" icon={<Compass size={15} />} onClick={onOpenDiscover}>{en ? "Discover Cores" : "发现 Core"}</Button>
+      </div>
+    </section>
+    <p className={ui.readonlyFoot}><Info size={14} aria-hidden />{en ? "Deployment, tenant access and member assignments take effect independently." : "部署、租户授权和成员分配分别生效。"}</p>
+  </div>;
 }
 
 function Versions({ data, busy, refresh, blocked, onPrepare }: {
@@ -296,7 +354,7 @@ function Discovery({ api, epoch, blocked, onSelect }: {
 }
 
 function CorePackagesContent({ brandName }: { brandName: string }) {
-  const runtime = useAdminRuntime(), { locale } = useLocale(), en = locale === "en-US";
+  const runtime = useAdminRuntime(), { locale } = useLocale(), en = locale === "en-US", navigate = useNavigate();
   const [view, setView] = useState("catalogue"), epoch = runtime.currentSessionEpoch();
   const api = useMemo(() => createCorePackagesApi(runtime), [runtime]);
   const preparation = useCorePackagePreparation(api);
@@ -345,12 +403,16 @@ function CorePackagesContent({ brandName }: { brandName: string }) {
         </div>
       </section>}
 
-      <Tabs activeKey={view} onChange={setView} items={[
-        { key: "catalogue", label: en ? "Registered Cores" : "当前目录" },
-        { key: "discover", label: en ? "Discover" : "发现 Core" },
-        { key: "versions", label: en ? "Versions" : "独立版本" },
-        { key: "private", label: en ? "Private source" : "私有来源" }
-      ]} />
+      <div className={ui.tabsBar}>
+        <Tabs className="uxd-section-tabs" activeKey={view} onChange={setView} items={[
+          { key: "catalogue", label: `${en ? "Registered" : "已注册"}${catalogue.data ? ` ${registeredCount}` : ""}` },
+          { key: "discover", label: en ? "Discover" : "发现 Core" },
+          { key: "versions", label: en ? "Versions" : "独立版本" },
+          { key: "private", label: en ? "Private source" : "私有来源" }
+        ]} />
+        <Button type="text" icon={<RefreshCw size={16} />} aria-label={en ? "Refresh" : "刷新"}
+          loading={catalogue.isFetching} onClick={() => { void refresh().catch(() => undefined); }} />
+      </div>
       {preparation.pending && <Alert type="warning" title={en ? "The original operation needs confirmation" : "原操作等待核对"}
         description={preparation.pending.kind === "release" ? preparation.pending.reference : preparation.pending.sha256}
         action={<ActionButton label={en ? "Read original result" : "核对原结果"} intent="review" pending={preparation.busy} onAction={preparation.reconcile} />} />}
@@ -375,7 +437,11 @@ function CorePackagesContent({ brandName }: { brandName: string }) {
           onRetry={refresh}>
           {catalogue.data && (view === "versions" ? <Versions data={catalogue.data} busy={catalogue.isFetching} refresh={refresh} blocked={blocked}
             onPrepare={(name, update) => showPreparation({ kind: "reference", name, update })} />
-            : <Catalogue data={catalogue.data} busy={catalogue.isFetching} refresh={refresh} />)}
+            : <Catalogue data={catalogue.data}
+              onInspectVersions={() => setView("versions")}
+              onOpenDiscover={() => setView("discover")}
+              onOpenPrivate={() => setView("private")}
+              onOpenCoreAccess={() => navigate("/platform/core-access")} />)}
         </QueryState>}
       </ContentTransition>
     </div>

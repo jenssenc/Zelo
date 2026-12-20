@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { InputNumber } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { Lock, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, CalendarClock, CheckCircle2, Clock3, Eye, EyeOff, Fingerprint, KeyRound, Lock, PencilLine, Shield, ShieldAlert, ShieldCheck, Timer, Type } from "lucide-react";
 import type { SystemSecurityBaselineConfig } from "@rental-os/platform-contracts";
 import { usePlatformSettingsApi } from "./client";
 import { canReadSecurityBaseline, canWriteSecurityBaseline, PLATFORM_SETTINGS_ROUTES } from "./platformSettingsAccess";
@@ -20,15 +20,21 @@ import ui from "../../components/platform/PlatformConsole.module.css";
 import styles from "./PlatformSettings.module.css";
 
 const MASKING_FIELDS = [
-  { key: "phone", label: "手机号", hint: "列表与导出视图中默认隐藏中间四位号码" },
-  { key: "identityNo", label: "身份证", hint: "仅保留首尾校验位，防止证件号明文外泄" },
-  { key: "driverLicenseNo", label: "资质证件", hint: "对驾驶证与行业资质编号应用统一脱敏规则" },
-  { key: "email", label: "邮箱", hint: "对客户及运营联系邮箱前缀做局部遮蔽" },
-  { key: "apiKey", label: "API Key", hint: "配置页与审计记录禁止回显完整凭据明文" },
+  { key: "phone", label: "手机号", sample: "138 **** 0962", hint: "列表与导出视图中默认隐藏中间四位号码" },
+  { key: "identityNo", label: "身份证", sample: "3***************2", hint: "仅保留首尾校验位，防止证件号明文外泄" },
+  { key: "driverLicenseNo", label: "资质证件", sample: "N*******8", hint: "对驾驶证与行业资质编号应用统一脱敏规则" },
+  { key: "email", label: "邮箱", sample: "l***@example.org", hint: "对客户及运营联系邮箱前缀做局部遮蔽" },
+  { key: "apiKey", label: "凭据", sample: "不回显", hint: "配置页与审计记录禁止回显完整凭据明文" },
 ] as const;
+
+function addMinutesClock(baseHour: number, baseMinute: number, deltaMinutes: number) {
+  const total = ((baseHour * 60 + baseMinute + Math.max(0, Math.round(deltaMinutes))) % 1440 + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
 
 export function PlatformSecuritySettings() {
   const { t } = useLocale();
+  const navigate = useNavigate();
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const api = usePlatformSettingsApi();
@@ -40,6 +46,7 @@ export function PlatformSecuritySettings() {
   const pending = useRef<Promise<SystemSecurityBaselineConfig> | null>(null);
   const [form] = Form.useForm<SystemSecurityBaselineConfig>();
   const [resetVersion, setResetVersion] = useState(0);
+  const draft = Form.useWatch([], form);
   const security = useQuery({ queryKey: ["security-baseline", runtime.currentSessionEpoch()], queryFn: ({ signal }) => api.securityBaseline(signal), enabled: allowed, meta: { liveRefresh: false } });
   const isCurrent = useServerFormSync(form, security.data, () => { if (security.data) form.setFieldsValue(security.data); }, String(resetVersion));
   const save = useMutation({
@@ -66,62 +73,105 @@ export function PlatformSecuritySettings() {
   }
   if (!allowed) return <Alert type="warning" showIcon title={t("当前没有平台参数管理权限")} />;
 
-  const enabledMaskCount = security.data
-    ? MASKING_FIELDS.filter(field => security.data!.masking[field.key]).length : 0;
+  const server = security.data;
+  const effectiveLogin = draft?.loginRateLimit ?? server?.loginRateLimit;
+  const maxFailures = Number(effectiveLogin?.maxFailures ?? server?.loginRateLimit.maxFailures ?? 5);
+  const windowMinutes = Number(effectiveLogin?.windowMinutes ?? server?.loginRateLimit.windowMinutes ?? 15);
+  const lockMinutes = Number(effectiveLogin?.lockMinutes ?? server?.loginRateLimit.lockMinutes ?? 30);
+  const triggerOffset = Math.max(1, Math.min(windowMinutes, Math.ceil(windowMinutes / 2)));
+  const lockDiff = server && effectiveLogin && Number.isFinite(lockMinutes) && lockMinutes !== server.loginRateLimit.lockMinutes;
+  const isDirty = Boolean(server && draft && JSON.stringify({
+    loginRateLimit: draft.loginRateLimit ?? server.loginRateLimit,
+    passwordPolicy: draft.passwordPolicy ?? server.passwordPolicy,
+    masking: draft.masking ?? server.masking,
+    secondConfirmation: draft.secondConfirmation ?? server.secondConfirmation,
+  }) !== JSON.stringify({
+    loginRateLimit: server.loginRateLimit,
+    passwordPolicy: server.passwordPolicy,
+    masking: server.masking,
+    secondConfirmation: server.secondConfirmation,
+  }));
 
   return <QueryState loading={security.isLoading} error={security.error} onRetry={() => security.refetch({ throwOnError: true })}>
-    {security.data && <div className={ui.root}>
-      {/* 当前生效安全基线精简摘要条 */}
-      <div className={ui.inlineSummaryBar} aria-label={t("当前安全基线概览")}>
-        <span className={ui.inlineSummaryItem}>
-          <span className={`${ui.inlineSummaryDot} ${security.data.loginRateLimit.enabled ? ui.inlineSummaryDotOn : ""}`} />
-          <span>{t("登录保护")}：{t(security.data.loginRateLimit.enabled ? "已启用" : "未启用")}</span>
-        </span>
-        <span className={ui.inlineSummaryItem}>
-          <span className={`${ui.inlineSummaryDot} ${ui.inlineSummaryDotOn}`} />
-          <span>{t("密码最小长度")}：{security.data.passwordPolicy.minLength}</span>
-        </span>
-        <span className={ui.inlineSummaryItem}>
-          <span className={`${ui.inlineSummaryDot} ${enabledMaskCount > 0 ? ui.inlineSummaryDotOn : ""}`} />
-          <span>{t("敏感字段脱敏")}：{enabledMaskCount} / {MASKING_FIELDS.length}</span>
-        </span>
-        <span className={ui.inlineSummaryItem}>
-          <span className={ui.inlineSummaryDot} />
-          <span>{t("二次确认")}：{t("预留配置")}</span>
-        </span>
-      </div>
-
+    {server && <div className={ui.root}>
       <Form form={form} layout="vertical" disabled={!canSave || save.isPending} onFinish={values => { void submit(values).catch(() => undefined); }}>
-        <WorkspacePageActions>{canSave && <SaveButton label={t("保存安全基线")} form={form} pending={save.isPending} onSave={submit} />}</WorkspacePageActions>
-        <SettingsWorkspace sections={[
-          { key: "login", label: t("登录限流"), description: t("失败锁定与统计窗口"), content: <section className={ui.panelCard}>
-            <div className={ui.panelHeader}>
-              <div className={ui.panelTitleBlock}>
-                <h3 className={ui.panelTitle}>{t("登录限流")}</h3>
-                <p className={ui.panelSubtitle}>{t("当账号在统计窗口内连续输错密码达到上限时自动触发临时锁定。")}</p>
-              </div>
-            </div>
-            <div className={ui.panelBody}>
-              <div className={ui.settingList}>
-                <div className={ui.settingRow}>
+        <WorkspacePageActions>
+          <ConfirmAction tone="neutral" label={t("重新读取")} disabled={save.isPending || security.isFetching} prompt={t("重新读取会清除尚未保存的修改，是否继续？")} onConfirm={async () => {
+            await security.refetch({ throwOnError: true });
+            // Explicitly reloading permits discarding a stale draft; background refetch never does.
+            form.resetFields(); setResetVersion(value => value + 1); save.reset();
+          }} />
+          {canSave && <SaveButton label={t("保存安全基线")} form={form} pending={save.isPending} onSave={submit} />}
+        </WorkspacePageActions>
+        <SettingsWorkspace variant="tabs" sections={[
+          { key: "login", label: t("登录保护"), description: t("失败锁定与统计窗口"), content: <div className={ui.paramLayout}>
+            <div className={ui.paramMain}>
+              <div className={ui.toggleBanner}>
+                <div className={ui.toggleBannerLead}>
+                  <span className="uxd-symbol" data-tone="info"><ShieldCheck size={19} aria-hidden /></span>
                   <div className={ui.settingMeta}>
-                    <span className={ui.settingLabel}>{t("启用失败锁定")}</span>
-                    <span className={ui.settingHint}>{t("开启后将对全平台管理员及租户账号统一执行登录防爆破保护。")}</span>
-                  </div>
-                  <div className={ui.settingControl}>
-                    <Form.Item name={["loginRateLimit", "enabled"]} valuePropName="checked"><Switch /></Form.Item>
+                    <span className={ui.panelTitle}>{t("登录失败锁定")}</span>
+                    <span className={ui.settingHint}>{t("统计窗口内连续输错密码达到上限时，临时锁定账号。")}</span>
                   </div>
                 </div>
+                <div className={ui.settingControl}>
+                  <Form.Item name={["loginRateLimit", "enabled"]} valuePropName="checked"><Switch /></Form.Item>
+                </div>
               </div>
-              <div className={ui.numberGrid}>
-                {([["maxFailures", "最大失败次数"], ["windowMinutes", "统计窗口（分钟）"], ["lockMinutes", "锁定时长（分钟）"]] as const).map(([key, label]) => (
-                  <Form.Item key={key} name={["loginRateLimit", key]} label={t(label)} rules={[{ required: true, type: "number", min: 1 }]}>
-                    <InputNumber min={1} style={{ width: "100%" }} />
-                  </Form.Item>
-                ))}
-              </div>
+              <section className={ui.panelCard}>
+                <div className={ui.panelHeader}>
+                  <h3 className={ui.panelTitle}>{t("锁定规则")}</h3>
+                </div>
+                <div className={ui.panelBody}>
+                  <div className={ui.numberGrid} style={{ paddingTop: 0 }}>
+                    {([["maxFailures", "最大失败次数"], ["windowMinutes", "统计窗口（分钟）"], ["lockMinutes", "锁定时长（分钟）"]] as const).map(([key, label]) => (
+                      <Form.Item key={key} name={["loginRateLimit", key]} label={t(label)} rules={[{ required: true, type: "number", min: 1 }]}>
+                        <InputNumber min={1} style={{ width: "100%" }} />
+                      </Form.Item>
+                    ))}
+                  </div>
+                  {lockDiff && <p className={ui.diffHint}><PencilLine size={14} aria-hidden />{t("锁定时长已从")} {server.loginRateLimit.lockMinutes} {t("分钟修改为")} {lockMinutes} {t("分钟，尚未保存。")}</p>}
+                </div>
+              </section>
+              <section className={ui.timelineCard} aria-label={t("规则示例")}>
+                <div className={ui.timelineHead}><Clock3 size={15} aria-hidden />{t("规则示例")}</div>
+                <div className={ui.timelineTrack}>
+                  <div className={ui.timelineNode}>
+                    <span className={ui.timelineTime}>10:00</span>
+                    <span className={ui.timelineCaption}>{t("首次输错")}</span>
+                  </div>
+                  <div className={`${ui.timelineNode} ${ui.timelineNodeCenter}`}>
+                    <span className={ui.timelineTime}>{addMinutesClock(10, 0, triggerOffset)}</span>
+                    <span className={ui.timelineCaption}>{t("第")} {maxFailures} {t("次输错")}</span>
+                  </div>
+                  <div className={`${ui.timelineNode} ${ui.timelineNodeEnd}`}>
+                    <span className={ui.timelineTime}>{addMinutesClock(10, 0, triggerOffset + lockMinutes)}</span>
+                    <span className={ui.timelineCaption}>{t("锁定结束")}</span>
+                  </div>
+                </div>
+                <div className={ui.timelineBar} aria-hidden>
+                  <span className={ui.timelineDot} />
+                  <span className={ui.timelineLine} />
+                  <span className={`${ui.timelineDot} ${ui.timelineDotWarn}`} />
+                  <span className={`${ui.timelineLine} ${ui.timelineLineWarn}`} />
+                  <span className={ui.timelineDot} />
+                </div>
+              </section>
             </div>
-          </section> },
+            <aside className={ui.liveSummaryCard} aria-label={t("当前生效")}>
+              <div className={ui.liveSummaryHead}><Shield size={15} aria-hidden />{t("当前生效")}</div>
+              <ul className={ui.kvList}>
+                <li className={ui.kvRow}><span className={ui.kvLabel}>{t("启用失败锁定")}</span><span className={ui.kvValue}>{t(server.loginRateLimit.enabled ? "是" : "否")}</span></li>
+                <li className={ui.kvRow}><span className={ui.kvLabel}>{t("最大失败次数")}</span><span className={ui.kvValue}>{server.loginRateLimit.maxFailures} {t("次")}</span></li>
+                <li className={ui.kvRow}><span className={ui.kvLabel}>{t("统计窗口")}</span><span className={ui.kvValue}>{server.loginRateLimit.windowMinutes} {t("分钟")}</span></li>
+                <li className={ui.kvRow}><span className={ui.kvLabel}>{t("锁定时长")}</span><span className={ui.kvValue}>{server.loginRateLimit.lockMinutes} {t("分钟")}</span></li>
+                <li className={ui.kvRow}><span className={ui.kvLabel}>{t("密码最短")}</span><span className={ui.kvValue}>{server.passwordPolicy.minLength} {t("位")}</span></li>
+              </ul>
+              <div className={ui.liveSummaryFoot}>
+                <Button type="link" style={{ paddingInline: 0 }} onClick={() => navigate("/platform/operations")}>{t("返回安全概览")} <ArrowUpRight size={14} /></Button>
+              </div>
+            </aside>
+          </div> },
           { key: "password", label: t("密码策略"), description: t("长度、复杂度与有效期"), content: <section className={ui.panelCard}>
             <div className={ui.panelHeader}>
               <div className={ui.panelTitleBlock}>
@@ -182,7 +232,7 @@ export function PlatformSecuritySettings() {
                 <h3 className={ui.panelTitle}>{t("高风险操作二次确认")}</h3>
                 <p className={ui.panelSubtitle}>{t("登记需要强身份核验的高敏动作清单（当前为预留配置能力）。")}</p>
               </div>
-              <DataTableStatus tone="neutral">{t("预留能力")}</DataTableStatus>
+              <DataTableStatus variant="soft" tone="neutral">{t("预留能力")}</DataTableStatus>
             </div>
             <div className={ui.panelBody}>
               <Alert type="warning" showIcon title={t("二次确认校验仍为预留能力")} description={t("此处保存受控动作配置，不能作为生产操作已通过身份核验的依据。")} />
@@ -204,12 +254,8 @@ export function PlatformSecuritySettings() {
           </section> },
         ]} footer={<>
           {save.error && <Alert type="error" showIcon title={save.error.message} />}
-          <span className={ui.panelSubtitle} style={{ marginInlineEnd: "auto" }}>{t("所有分区的修改将随顶栏「保存安全基线」一并提交。")}</span>
-          <ConfirmAction tone="neutral" label={t("重新读取配置")} disabled={save.isPending || security.isFetching} prompt={t("重新读取会清除尚未保存的修改，是否继续？")} onConfirm={async () => {
-            await security.refetch({ throwOnError: true });
-            // Explicitly reloading permits discarding a stale draft; background refetch never does.
-            form.resetFields(); setResetVersion(value => value + 1); save.reset();
-          }} />
+          <span className={ui.panelSubtitle} style={{ marginInlineEnd: "auto" }}>{t("保存将提交所有分区的修改。")}</span>
+          {isDirty && <DataTableStatus variant="soft" tone="warning">{t("有未保存的修改")}</DataTableStatus>}
         </>} />
         {!canSave && <p className={styles.context}>{t("当前仅可查看，全平台安全设置须由获权的平台管理员保存。")}</p>}
       </Form>
@@ -229,77 +275,104 @@ export function PlatformSecurityOverview() {
   if (!allowed) return <Alert type="warning" showIcon title={t("当前没有平台参数管理权限")} />;
 
   const data = security.data;
-  const enabledMasks = data ? MASKING_FIELDS.filter(field => data.masking[field.key]).map(field => t(field.label)) : [];
-  const passwordRules = data ? [
-    data.passwordPolicy.requireLetter ? t("含字母") : null,
-    data.passwordPolicy.requireNumber ? t("含数字") : null,
-    data.passwordPolicy.disallowDefaultPassword ? t("禁用默认密码") : null,
-    data.passwordPolicy.expireDays > 0 ? `${data.passwordPolicy.expireDays}${t("天轮换")}` : t("无强制过期"),
-  ].filter(Boolean).join(" · ") : "";
-
-  const overviewFacts = data ? [
-    {
-      key: "login-lock",
-      label: t("启用失败锁定"),
-      value: <DataTableStatus tone={data.loginRateLimit.enabled ? "success" : "neutral"}>{t(data.loginRateLimit.enabled ? "已启用" : "未启用")}</DataTableStatus>,
-      sub: `${t("失败")} ${data.loginRateLimit.maxFailures} ${t("次锁定")} ${data.loginRateLimit.lockMinutes} ${t("分钟")} · ${data.loginRateLimit.windowMinutes}${t("分钟窗口")}`,
-      large: false,
-    },
-    {
-      key: "password-length",
-      label: t("密码最小长度"),
-      value: data.passwordPolicy.minLength,
-      sub: passwordRules,
-      large: true,
-    },
-    {
-      key: "masking-fields",
-      label: t("敏感信息脱敏"),
-      value: `${enabledMasks.length} / ${MASKING_FIELDS.length}`,
-      sub: enabledMasks.length ? enabledMasks.join("、") : t("未开启字段脱敏"),
-      large: true,
-    },
-    {
-      key: "second-confirmation",
-      label: t("二次确认"),
-      value: <DataTableStatus tone="neutral">{t("校验能力尚未开放")}</DataTableStatus>,
-      sub: `${t("已登记受控动作")} ${data.secondConfirmation.actions.length} ${t("项")}`,
-      large: false,
-    },
-  ] : [];
+  const enabledMasks = data ? MASKING_FIELDS.filter(field => data.masking[field.key]) : [];
+  const passwordRuleText = data ? [
+    data.passwordPolicy.requireLetter && data.passwordPolicy.requireNumber ? t("字母和数字")
+      : data.passwordPolicy.requireLetter ? t("须含字母") : data.passwordPolicy.requireNumber ? t("须含数字") : null,
+    `${t("至少")} ${data.passwordPolicy.minLength} ${t("位")}`,
+  ].filter(Boolean).join("，") : "";
 
   return <QueryState loading={security.isLoading} error={security.error} onRetry={() => security.refetch({ throwOnError: true })}>
     {data && <div className={ui.root}>
-      {/* 全平台安全基线 Hero 卡片 + 4 列连通事实栏 */}
-      <section className={ui.heroCard} aria-label={t("安全基线")}>
-        <div className={ui.heroTop}>
-          <div className={ui.heroLead}>
-            <span className={ui.heroIcon}><ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" /></span>
-            <div className={ui.heroIdentity}>
-              <div className={ui.heroTitleRow}>
-                <h2 className={ui.heroTitle}>{t("全平台安全基线")}</h2>
-                <DataTableStatus tone={data.loginRateLimit.enabled ? "success" : "warning"}>
-                  {t(data.loginRateLimit.enabled ? "保护生效中" : "登录锁定未启用")}
-                </DataTableStatus>
-              </div>
-              <p className={ui.heroDesc}>{t("跨租户统一生效的登录保护、密码强度与敏感字段脱敏配置状态。")}</p>
-            </div>
+      {/* 当前安全基线 Hero 条（06/22-security） */}
+      <section className={ui.securityHero} aria-label={t("当前安全基线")}>
+        <div className={ui.heroLead}>
+          <span className="uxd-symbol" data-tone={data.loginRateLimit.enabled ? "success" : "warning"}><ShieldCheck size={20} aria-hidden /></span>
+          <div className={ui.heroIdentity}>
+            <h2 className={ui.heroTitle}>{t("当前安全基线")}</h2>
+            <p className={ui.heroDesc}>{t("全平台生效 · 平台管理员和租户账号")}</p>
+          </div>
+        </div>
+        <div className={ui.securityHeroMetrics}>
+          <div className={ui.securityHeroMetric}>
+            <span className={ui.securityHeroMetricLabel}>{t("失败锁定")}</span>
+            <span className={ui.securityHeroMetricValue}>{t(data.loginRateLimit.enabled ? "已启用" : "未启用")}</span>
+          </div>
+          <div className={ui.securityHeroMetric}>
+            <span className={ui.securityHeroMetricLabel}>{t("密码最小长度")}</span>
+            <span className={ui.securityHeroMetricValue}>{data.passwordPolicy.minLength} {t("位")}</span>
+          </div>
+          <div className={ui.securityHeroMetric}>
+            <span className={ui.securityHeroMetricLabel}>{t("敏感字段脱敏")}</span>
+            <span className={ui.securityHeroMetricValue}>{enabledMasks.length} {t("类")}</span>
           </div>
           <div className={ui.heroActions}>
             <ActionButton label={t("刷新")} variant="secondary" pending={security.isFetching} onAction={() => security.refetch({ throwOnError: true })} />
-            <Button type="primary" onClick={() => navigate(PLATFORM_SETTINGS_ROUTES.security.path)}>{t("管理安全基线")}</Button>
+            <Button onClick={() => navigate(PLATFORM_SETTINGS_ROUTES.security.path)}>{t("管理平台参数")}</Button>
           </div>
         </div>
-        <div className={ui.factsStrip}>
-          {overviewFacts.map(item => (
-            <div className={ui.factCell} key={item.key}>
-              <span className={ui.factLabel}>{item.label}</span>
-              <span className={item.large ? `${ui.factValue} ${ui.factValueLarge}` : ui.factValue}>{item.value}</span>
-              <span className={ui.factSub}>{item.sub}</span>
-            </div>
-          ))}
-        </div>
       </section>
+
+      {/* 双栏规则明细：登录与密码 / 敏感信息脱敏 */}
+      <div className={ui.securityTwoCol}>
+        <section className={ui.panelCard} aria-label={t("登录与密码")}>
+          <div className={ui.panelHeader}>
+            <div className={ui.panelTitleGroup}>
+              <Lock size={15} aria-hidden />
+              <h3 className={ui.panelTitle}>{t("登录与密码")}</h3>
+            </div>
+          </div>
+          <div className={ui.panelBody}>
+            <ul className={ui.kvList}>
+              <li className={ui.kvRow}><span className={ui.kvLabel}><ShieldAlert size={14} aria-hidden />{t("登录失败上限")}</span><span className={ui.kvValue}>{data.loginRateLimit.maxFailures} {t("次")}</span></li>
+              <li className={ui.kvRow}><span className={ui.kvLabel}><Timer size={14} aria-hidden />{t("统计窗口")}</span><span className={ui.kvValue}>{data.loginRateLimit.windowMinutes} {t("分钟")}</span></li>
+              <li className={ui.kvRow}><span className={ui.kvLabel}><Clock3 size={14} aria-hidden />{t("锁定时长")}</span><span className={ui.kvValue}>{data.loginRateLimit.lockMinutes} {t("分钟")}</span></li>
+              <li className={ui.kvRow}><span className={ui.kvLabel}><Type size={14} aria-hidden />{t("密码要求")}</span><span className={ui.kvValue}>{passwordRuleText}</span></li>
+              <li className={ui.kvRow}><span className={ui.kvLabel}><CalendarClock size={14} aria-hidden />{t("有效期")}</span><span className={ui.kvValue}>{data.passwordPolicy.expireDays > 0 ? `${data.passwordPolicy.expireDays} ${t("天")}` : t("无强制过期")}</span></li>
+              <li className={ui.kvRow}><span className={ui.kvLabel}><KeyRound size={14} aria-hidden />{t("禁用默认密码")}</span><span className={data.passwordPolicy.disallowDefaultPassword ? ui.kvEnabled : ui.kvDisabled}>{t(data.passwordPolicy.disallowDefaultPassword ? "已启用" : "未启用")}</span></li>
+            </ul>
+          </div>
+        </section>
+
+        <section className={ui.panelCard} aria-label={t("敏感信息脱敏")}>
+          <div className={ui.panelHeader}>
+            <div className={ui.panelTitleGroup}>
+              <EyeOff size={15} aria-hidden />
+              <h3 className={ui.panelTitle}>{t("敏感信息脱敏")}</h3>
+            </div>
+          </div>
+          <div className={ui.panelBody}>
+            <ul className={ui.kvList}>
+              {MASKING_FIELDS.map(field => {
+                const enabled = data.masking[field.key];
+                return (
+                  <li className={ui.kvRow} key={field.key}>
+                    <span className={ui.kvLabel}>{t(field.label)}</span>
+                    <span className={ui.kvPreview}>{t(field.sample)}</span>
+                    {enabled
+                      ? <span className={ui.kvEnabled}><CheckCircle2 size={14} aria-hidden />{t("已启用")}</span>
+                      : <span className={ui.kvDisabled}>{t("未启用")}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      {/* 高风险操作二次确认预留卡片 */}
+      {[{ key: "second-confirmation", title: t("高风险操作二次确认"), status: t("校验能力尚未开放") }].map(item => (
+        <section key={item.key} className={ui.secondConfirmBar} aria-label={item.title}>
+          <div className={ui.heroLead}>
+            <span className="uxd-symbol" data-tone="neutral"><Fingerprint size={19} aria-hidden /></span>
+            <div className={ui.heroIdentity}>
+              <h3 className={ui.panelTitle}>{item.title}</h3>
+              <p className={ui.heroDesc}>{t("仅保留配置入口，尚未用于实际身份核验。")}{data.secondConfirmation.actions.length > 0 ? ` ${t("已登记受控动作")} ${data.secondConfirmation.actions.length} ${t("项")}。` : ""}</p>
+            </div>
+          </div>
+          <DataTableStatus variant="soft" tone="neutral">{item.status}</DataTableStatus>
+        </section>
+      ))}
 
       {/* 克制中性访问边界说明卡 */}
       <section className={ui.boundaryCard} aria-label={t("访问范围说明")}>
@@ -309,6 +382,8 @@ export function PlatformSecurityOverview() {
           <p className={ui.boundaryDesc}>{t("文件、通知、异步任务与适配器数据须在对应租户的授权范围内管理。平台参数权限不会开放这些数据。")}</p>
         </div>
       </section>
+
+      <p className={ui.readonlyFoot}><Eye size={14} aria-hidden />{t("只读概览")}</p>
     </div>}
   </QueryState>;
 }

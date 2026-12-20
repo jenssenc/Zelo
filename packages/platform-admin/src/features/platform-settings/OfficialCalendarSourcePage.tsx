@@ -2,7 +2,7 @@ import { ListFilters, useListFilter } from "../../components/ui";
 import { CopyButton, DataTableRowActions, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, SaveButton, Select } from "../../components/ui";
 import { SettingsWorkspace } from "../../components/settings/SettingsWorkspace";
 import { useModalDismissal } from "../../components/ui/useModalDismissal";
-import { CalendarPlus, Pencil } from "lucide-react";
+import { ArrowRight, Building2, CalendarPlus, CalendarRange, Globe, History, Pencil } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, InputNumber, Row } from "antd";
 import { App, Modal, Result } from "../../components/ui";
@@ -202,27 +202,29 @@ function OfficialCalendarWorkspace() {
       />
       <QueryState loading={sources.isLoading} error={sources.error} onRetry={() => sources.refetch({ throwOnError: true })}>
         <div className={ui.root}>
-          {/* 三步公共日历来源流转说明条 */}
-          <section className={ui.stepRail} aria-label={t("公共官方日历流程")}>
-            <div className={ui.stepRailItem}>
-              <span className={ui.stepIndex}>1</span>
+          {/* 三步公共日历来源流转说明条（06/25-calendar） */}
+          <section className={ui.stepFlowCard} aria-label={t("公共官方日历流程")}>
+            <div className={ui.stepFlowItem}>
+              <span className="uxd-symbol" data-tone="info"><Globe size={18} aria-hidden /></span>
               <div className={ui.boundaryBody}>
-                <p className={ui.boundaryTitle}>{t("登记官方公告来源")}</p>
-                <p className={ui.boundaryDesc}>{t("维护跨租户共享的 HTTPS 权威公告源及启停状态。")}</p>
+                <p className={ui.boundaryTitle}>{t("登记公告来源")}</p>
+                <p className={ui.boundaryDesc}>{t("启用受信任的公告来源")}</p>
               </div>
             </div>
-            <div className={ui.stepRailItem}>
-              <span className={ui.stepIndex}>2</span>
+            <ArrowRight size={16} className={ui.stepFlowArrow} aria-hidden />
+            <div className={ui.stepFlowItem}>
+              <span className="uxd-symbol" data-tone="violet"><CalendarRange size={18} aria-hidden /></span>
               <div className={ui.boundaryBody}>
-                <p className={ui.boundaryTitle}>{t("追加年度节假日版本")}</p>
-                <p className={ui.boundaryDesc}>{t("版本只追加递增，不覆盖既有年度引用与历史报价依据。")}</p>
+                <p className={ui.boundaryTitle}>{t("追加年度版本")}</p>
+                <p className={ui.boundaryDesc}>{t("保留每次调整前的版本")}</p>
               </div>
             </div>
-            <div className={ui.stepRailItem}>
-              <span className={ui.stepIndex}>3</span>
+            <ArrowRight size={16} className={ui.stepFlowArrow} aria-hidden />
+            <div className={ui.stepFlowItem}>
+              <span className="uxd-symbol" data-tone="success"><Building2 size={18} aria-hidden /></span>
               <div className={ui.boundaryBody}>
-                <p className={ui.boundaryTitle}>{t("租户自行引用发布")}</p>
-                <p className={ui.boundaryDesc}>{t("租户引用官方来源后，仍需自行确认发布日历。")}</p>
+                <p className={ui.boundaryTitle}>{t("租户引用并发布")}</p>
+                <p className={ui.boundaryDesc}>{t("各空间自行确认经营日历")}</p>
               </div>
             </div>
           </section>
@@ -233,7 +235,7 @@ function OfficialCalendarWorkspace() {
                 <div className={ui.panelTitleGroup}>
                   <h2 className={ui.panelTitle}>{t("官方来源目录")}</h2>
                   <span className={ui.panelCount}>{totalSources}</span>
-                  {totalSources > 0 && <DataTableStatus tone="success">{`${t("已启用")} ${activeSources.length}`}</DataTableStatus>}
+                  {totalSources > 0 && <DataTableStatus variant="soft" tone="success">{`${t("已启用")} ${activeSources.length}`}</DataTableStatus>}
                 </div>
                 <p className={ui.panelSubtitle}>{t("展开任意来源行即可查看已登记的历年版本明细与日期条数。")}</p>
               </div>
@@ -291,7 +293,7 @@ function OfficialCalendarWorkspace() {
                       title: t("状态"),
                       dataIndex: "isActive",
                       width: 100,
-                      render: (value) => <DataTableStatus tone={value ? "success" : "neutral"}>{value ? t("启用") : t("停用")}</DataTableStatus>
+                      render: (value) => <DataTableStatus variant="soft" tone={value ? "success" : "neutral"}>{value ? t("启用") : t("停用")}</DataTableStatus>
                     },
                     {
                       title: t("操作"),
@@ -306,6 +308,7 @@ function OfficialCalendarWorkspace() {
               </ListSection>
             </div>
           </section>
+          <p className={ui.readonlyFoot}><History size={14} aria-hidden />{t("已发布的空间日历、报价和订单继续使用各自引用的版本。")}</p>
         </div>
       </QueryState>
       <Modal

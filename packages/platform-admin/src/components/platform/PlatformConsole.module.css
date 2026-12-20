@@ -424,7 +424,7 @@
 }
 
 .inlineSummaryDotOn {
-  background: var(--success, #15803d);
+  background: var(--rental-status-success-ink);
 }
 
 /* 不对称双栏（租户 Core 授权） */
@@ -600,7 +600,7 @@
   height: 6px;
   margin-top: 6px;
   border-radius: 999px;
-  background: var(--warning, #b45309);
+  background: var(--rental-status-warning-ink);
 }
 
 .preflightFoot {
@@ -833,9 +833,9 @@
 }
 
 .stateIconWarn {
-  color: var(--warning, #b45309);
+  color: var(--rental-status-warning-ink);
   background: var(--rental-status-warning-surface, var(--surface-muted));
-  border-color: color-mix(in oklab, var(--warning, #b45309) 24%, var(--border));
+  border-color: color-mix(in oklab, var(--rental-status-warning-ink) 24%, var(--border));
 }
 
 .stateTitle {
@@ -862,10 +862,404 @@
   background: color-mix(in oklab, var(--background) 55%, var(--surface));
 }
 
+/* 第六批：平台运维安全基线概览（06/22-security） */
+.securityHero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 20px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+  box-shadow: var(--ux-panel-shadow);
+}
+.securityHeroMetrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px 36px;
+}
+.securityHeroMetric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 84px;
+}
+.securityHeroMetricLabel {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.securityHeroMetricValue {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.securityTwoCol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.kvList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kvRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rental-content-divider, var(--border-subtle, var(--border)));
+}
+.kvRow:first-child { padding-top: 2px; }
+.kvRow:last-child { border-bottom: 0; padding-bottom: 2px; }
+.kvLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.kvLabel svg { color: var(--text-muted); flex: none; }
+.kvValue {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.kvPreview {
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.kvEnabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--rental-status-success-ink);
+}
+.kvDisabled {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.secondConfirmBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+}
+.readonlyFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* 第六批：平台参数双栏与锁定规则示例（06/23-system） */
+.paramLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(260px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.paramMain {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.toggleBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+}
+.toggleBannerLead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.diffHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--rental-status-warning-ink);
+}
+.timelineCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface-muted);
+}
+.timelineHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.timelineTrack {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+  position: relative;
+}
+.timelineNode {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.timelineNodeCenter { align-items: center; text-align: center; }
+.timelineNodeEnd { align-items: flex-end; text-align: right; }
+.timelineTime {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.timelineBar {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  margin-block: 2px;
+}
+.timelineDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--accent-solid, var(--accent));
+}
+.timelineDotWarn { background: var(--rental-status-warning-ink); }
+.timelineLine {
+  flex: 1 1 auto;
+  height: 2px;
+  background: var(--border-strong);
+}
+.timelineLineWarn { background: var(--rental-status-warning-ink); }
+.timelineCaption {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.liveSummaryCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+}
+.liveSummaryHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.liveSummaryFoot {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* 第六批：公共官方日历三步流转卡（06/25-calendar） */
+.stepFlowCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+}
+.stepFlowItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.stepFlowArrow {
+  color: var(--text-muted);
+  flex: none;
+}
+
+/* 第六批：Core 包管理三列卡片网格与添加卡（06/12-cores） */
+.tabsBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.tabsBar > :first-child { flex: 1 1 auto; min-width: 0; }
+.tabsBar :global(.uxd-section-tabs) { border-bottom: 0; margin-bottom: 0; }
+.sectionHeadingRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sectionHeadingLead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+.sectionHeadingLead h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.sectionHeadingLead span {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.coreCardGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.coreCard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+  min-width: 0;
+}
+.coreCardTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.coreCardLead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.coreCardTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.coreCardId {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.coreCardDesc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 18px;
+}
+.coreCardFacts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.coreCardFact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.coreCardFactLabel { color: var(--text-secondary); }
+.coreCardFactValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--foreground);
+  font-weight: 500;
+}
+.coreCardLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong, var(--accent));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+.coreCardLink:hover { opacity: 0.82; }
+.addCoreCta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+}
+
 /* 响应式容器查询 */
 @container platform-console (max-width: 960px) {
-  .splitGrid {
+  .splitGrid,
+  .paramLayout,
+  .securityTwoCol {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .coreCardGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stepFlowCard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stepFlowArrow {
+    display: none;
   }
   .toolGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -915,6 +1309,7 @@
 
 @container platform-console (max-width: 560px) {
   .factsStrip,
+  .coreCardGrid,
   .toolGrid,
   .shortcutGrid,
   .numberGrid,
