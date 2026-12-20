@@ -299,7 +299,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, 
                   <Form.Item name="tenantCode" hidden={isTenantLocked} label={t("租户编码")} rules={[{ required: true, whitespace: true, message: t("请输入租户编码") }]}><Input prefix={<Building2 size={16} aria-hidden="true"/>} placeholder={t("请输入租户编码")} autoComplete="organization" /></Form.Item>
                   <Form.Item label={t("账号")} name="account" rules={[{ required: true, whitespace: true, message: t("请输入账号") }]}><Input prefix={<UserRound size={16} aria-hidden="true"/>} placeholder={t("请输入账号")} autoComplete="username" /></Form.Item>
                   <div className="login-password-field">
-                    <Form.Item label={t("密码")} name="password" rules={[{ required: true, message: t("请输入密码") }]}><PasswordField placeholder={t("请输入密码")} autoComplete="current-password" /></Form.Item>
+                    <Form.Item label={t("密码")} name="password" rules={[{ required: true, message: t("请输入密码") }]}><PasswordField autoComplete="current-password" placeholder={t("请输入密码")} /></Form.Item>
                     <LockKeyhole aria-hidden="true" size={16} className="login-password-icon"/>
                     <Button type="text" size="small" className="login-forgot-password" disabled={signingIn} onClick={() => switchLoginMode("reset")}>{t("忘记密码？")}</Button>
                   </div>
