@@ -6,6 +6,7 @@ import { useLocale } from "../../app/locale";
 import { ADMIN_SETTINGS_METRICS } from "../../app/designTokens";
 import { useContentTransition } from "../workspace/ContentTransition";
 import { WorkspaceHeaderScope } from "../workspace/WorkspaceHeader";
+import { Tabs } from "../ui";
 import styles from "./SettingsWorkspace.module.css";
 
 export interface SettingsSection {
@@ -82,17 +83,10 @@ export function SettingsWorkspace({ sections, value, onChange, footer, variant =
   }, [onChange]);
   return <div ref={root} className={tabsMode ? styles.tabsWorkspace : styles.workspace} data-compact={compact || undefined}>
     {tabsMode ? <div className={styles.tabsHeader}>
-      <nav ref={navigation} className={styles.tabList} role="tablist" aria-label={t("设置分区")} aria-orientation="horizontal">
-        {sections.map((section, index) => <button key={section.key} type="button" role="tab" id={`${uid}-tab-${section.key}`} aria-controls={`${uid}-panel-${section.key}`} aria-selected={active === section.key} tabIndex={active === section.key ? 0 : -1}
-          onClick={() => select(section.key)} onKeyDown={event => {
-            const next = event.key === "Home" ? 0 : event.key === "End" ? sections.length - 1 : ["ArrowRight", "ArrowDown"].includes(event.key) ? (index + 1) % sections.length : ["ArrowLeft", "ArrowUp"].includes(event.key) ? (index - 1 + sections.length) % sections.length : undefined;
-            if (next === undefined) return;
-            event.preventDefault(); select(sections[next].key); document.getElementById(`${uid}-tab-${sections[next].key}`)?.focus();
-          }}>
-          <span>{section.label}</span>
-          {active === section.key && <motion.span className={styles.tabIndicator} layoutId={`${uid}-tab-indicator`} transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 460, damping: 38 }} />}
-        </button>)}
-      </nav>
+      <div className={styles.tabsControl}>
+        <Tabs className="uxd-section-tabs" aria-label={t("设置分区")} activeKey={active} onChange={select}
+          items={sections.map(section => ({ key: section.key, label: section.label }))} />
+      </div>
       {activeSection?.description && <span className={styles.tabScope}>{activeSection.icon}{activeSection.description}</span>}
     </div> : <nav ref={navigation} className={styles.nav} role="tablist" aria-label={t("设置分区")} aria-orientation={compact ? "horizontal" : "vertical"}>
       {sections.map((section, index) => <button key={section.key} type="button" role="tab" id={`${uid}-tab-${section.key}`} aria-controls={`${uid}-panel-${section.key}`} aria-selected={active === section.key} tabIndex={active === section.key ? 0 : -1}

@@ -56,7 +56,6 @@
   line-height: 28px;
   font-weight: 600;
   color: var(--foreground);
-  letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 

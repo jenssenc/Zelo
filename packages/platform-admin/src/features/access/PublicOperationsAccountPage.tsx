@@ -234,13 +234,13 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
         <SettingsWorkspace variant="tabs" sections={[
           { key: "profile", label: t("账号资料"), content: <FormSection title={t("账号资料")}>
             <Row gutter={16}>
-              <Col span={12}><Form.Item name="displayName" label={t("姓名")} rules={[{ required: true, message: t("请输入姓名") }]}><Input /></Form.Item></Col>
-              <Col span={12}><Form.Item name="account" label={t("登录账号")} rules={[{ required: true, message: t("请输入登录账号") }]}><Input disabled={Boolean(editing)} /></Form.Item></Col>
-              <Col span={12}><Form.Item name="phone" label={t("手机号")}><Input /></Form.Item></Col>
-              <Col span={12}><Form.Item name="organizationId" label={t("归属组织")}><Select allowClear options={(organizations.data ?? []).filter(item => item.status === "enabled").map(item => ({ value: item.id, label: item.name }))} /></Form.Item></Col>
-              <Col span={12}><Form.Item name="roleId" label={t("租户基础角色")} rules={[{ required: true, message: t("请选择基础角色") }]}><Select options={activeRoles.map(role => ({ value: role.id, label: role.name }))} /></Form.Item></Col>
-              <Col span={6}><Form.Item name="isActive" label={t("账号启用")} valuePropName="checked"><Switch /></Form.Item></Col>
-              <Col span={6}><Form.Item name="isPlatformAdmin" label={t("租户管理员")} valuePropName="checked"><Switch disabled={editing?.id === currentUserId} /></Form.Item></Col>
+              <Col xs={24} sm={12}><Form.Item name="displayName" label={t("姓名")} rules={[{ required: true, message: t("请输入姓名") }]}><Input /></Form.Item></Col>
+              <Col xs={24} sm={12}><Form.Item name="account" label={t("登录账号")} rules={[{ required: true, message: t("请输入登录账号") }]}><Input disabled={Boolean(editing)} /></Form.Item></Col>
+              <Col xs={24} sm={12}><Form.Item name="phone" label={t("手机号")}><Input /></Form.Item></Col>
+              <Col xs={24} sm={12}><Form.Item name="organizationId" label={t("归属组织")}><Select allowClear options={(organizations.data ?? []).filter(item => item.status === "enabled").map(item => ({ value: item.id, label: item.name }))} /></Form.Item></Col>
+              <Col xs={24} sm={12}><Form.Item name="roleId" label={t("租户基础角色")} rules={[{ required: true, message: t("请选择基础角色") }]}><Select options={activeRoles.map(role => ({ value: role.id, label: role.name }))} /></Form.Item></Col>
+              <Col xs={12} sm={6}><Form.Item name="isActive" label={t("账号启用")} valuePropName="checked"><Switch /></Form.Item></Col>
+              <Col xs={12} sm={6}><Form.Item name="isPlatformAdmin" label={t("租户管理员")} valuePropName="checked"><Switch disabled={editing?.id === currentUserId} /></Form.Item></Col>
             </Row>
           </FormSection> },
           ...(business ? [business.editorSection({ editing, currentUserId, activeRoles, roles: roles.data ?? [], classNames: { permissionSummary: accessStyles.permissionSummary, workspaceFields: accessStyles.workspaceFields } })] : []),

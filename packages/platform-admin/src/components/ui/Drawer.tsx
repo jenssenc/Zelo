@@ -48,9 +48,18 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation; 
   if (props.open && !wasOpen.current) opener.current = captureOverlayFocus();
   wasOpen.current = Boolean(props.open);
   const { open, onClose, children, title, extra, size, width, height, placement = "right", className, styles, footer, presentation = "side" } = props;
+  const decoratedTitle = (props.headerIcon || props.headerDescription) ? (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+      {props.headerIcon && <span className="arc-drawer-icon" style={{ display: "inline-flex", flex: "none" }}>{props.headerIcon}</span>}
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+        <span>{title}</span>
+        {props.headerDescription && <span style={{ fontSize: 12, fontWeight: 400, color: "var(--text-secondary)", lineHeight: "18px" }}>{props.headerDescription}</span>}
+      </div>
+    </div>
+  ) : title;
   if (presentation !== "side" && props.getContainer === undefined && !props.loading && !props.rootStyle && !props.classNames && !props.closeIcon && props.mask !== false && typeof styles !== "function") {
     const close = () => onClose?.({} as Parameters<NonNullable<DrawerProps["onClose"]>>[0]);
-    return <Modal presentation={presentation} open={open} title={title} width={typeof size === "number" ? size : width}
+    return <Modal presentation={presentation} open={open} title={decoratedTitle} width={typeof size === "number" ? size : width}
       onCancel={close} destroyOnHidden={props.destroyOnHidden} forceRender={props.forceRender}
       keyboard={props.keyboard} maskClosable={props.maskClosable} closable={props.closable}
       afterOpenChange={props.afterOpenChange} zIndex={props.zIndex}
@@ -60,7 +69,7 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation; 
   // Preserve keep-alive drawers and special shell/loading/custom-container behavior rather than silently changing it.
   if (!props.destroyOnHidden || props.closable === false || props.mask === false || props.forceRender || props.loading || props.getContainer !== undefined || props.afterOpenChange || props.closeIcon || props.zIndex || props.rootStyle || props.classNames || typeof styles === "function" || styles?.header || styles?.mask || styles?.wrapper || styles?.root || typeof title !== "string") {
     const { presentation: _presentation, headerDescription: _description, headerIcon: _icon, ...nativeProps } = props;
-    return <AntDrawer {...nativeProps} />;
+    return <AntDrawer {...nativeProps} title={decoratedTitle} />;
   }
   const dimension = typeof size === "number" ? size : size === "large" ? 736 : width ?? 480;
   return <ArcDrawer open={Boolean(open)} onOpenChange={next => { if (!next) onClose?.({} as Parameters<NonNullable<DrawerProps["onClose"]>>[0]); }}>

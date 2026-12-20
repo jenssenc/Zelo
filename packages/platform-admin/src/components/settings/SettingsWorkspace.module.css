@@ -24,7 +24,7 @@
 @container settings-panel (max-width: 600px) {
   .panel :global(.ant-row) > :is(:global(.ant-col-8), :global(.ant-col-md-8), :global(.ant-col-md-6), :global(.ant-col-6)) { flex: 0 0 50%; max-width: 50%; }
 }
-@container settings-panel (max-width: 420px) {
+@container settings-panel (max-width: 480px) {
   .panel :global(.ant-row) > :global(.ant-col) { flex: 0 0 100%; max-width: 100%; }
 }
 
@@ -32,32 +32,15 @@
 .tabsHeader {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--space-5);
   min-width: 0;
 }
-.tabList {
-  display: flex; align-items: center; gap: 28px; min-width: 0;
-  overflow-x: auto; scrollbar-width: none;
-}
-.tabList::-webkit-scrollbar { display: none; }
-.tabList button {
-  position: relative; display: inline-flex; align-items: center; flex: none;
-  padding: 6px 0 13px; border: 0; background: none; cursor: pointer;
-  font: inherit; font-size: 14px; font-weight: 500; color: var(--text-secondary);
-  white-space: nowrap; transition: color 140ms ease;
-}
-.tabList button:hover { color: var(--foreground); }
-.tabList button[aria-selected="true"] { color: var(--foreground); font-weight: 600; }
-.tabList button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.tabIndicator {
-  position: absolute; inset-inline: 0; bottom: 0; height: 2px;
-  border-radius: 999px; background: var(--accent-solid, var(--accent));
-}
+.tabsControl { flex: 1 1 auto; min-width: 0; }
+.tabsControl :global(.uxd-section-tabs) { border-bottom: 0; margin-bottom: 0; }
 .tabScope {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
-  padding-bottom: 10px; font-size: 12.5px; color: var(--text-muted); white-space: nowrap;
+  padding-bottom: 8px; font-size: 12.5px; color: var(--text-muted); white-space: nowrap;
 }
 .tabScope svg { width: 14px; height: 14px; stroke-width: 1.75; }
-.tabsWorkspace[data-compact] .tabsHeader { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-5); }
-.tabsWorkspace[data-compact] .tabList { gap: 20px; width: 100%; }
+.tabsWorkspace[data-compact] .tabsHeader { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
 .tabsWorkspace[data-compact] .tabScope { display: none; }
