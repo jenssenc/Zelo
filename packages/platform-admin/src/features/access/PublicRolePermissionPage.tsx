@@ -4,7 +4,7 @@ import type { SaveSystemRoleRequest, SystemDataScope, SystemRoleRow } from "@ren
 import { RoleScope } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, Row, Space, Tag } from "antd";
-import { Info } from "lucide-react";
+import { AlertCircle, Check, Info, Minus, Plus, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
@@ -71,7 +71,7 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
   const lifetime = useRef<AbortController | null>(null);
   const readOnlyRole = Boolean(editing && isFixedRole(editing));
   const reviewChanges = editing && permissionDraft?.roleId === editing.id ? permissionDraftChanges(editing, permissionDraft) : undefined;
-  const permissionNames = new Map((permissions.data ?? []).flatMap(module => module.children.map(permission => [permission.code, t(permission.name)])));
+  const permissionMeta = new Map((permissions.data ?? []).flatMap(module => module.children.map(permission => [permission.code, { name: t(permission.name), module: t(module.name) }])));
   const navigate = useNavigate();
   const { id } = useParams();
   const routeOpened = useRef<string | undefined>(undefined);
@@ -215,26 +215,99 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
       <p className={accessStyles.scopeNotice}><Info size={14} aria-hidden="true" />{t("决定操作获准后可访问的数据边界。当前空间隔离已强制生效；组织/本人范围仍需各业务模块逐项接入。")}</p>
     </QueryState>
 
-    <Drawer title={readOnlyRole ? t("查看角色") : editing ? t("编辑角色") : t("新增角色")} open={open} size="large" destroyOnHidden
+    <Drawer
+      headerIcon={<span className="uxd-symbol" aria-hidden="true"><ShieldCheck size={19} /></span>}
+      title={reviewChanges ? t("核对权限修改") : readOnlyRole ? t("查看角色") : editing ? t("编辑角色") : t("新增角色")}
+      open={open}
+      size={reviewChanges ? 540 : "large"}
+      destroyOnHidden
       onClose={() => { if (!pending.current) { setOpen(false); if (routeEdit) navigate("/settings/roles"); } }}
-      extra={readOnlyRole ? undefined : <SaveButton label={t("保存角色")} form={form} pending={save.isPending} disabled={failed} onSave={submit} />}>
-      {failed && <Alert type="warning" title={t("保存未确认，请重新读取原目录核对后再操作。")}
-        description={<ConfirmAction label={t("重新读取")} prompt={t("放弃本地草稿，重新读取当前目录？")} onConfirm={async () => {
-          const result = await roles.refetch({ throwOnError: true });
-          currentSignal();
-          const role = editing ? result.data?.find(item => item.id === editing.id) : undefined;
-          if (editing && !role) throw new Error(t("角色资料已更新，请放弃旧草稿后重新核对。"));
-          setPermissionDraft(null);
-          openEditor(role);
-        }} />} />}
-      {editing && <div className={accessStyles.reviewChanges}><strong>{editing.name}</strong>{readOnlyRole && <p>{t("系统预设角色的权限不可修改。")}</p>}
-        {reviewChanges && <><p>{t("核对本次权限修改后保存；取消关闭会保留矩阵中的草稿。")}</p>
-          <p>{t("新增")} {reviewChanges.added.length} · {reviewChanges.added.map(code => permissionNames.get(code) ?? code).join("、") || t("无")}</p>
-          <p>{t("移除")} {reviewChanges.removed.length} · {reviewChanges.removed.map(code => permissionNames.get(code) ?? code).join("、") || t("无")}</p>
+      footer={readOnlyRole ? <div className={accessStyles.drawerFooter}><Button onClick={() => setOpen(false)}>{t("关闭")}</Button></div> : <div className={accessStyles.drawerFooter}>
+        <Button disabled={save.isPending} onClick={() => { if (!pending.current) { setOpen(false); if (routeEdit) navigate("/settings/roles"); } }}>
+          {reviewChanges ? t("返回对照表") : t("取消")}
+        </Button>
+        <SaveButton label={reviewChanges ? t("保存权限") : t("保存角色")} form={form} pending={save.isPending} disabled={failed} onSave={submit} />
+      </div>}>
+      {reviewChanges && editing ? <div className={accessStyles.reviewPanel}>
+        <div className={accessStyles.reviewHeader}>
+          <div className={accessStyles.reviewRoleRow}>
+            <strong>{editing.name}</strong>
+            <span className={accessStyles.reviewScopeTag}>{t(SCOPE_LABELS[editing.scope] ?? editing.scope)}</span>
+          </div>
+          <div className={accessStyles.reviewDataScope}>
+            <span>{t("默认数据范围")}</span>
+            <strong>{t(DATA_SCOPE_OPTIONS.find(item => item.value === editing.dataScope)?.label ?? editing.dataScope)}</strong>
+          </div>
+        </div>
+
+        <div className={accessStyles.reviewDiffHead}>
+          <h3>{t("本次变化")}</h3>
+          <span>{`${t("新增")} ${reviewChanges.added.length} ${t("项")} · ${t("移除")} ${reviewChanges.removed.length} ${t("项")}`}</span>
+        </div>
+
+        <ul className={accessStyles.reviewDiffList}>
+          {reviewChanges.added.map(code => {
+            const info = permissionMeta.get(code);
+            return <li key={`add:${code}`} className={accessStyles.reviewDiffRow}>
+              <span className={accessStyles.diffIcon} data-kind="added" aria-hidden="true"><Plus size={14} /></span>
+              <div className={accessStyles.diffCopy}>
+                <strong>{info?.name ?? code}</strong>
+                {info?.module && <span>{info.module}</span>}
+              </div>
+              <span className={accessStyles.diffBadge} data-kind="added">{t("新增")}</span>
+            </li>;
+          })}
+          {reviewChanges.removed.map(code => {
+            const info = permissionMeta.get(code);
+            return <li key={`rm:${code}`} className={accessStyles.reviewDiffRow}>
+              <span className={accessStyles.diffIcon} data-kind="removed" aria-hidden="true"><Minus size={14} /></span>
+              <div className={accessStyles.diffCopy}>
+                <strong>{info?.name ?? code}</strong>
+                {info?.module && <span>{info.module}</span>}
+              </div>
+              <span className={accessStyles.diffBadge} data-kind="removed">{t("移除")}</span>
+            </li>;
+          })}
+        </ul>
+
+        {failed ? <div className={accessStyles.conflictCard} role="alert">
+          <div className={accessStyles.conflictHead}>
+            <AlertCircle size={16} aria-hidden="true" />
+            <strong>{t("角色资料已变更，暂时不能保存")}</strong>
+          </div>
+          <p>{t("页面保留了本次修改。请先查看最新权限，确认后再重新编辑。")}</p>
+          <p className={accessStyles.conflictHint}><Info size={13} aria-hidden="true" />{t("重新读取会放弃本地草稿。")}</p>
+          <ConfirmAction label={t("重新读取")} prompt={t("放弃本地草稿，重新读取当前目录？")} onConfirm={async () => {
+            const result = await roles.refetch({ throwOnError: true });
+            currentSignal();
+            const role = editing ? result.data?.find(item => item.id === editing.id) : undefined;
+            if (editing && !role) throw new Error(t("角色资料已更新，请放弃旧草稿后重新核对。"));
+            setPermissionDraft(null);
+            openEditor(role);
+          }} />
+        </div> : <>
+          <div className={accessStyles.impactSection}>
+            <h4><Users size={15} aria-hidden="true" />{t("影响范围")}</h4>
+            <p>{t("保存后，使用这个角色的成员将按更新后的权限办理业务。")}</p>
+            <p>{t("其他角色、成员分配和数据范围不变。")}</p>
+          </div>
+          <p className={accessStyles.reviewFooterHint}><Check size={14} aria-hidden="true" />{t("返回对照表可继续调整草稿。")}</p>
         </>}
-      </div>}
+      </div> : <>
+        {failed && <Alert type="warning" showIcon title={t("保存未确认，请重新读取原目录核对后再操作。")}
+          description={<ConfirmAction label={t("重新读取")} prompt={t("放弃本地草稿，重新读取当前目录？")} onConfirm={async () => {
+            const result = await roles.refetch({ throwOnError: true });
+            currentSignal();
+            const role = editing ? result.data?.find(item => item.id === editing.id) : undefined;
+            if (editing && !role) throw new Error(t("角色资料已更新，请放弃旧草稿后重新核对。"));
+            setPermissionDraft(null);
+            openEditor(role);
+          }} />} />}
+        {editing && readOnlyRole && <Alert type="info" showIcon style={{ marginBottom: 16 }} title={t("系统预设角色的权限不可修改。")} />}
+      </>}
       <Form<SaveSystemRoleRequest> form={form} layout="vertical" disabled={readOnlyRole || save.isPending || failed} onFinish={values => { void submit(values).catch(() => undefined); }}>
-        <SettingsWorkspace value={editorSection} onChange={setEditorSection} sections={[
+        <div hidden={Boolean(reviewChanges)}>
+        <SettingsWorkspace variant="tabs" value={editorSection} onChange={setEditorSection} sections={[
           { key: "profile", label: t("基本资料"), content: <FormSection title={t("基本资料")}>
             <Row gutter={16}>
               <Col span={12}><Form.Item name="name" label={t("角色名称")} rules={[{ required: true }]}><Input /></Form.Item></Col>
@@ -251,6 +324,7 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
             <Form.Item name="dataScope" label={t("默认数据范围")} rules={[{ required: true }]}><Select options={DATA_SCOPE_OPTIONS.map(({ value, label }) => ({ value, label: t(label) }))} /></Form.Item>
           </FormSection> }
         ]} />
+        </div>
         <Form.Item name="enabledBusinessScopes" hidden><Select mode="multiple" /></Form.Item>
       </Form>
     </Drawer>

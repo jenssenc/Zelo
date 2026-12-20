@@ -4,13 +4,14 @@ import type { SaveSystemUserRequest, SystemRoleRow, SystemUserRow } from "@renta
 import { RoleScope } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, Row, Typography } from "antd";
-import { KeyRound, LockKeyhole, Mail, Pencil } from "lucide-react";
+import { KeyRound, LockKeyhole, Mail, Pencil, UserCog } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
 import { formSnapshotFingerprint } from "../../forms";
 import { ADMIN_DEFAULT_USER_AVATAR } from "../../app/userAvatar";
 import { QueryState } from "../../components/QueryState";
+import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
 import { SettingsWorkspace, type SettingsSection } from "../../components/settings/SettingsWorkspace";
 import { App, Button, CardFacts, CopyButton, DataTableRowActions, DataTableStatus, DataTableText, Drawer, Form, FormSection,
   Input, ListFilters, ListSection, Result, SaveButton, Select, Switch, Table, useListFilter } from "../../components/ui";
@@ -59,9 +60,11 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
   const [editing, setEditing] = useState<SystemUserRow>();
   const [drawerOpen, setDrawerOpen] = useState(false), [invitationOpen, setInvitationOpen] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const needsRead = useRef(false);
   const pending = useRef<Promise<SystemUserRow> | null>(null);
   const baseline = useRef<string | undefined>(undefined);
+  const draftBaseline = useRef("");
   const routeOpened = useRef<string | undefined>(undefined), navigate = useNavigate(), { id } = useParams();
   const activeRoles = (roles.data ?? []).filter(role => role.isActive);
   const defaultRoleId = activeRoles.find(role => role.scope === RoleScope.Store && !role.fixedAllPermissions)?.id
@@ -91,6 +94,7 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
     },
     onSuccess: async saved => {
       current();
+      setDirty(false);
       setDrawerOpen(false); form.resetFields();
       if (saved.temporaryPassword) {
         modal.success({ title: t("运营账号已创建"), content: <><Typography.Paragraph>{t("请将以下临时密码安全交给账号持有人，首次登录必须修改。")}</Typography.Paragraph><Typography.Text code>{saved.temporaryPassword}</Typography.Text><CopyButton value={saved.temporaryPassword} /></> });
@@ -138,7 +142,29 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
     form.setFieldsValue(user ? { id: user.id, account: user.account, displayName: user.displayName, phone: user.phone,
       organizationId: user.organizationId, roleId: user.roleIds[0], isPlatformAdmin: user.isPlatformAdmin, isActive: user.isActive }
       : { account: "", displayName: "", roleId: defaultRoleId, isPlatformAdmin: false, isActive: true });
+    draftBaseline.current = formSnapshotFingerprint(form.getFieldsValue(true));
+    setDirty(false);
     setDrawerOpen(true);
+  }
+  function closeEditor() {
+    if (pending.current) return;
+    if (!dirty) {
+      setDrawerOpen(false);
+      if (routeEdit) navigate("/tenant/accounts");
+      return;
+    }
+    modal.confirm({
+      title: t("放弃未保存的授权修改？"),
+      content: t("放弃后，原授权保持不变。"),
+      okText: t("继续编辑"),
+      cancelText: t("放弃修改"),
+      onOk: () => undefined,
+      onCancel: () => {
+        setDirty(false);
+        setDrawerOpen(false);
+        if (routeEdit) navigate("/tenant/accounts");
+      },
+    });
   }
   function confirmReset(user: SystemUserRow) {
     current();
@@ -186,11 +212,22 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
         ]} />
       </ListSection>
     </QueryState>
-    <Drawer title={editing ? t("编辑运营账号") : t("新增运营账号")} open={drawerOpen} size="large" destroyOnHidden
-      onClose={() => { if (!pending.current) { setDrawerOpen(false); if (routeEdit) navigate("/tenant/accounts"); } }}
-      extra={<SaveButton label={t(business ? "保存账号与空间权限" : "保存账号")} form={form} pending={save.isPending} disabled={failed || !ready} onSave={submit} />}>
-      <Form<AccountForm> form={form} layout="vertical" onFinish={values => { void submit(values).catch(() => undefined); }}>
-        <SettingsWorkspace sections={[
+    <Drawer
+      headerIcon={<span className="uxd-symbol" aria-hidden="true"><UserCog size={19} /></span>}
+      title={editing ? t("编辑运营账号") : t("新增运营账号")}
+      open={drawerOpen}
+      size="large"
+      destroyOnHidden
+      onClose={closeEditor}
+      footer={<div className={accessStyles.drawerFooter}>
+        <Button disabled={save.isPending} onClick={closeEditor}>{t("取消")}</Button>
+        <SaveButton label={t(business ? "保存账号与空间权限" : "保存账号")} form={form} pending={save.isPending} disabled={failed || !ready} onSave={submit} />
+      </div>}>
+      {dirty && <div className={accessStyles.dirtyBadge} role="status"><i aria-hidden="true" /><span>{t("有未保存的更改")}</span></div>}
+      <Form<AccountForm> form={form} layout="vertical"
+        onValuesChange={() => setDirty(formSnapshotFingerprint(form.getFieldsValue(true)) !== draftBaseline.current)}
+        onFinish={values => { void submit(values).catch(() => undefined); }}>
+        <SettingsWorkspace variant="tabs" sections={[
           { key: "profile", label: t("账号资料"), content: <FormSection title={t("账号资料")}>
             <Row gutter={16}>
               <Col span={12}><Form.Item name="displayName" label={t("姓名")} rules={[{ required: true, message: t("请输入姓名") }]}><Input /></Form.Item></Col>
@@ -205,6 +242,7 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
           ...(business ? [business.editorSection({ editing, currentUserId, activeRoles, roles: roles.data ?? [], classNames: { permissionSummary: accessStyles.permissionSummary, workspaceFields: accessStyles.workspaceFields } })] : []),
         ]} />
       </Form>
+      <UnsavedChangesGuard dirty={drawerOpen && dirty} busy={save.isPending} />
     </Drawer>
   </>;
 }

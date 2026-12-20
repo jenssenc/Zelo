@@ -1,28 +1,27 @@
 /** 原第三方目录、配置表单及测试反馈。当前请求与会话由宿主统一供给。 */
 import { motion } from "motion/react";
+import { CheckCircle2, ChevronRight, Info, LayoutGrid, List, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { PlatformSettingReference } from "../../core/BusinessAgent";
 import { usePrefersReducedMotion } from "../../lib/usePrefersReducedMotion";
-import { InsightMetrics } from "../../components/InsightMetrics";
 import directory from "./integrations-source/classes.json";
 import "./integrations-source/original.css";
 import directoryStyles from "./IntegrationDirectory.module.css";
 import { IntegrationProviderLogo } from "./IntegrationProviderLogo";
-import { CheckCircleOutlined } from "../../components/ui/icons";
 import type {
   SaveTenantIntegrationRequest,
   TenantIntegrationCapability,
   TenantIntegrationConfigSummary,
   TenantIntegrationProviderDefinition
 } from "@rental-os/platform-contracts/tenant-integrations";
-import { Col, Row, Space, Tag, Typography } from "antd";
-import { App, Empty } from "../../components/ui";
+import { Col, Row } from "antd";
+import { App, DataTableStatus, Empty, Select } from "../../components/ui";
 import { Form, FormSection } from "../../components/ui";
 import { Alert } from "../../components/ui";
 import { Input, Switch } from "../../components/ui";
-import { ActionButton, AnimatedNumber, Button, Drawer, SearchField, Segmented, SaveButton } from "../../components/ui";
+import { ActionButton, Button, Drawer, SearchField, SaveButton } from "../../components/ui";
 import type { FormInstance } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTenantIntegrationsApi } from "./client";
 import { hasTenantIntegrationPermission, resolveTenantIntegrationSelection } from "./integrationAccess";
@@ -37,19 +36,31 @@ import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
 import { formSnapshotFingerprint, notifyFormSaved, subscribeFormSave } from "../../app/serverFormSnapshot";
 
 const CAPABILITY_LABELS: Record<TenantIntegrationCapability, string> = { sms: "短信", email: "邮箱", payment: "支付", file: "云存储" };
+const CAPABILITY_ORDER: readonly TenantIntegrationCapability[] = ["sms", "email", "payment", "file"];
+const SMTP_RECEIVE_KEYS = new Set(["receiveEnabled", "imapHost", "imapPort", "imapSecure", "imapMailbox"]);
+
+type ProviderStateKind = "ready" | "pending" | "failed" | "idle";
+function getProviderState(config?: TenantIntegrationConfigSummary): ProviderStateKind {
+  if (!config?.enabled) return "idle";
+  if (config.lastTestStatus === "passed" && config.lastTestMode === "live") return "ready";
+  if (config.lastTestStatus === "failed") return "failed";
+  return "pending";
+}
 
 function ProviderCard({
   definition,
   config,
   providerKey,
   registerForm,
-  onDefaultChange
+  onDefaultChange,
+  onClose,
 }: {
   definition: TenantIntegrationProviderDefinition;
   config?: TenantIntegrationConfigSummary;
   providerKey: string;
   registerForm: (key: string, form?: FormInstance<SaveTenantIntegrationRequest>) => void;
   onDefaultChange: (key: string, checked: boolean) => void;
+  onClose: () => void;
 }) {
   const tenantIntegrationsApi = useTenantIntegrationsApi();
   const runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch(), mounted = useRef(true), operation = useRef(false);
@@ -73,6 +84,8 @@ function ProviderCard({
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [testFeedback, setTestFeedback] = useState<"failed" | "live" | "config" | null>(null);
+  const [smtpTab, setSmtpTab] = useState<"send" | "receive" | "credentials">("send");
+  const isSmtp = definition.provider === "smtp";
   const save = useMutation({
     mutationFn: (values: SaveTenantIntegrationRequest) => execute(async () => {
       if (!configCurrent()) throw new Error(t("服务端配置已变更，请重新打开本页核对后再保存"));
@@ -118,24 +131,38 @@ function ProviderCard({
     return () => registerForm(providerKey);
   }, [form, providerKey, registerForm]);
 
+  const renderFields = (fields: TenantIntegrationProviderDefinition["fields"]) => (
+    <Row gutter={[12, 0]}>
+      {fields.map((field) => (
+        <Col xs={24} md={12} key={field.key}>
+          <Form.Item
+            name={[field.secret ? "credentials" : "settings", field.key]}
+            label={t(field.label)}
+            valuePropName={field.inputType === "boolean" ? "checked" : undefined}
+            rules={[{ required: (field.required || definition.provider === "smtp" && receiveEnabled && ["imapHost", "imapPort"].includes(field.key))
+              && (!field.secret || !config?.secrets.fields.includes(field.key)), message: `${t("请输入")}${t(field.label)}` },
+              ...(["fromEmail", "replyTo"].includes(field.key) ? [{ type: "email" as const, message: t("请输入有效邮箱") }] : [])]}
+            extra={field.secret && config?.secrets.fields.includes(field.key) ? t("已配置；留空保持原密钥不变") : field.description ? t(field.description) : undefined}
+          >
+            {field.secret
+              ? <Input.Password placeholder={config?.secrets.fields.includes(field.key) ? t("已配置（留空不修改）") : field.placeholder ? t(field.placeholder) : undefined} />
+              : field.inputType === "boolean"
+                ? <Switch />
+                : <Input type={field.inputType === "url" ? "url" : field.inputType === "number" ? "number" : "text"} placeholder={field.placeholder} />}
+          </Form.Item>
+        </Col>
+      ))}
+    </Row>
+  );
+
+  const sendFields = definition.fields.filter(field => !field.secret && !SMTP_RECEIVE_KEYS.has(field.key));
+  const receiveFields = definition.fields.filter(field => !field.secret && SMTP_RECEIVE_KEYS.has(field.key));
+  const secretFields = definition.fields.filter(field => field.secret);
+
   return (
     <section>
       <UnsavedChangesGuard dirty={dirty} busy={save.isPending || test.isPending} />
-      <div className={directoryStyles.providerStatus}>
-        {config?.enabled ? <Tag color="success">{t("已启用")}</Tag> : <Tag>{t("未启用")}</Tag>}
-        {config?.isDefault ? <Tag color="processing">{t("默认")}</Tag> : null}
-        {config?.lastTestStatus === "passed" && config.lastTestMode === "live"
-        ? <Tag icon={<CheckCircleOutlined />} color="success">{t("已验证")}</Tag>
-        : config?.lastTestStatus === "passed"
-          ? <Tag color="processing">{t("配置完整（未联网）")}</Tag>
-          : config?.lastTestStatus === "failed" && config.lastTestMode === "live"
-            ? <Tag color="error">{t("连接失败")}</Tag>
-            : config?.lastTestStatus === "failed"
-              ? <Tag color="error">{t("配置不完整")}</Tag>
-              : null}
-      </div>
-      <Typography.Paragraph type="secondary">{t(definition.description)}</Typography.Paragraph>
-      {dirty && <Alert type="info" showIcon title={t("存在未保存的配置，请先保存再测试连接。")} />}
+      {dirty && <Alert type="info" showIcon style={{ marginBottom: 14 }} title={t("存在未保存的配置，请先保存再测试连接。")} />}
       {config?.enabled && !liveVerified ? (
         <Alert
           showIcon
@@ -149,63 +176,65 @@ function ProviderCard({
         const submitted = formSnapshotFingerprint(form.getFieldsValue(true));
         void save.mutateAsync(values).then(() => { if (current()) notifyFormSaved(form, submitted); }).catch(() => undefined);
       }} className={directoryStyles.providerForm}>
-        <div className={directoryStyles.providerToggles}>
-          <Form.Item
-            name="enabled"
-            label={t("启用此平台")}
-            tooltip={t("允许系统调用这个平台；保存后还需要通过“测试连接”才能真正用于业务。")}
-            extra={t("关闭后保留配置，但业务不会调用。")}
-            valuePropName="checked"
-            style={{ marginBottom: 0 }}
-          >
-            <Switch onChange={(checked) => {
-              if (!checked) {
-                form.setFieldValue("isDefault", false);
-                onDefaultChange(providerKey, false);
-              }
-            }} />
-          </Form.Item>
-          <Form.Item
-            name="isDefault"
-            label={t("设为该能力默认平台")}
-            tooltip={t("同一种能力可以配置多个平台，业务调用使用默认平台。")}
-            extra={t("同一能力只能有一个默认平台。")}
-            valuePropName="checked"
-            style={{ marginBottom: 0 }}
-          >
-            <Switch disabled={!enabled} onChange={(checked) => onDefaultChange(providerKey, checked)} />
-          </Form.Item>
+        <div className={directoryStyles.switchRows}>
+          <div className={directoryStyles.switchRow}>
+            <div>
+              <strong>{t("启用此平台")}</strong>
+              <span>{t("通过连接测试后可用于业务调用。关闭后保留配置。")}</span>
+            </div>
+            <Form.Item name="enabled" valuePropName="checked" style={{ marginBottom: 0 }}>
+              <Switch aria-label={t("启用此平台")} onChange={(checked) => {
+                if (!checked) {
+                  form.setFieldValue("isDefault", false);
+                  onDefaultChange(providerKey, false);
+                }
+              }} />
+            </Form.Item>
+          </div>
+          <div className={directoryStyles.switchRow}>
+            <div>
+              <strong>{t("设为该能力默认平台")}</strong>
+              <span>{t("同一能力只能有一个默认平台。")}</span>
+            </div>
+            <Form.Item name="isDefault" valuePropName="checked" style={{ marginBottom: 0 }}>
+              <Switch aria-label={t("设为该能力默认平台")} disabled={!enabled} onChange={(checked) => onDefaultChange(providerKey, checked)} />
+            </Form.Item>
+          </div>
         </div>
-        {[
+
+        {isSmtp ? <>
+          <div className={directoryStyles.drawerTabs} role="tablist" aria-label={t("邮箱配置分区")}>
+            {([
+              ["send", t("发件设置")],
+              ...(receiveFields.length ? [["receive", t("收件设置")] as const] : []),
+              ...(secretFields.length ? [["credentials", t("访问凭据")] as const] : []),
+            ] as const).map(([key, label]) => (
+              <button key={key} type="button" role="tab" aria-selected={smtpTab === key}
+                className={directoryStyles.drawerTabBtn} onClick={() => setSmtpTab(key)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div hidden={smtpTab !== "send"}>{renderFields(sendFields)}</div>
+          {receiveFields.length > 0 && <div hidden={smtpTab !== "receive"}>{renderFields(receiveFields)}</div>}
+          {secretFields.length > 0 && <div hidden={smtpTab !== "credentials"}>{renderFields(secretFields)}</div>}
+        </> : [
           { key: "settings", title: t("连接参数"), fields: definition.fields.filter(field => !field.secret) },
-          { key: "credentials", title: t("访问凭据"), fields: definition.fields.filter(field => field.secret) },
+          { key: "credentials", title: t("访问凭据"), fields: secretFields },
         ].filter(group => group.fields.length).map(group => <FormSection key={group.key} title={group.title}>
-        <Row gutter={[12, 0]}>
-          {group.fields.map((field) => (
-            <Col xs={24} md={12} key={field.key}>
-              <Form.Item
-                name={[field.secret ? "credentials" : "settings", field.key]}
-                label={t(field.label)}
-                valuePropName={field.inputType === "boolean" ? "checked" : undefined}
-                rules={[{ required: (field.required || definition.provider === "smtp" && receiveEnabled && ["imapHost", "imapPort"].includes(field.key))
-                  && (!field.secret || !config?.secrets.fields.includes(field.key)), message: `${t("请输入")}${t(field.label)}` },
-                  ...(["fromEmail", "replyTo"].includes(field.key) ? [{ type: "email" as const, message: t("请输入有效邮箱") }] : [])]}
-                extra={field.secret && config?.secrets.fields.includes(field.key) ? t("已配置；留空保持原密钥不变") : field.description ? t(field.description) : undefined}
-              >
-                {field.secret
-                  ? <Input.Password placeholder={config?.secrets.fields.includes(field.key) ? t("已配置（留空不修改）") : field.placeholder ? t(field.placeholder) : undefined} />
-                  : field.inputType === "boolean"
-                    ? <Switch />
-                    : <Input type={field.inputType === "url" ? "url" : field.inputType === "number" ? "number" : "text"} placeholder={field.placeholder} />}
-              </Form.Item>
-            </Col>
-          ))}
-        </Row>
+          {renderFields(group.fields)}
         </FormSection>)}
+
+        {config?.lastTestAt && liveVerified && <div className={directoryStyles.verifiedCard}>
+          <div className={directoryStyles.verifiedHead}>
+            <CheckCircle2 size={16} aria-hidden="true" />
+            <strong>{t("上次连接正常")} · {new Date(config.lastTestAt).toLocaleString(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}</strong>
+          </div>
+          <p>{t("测试只核验加密连接和账号登录，不会发出业务请求。")}</p>
+        </div>}
+
         <div className={directoryStyles.providerFooter}>
-        <Space wrap>
-          <SaveButton label={t("保存配置")} form={form} pending={save.isPending} disabled={test.isPending} onSave={(values) => save.mutateAsync(values)} />
-          <ActionButton variant="secondary" className="arc-action-connect" label={testFeedback === "failed" ? t("连接失败，重试") : t("测试连接")}
+          <ActionButton variant="secondary" className="arc-action-connect" label={testFeedback === "failed" || config?.lastTestStatus === "failed" ? t("重新测试") : t("测试连接")}
             pendingLabel={t("测试中")} successLabel={testFeedback === "live" ? t("连接成功") : t("配置完整（未联网）")}
             pending={test.isPending} disabled={dirty || save.isPending} onActionError={() => setTestFeedback("failed")} onAction={async () => {
             setTestFeedback(null);
@@ -213,8 +242,10 @@ function ProviderCard({
             if (!result.ok) throw new Error(result.message);
             setTestFeedback(result.mode === "live" ? "live" : "config");
           }} />
-        </Space>
-        {config?.lastTestAt ? <Typography.Text type="secondary">{t("上次测试")}: {new Date(config.lastTestAt).toLocaleString(locale)}</Typography.Text> : null}
+          <div className={directoryStyles.footerRight}>
+            <Button disabled={save.isPending || test.isPending} onClick={onClose}>{t("取消")}</Button>
+            <SaveButton label={t("保存配置")} form={form} pending={save.isPending} disabled={test.isPending} onSave={(values) => save.mutateAsync(values)} />
+          </div>
         </div>
       </Form>
     </section>
@@ -229,11 +260,12 @@ export function TenantIntegrationsPage() {
 
 function TenantIntegrationsContent() {
   const tenantIntegrationsApi = useTenantIntegrationsApi();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const reduced = usePrefersReducedMotion();
-  const [filter,setFilter] = useState("all");
-  const [keyword,setKeyword] = useState("");
-  const [layout,setLayout] = useState("cards");
+  const [filter, setFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | ProviderStateKind>("all");
+  const [keyword, setKeyword] = useState("");
+  const [layout, setLayout] = useState<"cards" | "list">("cards");
   const runtime = useAdminRuntime(), [search, setSearch] = useSearchParams();
   const catalog = useQuery({ queryKey: ["tenant-integrations", runtime.currentSessionEpoch()], queryFn: ({ signal }) => tenantIntegrationsApi.catalog(signal) });
   const selectProvider = (definition?: TenantIntegrationProviderDefinition) => {
@@ -259,43 +291,137 @@ function TenantIntegrationsContent() {
   const configByProvider = new Map(catalog.data.configs.map((config) => [`${config.capability}:${config.provider}`, config]));
   const { requested, provider: selected } = resolveTenantIntegrationSelection(search, catalog.data.providers);
   const selectedKey = selected ? `${selected.capability}:${selected.provider}` : undefined;
-  const searched = catalog.data.providers.filter(item => (t(item.name)+" "+t(item.description)).toLocaleLowerCase().includes(keyword.toLocaleLowerCase()));
-  const visible = searched.filter(item => filter === "all" || filter === "enabled" && configByProvider.get(item.capability+":"+item.provider)?.enabled || item.capability === filter);
+  const allProviders = catalog.data.providers;
+  const verifiedTotal = allProviders.filter(item => getProviderState(configByProvider.get(`${item.capability}:${item.provider}`)) === "ready").length;
+  const pendingTotal = allProviders.filter(item => getProviderState(configByProvider.get(`${item.capability}:${item.provider}`)) === "pending").length;
+  const searched = allProviders.filter(item => (t(item.name) + " " + t(item.description)).toLocaleLowerCase().includes(keyword.toLocaleLowerCase()));
+  const visible = searched.filter(item => {
+    const state = getProviderState(configByProvider.get(`${item.capability}:${item.provider}`));
+    if (filter !== "all" && item.capability !== filter) return false;
+    if (statusFilter !== "all" && state !== statusFilter) return false;
+    return true;
+  });
+  const formatCheckedAt = (value?: string | null) => value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleString(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+
   return <>
-    <PageHeader title={t("第三方服务")} summary={<InsightMetrics items={[{label:t("服务平台"),value:visible.length},{label:t("已启用"),value:visible.filter(item=>configByProvider.get(item.capability+":"+item.provider)?.enabled).length},{label:t("已验证"),value:visible.filter(item=>{const config=configByProvider.get(item.capability+":"+item.provider);return config?.enabled&&config.lastTestStatus==="passed"&&config.lastTestMode==="live";}).length}]}/>}
-      note={{title:t("密钥只在服务端加密保存"),description:t("页面不回显密钥或邮箱凭据。测试连接只检查服务可用性：邮箱验证加密连接与账号登录，不发送邮件；支付、短信和文件使用原有只读探针。")}}/>
-    {catalog.data.configs.some(config=>config.enabled&&!config.isDefault)&&<Alert type="warning" showIcon title={t("已启用但未设为默认")} description={t("业务运行只会使用默认平台，请为该能力指定一个默认平台。")} style={{marginBottom:"var(--space-4)"}}/>}
+    <PageHeader title={t("第三方服务")}
+      note={{ title: t("密钥只在服务端加密保存"), description: t("页面不回显密钥或邮箱凭据。测试连接只检查服务可用性：邮箱验证加密连接与账号登录，不发送邮件；支付、短信和文件使用原有只读探针。") }} />
+    {catalog.data.configs.some(config => config.enabled && !config.isDefault) && <Alert type="warning" showIcon title={t("已启用但未设为默认")} description={t("业务运行只会使用默认平台，请为该能力指定一个默认平台。")} style={{ marginBottom: "var(--space-4)" }} />}
     {requested && !selected && <Alert type="warning" showIcon title={t("此服务配置不在当前可用目录中。")}
       action={<Button onClick={() => selectProvider()}>{t("返回服务目录")}</Button>} />}
-    <section className={directory.root+" "+directoryStyles.root}>
-      <div className={directoryStyles.tools}><SearchField label={t("查找服务平台")} placeholder={t("查找服务平台")} value={keyword} onValueChange={setKeyword}/><Segmented value={layout} onChange={value=>setLayout(String(value))} options={[{value:"cards",label:t("卡片")},{value:"list",label:t("目录")}]}/></div>
-      <div className={directoryStyles.tabs}><Segmented value={filter} onChange={value=>setFilter(String(value))} options={[
-        {value:"all",label:<>{t("全部")} <AnimatedNumber value={searched.length}/></>},
-        {value:"enabled",label:<>{t("已启用")} <AnimatedNumber value={searched.filter(item=>configByProvider.get(item.capability+":"+item.provider)?.enabled).length}/></>},
-        ...(["payment","sms","email","file"] as TenantIntegrationCapability[]).map(cap=>({value:cap,label:<>{t(CAPABILITY_LABELS[cap])} <AnimatedNumber value={searched.filter(item=>item.capability===cap).length}/></>}))
-      ]}/></div>
-      {(keyword||filter!=="all")&&<Button type="text" onClick={()=>{setKeyword("");setFilter("all");}}>{t("清除筛选")}</Button>}
-      <ul className={layout==="cards"?directoryStyles.grid:directory.list}>{visible.map(definition=>{
-        const key=definition.capability+":"+definition.provider, config=configByProvider.get(key);
-        const ready=config?.enabled&&config.lastTestMode==="live"&&config.lastTestStatus==="passed";
-        return <motion.li layout={reduced?false:"position"} transition={{duration:.2}} key={key} className={directory.card} data-agent-reference-scope="">
-          <span className={directoryStyles.icon} data-capability={definition.capability} data-provider={definition.provider}><IntegrationProviderLogo provider={definition.provider} capability={definition.capability}/></span><div className={directory.cardBody}>
-            <div className={directory.cardTitle}><h2 className={directory.cardName}><button className={directory.cardOpen} onClick={()=>selectProvider(definition)}>{t(definition.name)}</button></h2><span className={directory.cardCategory}>{t(CAPABILITY_LABELS[definition.capability])}</span></div>
+
+    <div className={directoryStyles.tabBar}>
+      <nav className={directoryStyles.capTabs} role="tablist" aria-label={t("服务能力分类")}>
+        <button type="button" role="tab" aria-selected={filter === "all"} className={directoryStyles.capTabBtn} onClick={() => setFilter("all")}>
+          <span>{t("全部")}</span><small>{allProviders.length}</small>
+        </button>
+        {CAPABILITY_ORDER.map(cap => {
+          const count = allProviders.filter(item => item.capability === cap).length;
+          return <button key={cap} type="button" role="tab" aria-selected={filter === cap} className={directoryStyles.capTabBtn} onClick={() => setFilter(cap)}>
+            <span>{t(CAPABILITY_LABELS[cap])}</span><small>{count}</small>
+          </button>;
+        })}
+      </nav>
+      <Button type="text" size="small" icon={<RefreshCw size={15} />} aria-label={t("刷新")} disabled={catalog.isFetching} onClick={() => void catalog.refetch()} />
+    </div>
+
+    <section className={directory.root + " " + directoryStyles.root}>
+      <div className={directoryStyles.tools}>
+        <div className={directoryStyles.toolsLeft}>
+          <SearchField label={t("查找服务平台")} placeholder={t("查找服务平台")} value={keyword} onValueChange={setKeyword} />
+          <Select aria-label={t("验证状态")} value={statusFilter} style={{ width: 132 }}
+            onChange={value => setStatusFilter(value as "all" | ProviderStateKind)}
+            options={[
+              { value: "all", label: t("全部状态") },
+              { value: "ready", label: t("已验证") },
+              { value: "pending", label: t("待验证") },
+              { value: "failed", label: t("验证失败") },
+              { value: "idle", label: t("未启用") },
+            ]} />
+          {(keyword || filter !== "all" || statusFilter !== "all") && <Button type="text" size="small" onClick={() => { setKeyword(""); setFilter("all"); setStatusFilter("all"); }}>{t("清除筛选")}</Button>}
+        </div>
+        <div className={directoryStyles.toolsRight}>
+          <span className={directoryStyles.summaryCounts}>
+            <span>{t("已验证")} {verifiedTotal} {t("项")}</span>
+            <i aria-hidden="true" />
+            <span className={directoryStyles.pendingCount}><em aria-hidden="true" />{t("待验证")} {pendingTotal} {t("项")}</span>
+          </span>
+          <div className={directoryStyles.layoutToggle} role="group" aria-label={t("视图切换")}>
+            <button type="button" aria-pressed={layout === "cards"} aria-label={t("卡片视图")} onClick={() => setLayout("cards")}><LayoutGrid size={15} /></button>
+            <button type="button" aria-pressed={layout === "list"} aria-label={t("列表视图")} onClick={() => setLayout("list")}><List size={15} /></button>
+          </div>
+        </div>
+      </div>
+
+      <ul className={layout === "cards" ? directoryStyles.grid : directory.list}>{visible.map(definition => {
+        const key = definition.capability + ":" + definition.provider, config = configByProvider.get(key);
+        const state = getProviderState(config);
+        const statusTone = state === "ready" ? "success" : state === "pending" ? "warning" : state === "failed" ? "error" : "neutral";
+        const statusLabel = state === "ready" ? t("已验证") : state === "pending" ? t("待验证") : state === "failed" ? t("验证失败") : t("未启用");
+        return <motion.li layout={reduced ? false : "position"} transition={{ duration: .2 }} key={key} className={directory.card} data-agent-reference-scope="">
+          <span className={directoryStyles.icon} data-capability={definition.capability} data-provider={definition.provider}>
+            <IntegrationProviderLogo provider={definition.provider} capability={definition.capability} />
+          </span>
+          <div className={directory.cardBody}>
+            <div className={directoryStyles.cardHeaderRow}>
+              <div className={directoryStyles.cardTitleMeta}>
+                <div className={directoryStyles.cardNameRow}>
+                  <h2 className={directory.cardName}><button className={directory.cardOpen} onClick={() => selectProvider(definition)}>{t(definition.name)}</button></h2>
+                  {config?.isDefault && <span className={directoryStyles.defaultTag}>{t("默认")}</span>}
+                </div>
+                <span className={directoryStyles.capSubLabel}>{t(CAPABILITY_LABELS[definition.capability])}</span>
+              </div>
+              <DataTableStatus tone={statusTone}>{statusLabel}</DataTableStatus>
+            </div>
             <p className={directory.cardText}>{t(definition.description)}</p>
-          </div><div className={directory.cardActions}>
-            <span className={directoryStyles.status} data-ready={ready||undefined} data-state={ready?"ready":config?.enabled?"pending":"idle"}>{t(ready?"已验证":config?.enabled?"待验证":"未启用")}{config?.isDefault?" · "+t("默认"):""}</span>
-            {!catalog.error && <PlatformSettingReference compact id={key} revision={config ? config.updatedAt : "unconfigured"} label={t(definition.name)}
-              facts={[{ label: t("服务平台"), value: t(CAPABILITY_LABELS[definition.capability]) },
-                { label: t("状态"), value: t(ready ? "已验证" : config?.enabled ? "待验证" : "未启用") },
-                { label: t("默认"), value: config?.isDefault ? t("是") : t("否") }]} />}
-            <Button size="small" onClick={()=>selectProvider(definition)}>{t(config?"配置":"设置连接")}</Button>
+          </div>
+          <div className={directory.cardActions}>
+            <span className={directoryStyles.cardFootMeta} data-state={state}>
+              {state === "ready" ? <><CheckCircle2 size={14} aria-hidden="true" /><span>{formatCheckedAt(config?.lastTestAt) || t("已验证")}</span></>
+                : state === "pending" ? <span>{t("已保存配置")}</span>
+                : state === "failed" ? <span>{t("请核对配置")}</span>
+                : <span>{t("尚未配置")}</span>}
+            </span>
+            <div className={directoryStyles.cardFootRight}>
+              {!catalog.error && <PlatformSettingReference compact id={key} revision={config ? config.updatedAt : "unconfigured"} label={t(definition.name)}
+                facts={[{ label: t("服务平台"), value: t(CAPABILITY_LABELS[definition.capability]) },
+                  { label: t("状态"), value: statusLabel },
+                  { label: t("默认"), value: config?.isDefault ? t("是") : t("否") }]} />}
+              <Button size="small" icon={config ? <SlidersHorizontal size={13} /> : undefined} onClick={() => selectProvider(definition)}>
+                {t(config ? "配置" : "设置连接")}
+              </Button>
+            </div>
           </div>
         </motion.li>;
       })}</ul>
-      {!visible.length&&<Empty description={t("没有匹配的服务平台")}/>}
+      {!visible.length && <Empty description={t("没有匹配的服务平台")} />}
     </section>
-    <Drawer title={selected?t(selected.name):t("服务配置")} open={Boolean(selected)} onClose={()=>selectProvider()} size={720} destroyOnHidden>
-      {selected&&<div className={directoryStyles.cardEditor}><ProviderCard key={selectedKey} definition={selected} config={configByProvider.get(selectedKey!)} providerKey={selectedKey!} registerForm={registerProviderForm} onDefaultChange={handleDefaultChange}/></div>}
+
+    <footer className={directoryStyles.pageFooter}>
+      <span className={directoryStyles.footerHint}>
+        <Info size={14} aria-hidden="true" />
+        <span>{t("每类服务只使用一个默认平台，配置保存后还需通过连接测试。")}</span>
+      </span>
+      <Link to="/tenant/dispatch" className={directoryStyles.dispatchLink}>
+        <span>{t("查看寄件记录")}</span>
+        <ChevronRight size={14} aria-hidden="true" />
+      </Link>
+    </footer>
+
+    <Drawer
+      headerIcon={selected && <span className={directoryStyles.icon} data-capability={selected.capability} data-provider={selected.provider}>
+        <IntegrationProviderLogo provider={selected.provider} capability={selected.capability} />
+      </span>}
+      title={selected ? t(selected.name) : t("服务配置")}
+      open={Boolean(selected)}
+      onClose={() => selectProvider()}
+      size={680}
+      destroyOnHidden
+    >
+      {selected && <div className={directoryStyles.cardEditor}>
+        <ProviderCard key={selectedKey} definition={selected} config={configByProvider.get(selectedKey!)} providerKey={selectedKey!} registerForm={registerProviderForm} onDefaultChange={handleDefaultChange} onClose={() => selectProvider()} />
+      </div>}
     </Drawer>
   </>;
 }

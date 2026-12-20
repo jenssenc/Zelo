@@ -61,7 +61,7 @@
 .draftBar > div:first-child > span { color: var(--text-secondary); font-size: var(--rental-list-secondary-size); }
 .draftBar > div:last-child { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .draftBar .draftSummary { flex: 1 1 300px; position: relative; padding-inline-start: 48px; }
-.draftSummary > svg { position: absolute; inset-inline-start: 0; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; padding: 8px; border-radius: var(--rental-ui-radius-button); color: var(--accent-strong); background: var(--rental-status-info-surface); }
+.draftSummary > svg { position: absolute; inset-inline-start: 0; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; padding: 8px; border-radius: var(--rental-ui-radius-button); color: var(--accent-strong); background: color-mix(in srgb, var(--accent-solid, var(--accent)) 12%, var(--surface)); }
 .draftSummary > span { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); overflow-wrap: anywhere; }
 .draftSummary b { color: var(--rental-status-error-ink); }
 .draftSummary b[data-added] { color: var(--rental-status-success-ink); }
@@ -70,6 +70,40 @@
 .scopeNotice > svg { flex: none; margin-top: 2px; color: var(--rental-sidebar-selected-ink); }
 .reviewChanges { margin-bottom: var(--space-4); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
 .reviewChanges p { margin: 0 0 var(--space-2); color: var(--text-secondary); font-size: var(--rental-typography-meta-size); overflow-wrap: anywhere; }
+.drawerFooter { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.dirtyBadge { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--rental-status-warning-ink); margin-bottom: 12px; }
+.dirtyBadge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.reviewPanel { display: flex; flex-direction: column; gap: 18px; }
+.reviewHeader { padding-bottom: 18px; border-bottom: 1px solid var(--border-subtle); }
+.reviewRoleRow { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.reviewRoleRow strong { font-size: 17px; font-weight: 600; color: var(--foreground); }
+.reviewScopeTag { padding: 2px 8px; border-radius: 5px; font-size: 12px; color: var(--text-secondary); background: var(--surface-muted); }
+.reviewDataScope { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--text-muted); }
+.reviewDataScope strong { color: var(--foreground); font-weight: 600; }
+.reviewDiffHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.reviewDiffHead h3 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--foreground); }
+.reviewDiffHead span { font-size: 12.5px; color: var(--text-muted); }
+.reviewDiffList { list-style: none; margin: 0; padding: 0; }
+.reviewDiffRow { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border-subtle); }
+.diffIcon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--rental-ui-radius-button); flex: none; }
+.diffIcon[data-kind="added"] { color: var(--rental-status-success-ink); background: var(--rental-status-success-surface); }
+.diffIcon[data-kind="removed"] { color: var(--rental-status-error-ink); background: var(--rental-status-error-surface); }
+.diffCopy { flex: 1; min-width: 0; }
+.diffCopy strong { display: block; font-size: 14px; font-weight: 600; color: var(--foreground); }
+.diffCopy span { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.diffBadge { padding: 3px 9px; border-radius: 6px; font-size: 12px; font-weight: 500; flex: none; }
+.diffBadge[data-kind="added"] { color: var(--rental-status-success-ink); background: var(--rental-status-success-surface); }
+.diffBadge[data-kind="removed"] { color: var(--rental-status-error-ink); background: var(--rental-status-error-surface); }
+.conflictCard { padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); background: var(--surface-muted); }
+.conflictHead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 14px; color: var(--foreground); }
+.conflictHead svg { color: var(--rental-status-warning-ink); flex: none; }
+.conflictCard p { margin: 0 0 10px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
+.conflictHint { display: flex; align-items: center; gap: 6px; font-size: 12.5px !important; color: var(--text-muted) !important; margin-bottom: 14px !important; }
+.impactSection { padding-top: 4px; }
+.impactSection h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--foreground); }
+.impactSection h4 svg { color: var(--text-secondary); }
+.impactSection p { margin: 0 0 6px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
+.reviewFooterHint { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 12.5px; color: var(--text-muted); }
 @container permission-matrix (max-width: 600px) {
   .matrix { --matrix-label: var(--matrix-label-compact); --matrix-role: var(--matrix-role-compact); }
   .matrix :global(.roles-permissions_groupCount__0e_Ai) { display: inline; }
