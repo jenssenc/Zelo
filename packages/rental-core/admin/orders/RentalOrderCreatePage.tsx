@@ -10,8 +10,8 @@ import {
   type RentalQuoteSnapshotV1,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Card, Col, Descriptions, Divider, InputNumber, Row, Space, Tag, Typography } from "antd";
-import { App, Radio, Result } from "@rental-os/platform-admin/ui";
+import { Card, Col, Descriptions, Divider, InputNumber, Row, Space, Typography } from "antd";
+import { App, DataTableStatus, Radio, Result } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { Alert, DatePicker } from "@rental-os/platform-admin/ui";
@@ -447,22 +447,22 @@ function RentalOrderCreateContent() {
                           />
                         </Form.Item>
                       </Col>
-                      <Col xs={8} md={4}>
+                      <Col xs={12} sm={8} md={4}>
                         <Form.Item name={[field.name, "quantity"]} label={t("数量")} rules={[{ required: true }]}>
                           <InputNumber min={1} precision={0} style={{ width: "100%" }} />
                         </Form.Item>
                       </Col>
-                      <Col xs={8} md={5}>
+                      <Col xs={12} sm={8} md={5}>
                         <Form.Item name={[field.name, "pricingUnit"]} label={t("计价单位")}>
                           <Select allowClear placeholder={t("自动")} options={[...new Set((pricing.data ?? []).flatMap((plan) => plan.rates.map((rate) => rate.unit)))].map((value) => ({ value, label: t(unitLabels[value] ?? value) }))} />
                         </Form.Item>
                       </Col>
-                      <Col xs={6} md={3}>
+                      <Col xs={18} sm={6} md={3}>
                         <Form.Item name={[field.name, "usageQuantity"]} label={t("使用量")}>
                           <InputNumber min={0} precision={0} style={{ width: "100%" }} />
                         </Form.Item>
                       </Col>
-                      <Col xs={2} md={2}>
+                      <Col xs={6} sm={2} md={2}>
                         {fields.length > 1 && <Button danger type="text" icon={<DeleteOutlined />} aria-label={`${t("删除")}${itemLabel}`} onClick={() => remove(field.name)} />}
                       </Col>
                     </Row>
@@ -560,7 +560,7 @@ function RentalOrderCreateContent() {
                     size="small"
                     column={1}
                     items={[
-                      { key: "identity", label: t("预约身份"), children: quote.membershipSnapshot ? <Space wrap><span>{quote.membershipSnapshot.personalCustomerName}</span>{quote.membershipSnapshot.corporateCustomerName && <Tag color="blue">{quote.membershipSnapshot.corporateCustomerName}</Tag>}</Space> : t("个人") },
+                      { key: "identity", label: t("预约身份"), children: quote.membershipSnapshot ? <Space wrap><span>{quote.membershipSnapshot.personalCustomerName}</span>{quote.membershipSnapshot.corporateCustomerName && <DataTableStatus variant="soft" tone="info">{quote.membershipSnapshot.corporateCustomerName}</DataTableStatus>}</Space> : t("个人") },
                       { key: "discount", label: t("优惠合计"), children: `-${money(quote.discountAmount + quote.couponAmount)}` },
                       { key: "deposit", label: t("押金/预授权"), children: money(quote.depositAmount) },
                     ]}
