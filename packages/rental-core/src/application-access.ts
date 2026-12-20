@@ -264,8 +264,8 @@ function currentSubscriptionReader(transaction: RentalBusinessTenantTransaction,
       SELECT revision, "startAt", "endAt" FROM tenant_subscriptions WHERE "tenantId" = ${tenantId} FOR SHARE`);
     if (subscriptions.length > 1) throw new CoreAccessError("core_unavailable", "原租户统一期限记录不唯一");
     const subscriptionSegments = await transaction.$queryRaw<State["subscriptionSegments"]>(sql`
-      SELECT id, status, "startAt", "endAt" FROM tenant_subscription_segments
-      WHERE "tenantId" = ${tenantId} AND status = 'SCHEDULED' ORDER BY id FOR SHARE`);
+      SELECT id, UPPER(status::text) AS status, "startAt", "endAt" FROM tenant_subscription_segments
+      WHERE "tenantId" = ${tenantId} AND status = 'scheduled' ORDER BY id FOR SHARE`);
     return { subscription: subscriptions[0] ?? null, subscriptionSegments };
   } } };
 }
