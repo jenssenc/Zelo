@@ -111,6 +111,19 @@ npm run dev                    # Web: http://127.0.0.1:5175 | API: http://127.0.
 
 前端页面经 Vite HMR 热更新；契约、后端源码或迁移变更经编译与包边界校验后自动重启。从 GitHub（`zelo-core` 标签）安装的第三方 Core 按 `<Core ID>-<版本>-<SHA256>` 隔离落盘并通过部署锁装配，不覆盖 `packages/` 源码。完整环境变量与宿主说明见 [apps/platform-api](apps/platform-api/README.md)。
 
+### macOS 启动
+
+在项目目录运行 [start-dev.sh](start-dev.sh)，或在 Finder 双击 [start-dev.command](start-dev.command)：
+
+```bash
+./start-dev.sh                       # 同仓组合；保持终端打开，Ctrl+C 停止
+./start-dev.sh --check               # 只检查依赖，不读取环境文件
+./start-dev.sh --install --prepare   # 首次按根锁安装并准备，然后启动
+./start-dev.sh --platform            # 零 Core 公共底座
+```
+
+可用 `--api`、`--admin` 单独启动一端，`--root <目录>` 指定另一份完整 PG 检出，`--dry-run` 查看实际目录和命令。脚本补充常见 Node.js 与 Postgres.app 17 工具路径，复用上述宿主配置和原开发检查；安装、准备只由对应参数开启，数据库迁移、初始化与账号重置仍按原授权另行执行。若本地根目录保留旧源码快照，默认只回到 Git 登记的 `codex/postgresql-migration-032` 工作树，不改写旧源码或复制配置。
+
 ## 开发与接入新 Core
 
 无需修改 `platform-*` / `core-*` 底座源码，完整步骤见 [五步快速接入手册](packages/core-contracts/README.md#五步快速接入)：
