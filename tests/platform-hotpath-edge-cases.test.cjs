@@ -319,7 +319,8 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
     await t.test("结构观察核对主键、实际键列、NULL 唯一语义、枚举顺序及最新预期", async () => {
       const ddl = `
         CREATE TYPE "review_state" AS ENUM ('open', 'can''t close');
-        CREATE TABLE "review_probe" ("id" INTEGER NOT NULL, "code" TEXT, "state" "review_state" NOT NULL,
+        CREATE TABLE "review_probe" ("id" INTEGER NOT NULL, "code" TEXT, "state" "review_state" NOT NULL DEFAULT 'open',
+          "note" TEXT DEFAULT 'null',
           CONSTRAINT "review_pk" PRIMARY KEY ("id"), CONSTRAINT "review_positive" CHECK ("id" > 0));
         CREATE UNIQUE INDEX "review_key" ON "review_probe" ("code", "state");`;
       runSql(ddl, dbName);
@@ -341,6 +342,14 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
         });
         assert.equal((await read()).sha256, original.sha256);
       }
+      await rejectsDrift("文本默认值 'null' 与空值不同", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "note" DROP DEFAULT`);
+      await rejectsDrift("枚举默认值变化", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "state" SET DEFAULT 'can''t close'`);
+      await rejectsDrift("普通主键变为自动生成的标识列", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "id" ADD GENERATED ALWAYS AS IDENTITY`);
+      await rejectsDrift("生成列与普通列的默认表达式相同时仍须拒绝", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" DROP COLUMN "note", ADD COLUMN "note" TEXT GENERATED ALWAYS AS ('null'::text) STORED`);
       await rejectsDrift("INCLUDE 列不能充当联合唯一键的一列", async tx => {
         await tx.$executeRaw`DROP INDEX "review_key"`;
         await tx.$executeRaw`CREATE UNIQUE INDEX "review_key" ON "review_probe" ("code") INCLUDE ("state")`;
@@ -357,7 +366,9 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
       await rejectsDrift("枚举同名同值但次序相反", async tx => {
         await tx.$executeRaw`ALTER TYPE "review_state" RENAME TO "old_state"`;
         await tx.$executeRaw`CREATE TYPE "review_state" AS ENUM ('can''t close', 'open')`;
+        await tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "state" DROP DEFAULT`;
         await tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "state" TYPE "review_state" USING "state"::text::"review_state"`;
+        await tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "state" SET DEFAULT 'open'`;
       });
     });
 

@@ -87,6 +87,9 @@ test("岗位共享版本化模板与能力，索引只复用校验后的声明�
     { id: "review", name: "复核", description: "复核回复", skills: ["review"] },
   ];
   const directory = defineCoreAgentDirectory({ version: 1, coreId: core.id, assistants });
+  assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [{ ...assistants[0], name: "  " }] }));
+  assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [{ ...assistants[0],
+    description: { default: "读取原工单", translations: { "en-US": "  " } } }] }));
   assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [assistants[0], { ...assistants[1], skills: ["reply"] }] }));
   assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [assistants[0], { ...assistants[1], id: "service" }] }));
   assistants[0].skills.pop();
