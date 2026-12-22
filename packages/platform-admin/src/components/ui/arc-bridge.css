@@ -9,6 +9,8 @@
   --tracking-display: 0;
   --focus-ring: var(--accent-strong);
 }
+.arc-confirm-action.arc-confirm-action { letter-spacing: 0; }
+.arc-rich-writing.arc-rich-writing h3 { letter-spacing: 0; }
 [data-rental-arc-action] { border-radius: var(--rental-ui-radius-button, 18px); }
 [data-rental-arc-action][data-button-kind="secondary"] {
   background: var(--surface);

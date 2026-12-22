@@ -47,3 +47,7 @@ html[data-reduced-motion="true"] .copilot-host *, html[data-reduced-motion="true
 .copilot-proposed-field { display:grid; grid-template-columns:minmax(0,1fr) 112px; align-items:center; gap:var(--space-2); margin-block:var(--space-3); }
 .copilot-proposed-field small { display:block; color:var(--text-secondary); font-size:var(--rental-typography-meta-size); margin-top:var(--space-1); }
 .copilot-proposed-field [role="combobox"] { border:1px solid var(--border); background:var(--surface); }
+.copilot-host .asp-document h1,
+.copilot-host .asp-block.is-heading h2,
+.copilot-host .asp-block.is-heading h3,
+.copilot-host .asp-empty h2 { letter-spacing:0; }

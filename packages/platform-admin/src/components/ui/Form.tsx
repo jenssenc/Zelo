@@ -1,6 +1,7 @@
 import { Form as AntForm, type FormItemProps } from "antd";
 import { FormItemInputContext } from "antd/es/form/context";
-import { createContext, forwardRef, useContext, useId, type HTMLAttributes, type ReactNode } from "react";
+import { createContext, forwardRef, useContext, useId, useLayoutEffect, type HTMLAttributes, type ReactNode } from "react";
+import { registerConnectedForm } from "../../app/serverFormSnapshot";
 
 export const NativeFieldFeedbackContext = createContext(false);
 
@@ -13,6 +14,7 @@ export function useFormFeedback() {
 
 /** Keep the complete Ant form store, ref and static APIs. Only presentation changes. */
 const BaseForm = forwardRef(function ArcForm(props: Parameters<typeof AntForm>[0], ref: Parameters<typeof AntForm>[0]["ref"]) {
+  useLayoutEffect(() => (props.form ? registerConnectedForm(props.form) : undefined), [props.form]);
   return <AntForm {...props} ref={ref} className={["arc-form", props.className].filter(Boolean).join(" ")} />;
 });
 

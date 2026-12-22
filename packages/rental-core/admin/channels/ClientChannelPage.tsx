@@ -109,6 +109,7 @@ function ProfileCard() {
   const tenantId = session.tenant?.tenantId;
   // 原生取色器需要合法 #RRGGBB；表单里可能是 #RGB 或空，展示时归一化，不回写表单值。
   const profile = useQuery({ queryKey: ["client-channel-profile", tenantId, queryScope], queryFn: ({ signal }) => clientChannelApi.getProfile(signal), enabled: Boolean(tenantId) });
+  const formMounted = !profile.isLoading && Boolean(profile.data) && !(profile.error && !isTransientRefreshError(profile.error));
 
   useServerFormSync(form, profile.data, () => {
     const data = profile.data;
@@ -146,7 +147,7 @@ function ProfileCard() {
       publishedWorkspaceIds: data.publishedWorkspaceIds,
       defaultWorkspaceId: data.defaultWorkspaceId
     });
-  });
+  }, undefined, formMounted);
 
   const save = useMutation({
     meta: { soundFeedback: true },
@@ -320,12 +321,13 @@ function WechatCredentialsCard() {
   const queryClient = useQueryClient();
   const { clientApi: clientChannelApi, queryScope, isCurrent } = useRentalChannelsContext();
   const channel = useQuery({ queryKey: ["mini-program-channel", queryScope], queryFn: ({ signal }) => clientChannelApi.getWechat(signal) });
+  const formMounted = !channel.isLoading && Boolean(channel.data) && !(channel.error && !isTransientRefreshError(channel.error));
   const enabled = Form.useWatch("enabled", form);
 
   const channelCurrent = useServerFormSync(form, channel.data, () => {
     if (!channel.data) return;
     form.setFieldsValue({ appId: channel.data.appId ?? "", appSecret: "", enabled: channel.data.enabled });
-  });
+  }, undefined, formMounted);
 
   const save = useMutation({
     meta: { soundFeedback: true },
@@ -391,6 +393,9 @@ function WebsiteProfileCard() {
   const [form] = Form.useForm<WebsiteForm>();
   const { message } = App.useApp();
   const queryClient = useQueryClient();
+  const { websiteApi: websiteChannelApi, queryScope, isCurrent } = useRentalChannelsContext();
+  const profile = useQuery({ queryKey: ["website-channel-profile", queryScope], queryFn: ({ signal }) => websiteChannelApi.getProfile(signal) });
+  const formMounted = !profile.isLoading && Boolean(profile.data) && !(profile.error && !isTransientRefreshError(profile.error));
   // 原生取色器需要合法 #RRGGBB；表单里可能是 #RGB 或空，展示时归一化，不回写表单值。
   const secondaryColorValue = Form.useWatch("secondaryColor", form);
   const secondaryColorSwatch = /^#[0-9a-fA-F]{6}$/.test(secondaryColorValue ?? "")
@@ -398,8 +403,6 @@ function WebsiteProfileCard() {
     : /^#[0-9a-fA-F]{3}$/.test(secondaryColorValue ?? "")
       ? "#" + (secondaryColorValue as string).slice(1).split("").map((c) => c + c).join("")
       : "#0A5CFF";
-  const { websiteApi: websiteChannelApi, queryScope, isCurrent } = useRentalChannelsContext();
-  const profile = useQuery({ queryKey: ["website-channel-profile", queryScope], queryFn: ({ signal }) => websiteChannelApi.getProfile(signal) });
 
   useServerFormSync(form, profile.data, () => {
     const data = profile.data;
@@ -426,7 +429,7 @@ function WebsiteProfileCard() {
       steps: data.steps ?? [],
       testimonials: data.testimonials ?? []
     });
-  });
+  }, undefined, formMounted);
 
   const save = useMutation({
     meta: { soundFeedback: true },
@@ -494,7 +497,7 @@ function WebsiteProfileCard() {
             <Col xs={24} md={12}><Form.Item name="slogan" label={t("站点标语")} extra={t("展示在品牌名下方与页脚")}><Input maxLength={120} placeholder={t("如：好物相伴，更好生活")} /></Form.Item></Col>
             <Col xs={24} md={12}>
               <Form.Item name="secondaryColor" label={t("辅助色")} tooltip={t("主色仍在“通用客户端配置”的主题色里；此处是官网强调/辅助色")} extra="#RRGGBB，留空回退默认" rules={[{ pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, message: t("请输入 #RRGGBB 十六进制颜色") }]}>
-                <Input maxLength={7} allowClear placeholder="#0A5CFF" addonBefore={<input type="color" value={secondaryColorSwatch} onChange={(e) => form.setFieldValue("secondaryColor", e.target.value.toUpperCase())} style={{ width: 28, height: 22, border: "none", background: "transparent", padding: 0, cursor: "pointer" }} aria-label={t("选择辅助色")} />} />
+                <Input maxLength={7} allowClear placeholder="#0A5CFF" prefix={<input type="color" value={secondaryColorSwatch} onChange={(e) => form.setFieldValue("secondaryColor", e.target.value.toUpperCase())} style={{ width: 22, height: 22, border: "none", background: "transparent", padding: 0, cursor: "pointer", flexShrink: 0 }} aria-label={t("选择辅助色")} />} />
               </Form.Item>
             </Col>
             <Col xs={24} md={12}><Form.Item name="heroTitle" label={t("Hero 主标题")} extra={t("首页首屏大标题；缺省回退到商户名/标语")}><Input maxLength={120} placeholder={t("如：面向多行业的租赁解决方案")} /></Form.Item></Col>

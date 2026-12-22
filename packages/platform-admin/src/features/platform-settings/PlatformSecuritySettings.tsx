@@ -46,9 +46,10 @@ export function PlatformSecuritySettings() {
   const pending = useRef<Promise<SystemSecurityBaselineConfig> | null>(null);
   const [form] = Form.useForm<SystemSecurityBaselineConfig>();
   const [resetVersion, setResetVersion] = useState(0);
-  const draft = Form.useWatch([], form);
   const security = useQuery({ queryKey: ["security-baseline", runtime.currentSessionEpoch()], queryFn: ({ signal }) => api.securityBaseline(signal), enabled: allowed, meta: { liveRefresh: false } });
-  const isCurrent = useServerFormSync(form, security.data, () => { if (security.data) form.setFieldsValue(security.data); }, String(resetVersion));
+  const formMounted = allowed && !security.isLoading && Boolean(security.data);
+  const draft = Form.useWatch([], form);
+  const isCurrent = useServerFormSync(form, security.data, () => { if (security.data) form.setFieldsValue(security.data); }, String(resetVersion), formMounted);
   const save = useMutation({
     mutationFn: (config: SystemSecurityBaselineConfig) => {
       const current = runtime.getSession();

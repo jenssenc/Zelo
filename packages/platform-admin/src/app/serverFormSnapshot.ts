@@ -36,3 +36,20 @@ export function subscribeFormSave(form: object, listener: (fingerprint: string) 
 export function notifyFormSaved(form: object, fingerprint: string) {
   savedListeners.get(form)?.forEach(listener => listener(fingerprint));
 }
+
+const connectedForms = new WeakMap<object, number>();
+export function registerConnectedForm(form: object) {
+  connectedForms.set(form, (connectedForms.get(form) ?? 0) + 1);
+  return () => {
+    const next = (connectedForms.get(form) ?? 1) - 1;
+    if (next <= 0) connectedForms.delete(form);
+    else connectedForms.set(form, next);
+  };
+}
+export function isConnectedForm(form: unknown): boolean {
+  if (!form || typeof form !== "object") return false;
+  // Real AntD/rc-form instances set `_init: true` and emit dev warnings when read unmounted;
+  // plain unit-test stubs without `_init` continue reading values directly.
+  if (!("_init" in form)) return true;
+  return (connectedForms.get(form) ?? 0) > 0;
+}

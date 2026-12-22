@@ -100,16 +100,16 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
   const canWrite = sessionVerified && canWriteOrganizations(user);
   const source = useMemo(() => editing
     ? organizations.data?.find(row => row.id === editing.id)
-    : { tenantId: user?.tenantId, type: "store", code: "", name: "", status: "enabled" }, [editing, organizations.data, user?.tenantId]);
-  const isCurrent = useServerFormSync(form, source, () => {
+    : { tenantId: user?.tenantId, type: "store", code: "", name: "", parentId: undefined, status: "enabled" }, [editing, organizations.data, user?.tenantId]);
+  const isCurrent = useServerFormSync(form, open ? source : undefined, () => {
     if (source) {
       form.setFieldsValue(source as SaveOrganizationRequest);
       baseline.current = formSnapshotFingerprint(form.getFieldsValue(true));
       setDirty(false);
     }
-  }, `${epoch}:${open}:${editing?.id ?? "new"}`);
+  }, `${epoch}:${open}:${editing?.id ?? "new"}`, open);
 
-  useEffect(() => { setOpen(false); setEditing(undefined); setDirty(false); form.resetFields(); }, [epoch, form]);
+  useEffect(() => { setOpen(false); setEditing(undefined); setDirty(false); }, [epoch]);
 
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: ["platform-organizations", epoch] }, { throwOnError: true });
@@ -138,9 +138,8 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
     if (!open && !save.isPending) {
       setEditing(undefined);
       setDirty(false);
-      form.resetFields();
     }
-  }, [open, save.isPending, form]);
+  }, [open, save.isPending]);
 
   const status = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => {
@@ -165,7 +164,6 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
   }
 
   function edit(record?: OrganizationSummary) {
-    form.resetFields();
     setEditing(record);
     setDirty(false);
     save.reset();

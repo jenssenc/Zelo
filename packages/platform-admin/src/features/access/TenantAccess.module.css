@@ -142,6 +142,7 @@
 .permissionSummary { font-size: var(--rental-list-secondary-size); color: var(--rental-content-secondary); }
 .workspaceFields { display: grid; gap: var(--space-3); padding-block: var(--space-3); }
 .workspaceFields > :global(.ant-form-item) { margin-bottom: 0; }
+.matrix :global(.roles-permissions_heading__7bpsM h2) { letter-spacing: 0; }
 @container permission-editor (max-width: 600px) {
   .permissionLayout { grid-template-columns: 1fr; min-height: 0; max-height: none; }
   .moduleNav { display: flex; gap: var(--space-1); overflow-x: auto; border-inline-end: 0; border-bottom: 1px solid var(--border); scrollbar-width: thin; scrollbar-color: var(--border) transparent; }

@@ -3,7 +3,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { FormInstance, FormProps } from "antd";
 import type { CorePageDescriptor } from "@rental-os/core-contracts";
-import { formSnapshotFingerprint, notifyFormSaved } from "../app/serverFormSnapshot";
+import { formSnapshotFingerprint, isConnectedForm, notifyFormSaved } from "../app/serverFormSnapshot";
 import { useLocale } from "../app/locale";
 import { useCorePageHost } from "./CorePage";
 
@@ -32,7 +32,7 @@ export function useCoreForm<Values>({ form, onSave, permissions = [], disabled =
 
   useLayoutEffect(() => {
     live.current.active = true;
-    baseline.current = formSnapshotFingerprint(form.getFieldsValue(true));
+    baseline.current = formSnapshotFingerprint(isConnectedForm(form) ? form.getFieldsValue(true) : {});
     inFlight.current = null; setDirty(false); setBusy(false); setError(undefined);
     return () => { live.current.active = false; };
   }, [form, generation]);
@@ -95,7 +95,7 @@ export function useCoreForm<Values>({ form, onSave, permissions = [], disabled =
   };
   const markClean = () => {
     if (isCurrent()) {
-      baseline.current = formSnapshotFingerprint(form.getFieldsValue(true));
+      baseline.current = formSnapshotFingerprint(isConnectedForm(form) ? form.getFieldsValue(true) : {});
       setDirty(false);
       notifyFormSaved(form, baseline.current);
     }

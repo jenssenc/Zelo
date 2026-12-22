@@ -13,7 +13,7 @@ import { canManagePublicResource } from "./application-access";
 import { hasSubscriptionPermission } from "./features/subscription";
 import { hasTenantIntegrationPermission } from "./features/integrations";
 import { hasTenantMessagingPermission } from "./features/messaging";
-import { canReadSecurityBaseline } from "./features/platform-settings/platformSettingsAccess";
+import { canReadOrganizations, canReadSecurityBaseline, PLATFORM_SETTINGS_ROUTES } from "./features/platform-settings/platformSettingsAccess";
 import { canManagePlatformTools, PLATFORM_TOOLS_ROUTE } from "./features/platform-tools/platformToolsAccess";
 import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/client";
 
@@ -45,7 +45,7 @@ export const LEGACY_PUBLIC_ADMIN_ROUTE_ALIASES = {
 
 const groupIcons: Record<string, AnimatedIconName> = {
   overview: "dashboard", "my-work": "dashboard", "operations-foundation": "rules", "account-access": "access",
-  "service-channels": "plugins", "platform-management": "rules",
+  "service-channels": "plugins", "tenant-tools": "rules", "platform-management": "rules",
 };
 const groupDisplayLabels: Record<string, string> = {
   "account-access": "账号权限", "service-channels": "服务管理",
@@ -84,9 +84,12 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
       ...(!user.isSaasAdmin
         ? [{ path: "/settings/appearance", label: "外观与音效", icon: <BgColorsOutlined /> }] : []),
     ] },
-    { key: "tenant-tools", label: "企业管理", icon: <SettingOutlined />, routes:
-      !user.isSaasAdmin && user.tenantId && user.id && canManagePlatformTools(user)
-        ? [{ path: PLATFORM_TOOLS_ROUTE, label: "平台工具与治理", icon: <ControlOutlined /> }] : [] },
+    { key: "tenant-tools", label: "企业管理", icon: <SettingOutlined />, routes: !user.isSaasAdmin && user.tenantId && user.id ? [
+      ...(tenant("system:tenant:manage") ? [{ path: "/settings/tenant", label: "企业资料", icon: <ShopOutlined /> }] : []),
+      ...(canReadOrganizations(user) ? [{ path: PLATFORM_SETTINGS_ROUTES.organizations.path, label: "组织管理", icon: <TeamOutlined /> }] : []),
+      ...(tenant("system:user:manage") ? [{ path: "/settings/member-cores", label: "成员 Core 分配", icon: <AppstoreOutlined /> }] : []),
+      ...(canManagePlatformTools(user) ? [{ path: PLATFORM_TOOLS_ROUTE, label: "平台工具与治理", icon: <ControlOutlined /> }] : []),
+    ] : [] },
     { key: "platform-management", label: "平台管理", icon: <SettingOutlined />, routes: [
       ...(saas("system:tenant:manage") ? [{ path: "/platform/tenants", label: "SaaS 租户", icon: <ShopOutlined /> }] : []),
       ...(saas("system:demo-request:view") ? [{ path: "/platform/demo-requests", label: "演示预约", icon: <CalendarOutlined /> }] : []),

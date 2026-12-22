@@ -113,16 +113,19 @@ export function WorkOrderCostPanel({ context, target, candidates, onClose, asser
   const open = (action: ReceiptCostAction) => {
     if (!target || !view || blocked) return;
     assertWrite(target, view, action);
-    const fields = view.record?.fields.classification;
-    form.resetFields();
-    const distribution = view.record?.fields.distribution;
-    form.setFieldsValue({ method: distribution?.method ?? "single",
-      allocations: distribution?.targets.map(row => ({ workOrderId: row.workOrderId, minutes: row.minutes ?? undefined })) ?? [{ workOrderId: target.id }],
-      currency: view.record?.fields.currency, lines: view.record?.fields.lines ?? [], capital: fields?.allocations.find(row => row.classification === "capital")?.amount,
-      expense: fields?.allocations.find(row => row.classification === "expense")?.amount, serviceFrom: fields?.serviceFrom,
-      serviceTo: fields?.serviceTo, evidence: fields?.evidence });
     setEditing({ action, target, view, serial: ++serial.current });
   };
+  useEffect(() => {
+    if (!editor) return;
+    const fields = editor.view.record?.fields.classification;
+    const distribution = editor.view.record?.fields.distribution;
+    form.resetFields();
+    form.setFieldsValue({ method: distribution?.method ?? "single",
+      allocations: distribution?.targets.map(row => ({ workOrderId: row.workOrderId, minutes: row.minutes ?? undefined })) ?? [{ workOrderId: editor.target.id }],
+      currency: editor.view.record?.fields.currency, lines: editor.view.record?.fields.lines ?? [], capital: fields?.allocations.find(row => row.classification === "capital")?.amount,
+      expense: fields?.allocations.find(row => row.classification === "expense")?.amount, serviceFrom: fields?.serviceFrom,
+      serviceTo: fields?.serviceTo, evidence: fields?.evidence });
+  }, [editor, form]);
   const time = (value: string) => new Intl.DateTimeFormat(locale, { timeZone: view!.timeZone, dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
   const money = (amount: number, currency: string) => new Intl.NumberFormat(locale, { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
   const facts = (record: WorkCostRecord) => <><RecordFacts items={[

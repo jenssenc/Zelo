@@ -519,3 +519,13 @@
     max-height: 620px;
   }
 }
+
+:global(.support-conversation_subject__flqSs),
+:global(.support-conversation_field___5EBu),
+:global(.support-conversation_panelName__COxeN),
+:global(.support-conversation_blockTitle__wqBqP),
+:global(.support-conversation_note__5dyJb),
+:global(.support-conversation_dialogHead__r7V2x) h2,
+:global(.inbox-triage_subjectTitle__b8NfF) {
+  letter-spacing: 0;
+}

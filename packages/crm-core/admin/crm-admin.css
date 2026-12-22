@@ -134,6 +134,13 @@
   min-width: 0;
 }
 
+.crm-uxd-toolbar > .arc-select-field,
+.crm-uxd-toolbar > .ant-select {
+  width: auto;
+  min-width: 168px;
+  max-width: 280px;
+}
+
 .crm-uxd-row-actions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -332,5 +339,10 @@
 
   .crm-uxd-toolbar > * {
     flex: 1 1 auto;
+  }
+
+  .crm-uxd-toolbar > .arc-select-field,
+  .crm-uxd-toolbar > .ant-select {
+    max-width: 100%;
   }
 }

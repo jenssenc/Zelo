@@ -724,7 +724,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const runList = automationRoot && search.get("view") === "executions";
   const sectionLabel = automationRoot && workbenchIntegrated ? t("平台管理") : currentSection && t(currentSection.displayLabel ?? currentSection.label);
   const sectionIcon = currentSection?.key === "account-access" || currentSection?.key === "automation"
-    || currentSection?.key === "agent-administration" ? currentSection.icon : null;
+    || currentSection?.key === "agent-administration" || currentSection?.key === "tenant-tools" ? currentSection.icon : null;
   const sectionCrumb = sectionLabel && (!publicRoute || sectionLabel !== t(publicRoute.displayLabel ?? publicRoute.label))
     ? [{ key: "section", title: <span className="breadcrumb-section">{sectionIcon}{sectionLabel}</span> }] : [];
   const personalPages: Record<string, string> = {

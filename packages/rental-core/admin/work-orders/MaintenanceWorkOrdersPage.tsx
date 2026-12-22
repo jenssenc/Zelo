@@ -95,6 +95,8 @@ export function MaintenanceWorkOrdersPage({
   const detailTab = searchParams.get("tab") === "history" ? "history" : "detail";
   const [createForm] = Form.useForm<CreateRentalWorkOrderRequest>();
   const [createSource, setCreateSource] = useState<"return" | "asset">("return");
+  const [pendingCreateValues, setPendingCreateValues] = useState<{ mode: "reset" | "patch"; values: Partial<CreateRentalWorkOrderRequest> } | null>(null);
+  const pendingReviewDecision = useRef<ReviewRentalWorkOrderRequest["decision"] | undefined>(undefined);
   const createOperationId = useRef("");
   const activePage = useRef(true), liveScope = useRef(boardScope);
   liveScope.current = boardScope;
@@ -166,25 +168,20 @@ export function MaintenanceWorkOrdersPage({
   const [resourceFilter, setResourceFilter] = useState("");
   const [workView,setWorkView] = useState("board");
   const [mainView,setMainView] = useState("work");
-  function resetActionForm(kind: DialogKind | undefined) {
-    if (kind === "create") createForm.resetFields();
-    if (kind === "assign") assignForm.resetFields();
-    if (kind === "submit") submitForm.resetFields();
-    if (kind === "review") reviewForm.resetFields();
-    if (kind === "cancel") cancelForm.resetFields();
-    if (kind === "writeoff") writeOffForm.resetFields();
-  }
   function clearAction() {
-    resetActionForm(dialog);
     setDialog(undefined);
     setActiveWorkOrder(undefined);
     setWriteOffTarget(undefined);
     setBoardAssignment(undefined);
+    setPendingCreateValues(null);
+    pendingReviewDecision.current = undefined;
   }
   const actionDialog = useModalDismissal(Boolean(dialog), clearAction);
 
   const dispositions = useQuery({ queryKey: ["rental-core", "stock-dispositions", boardScope], queryFn: ({ signal }) => rentalCoreApi.stockDispositions(undefined, { signal }) });
   const workOrders = useQuery({ queryKey: ["rental-core", "work-orders", boardScope], queryFn: ({ signal }) => rentalCoreApi.workOrders(undefined, { signal }) });
+  const assets = useQuery({ queryKey: ["rental-core", "work-order-assets", boardScope],
+    queryFn: ({ signal }) => rentalCoreApi.assets({ signal }), enabled: dialog === "create" && createSource === "asset" });
   const activeWorkOrder = workOrderId ? workOrders.data?.find(row => row.id === workOrderId) : actionWorkOrder;
   const [costTarget, setCostTarget] = useState<RentalWorkOrder>();
   const canReadCost = host.canAccess("rental", [{ resource: "asset.cost", action: "view" }]);
@@ -195,16 +192,18 @@ export function MaintenanceWorkOrdersPage({
       throw new DOMException("Aborted", "AbortError");
   };
   const independentWorkOrder = Boolean(activeWorkOrder?.assetId && !activeWorkOrder.orderId && !activeWorkOrder.dispositionId && !activeWorkOrder.assetControl);
+  const createFormMounted = dialog === "create" && actionDialog.visible
+    && (createSource === "asset" ? !assets.isLoading && !assets.error : !dispositions.isLoading && !dispositions.error);
   const validationTarget = useRef("");
   validationTarget.current = JSON.stringify([
     boardScope, assetFilter, dialogSequence.current, dialog, activeWorkOrder?.id, writeOffTarget?.id, actionDialog.visible,
-    createSource, createForm.getFieldValue("assetId"), createForm.getFieldValue("dispositionId")
+    createSource,
+    createFormMounted ? createForm.getFieldValue("assetId") : undefined,
+    createFormMounted ? createForm.getFieldValue("dispositionId") : undefined
   ]);
   const selectedDispositionId = Form.useWatch("dispositionId", createForm);
   const selectedDisposition = (dispositions.data ?? []).find((row) => row.id === selectedDispositionId);
   const selectedAssetId = Form.useWatch("assetId", createForm);
-  const assets = useQuery({ queryKey: ["rental-core", "work-order-assets", boardScope],
-    queryFn: ({ signal }) => rentalCoreApi.assets({ signal }), enabled: dialog === "create" && createSource === "asset" });
   const creatableAssets = assets.isError ? [] : (assets.data ?? []).filter(row => ["available", "maintenance"].includes(row.status));
   const selectedAsset = creatableAssets.find(row => row.id === selectedAssetId);
   const createReady = createSource === "asset" ? Boolean(selectedAsset) && !assets.isFetching && !assets.isError : Boolean(selectedDisposition) && !dispositions.isError;
@@ -366,19 +365,31 @@ export function MaintenanceWorkOrdersPage({
     });
   }
 
-  function openDialog(kind: DialogKind, workOrder?: RentalWorkOrder) {
+  function openDialog(
+    kind: DialogKind,
+    workOrder?: RentalWorkOrder,
+    initial?: { assigneeId?: string; reviewDecision?: ReviewRentalWorkOrderRequest["decision"] }
+  ) {
     if ((kind === "detail" || kind === "history") && workOrder) {
       navigateWorkOrder(workOrder.id, kind === "history");
       return;
     }
     if (currentScopeKey() !== boardScope || run.isPending || recoverCreation.isPending || dialog) return;
     dialogSequence.current += 1;
-    resetActionForm(kind);
+    pendingReviewDecision.current = kind === "review" ? initial?.reviewDecision : undefined;
     if (kind === "create") {
       setCreateSource(assetFilter !== undefined ? "asset" : "return");
       createOperationId.current = crypto.randomUUID();
-      createForm.setFieldsValue({ type: "repair", ...(assetFilter !== undefined
-        ? { assetId: assetFilter } : { dispositionId: workOrderDispositions[0]?.id }) });
+      setPendingCreateValues({
+        mode: "reset",
+        values: {
+          type: "repair",
+          ...(assetFilter !== undefined ? { assetId: assetFilter } : { dispositionId: workOrderDispositions[0]?.id }),
+          ...(initial?.assigneeId ? { assigneeId: initial.assigneeId } : {}),
+        },
+      });
+    } else {
+      setPendingCreateValues(null);
     }
     setActiveWorkOrder(workOrder);
     setBoardAssignment(undefined);
@@ -397,9 +408,12 @@ export function MaintenanceWorkOrdersPage({
       return;
     }
     if (action.kind === "start") return run.mutateAsync({ kind: "start", id: row.id });
+    if (action.kind === "review") {
+      openDialog("review", row, { reviewDecision: action.decision });
+      return;
+    }
     openDialog(action.kind, row);
     if (action.kind === "assign") setBoardAssignment({ workOrderId: row.id, assigneeId: action.assigneeId });
-    if (action.kind === "review") reviewForm.setFieldsValue({ decision: action.decision });
   }
 
   const workOrderDispositions = (dispositions.data ?? []).filter((row) => row.status === "buffered" || row.status === "blocked");
@@ -408,11 +422,33 @@ export function MaintenanceWorkOrdersPage({
     openDialog("writeoff");
     setWriteOffTarget(row);
   };
+  useEffect(() => {
+    if (!createFormMounted || !pendingCreateValues) return;
+    if (pendingCreateValues.mode === "reset") createForm.resetFields();
+    createForm.setFieldsValue(pendingCreateValues.values);
+    setPendingCreateValues(null);
+  }, [createFormMounted, pendingCreateValues, createForm]);
+  useEffect(() => {
+    if (!actionDialog.visible) return;
+    if (dialog === "submit") submitForm.resetFields();
+    else if (dialog === "cancel") cancelForm.resetFields();
+    else if (dialog === "writeoff") writeOffForm.resetFields();
+    else if (dialog === "review") {
+      reviewForm.resetFields();
+      if (pendingReviewDecision.current) {
+        reviewForm.setFieldsValue({ decision: pendingReviewDecision.current });
+        pendingReviewDecision.current = undefined;
+      }
+    }
+  }, [dialog, actionDialog.visible, submitForm, cancelForm, writeOffForm, reviewForm]);
+  const assignFormMounted = dialog === "assign" && actionDialog.visible
+    && !assignmentCandidates.isLoading && !assignmentCandidates.error;
   useServerFormSync(assignForm, dialog === "assign" ? activeWorkOrder : undefined, () => {
     if (activeWorkOrder) {
+      assignForm.resetFields();
       assignForm.setFieldsValue({ assigneeId: boardAssignment?.workOrderId === activeWorkOrder.id ? boardAssignment.assigneeId : activeWorkOrder.assigneeId });
     }
-  }, `${dialog}:${activeWorkOrder?.id}`);
+  }, `${dialog}:${activeWorkOrder?.id}`, assignFormMounted);
   const filteredWorkOrders = (workOrders.data ?? []).filter((row) => {
     if (assetFilter !== undefined && row.assetId !== assetFilter) return false;
     if (statusFilter && row.status !== statusFilter) return false;
@@ -543,7 +579,7 @@ export function MaintenanceWorkOrdersPage({
         {hasFilters&&<Button data-list-filter-reset onClick={clearFilters}>{t("清除筛选")}</Button>}
       </>}>
 
-        {workView==="board"?<WorkOrderBoard key={boardScope} scope={boardScope} rows={filteredWorkOrders} people={assignees.data ?? []} pending={run.isPending} disabled={Boolean(dialog) || workOrders.isError} hasFilters={hasFilters} onClearFilters={clearFilters} canManage={canManage} canReview={canReview} statusLabel={value=>t(WORK_ORDER_STATUS_LABELS[value]?.label??value)} typeLabel={value=>t(WORK_ORDER_TYPE_LABELS[value as RentalWorkOrderType]??value)} actions={rowActions} onAction={handleBoardAction} onOpen={row=>openDialog("detail",row)} onCreate={assigneeId => { openDialog("create"); createForm.setFieldsValue({ assigneeId }); }}/>:<Table<RentalWorkOrder> exportConfig={{ filename: t("养护工单"), fields: [{ label: t("工单号"), value: row => row.workNo }, { label: t("类型"), value: row => t(WORK_ORDER_TYPE_LABELS[row.type] ?? row.type) }, { label: t("状态"), value: row => t(WORK_ORDER_STATUS_LABELS[row.status]?.label ?? row.status) }, { label: t("数量"), value: row => row.quantity }, { label: t("更新时间"), value: row => row.updatedAt }] }} rowKey="id" onRefresh={() => workOrders.refetch()} loading={workOrders.isLoading} refreshing={workOrders.isFetching} dataSource={filteredWorkOrders} pagination={{ pageSize: 8 }} scroll={{ x: 1280 }} locale={{ emptyText: <Empty scene={hasFilters ? "search" : "empty"} compact description={t("暂无匹配的养护工单")} /> }} columns={[
+        {workView==="board"?<WorkOrderBoard key={boardScope} scope={boardScope} rows={filteredWorkOrders} people={assignees.data ?? []} pending={run.isPending} disabled={Boolean(dialog) || workOrders.isError} hasFilters={hasFilters} onClearFilters={clearFilters} canManage={canManage} canReview={canReview} statusLabel={value=>t(WORK_ORDER_STATUS_LABELS[value]?.label??value)} typeLabel={value=>t(WORK_ORDER_TYPE_LABELS[value as RentalWorkOrderType]??value)} actions={rowActions} onAction={handleBoardAction} onOpen={row=>openDialog("detail",row)} onCreate={assigneeId => openDialog("create", undefined, { assigneeId })}/>:<Table<RentalWorkOrder> exportConfig={{ filename: t("养护工单"), fields: [{ label: t("工单号"), value: row => row.workNo }, { label: t("类型"), value: row => t(WORK_ORDER_TYPE_LABELS[row.type] ?? row.type) }, { label: t("状态"), value: row => t(WORK_ORDER_STATUS_LABELS[row.status]?.label ?? row.status) }, { label: t("数量"), value: row => row.quantity }, { label: t("更新时间"), value: row => row.updatedAt }] }} rowKey="id" onRefresh={() => workOrders.refetch()} loading={workOrders.isLoading} refreshing={workOrders.isFetching} dataSource={filteredWorkOrders} pagination={{ pageSize: 8 }} scroll={{ x: 1280 }} locale={{ emptyText: <Empty scene={hasFilters ? "search" : "empty"} compact description={t("暂无匹配的养护工单")} /> }} columns={[
           { title: t("工单号"), dataIndex: "workNo", width: 190, render: (value: string) => <span className={styles.identifier}>{value}</span> },
           {
             title: t("来源订单"),
@@ -625,7 +661,7 @@ export function MaintenanceWorkOrdersPage({
     <Modal {...modalProps} title={t("新建养护工单")} open={dialog === "create" && actionDialog.visible} okText={t("新建工单")} okButtonProps={{ disabled: !createReady || assignmentCandidates.isError || createSource === "asset" && (manualBlocked || recoverCreation.isPending) }} onConfirm={() => confirmEditor(createForm, createEditor.submit)}>
       <Segmented value={createSource} disabled={saving} options={[{ value: "return", label: t("归还处置") }, { value: "asset", label: t("独立资产养护") }]} onChange={value => {
         setCreateSource(value as "return" | "asset");
-        createForm.setFieldsValue({ dispositionId: undefined, assetId: undefined, assigneeId: undefined });
+        setPendingCreateValues({ mode: "patch", values: { dispositionId: undefined, assetId: undefined, assigneeId: undefined } });
       }} />
       {createSource === "asset" && recoveryNotice}
       {createSource === "asset" && selectedAssetId && assets.isSuccess && !assets.isFetching && !selectedAsset && <Alert type="warning" showIcon

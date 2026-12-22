@@ -33,8 +33,8 @@
   --text-secondary: oklch(46% 0 0);
   --text-sm: 13px;
   --text-xs: 12px;
-  --tracking-body: -0.01em;
-  --tracking-display: -0.03em;
+  --tracking-body: 0;
+  --tracking-display: 0;
 }
 [data-theme='dark'] .invite-people-local {
   --accent: oklch(80% 0 0);
@@ -70,6 +70,6 @@
   --text-secondary: oklch(77% 0 0);
   --text-sm: 13px;
   --text-xs: 12px;
-  --tracking-body: -0.01em;
-  --tracking-display: -0.03em;
+  --tracking-body: 0;
+  --tracking-display: 0;
 }

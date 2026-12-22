@@ -328,6 +328,8 @@ export function AppearancePage({ PageHeader = AppearanceHeading, CopilotSection 
   const tenantId = tenant?.tenantId;
   const profileOptions = queryOptions({ queryKey: ["tenant-appearance", tenantId], queryFn: appearanceApi.getProfile });
   const profile = useQuery({ ...profileOptions, enabled: Boolean(tenantId) && canManageTenantAppearance });
+  const radiusFormMounted = canManageTenantAppearance && section === "radius" && !profile.isLoading
+    && Boolean(profile.data) && !(profile.error && !isTransientRefreshError(profile.error));
   const watchContainer = Form.useWatch("adminContainerRadius", form);
   const watchButton = Form.useWatch("adminButtonRadius", form);
   const watchInput = Form.useWatch("adminInputRadius", form);
@@ -342,7 +344,7 @@ export function AppearancePage({ PageHeader = AppearanceHeading, CopilotSection 
       adminButtonRadius: d.adminButtonRadius == null ? d.adminButtonRadius : resolveAdminRadiusGroup(d.adminButtonRadius, d.adminCornerRadius, "button"),
       adminInputRadius: d.adminInputRadius == null ? d.adminInputRadius : resolveAdminRadiusGroup(d.adminInputRadius, d.adminCornerRadius, "input"),
       expectedRevision: d.revision });
-  });
+  }, undefined, radiusFormMounted);
 
   const save = useMutation({
     meta: { soundFeedback: true },

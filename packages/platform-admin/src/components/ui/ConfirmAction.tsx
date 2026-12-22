@@ -16,6 +16,7 @@ export function ConfirmAction(props: ConfirmMorphProps) {
   return <ConfirmMorph confirmLabel={t("确认")} cancelLabel={t("取消")} pendingLabel={t("处理中")}
     doneLabel={t("已完成")} errorLabel={t("操作失败")} retryLabel={t("重试")}
     undoLabel={t("撤销")} undoingLabel={t("处理中")} {...props}
+    className={["arc-confirm-action", props.className].filter(Boolean).join(" ")}
     disabled={disabled} state={props.state ?? state}
     onStateChange={next => { setState(next); props.onStateChange?.(next); }}
     onConfirm={() => {

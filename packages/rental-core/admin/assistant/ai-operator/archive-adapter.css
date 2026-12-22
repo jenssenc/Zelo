@@ -73,7 +73,7 @@
   --foreground: var(--operator-ink); --surface: var(--operator-surface); --surface-muted: var(--operator-soft);
   --text-muted: var(--operator-muted); --text-secondary: var(--operator-secondary);
   --font-body: inherit; --radius-panel: var(--rental-ui-radius-container); --radius-control: var(--rental-ui-radius-button);
-  --control-height-sm: var(--rental-control-height, 32px);
+  --control-height-sm: var(--rental-control-height, 32px); --tracking-body: 0;
 }
 .operator-page .agent-run-local button[hidden], .operator-mobile-work .agent-run-local button[hidden] { display: none; }
 .operator-page .agent-run_stepLabel__wsraO { min-width: 0; }

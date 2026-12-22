@@ -306,7 +306,7 @@
 }
 .agent-role-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill,minmax(min(100%, 16rem),1fr));
+  grid-template-columns: repeat(auto-fill,minmax(min(100%, 20rem),1fr));
   gap: var(--space-4);
   margin-top: var(--space-5);
 }
@@ -344,9 +344,16 @@
   border-top: 1px solid var(--border-subtle, var(--border));
   color: var(--text-secondary);
   font-size: var(--text-xs);
-  gap: var(--space-1);
+  gap: var(--space-2);
+  flex-wrap: nowrap;
 }
-.agent-role-list footer button { position: static; }
+.agent-role-list footer > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-role-list footer button { position: static; flex-shrink: 0; white-space: nowrap; }
 .agent-role-list footer button:last-child::after { content: ""; position: absolute; inset: 0; }
 .agent-role-list footer button.agent-role-inspect { position: relative; z-index: 1; margin-inline-start: auto; }
 .agent-role-heading button[aria-pressed] { position: relative; z-index: 1; color: var(--text-secondary); }

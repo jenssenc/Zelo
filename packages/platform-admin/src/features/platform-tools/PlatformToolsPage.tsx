@@ -91,9 +91,10 @@ export function usePlatformToolsTabs() {
     return editor.code ? numbers.data?.find(row => row.code === editor.code)
       : { code: "", name: "", module: "platform", prefix: "", datePattern: "yyyyMMdd", sequenceLength: 6, resetCycle: "daily", enabled: true };
   }, [editor, numbers.data]);
-  const isCurrent = useServerFormSync(form, source, () => { if (source) form.setFieldsValue({ ...source }); }, `${epoch}:${open}:${editor?.code ?? "new"}`);
+  const numberDrawerOpen = open && canNumber;
+  const isCurrent = useServerFormSync(form, numberDrawerOpen ? source : undefined, () => { if (source) form.setFieldsValue({ ...source }); }, `${epoch}:${open}:${editor?.code ?? "new"}`, numberDrawerOpen);
 
-  useEffect(() => { setOpen(false); setEditor(undefined); setConfirmGenerate(undefined); form.resetFields(); }, [epoch, form]);
+  useEffect(() => { setOpen(false); setEditor(undefined); setConfirmGenerate(undefined); }, [epoch]);
 
   function authorize() {
     const current = runtime.getSession();
@@ -128,9 +129,8 @@ export function usePlatformToolsTabs() {
   useEffect(() => {
     if (!open && !save.isPending) {
       setEditor(undefined);
-      form.resetFields();
     }
-  }, [open, save.isPending, form]);
+  }, [open, save.isPending]);
 
   function submit(values: Record<string, unknown>) {
     if (pending.current) return pending.current;
@@ -161,7 +161,6 @@ export function usePlatformToolsTabs() {
   }
 
   function edit(next: Editor) {
-    form.resetFields();
     save.reset();
     setEditor(next);
     setOpen(true);
@@ -456,6 +455,7 @@ function TenantToolsWorkspace() {
   const [editingPreset, setEditingPreset] = useState<PlatformFilterPreset>();
   const [confirmDeletePreset, setConfirmDeletePreset] = useState<PlatformFilterPreset>();
   const [open, setOpen] = useState(false);
+  const [pendingValues, setPendingValues] = useState<Record<string, unknown>>();
   const [form] = Form.useForm<Record<string, unknown>>();
   const owner = useRef({ active: true, generation: 0 });
   const editorGeneration = owner.current.generation;
@@ -502,9 +502,15 @@ function TenantToolsWorkspace() {
     if (!open && !saving.current) {
       setEditor(undefined);
       setEditingPreset(undefined);
-      form.resetFields();
+      setPendingValues(undefined);
     }
-  }, [open, form]);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !pendingValues) return;
+    form.resetFields();
+    form.setFieldsValue(pendingValues);
+  }, [open, pendingValues, form]);
 
   function saveEditor(values: Record<string, unknown>): Promise<unknown> {
     if (!isCurrentEditor() || !open) return Promise.reject(new DOMException("当前工具表单已失效", "AbortError"));
@@ -530,7 +536,7 @@ function TenantToolsWorkspace() {
   function openEditor(kind: ExtendedEditor, values: Record<string, unknown>, preset?: PlatformFilterPreset) {
     if (!isCurrentEditor() || saving.current) return;
     owner.current.generation += 1;
-    form.resetFields(); form.setFieldsValue(values);
+    setPendingValues(values);
     setEditingPreset(preset); setEditor(kind); setOpen(true);
   }
   function editPreset(record?: PlatformFilterPreset) {

@@ -62,6 +62,7 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
   const roleFormId = useId();
   const [form] = Form.useForm<SaveSystemRoleRequest>();
   const [editing, setEditing] = useState<SystemRoleRow>();
+  const [pendingValues, setPendingValues] = useState<Partial<SaveSystemRoleRequest> | null>(null);
   const [open, setOpen] = useState(false);
   const [roleView, setRoleView] = useState("matrix");
   const [permissionDraft, setPermissionDraft] = useState<PermissionDraft | null>(null);
@@ -160,9 +161,8 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
     setFailed(false);
     setEditorSection(target.section ?? "profile");
     setEditorQuery(target.query ?? "");
-    form.resetFields();
     const initial = defaults ?? core?.tenantRoleDefaults ?? { scope: RoleScope.Operator, enabledBusinessScopes: [], dataScope: "own" };
-    form.setFieldsValue(role ? {
+    setPendingValues(role ? {
       id: role.id,
       code: role.code,
       name: role.name,
@@ -176,6 +176,17 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
     } : { code: "", name: "", ...initial, permissions: [], isActive: true });
     setOpen(true);
   }
+
+  useEffect(() => {
+    if (!open) {
+      setPendingValues(null);
+      return;
+    }
+    if (!pendingValues) return;
+    form.resetFields();
+    form.setFieldsValue(pendingValues);
+    setPendingValues(null);
+  }, [open, pendingValues, form]);
 
   useEffect(() => {
     if ((!routeEdit && !routeAction) || !roles.data || !permissions.data || roles.error || permissions.error || !allowed) return;

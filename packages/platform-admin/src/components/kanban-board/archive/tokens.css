@@ -5,7 +5,7 @@
   --foreground: oklch(15% 0 0);
   --font-body: "inter","inter Fallback",sans-serif;
   --text-sm: 14px;
-  --tracking-body: -.01em;
+  --tracking-body: 0;
   --leading-body: 1.4;
   --space-3: 12px;
   --space-5: 20px;
@@ -13,7 +13,7 @@
   --space-4: 16px;
   --font-display: "geist","geist Fallback",sans-serif;
   --text-xl: 22px;
-  --tracking-display: -.03em;
+  --tracking-display: 0;
   --leading-display: 1.1;
   --text-muted: oklch(59% 0 0);
   --radius-pill: 9999px;

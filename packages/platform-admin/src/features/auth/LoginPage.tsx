@@ -152,12 +152,10 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, 
   const loginTheme = createThemeConfig(mode, loginThemeColor);
   const loginPalette = getArcPalette(mode === "dark", loginThemeColor);
   // 路由先变化、登录页后退出；主按钮锁定本入口配色，不能被后台账号主题的祖先规则染色。
-  const loginButtonBackground = accentGradient
-    ? "var(--accent-gradient-surface)"
-    : loginPalette.primary;
   const loginButtonStyle = {
-    background: loginButtonBackground,
-    borderColor: accentGradient ? "var(--accent-gradient-border)" : loginButtonBackground,
+    backgroundColor: accentGradient ? "transparent" : loginPalette.primary,
+    backgroundImage: accentGradient ? "var(--accent-gradient-surface)" : "none",
+    borderColor: accentGradient ? "var(--accent-gradient-border)" : loginPalette.primary,
     color: accentGradient
       ? "var(--accent-gradient-foreground)"
       : "var(--accent-solid-foreground)",
