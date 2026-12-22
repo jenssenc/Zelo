@@ -8,7 +8,8 @@ export interface PostgresColumnShape {
 }
 export interface PostgresTableShape {
   name: string; collation: string; columns: PostgresColumnShape[];
-  indexes: Array<{ name: string; columns: string[]; unique: boolean; primary?: boolean }>;
+  indexes: Array<{ name: string; columns: string[]; unique: boolean; primary?: boolean;
+    method?: string; sortOptions?: readonly number[] }>;
   checks: Array<{ name: string; clause: string }>;
   foreignKeys: Array<{ name: string; columns: string[]; targetTable: string; targetColumns: string[]; deleteRule: string; updateRule: string }>;
 }
@@ -17,11 +18,19 @@ export interface PostgresForeignKeyExtension {
   readonly foreignKey: PostgresTableShape["foreignKeys"][number];
 }
 
-const names = (list: string): string[] => list.split(",").map(part => {
-  const match = /^\s*(?:"((?:""|[^"])+)"|([A-Za-z_][A-Za-z0-9_]*))(?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*$/i.exec(part);
-  if (!match) throw new Error(`未支持的索引或外键列：${part}`);
-  return match[1] ? match[1].replace(/""/g, '"') : match[2].toLowerCase();
-});
+function keyColumns(list: string) {
+  const options: number[] = [];
+  const columns = list.split(",").map(part => {
+    const match = /^(?:"((?:""|[^"])+)"|([A-Za-z_][A-Za-z0-9_]*))(?:\s+(ASC|DESC))?(?:\s+NULLS\s+(FIRST|LAST))?$/i.exec(part.trim());
+    if (!match) throw new Error(`未支持的索引或外键列：${part}`);
+    // PG17 B-tree 的 indoption 按键记录 DESC (1) 和 NULLS FIRST (2)。降序默认空值在前。
+    const descending = match[3]?.toUpperCase() === "DESC";
+    const nullsFirst = match[4] ? match[4].toUpperCase() === "FIRST" : descending;
+    options.push((descending ? 1 : 0) | (nullsFirst ? 2 : 0));
+    return match[1] ? match[1].replace(/""/g, '"') : match[2].toLowerCase();
+  });
+  return options.some(Boolean) ? { columns, sortOptions: Object.freeze(options) } : { columns };
+}
 
 const lowerOutsideText = (value: string) => value.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|[^'"]+/g,
   part => part.startsWith("'") || part.startsWith('"') ? part : part.toLowerCase().replace(/\s+/g, " ").replace(/,\s+/g, ","));
@@ -116,9 +125,9 @@ function foreignKey(line: string) {
   if (!match) throw new Error(`未支持的公共外键定义：${line}`);
   return {
     name: match[1].replace(/""/g, '"'),
-    columns: names(match[2]),
+    columns: keyColumns(match[2]).columns,
     targetTable: match[3].replace(/""/g, '"'),
-    targetColumns: names(match[4]),
+    targetColumns: keyColumns(match[4]).columns,
     deleteRule: (match[5] ?? "NO ACTION").toUpperCase(),
     updateRule: (match[6] ?? "NO ACTION").toUpperCase()
   };
@@ -227,8 +236,8 @@ function addDefinition(table: PostgresTableShape, definition: string): void {
     const primary = /^(?:CONSTRAINT\s+"((?:""|[^"])+)"\s+)?PRIMARY\s+KEY\s*\(([^)]+)\)$/i.exec(trimmed);
     const unique = /^CONSTRAINT\s+"((?:""|[^"])+)"\s+UNIQUE\s*\(([^)]+)\)$/i.exec(trimmed);
     const check = /^CONSTRAINT\s+"((?:""|[^"])+)"\s+CHECK\s*\(([\s\S]+)\)$/i.exec(trimmed);
-    if (primary) append(table.indexes, { name: primary[1] ? primary[1].replace(/""/g, '"') : `${table.name}_pkey`, columns: names(primary[2]), unique: true, primary: true }, table.name);
-    else if (unique) append(table.indexes, { name: unique[1].replace(/""/g, '"'), columns: names(unique[2]), unique: true, primary: false }, table.name);
+    if (primary) append(table.indexes, { name: primary[1] ? primary[1].replace(/""/g, '"') : `${table.name}_pkey`, ...keyColumns(primary[2]), unique: true, primary: true }, table.name);
+    else if (unique) append(table.indexes, { name: unique[1].replace(/""/g, '"'), ...keyColumns(unique[2]), unique: true, primary: false }, table.name);
     else if (check) append(table.checks, { name: check[1].replace(/""/g, '"'), clause: check[2] }, table.name);
     else if (/^CONSTRAINT\s+"(?:""|[^"])+"\s+FOREIGN\s+KEY\b/i.test(trimmed)) append(table.foreignKeys, foreignKey(trimmed), table.name);
     else throw new Error(`未支持的表约束：${table.name} ${trimmed}`);
@@ -269,10 +278,11 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
       tables.set(table.name, table);
       continue;
     }
-    const index = /^CREATE\s+(UNIQUE\s+)?INDEX\s+"((?:""|[^"])+)"\s+ON\s+"((?:""|[^"])+)"(?:\s+USING\s+\w+)?\s*\(([^)]+)\)$/i.exec(statement);
+    const index = /^CREATE\s+(UNIQUE\s+)?INDEX\s+"((?:""|[^"])+)"\s+ON\s+"((?:""|[^"])+)"(?:\s+USING\s+(\w+))?\s*\(([^)]+)\)$/i.exec(statement);
     if (index && tables.has(index[3].replace(/""/g, '"'))) {
       const table = tables.get(index[3].replace(/""/g, '"'))!;
-      append(table.indexes, { name: index[2].replace(/""/g, '"'), columns: names(index[4]), unique: Boolean(index[1]), primary: false }, table.name);
+      append(table.indexes, { name: index[2].replace(/""/g, '"'), ...keyColumns(index[5]),
+        method: index[4]?.toLowerCase() ?? "btree", unique: Boolean(index[1]), primary: false }, table.name);
       continue;
     }
     const alter = /^ALTER\s+TABLE\s+"((?:""|[^"])+)"\s+([\s\S]+)$/i.exec(statement);

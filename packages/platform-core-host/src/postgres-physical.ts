@@ -33,6 +33,7 @@ type CatalogSnapshot = {
   tables: TableRow[];
   columns: ColumnRow[];
   indexes: IndexRow[];
+  indexOptions: Record<string, { method: string; options: number[]; expression: boolean }>;
   primaryKeys: Record<string, string>;
   enumValues: Record<string, string[]>;
   checks: CheckRow[];
@@ -107,6 +108,16 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
           ORDER BY t.relname, ic.relname, ord.pos
         ) q
       ), '[]'::json),
+      -- 同一 schema 内索引名唯一。只传输偏离默认 B-tree 的属性，保留原键列摘要。
+      'indexOptions', COALESCE((
+        SELECT json_object_agg(ic.relname, json_build_object(
+          'method', am.amname, 'options', i.indoption::int2[], 'expression', i.indexprs IS NOT NULL))
+        FROM target_tables t
+        JOIN pg_catalog.pg_index i ON i.indrelid = t.oid AND i.indisvalid AND i.indpred IS NULL
+        JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+        JOIN pg_catalog.pg_am am ON am.oid = ic.relam
+        WHERE am.amname <> 'btree' OR i.indexprs IS NOT NULL OR 0 <> ANY(i.indoption::int2[])
+      ), '{}'::json),
       'primaryKeys', COALESCE((
         SELECT json_object_agg(t.relname, ic.relname)
         FROM target_tables t
@@ -168,7 +179,7 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
   if (!Array.isArray(snapshotRows) || snapshotRows.length !== 1 || !snapshotRows[0]?.snapshot) return;
   const parsed: CatalogSnapshot = typeof snapshotRows[0].snapshot === "string"
     ? JSON.parse(snapshotRows[0].snapshot) : snapshotRows[0].snapshot;
-  if (parsed.extraConstraints !== 0 || !parsed.primaryKeys || !parsed.enumValues) return;
+  if (parsed.extraConstraints !== 0 || !parsed.primaryKeys || !parsed.enumValues || !parsed.indexOptions) return;
   const { tables, columns, indexes, checks, foreignKeys } = parsed;
   if (tables.length !== expected.length) return;
   const actualTables = new Set(tables.map(row => row.tableName));
@@ -190,8 +201,11 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
     const indexesByName = groupBy(tableIndexes, row => row.name);
     for (const index of table.indexes) {
       if (index.primary !== undefined && index.primary !== (parsed.primaryKeys[table.name] === index.name)) return;
+      const actual = Object.hasOwn(parsed.indexOptions, index.name) ? parsed.indexOptions[index.name] : undefined;
+      if (actual?.expression || (actual?.method ?? "btree") !== (index.method ?? "btree")) return;
       const rows = indexesByName.get(index.name);
       if (!rows || rows.length !== index.columns.length || rows.some((row, at) => Number(row.position) !== at + 1
+        || (actual?.options[at] ?? 0) !== (index.sortOptions?.[at] ?? 0)
         || row.columnName !== index.columns[at] || Boolean(row.isUnique) !== index.unique)) return;
       indexesByName.delete(index.name);
     }
