@@ -113,6 +113,19 @@ npm run dev                    # Web: http://127.0.0.1:5175 | API: http://127.0.
 
 Frontend TSX/CSS hot-reloads via Vite; contract or backend edits rebuild and verify package boundaries before restarting. Third-party Cores installed from GitHub (`zelo-core` topic) are unpacked immutably under `<install-root>/<coreId>-<version>-<sha256>` and wired via deployment locks without touching `packages/`. See [apps/platform-api](apps/platform-api/README.md) and [README.zh-CN.md](README.zh-CN.md#同仓开发-rental-与-crm) for host configuration details.
 
+### macOS Launcher
+
+Run [start-dev.sh](start-dev.sh) from the project directory, or double-click [start-dev.command](start-dev.command) in Finder:
+
+```bash
+./start-dev.sh                       # Workspace hosts; keep the terminal open, Ctrl+C to stop
+./start-dev.sh --check               # Check dependencies without loading environment files
+./start-dev.sh --install --prepare   # Install from the root lock, prepare, then start
+./start-dev.sh --platform            # Zero-Core base
+```
+
+Use `--api` or `--admin` for one host, `--root <directory>` to select a complete PostgreSQL checkout, and `--dry-run` to inspect the selected directory and commands. The launcher adds common Node.js and Postgres.app 17 tool locations and reuses the host configuration and development checks above. Dependency installation and preparation require their respective flags. The host's existing configuration governs database operations. If the local root contains an old source snapshot, the launcher selects the Git-registered `codex/uxd-wave-one` integration worktree first, then `codex/postgresql-migration-032` when available.
+
 ## Build a Business Core
 
 Attach a new domain Core without modifying `platform-*` or `core-*`—full walkthrough in [packages/core-contracts](packages/core-contracts/README.md#五步快速接入):
