@@ -65,26 +65,31 @@ export const ORDER_RENT_CONFIRMATION_SCHEMAS: Record<string, SchemaObject> = {
     object({ status: { type: "string", enum: ["rejected"] }, orderId: id, quoteLine: count, operationId: operation, message: reason })
   ] }
 };
-const cashTotals = object({ collected: amount, refunded: amount, net: { type: "number", multipleOf: 0.01 } });
+const cashTotals = objectOf({ collected: amount, refunded: amount, voided: amount, net: { type: "number", multipleOf: 0.01 } },
+  ["collected", "refunded", "net"], false);
 const cashAction: SchemaObject = { type: "string", enum: ["initiate", "append", "refund"] };
 const cashSigned: SchemaObject = { type: "number", multipleOf: 0.01 };
-const cashAsset = object({ assetId: id, assetNo: { ...id, nullable: true }, collected: amount, refunded: amount, net: cashSigned });
-const cashEvent = { id, action: cashAction, amount, at: instant };
+const cashAsset = objectOf({ assetId: id, assetNo: { ...id, nullable: true }, collected: amount, refunded: amount, voided: amount, net: cashSigned },
+  ["assetId", "assetNo", "collected", "refunded", "net"], false);
+const corporateOrigin = object({ kind: { type: "string", enum: ["corporate_allocation"] }, paymentId: id, allocationId: id, paymentAt: instant });
+const cashEvent = { id, action: cashAction, amount, at: instant, origin: corporateOrigin, reversal: object({ id, at: instant }) };
+const cashEventSchema = (extra: Record<string, SchemaObject> = {}) => objectOf({ ...cashEvent, ...extra },
+  ["id", "action", "amount", "at", ...Object.keys(extra)], false);
 const cashTarget = object({ kind: { type: "string", enum: ["exchange", "extension"] }, id });
-const optionalTarget = (fields: Record<string, SchemaObject>) => objectOf(fields, Object.keys(fields).filter(key => key !== "target"), false);
+const optionalTarget = (fields: Record<string, SchemaObject>) => objectOf(fields, Object.keys(fields).filter(key => !["target", "origin", "voided"].includes(key)), false);
 const entryHeader = { id, sequence: { ...count, maximum: RENT_CASH_ENTRY_LIMIT }, actorId: id, operationId: operation,
-  quoteLine: count, target: cashTarget, eventId: id, amount, reason, recordedAt: instant };
+  quoteLine: count, target: cashTarget, eventId: id, origin: corporateOrigin, amount, reason, recordedAt: instant };
 const allocate: SchemaObject = { type: "string", enum: ["allocate"] }, reverse: SchemaObject = { type: "string", enum: ["reverse"] };
 const evidence: SchemaObject = { type: "string", minLength: 1, maxLength: 191 };
 const sheet = object({
-  canAllocate: { type: "boolean" }, canReverse: { type: "boolean" },
+  canAllocate: { type: "boolean" }, canReverse: { type: "boolean" }, sourceReversed: { type: "boolean" },
   entries: { type: "array", maxItems: RENT_CASH_ENTRY_LIMIT, items: { oneOf: [
     optionalTarget({ ...entryHeader, kind: allocate, evidence, action: cashAction, eventAt: instant, eventAmount: amount }),
     optionalTarget({ ...entryHeader, kind: reverse, allocationId: id })
   ] } },
-  events: { type: "array", maxItems: 200, items: object({ ...cashEvent, remaining: amount }) },
+  events: { type: "array", maxItems: 400, items: cashEventSchema({ remaining: amount }) },
   lines: { type: "array", maxItems: RENT_CASH_TARGET_LIMIT, items: optionalTarget({ quoteLine: count, target: cashTarget,
-    amount: cashSigned, collected: amount, refunded: amount, collectable: amount, refundable: amount,
+    amount: cashSigned, collected: amount, refunded: amount, voided: amount, collectable: amount, refundable: amount,
     assets: { type: "array", maxItems: 400, items: cashAsset } }) }
 });
 const cashCommandHeader = { operationId: operation, orderUpdatedAt: instant,
@@ -101,7 +106,7 @@ ORDER_RENT_CONFIRMATION_SCHEMAS.RentCashReceipt = { oneOf: [
 ] };
 const cashHeader = {
   orderId: id, currency: id, orderUpdatedAt: instant, observedAt: instant,
-  sources: { type: "array", maxItems: 200, items: object(cashEvent) } as SchemaObject
+  sources: { type: "array", maxItems: 400, items: cashEventSchema() } as SchemaObject
 };
 ORDER_RENT_CONFIRMATION_SCHEMAS.ConfirmedRentCash = { oneOf: [
   objectOf({ ...cashHeader, status: { type: "string", enum: ["pending"] },

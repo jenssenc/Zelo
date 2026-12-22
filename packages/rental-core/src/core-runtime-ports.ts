@@ -38,6 +38,8 @@ export interface RentalCoreEnterprisePolicies<TTransaction> {
 }
 
 export interface RentalCoreCorporateSettlement<TTransaction> {
+  readOrderRentCash?(tenantId: string, workspaceId: string, orderId: string,
+    transaction: TTransaction): Promise<import("./confirmed-rent-cash").CorporateRentCash>;
   allowsExtensionCredit(tenantId: string, orderId: string, transaction?: TTransaction): Promise<boolean>;
   reserveExtensionCredit(tenantId: string, orderId: string, extensionId: string, amount: number,
     transaction: TTransaction, operator?: string): Promise<unknown>;

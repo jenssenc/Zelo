@@ -7,9 +7,12 @@ import type { RentCashReconciliation } from "./rent-cash-reconciliation";
 export const RENT_CASH_FINANCE_READ = ["rental-os:finance:view", "rental-os:finance:reconcile"] as const;
 export const RENT_CASH_PENDING = ["cash_unverified", "original_line_unconfirmed", "mixed_or_unlinked",
   "cash_exceeds_original", "cash_allocation_conflict"] as const;
-export interface RentCashEvent { id: string; action: "initiate" | "append" | "refund"; amount: number; at: string }
-export interface RentCashAsset { assetId: string; assetNo: string | null; collected: number; refunded: number; net: number }
-type CashTotals = { collected: number; refunded: number; net: number };
+export interface CorporateCashOrigin { kind: "corporate_allocation"; paymentId: string; allocationId: string; paymentAt: string }
+export type CorporateRentCash = { customerId: string; events: RentCashEvent[] };
+export interface RentCashEvent { id: string; action: "initiate" | "append" | "refund"; amount: number; at: string;
+  origin?: CorporateCashOrigin; reversal?: { id: string; at: string } }
+export interface RentCashAsset { assetId: string; assetNo: string | null; collected: number; refunded: number; net: number; voided?: number }
+type CashTotals = { collected: number; refunded: number; net: number; voided?: number };
 type Header = { orderId: string; orderUpdatedAt: string; currency: string; observedAt: string; sources: RentCashEvent[]; reconciliation?: RentCashReconciliation };
 export type ConfirmedRentCash = Header & (
   { status: "pending"; reason: typeof RENT_CASH_PENDING[number]; totals: CashTotals | null }
@@ -19,6 +22,7 @@ export type ConfirmedRentCash = Header & (
 export interface OrderFundingCashSource {
   tenantId: string; workspaceId: string; orderId: string; currency: string; sourceOrderUpdatedAt: string;
   observedAt: string;
+  corporate?: CorporateRentCash;
   rentalCash: { coverage: "unavailable" } | { coverage: "available"; collected: number; refunded: number; netReceived: number };
   events: readonly { id: string; instrument: string; action: string; amount: number; at: string; accounting: string }[];
 }
@@ -69,12 +73,20 @@ export function confirmedRentCash(order: CashOrder, frozen: readonly ConfirmedRe
     ({ ...header, status: "pending", reason, totals });
   if (source.rentalCash.coverage !== "available" || !hasOriginalRentalCurrency(source.currency, order.currency))
     return pending("cash_unverified");
-  const { collected, refunded, netReceived: net } = source.rentalCash;
-  const totals = { collected, refunded, net };
+  const original = source.rentalCash;
+  const corporate = source.corporate?.events ?? [];
+  const voided = sumMoney(corporate.filter(row => row.reversal).map(row => row.amount));
+  const collected = sumMoney([original.collected, ...corporate.map(row => row.amount)]), refunded = original.refunded;
+  const net = sumMoney([original.netReceived, ...corporate.filter(row => !row.reversal).map(row => row.amount)]);
+  const totals = { collected, refunded, net, ...(source.corporate ? { voided } : {}) };
   header.sources = source.events.flatMap(event => event.instrument === "rental" && event.accounting === "original_recorded_funds"
     && (event.action === "initiate" || event.action === "append" || event.action === "refund")
     ? [{ id: event.id, action: event.action, amount: event.amount, at: event.at }] : []);
+  header.sources.push(...corporate);
   if (!frozen.length) return pending("original_line_unconfirmed", totals);
+  // Revoked corporate allocation is not a customer refund. Preserve its source
+  // and use the original reconciliation path for any recorded attribution.
+  if (voided > 0) return pending("mixed_or_unlinked", totals);
   if (frozen.length !== 1) return pending("mixed_or_unlinked", totals);
   const record = frozen[0];
   const reduction = singleRentReduction(order, record);

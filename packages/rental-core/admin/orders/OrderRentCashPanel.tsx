@@ -47,9 +47,11 @@ export function OrderRentCashPanel({ order, scopeKey, refreshOrder }: {
     <QueryState loading={query.isLoading || query.isFetching} error={query.error} onRetry={refresh}>
       {cash && <>
         {cash.status === "pending" && <p role="status">{t(cash.reconciliation?.entries.length ? "已按原流水核对人工归属" : pending[cash.reason])}</p>}
+        {cash.totals?.voided !== undefined && <p>{t("企业回款只计本单原核销；核销冲销单列，不作为客户退款。")}</p>}
         {cash.totals && <RecordFacts items={[
           { key: "receipt", label: t("订单租金与费用实收"), value: money(cash.totals.collected) },
           { key: "refund", label: t("订单租金与费用实退"), value: money(cash.totals.refunded) },
+          ...(cash.totals.voided === undefined ? [] : [{ key: "voided", label: t("企业核销冲销"), value: money(cash.totals.voided) }]),
           { key: "net", label: t("订单净实收"), value: money(cash.totals.net) }
         ]} />}
         {cash.status === "attributed" && <Table rowKey="assetId" dataSource={cash.assets} pagination={false} scroll={{ x: 520 }} columns={[
@@ -60,7 +62,11 @@ export function OrderRentCashPanel({ order, scopeKey, refreshOrder }: {
         ]} />}
         {cash.sources.length > 0 && <details><summary>{t("核对原实收实退流水")}</summary>
           <Table rowKey="id" dataSource={cash.sources} pagination={{ pageSize: 10 }} scroll={{ x: 520 }} columns={[
-            { title: t("原资金流水号"), dataIndex: "id" },
+            { title: t("原资金流水号"), render: (_, row) => row.origin?.allocationId ?? row.id },
+            { title: t("资金来源"), render: (_, row) => t(row.origin ? "企业本单核销" : "订单原资金") },
+            { title: t("原企业回款号"), render: (_, row) => row.origin?.paymentId ?? "—" },
+            { title: t("核销状态"), render: (_, row) => row.origin ? row.reversal
+              ? <>{t("已冲销")} · {row.reversal.id} · {row.reversal.at}</> : t("有效") : "—" },
             { title: t("实收 / 实退"), render: (_, row) => t(row.action === "refund" ? "实退" : "实收") },
             { title: t("金额"), render: (_, row) => money(row.amount) },
             ...(cash.reconciliation ? [{ title: t("未归属金额"), render: (_: unknown, row: typeof cash.sources[number]) => {

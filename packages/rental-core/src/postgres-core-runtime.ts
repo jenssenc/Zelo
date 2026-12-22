@@ -5,6 +5,7 @@ import type { RentalCoreRuntimeTransaction, RentalCoreMemberships, RentalCoreCor
 export type { RentalCoreRuntimeTransaction, RentalCoreMemberships, RentalCoreCorporateSettlement, RentalCoreEnterprisePolicies, RentalCoreExtensionPrices, RentalCoreFileStorage, RentalCoreItemGroupFileOwner } from "./core-runtime-ports";
 import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException, ServiceUnavailableException, type OnApplicationBootstrap, type OnModuleInit } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
+import { confirmedCorporateSettlement } from "./corporate-settlement-basis";
 import { RENTAL_EXCHANGE_INSPECTION_MEDIA_SCENE } from "./exchange-inspection-preparation";
 import { allocationPickupReceiptSchema, stampAllocationPickup } from "./allocation-pickup-evidence";
 import { sqltag as sql, join } from "@prisma/client/runtime/library";
@@ -2032,12 +2033,22 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     if (!this.factStore.confirmedOriginalRent) throw new ServiceUnavailableException("原确认租金分摊暂不可读");
     return this.factStore.confirmedOriginalRent(tenantId, id);
   }
+  private async corporateRentCashSource(tenantId: string, workspaceId: string, id: string, tx: TTransaction, order: RentalOrder) {
+    if (order.membershipSnapshot?.enterpriseContractAndPayer !== true) return undefined;
+    const settlement = confirmedCorporateSettlement(order);
+    if (settlement?.mode === "per_order") return undefined;
+    const corporate = this.corporateSettlement;
+    if (!corporate?.readOrderRentCash) throw new ServiceUnavailableException("企业原核销读取未装配");
+    return corporate.readOrderRentCash(tenantId, workspaceId, id, tx);
+  }
+
   confirmedOriginalRentCash(tenantId: string, id: string) {
     this.workspaceOf(tenantId);
     const funding = this.funding;
     if (!this.factStore.confirmedOriginalRentCash || !funding) throw new ServiceUnavailableException("原租金实收退款暂不可核对");
     return this.factStore.confirmedOriginalRentCash(tenantId, id,
-      (tenant, workspace, order, tx) => funding.readOrderExplanationFacts(tenant, workspace, order, tx));
+      async (tenant, workspace, order, tx, record) => ({ ...await funding.readOrderExplanationFacts(tenant, workspace, order, tx),
+        corporate: await this.corporateRentCashSource(tenant, workspace, order, tx, record) }));
   }
   originalExtensionRentSources(tenantId: string, id: string) {
     this.workspaceOf(tenantId);
@@ -2096,12 +2107,14 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     const funding = this.funding;
     if (!tx || !this.factStore.reconcileOriginalRentCash || !funding) throw new ServiceUnavailableException("原资金归属事务未装配");
     return this.factStore.reconcileOriginalRentCash(tenantId, id, input, tx,
-      (tenant, workspace, order, sourceTx) => funding.readOrderExplanationFacts(tenant, workspace, order, sourceTx));
+      async (tenant, workspace, order, sourceTx, record) => ({ ...await funding.readOrderExplanationFacts(tenant, workspace, order, sourceTx),
+        corporate: await this.corporateRentCashSource(tenant, workspace, order, sourceTx, record) }));
   }
   verifyRentCashReceipt(tenantId: string, id: string, receipt?: Extract<import("./rent-cash-reconciliation").RentCashReceipt, { status: "committed" }>) {
     this.workspaceOf(tenantId);
     if (!this.factStore.verifyRentCashReceipt) throw new ServiceUnavailableException("原资金归属操作暂不可读");
-    return this.factStore.verifyRentCashReceipt(tenantId, id, receipt);
+    return this.factStore.verifyRentCashReceipt(tenantId, id, receipt,
+      (tenant, workspace, order, tx, record) => this.corporateRentCashSource(tenant, workspace, order, tx, record));
   }
   confirmOriginalRent(tenantId: string, id: string, input: import("./order-rent-confirmation").ConfirmRentInput, tx: TTransaction) {
     this.workspaceOf(tenantId);

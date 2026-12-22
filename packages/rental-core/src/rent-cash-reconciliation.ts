@@ -28,9 +28,12 @@ export const rentCashCommandSchema = z.discriminatedUnion("kind", [
 ]);
 export type RentCashCommand = z.infer<typeof rentCashCommandSchema>;
 
+export const corporateCashOriginSchema = z.object({ kind: z.literal("corporate_allocation"),
+  paymentId: assetProfileId, allocationId: assetProfileId, paymentAt: instant }).strict();
 const entry = {
   id: assetProfileId, sequence: z.number().int().min(1).max(RENT_CASH_ENTRY_LIMIT), actorId: assetProfileId,
-  operationId: rentOperationId, quoteLine, target: rentCashTargetSchema.optional(), eventId: assetProfileId, amount, reason, recordedAt: instant
+  operationId: rentOperationId, quoteLine, target: rentCashTargetSchema.optional(), eventId: assetProfileId,
+  origin: corporateCashOriginSchema.optional(), amount, reason, recordedAt: instant
 };
 export const rentCashEntrySchema = z.discriminatedUnion("kind", [
   z.object({ ...entry, kind: z.literal("allocate"), evidence,
@@ -50,9 +53,11 @@ export type RentCashReceipt = z.infer<typeof rentCashReceiptSchema>;
 export interface RentCashReconciliation {
   canAllocate: boolean;
   canReverse: boolean;
+  /** A financial reversal invalidates current attribution without rewriting it. */
+  sourceReversed?: boolean;
   entries: RentCashEntry[];
   events: (RentCashEvent & { remaining: number })[];
-  lines: { quoteLine: number; target?: RentCashTarget; amount: number; collected: number; refunded: number;
+  lines: { quoteLine: number; target?: RentCashTarget; amount: number; collected: number; refunded: number; voided?: number;
     collectable: number; refundable: number; assets: RentCashAsset[] }[];
 }
 
@@ -79,13 +84,15 @@ export function reconcileRentCash(frozen: readonly RentCashBasis[], events: read
     if (!line || !source) return null;
     const value = cents(entry.amount);
     if (entry.kind === "allocate") {
-      if (entry.action !== source.event.action || entry.eventAt !== source.event.at
+      if (JSON.stringify(entry.origin) !== JSON.stringify(source.event.origin)
+        || entry.action !== source.event.action || entry.eventAt !== source.event.at
         || entry.eventAmount !== source.event.amount || value > source.remaining) return null;
       active.set(entry.id, entry);
       source.remaining -= value;
     } else {
       const prior = active.get(entry.allocationId);
-      if (!prior || prior.eventId !== entry.eventId || rentCashTargetKey(prior) !== rentCashTargetKey(entry) || prior.amount !== entry.amount) return null;
+      if (!prior || prior.eventId !== entry.eventId || rentCashTargetKey(prior) !== rentCashTargetKey(entry) || prior.amount !== entry.amount
+        || JSON.stringify(prior.origin) !== JSON.stringify(entry.origin)) return null;
       active.delete(entry.allocationId);
       source.remaining += value;
     }

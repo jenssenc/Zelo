@@ -17,6 +17,8 @@ import type {
   CustomerCorporateCreditPaymentReversalReceipt
 } from "./contracts";
 import { confirmedCorporateSettlement } from "./corporate-settlement-basis";
+import { corporateRentCash } from "./corporate-rent-cash";
+import type { CorporateRentCash } from "./confirmed-rent-cash";
 import { readCorporateCreditLedger } from "./postgres-corporate-ledger";
 import { corporateOrderPaid, corporatePaymentReceipt, corporatePaymentReceipts, corporatePaymentReversalKey, corporateAllocationReversalKey } from "./corporate-payment-receipts";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
@@ -854,6 +856,19 @@ export class CustomerCorporateSettlementService<TTransaction extends RentalCorpo
       || getRequestIdentity()?.workspaceId !== workspaceId || getRequestIdentity()?.isSaasAdmin) {
       throw new ForbiddenException("企业账务核对期间会话已变化");
     }
+  }
+
+  /** Same caller transaction and original account authority; this is a scoped
+   * projection, never a new payment, ledger entry or corporate permission. */
+  async readOrderRentCash(tenantId: string, workspaceId: string, orderId: string, tx: TTransaction): Promise<CorporateRentCash> {
+    const order = await this.order(tenantId, orderId, tx), customerId = this.corporatePayer(order);
+    if (!customerId || order.workspaceId !== workspaceId || getRequestIdentity()?.workspaceId !== workspaceId
+      || this.confirmedSettlement(order)?.mode !== "credit") throw new ConflictException("原订单的企业账期付款依据不可核对");
+    await this.assertFinancialAccess(tenantId, customerId, "read", tx);
+    const rows = await readCorporateCreditLedger(this.prisma, tenantId, customerId, tx);
+    const result = corporateRentCash(tenantId, workspaceId, orderId, customerId, order.currency, rows);
+    await this.assertFinancialAccess(tenantId, customerId, "read", tx);
+    return result;
   }
 
   async financialAccount(tenantId: string, customerId: string) {

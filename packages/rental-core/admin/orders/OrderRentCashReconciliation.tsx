@@ -102,6 +102,7 @@ export function OrderRentCashReconciliation({ orderId, scopeKey, cash, refresh }
     {pending?.pending && <Button loading={busy} onClick={() => void run(true)}>{t("核对原资金归属操作")}</Button>}
     {pending?.blocked && <Alert type="warning" title={t("原资金归属引用无法核对")} />}
     {sheet && <>
+      {sheet.sourceReversed && <Alert type="warning" title={t("原企业核销已冲销，请先撤销相关现金归属；有依赖退款时先撤销其归属。")} />}
       {canWrite && !available && <Alert type="warning" title={t("当前浏览器无法可靠保留原归集操作")} />}
       {canWrite && sheet.canAllocate && options.length > 0 && <Button
         disabled={!available || busy || Boolean(pending?.pending || pending?.blocked)}
@@ -111,18 +112,21 @@ export function OrderRentCashReconciliation({ orderId, scopeKey, cash, refresh }
         { title: t("租金来源"), render: (_, row) => targetLabel(row) },
         { title: t("确认租金金额"), render: (_, row) => money(row.amount) },
         { title: t("实收归属"), render: (_, row) => money(row.collected) },
-        { title: t("实退归属"), render: (_, row) => money(row.refunded) }
+        { title: t("实退归属"), render: (_, row) => money(row.refunded) },
+        { title: t("核销冲销归属"), render: (_, row) => money(row.voided ?? 0) }
       ]} expandable={{ rowExpandable: row => row.assets.length > 0, expandedRowRender: row =>
         <Table rowKey="assetId" dataSource={row.assets} pagination={false} scroll={{ x: 440 }} columns={[
           { title: t("资产编号"), render: (_, asset) => asset.assetNo ?? asset.assetId },
           { title: t("实收归属"), render: (_, asset) => money(asset.collected) },
           { title: t("实退归属"), render: (_, asset) => money(asset.refunded) },
+          { title: t("核销冲销归属"), render: (_, asset) => money(asset.voided ?? 0) },
           { title: t("净实收归属"), render: (_, asset) => money(asset.net) }
         ]} /> }} />
       {sheet.entries.length > 0 && <details><summary>{t("现金归属履历")}</summary>
         <Table rowKey="id" dataSource={[...sheet.entries].reverse()} pagination={{ pageSize: 10 }} scroll={{ x: 900 }} columns={[
           { title: t("归属记录号"), dataIndex: "id" },
-          { title: t("原资金流水号"), dataIndex: "eventId" },
+          { title: t("原资金流水号"), render: (_, row) => row.origin?.allocationId ?? row.eventId },
+          { title: t("资金来源"), render: (_, row) => t(row.origin ? "企业本单核销" : "订单原资金") },
           { title: t("租金来源"), render: (_, row) => targetLabel(row) },
           { title: t("金额"), render: (_, row) => money(row.amount) },
           { title: t("凭证依据"), render: (_, row) => row.kind === "allocate" ? row.evidence : row.allocationId },
@@ -143,7 +147,7 @@ export function OrderRentCashReconciliation({ orderId, scopeKey, cash, refresh }
       {dialog.target.kind === "allocate" ? <>
         <p><Select aria-label={t("原资金流水号")} placeholder={t("原资金流水号")} value={eventId} onChange={setEventId}
           disabled={busy} options={options.map(row => ({ value: row.id,
-            label: `${row.id} · ${t(row.action === "refund" ? "实退" : "实收")} · ${row.remaining.toFixed(2)} ${cash?.currency}` }))} /></p>
+            label: `${row.origin ? `${t("企业本单核销")} ${row.origin.allocationId}` : row.id} · ${t(row.action === "refund" ? "实退" : "实收")} · ${row.remaining.toFixed(2)} ${cash?.currency}` }))} /></p>
         <p><Select aria-label={t("选择租金来源")} placeholder={t("选择租金来源")} value={targetKey} onChange={setTargetKey}
           disabled={busy} options={sheet?.lines.map(row => ({ value: rentCashTargetKey(row), label: targetLabel(row),
             disabled: Boolean(source && (source.action === "refund" ? row.refundable : row.collectable) <= 0) }))} /></p>
