@@ -56,7 +56,7 @@
 | HTTP和资料 | [准入与OpenAPI组合](src/platform-core-http.ts)、[业务粗准入](src/platform-core-http-access.ts)、[Controller](src/core-management.controller.ts)；政策/字段沿唯一合同，具体对象和提交点仍由所属Core核验 |
 | Core包管理 | [公共装配](src/core-package-assembly.ts)、[提交意图审计](src/core-package-audit.ts)、[接口资料](src/core-packages/openapi.ts)供给发现、固定发行、包预检、候选及原结果读取 |
 | 移除与审计 | [移除预检](src/platform-core-removal.ts)、[审计](src/platform-core-audit.ts)；缺平台依赖读取拒绝移除，原收据的引用同事务保存 |
-| PostgreSQL 17 结构观察 | 从[固定迁移](src/postgres-structure.ts)取得预期，[单次目录读取](src/postgres-physical.ts)核对表、列、默认值、已声明列的枚举顺序、主键、唯一性、CHECK 与外键。普通列变为标识列或生成列时拒绝就绪。索引只按键列匹配，`INCLUDE` 列不算键列。 |
+| PostgreSQL 17 结构观察 | 从[固定迁移](src/postgres-structure.ts)取得预期，[单次目录读取](src/postgres-physical.ts)核对持久表、列、默认值及时间精度、已声明列的枚举顺序、主键、唯一性、CHECK 与外键。持久表变为 `UNLOGGED` 表或普通列变为标识列、生成列时拒绝就绪。索引只按键列匹配，`INCLUDE` 列不算键列。 |
 | 直接消费者 | [公共宿主](../../apps/platform-api/src/core-assembly.ts)、[原组合兼容适配](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/core-host/README.md) |
 
 ```ts

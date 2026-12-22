@@ -49,7 +49,7 @@ export function postgresColumnType(value: string): string {
   return normalized;
 }
 
-function parseDefaultExpression(value: string): string | null {
+function parseDefaultExpression(value: string, columnType?: string): string | null {
   let text = value.trim();
   while (text.startsWith("(") && text.endsWith(")")) {
     let depth = 0, balanced = true;
@@ -70,7 +70,14 @@ function parseDefaultExpression(value: string): string | null {
   // casts inside business strings or casts whose type changes the expression.
   text = text.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|(\bat\s+time\s+zone\s+)('(?:''|[^'])*')\s*::\s*(?:pg_catalog\.)?text\b/gi,
     (match, clause: string | undefined, literal: string | undefined) => clause ? clause + literal : match);
-  if (/^current_timestamp(?:\(\d+\))?$/i.test(text) || /^now\(\)$/i.test(text)) return "current_timestamp";
+  // PG 在写入列之前就按函数精度舍入。只合并默认精度和与列精度相同的显式写法。
+  const timestamp = /^current_timestamp(?:\s*\(\s*([0-6])\s*\))?$/i.exec(text);
+  if (timestamp) {
+    const precision = timestamp[1];
+    const target = /^timestamp\(([0-6])\)/i.exec(columnType ?? "")?.[1];
+    return !precision || precision === "6" || precision === target ? "current_timestamp" : `current_timestamp(${precision})`;
+  }
+  if (/^now\(\)$/i.test(text)) return "current_timestamp";
   if (/^true$/i.test(text)) return "true";
   if (/^false$/i.test(text)) return "false";
   if (text.startsWith("'") && text.endsWith("'")) return text.slice(1, -1).replace(/''/g, "'");
@@ -84,7 +91,7 @@ export function postgresDefaultExpression(value: string): string {
 /** 归一 numeric/decimal 默认值小数位，避免浮点运算。 */
 export function postgresColumnDefault(type: string, value: string | null): string | null {
   if (value === null) return null;
-  const normalized = parseDefaultExpression(value);
+  const normalized = parseDefaultExpression(value, type);
   if (normalized === null) return null;
   if (!/^(?:numeric|decimal)\(/i.test(type) || !/^[+-]?\d+(?:\.\d+)?$/.test(normalized)) return normalized;
   const [whole, fraction = ""] = normalized.replace(/^\+/, "").split(".");
