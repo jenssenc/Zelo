@@ -105,7 +105,14 @@ jobs:
           node apps/platform-api/dist/initialize.js
           node scripts/dev-workspace.cjs api --startup-timeout-ms 180000 > "$task/api.log" 2>&1 &
           api_pid=$!
-          node <<'SMOKE'
+          # 源码监督器会先完整编译。检测到子进程的首条启动事件后再开始 HTTP 探测。
+          build_deadline=$((SECONDS + 600))
+          until grep -Fq '"type":"zelo-candidate-api-startup-phase"' "$task/api.log"; do
+            kill -0 "$api_pid" || { echo '源码监督器在启动 API 前退出' >&2; exit 1; }
+            (( SECONDS < build_deadline )) || { echo '源码构建 10 分钟内未进入 API 启动阶段' >&2; exit 1; }
+            sleep 1
+          done
+          node - "$api_pid" <<'SMOKE'
           const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
           const { createHash } = require('node:crypto'), { setTimeout: delay } = require('node:timers/promises');
           const { PrismaClient } = require('./apps/rental-api/generated/client');
@@ -120,6 +127,7 @@ jobs:
           (async () => {
             let healthy = false;
             for (let attempt = 0; attempt < 240; attempt++) {
+              process.kill(Number(process.argv[2]), 0);
               try { const response = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(1000) }); healthy = response.ok; }
               catch {}
               if (healthy) break;
