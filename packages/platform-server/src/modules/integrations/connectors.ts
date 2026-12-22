@@ -14,6 +14,7 @@ import type { PlatformAuthTransaction } from "../platform/platform-auth-data-sto
 import type { TenantIntegrationService } from "./tenant-integration.service";
 import { SMTP_NETWORK_POLICY } from "./tenant-email.runtime.service";
 import { freezeSmtpNetworkPolicy, type StaticSmtpNetworkPolicy } from "./smtp-transport";
+import { normalizeHttpReadMethod } from "../../common/http-operation-index";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
@@ -82,9 +83,10 @@ export class PlatformConnectorsModule {
   }
 }
 export function withConnectorsHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
-  return { registered(method, path, audience) { return method === "GET" && path === CONNECTORS_PATH && audience === "operator" || previous.registered(method, path, audience); },
+  const matches = (method: string, path: string) => normalizeHttpReadMethod(method) === "GET" && path === CONNECTORS_PATH;
+  return { registered(method, path, audience) { return matches(method, path) && audience === "operator" || previous.registered(method, path, audience); },
     async authorize(method, path) {
-      if (method !== "GET" || path !== CONNECTORS_PATH) return previous.authorize(method, path);
+      if (!matches(method, path)) return previous.authorize(method, path);
       const identity = getRequestIdentity();
       if (identity?.audience !== "operator" || !identity.userId || identity.isSaasAdmin
         || !hasEffectivePermission(identity.permissions ?? [], SERVICE_IDENTITIES_PERMISSION)) throw new UnauthorizedException("需要本租户原集成管理会话");

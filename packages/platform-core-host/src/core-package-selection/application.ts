@@ -42,7 +42,7 @@ export function composePlatformCorePackageSelection<Tx extends PlatformCoreTrans
   store?: CorePackageReleaseReferenceStore;
   now?: () => number;
 }): CorePackageReleaseApplication {
-  const now = input.now ?? Date.now, principals = new PlatformPrincipalAuthority<Tx>(input.users, now);
+  const now = input.now ?? Date.now, principals = new PlatformPrincipalAuthority<Tx>(input.users, now, input.users.currentIdentity);
 
   function sameIdentity(original: ReturnType<typeof identityReference>): void {
     if (!isDeepStrictEqual(original, identityReference())) throw new CoreAccessError("denied", "发行选择的原主体或会话已变化");

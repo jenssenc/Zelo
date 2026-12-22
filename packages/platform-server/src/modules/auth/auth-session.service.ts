@@ -42,6 +42,10 @@ interface LoginFailureState {
   firstFailedAt: number;
   lockedUntil?: number;
 }
+
+const JWT_HEADER_B64 = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+const MAX_ACCESS_TOKEN_LENGTH = 4096;
+const MAX_MEMORY_LOGIN_FAILURES = 10_000;
 export interface PlatformAuthAccessContext {
   user: SystemUserRow;
   tenantUser: SystemUserRow;
@@ -83,6 +87,14 @@ export interface PlatformAuthenticationSource {
     | undefined
   >;
   findUserById(id: string): Promise<SystemUserRow | undefined>;
+  canResolveOperatorAccessInPostgres?(): boolean;
+  resolveOperatorAccessInPostgres?(input: {
+    sessionId: string;
+    userId: string;
+    tenantId: string;
+    workspaceId: string | null;
+    now: Date;
+  }): Promise<{ user: SystemUserRow; workspaceId: string | null } | undefined>;
   getAuthSession(
     id: string,
   ):
@@ -458,10 +470,9 @@ export abstract class AuthSessionService<
   }
 
   protected signAccessToken(payload: AccessTokenPayload) {
-    const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
     const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
-    const signature = this.sign(`${header}.${body}`);
-    return `${header}.${body}.${signature}`;
+    const signature = this.sign(`${JWT_HEADER_B64}.${body}`);
+    return `${JWT_HEADER_B64}.${body}.${signature}`;
   }
 
   protected sessionAudience(session: { audience?: string | null }): AuthAudience | undefined {
@@ -470,21 +481,26 @@ export abstract class AuthSessionService<
   }
 
   protected verifyAccessToken(token: string): AccessTokenPayload | undefined {
+    if (!token || token.length > MAX_ACCESS_TOKEN_LENGTH) return undefined;
     const parts = token.split(".");
     if (parts.length !== 3) return undefined;
     const [header, body, signature] = parts;
-    if (!header || !body || !signature) return undefined;
+    if (!header || !body || !signature || signature.length > 128) return undefined;
     const expected = Buffer.from(this.sign(`${header}.${body}`));
     const actual = Buffer.from(signature);
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return undefined;
     try {
-      const metadata = JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
+      if (header !== JWT_HEADER_B64) {
+        const metadata = JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
+        if (metadata?.alg !== "HS256" || metadata?.typ !== "JWT") return undefined;
+      }
       const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as AccessTokenPayload;
-      return metadata?.alg === "HS256" && metadata?.typ === "JWT"
-        && typeof payload?.sub === "string" && payload.sub.length > 0
+      return typeof payload?.sub === "string" && payload.sub.length > 0
         && typeof payload.tid === "string" && payload.tid.length > 0
         && typeof payload.sid === "string" && payload.sid.length > 0
-        && (payload.wid === undefined || typeof payload.wid === "string") && Number.isSafeInteger(payload.exp)
+        && (payload.wid === undefined || typeof payload.wid === "string")
+        && (payload.iat === undefined || Number.isSafeInteger(payload.iat))
+        && Number.isSafeInteger(payload.exp)
         && this.supportedAudiences.includes(payload.aud ?? "operator")
         && payload.exp > Math.floor(Date.now() / 1000) ? payload : undefined;
     } catch {
@@ -556,9 +572,14 @@ export abstract class AuthSessionService<
       return;
     }
     const state = this.loginFailures.get(loginKey);
-    if (state?.lockedUntil && state.lockedUntil > Date.now()) {
-      const minutes = Math.ceil((state.lockedUntil - Date.now()) / 60_000);
+    if (!state) return;
+    const now = Date.now();
+    if (state.lockedUntil && state.lockedUntil > now) {
+      const minutes = Math.ceil((state.lockedUntil - now) / 60_000);
       throw new UnauthorizedException(`登录失败次数过多，请 ${minutes} 分钟后再试`);
+    }
+    if (now - state.firstFailedAt > Math.max(1, policy.windowMinutes) * 60_000) {
+      this.loginFailures.delete(loginKey);
     }
   }
 
@@ -574,6 +595,53 @@ export abstract class AuthSessionService<
       const lockMs = Math.max(1, policy.lockMinutes) * 60_000;
       const expiresAtFor = (lockedUntil?: Date | null) =>
         new Date(Math.max(now.getTime() + windowMs, lockedUntil?.getTime() ?? 0));
+      const pgStore = this.prisma as {
+        $executeRaw?: (query: TemplateStringsArray, ...values: unknown[]) => PromiseLike<unknown>;
+        $queryRawUnsafe?: unknown;
+      };
+      if (typeof pgStore.$executeRaw === "function" && typeof pgStore.$queryRawUnsafe === "function") {
+        const windowCutoff = new Date(now.getTime() - windowMs);
+        const initialLockedUntil = policy.maxFailures <= 1 ? new Date(now.getTime() + lockMs) : null;
+        const initialExpiresAt = expiresAtFor(initialLockedUntil);
+        const windowExpiresAt = new Date(now.getTime() + windowMs);
+        const lockDeadline = new Date(now.getTime() + lockMs);
+        const lockExpiresAt = expiresAtFor(lockDeadline);
+        const threshold = policy.maxFailures;
+        await pgStore.$executeRaw`
+          INSERT INTO "auth_login_failures" (
+            "id", "loginKeyHash", "failureCount", "firstFailedAt", "lockedUntil", "expiresAt", "revision", "createdAt", "updatedAt"
+          )
+          VALUES (
+            ${randomUUID()}, ${loginKeyHash}, 1, ${now}, ${initialLockedUntil}, ${initialExpiresAt}, 1, ${now}, ${now}
+          )
+          ON CONFLICT ("loginKeyHash") DO UPDATE SET
+            "failureCount" = CASE
+              WHEN "auth_login_failures"."firstFailedAt" < ${windowCutoff} THEN 1
+              ELSE "auth_login_failures"."failureCount" + 1
+            END,
+            "firstFailedAt" = CASE
+              WHEN "auth_login_failures"."firstFailedAt" < ${windowCutoff} THEN ${now}
+              ELSE "auth_login_failures"."firstFailedAt"
+            END,
+            "lockedUntil" = CASE
+              WHEN (CASE WHEN "auth_login_failures"."firstFailedAt" < ${windowCutoff} THEN 1 ELSE "auth_login_failures"."failureCount" + 1 END) >= ${threshold}
+                THEN ${lockDeadline}
+              ELSE NULL
+            END,
+            "expiresAt" = CASE
+              WHEN (CASE WHEN "auth_login_failures"."firstFailedAt" < ${windowCutoff} THEN 1 ELSE "auth_login_failures"."failureCount" + 1 END) >= ${threshold}
+                THEN ${lockExpiresAt}
+              ELSE ${windowExpiresAt}
+            END,
+            "revision" = "auth_login_failures"."revision" + 1,
+            "updatedAt" = ${now}
+        `;
+        this.failedLoginPruneCounter += 1;
+        if (this.failedLoginPruneCounter % 128 === 0) {
+          await this.prisma!.authLoginFailure.deleteMany({ where: { expiresAt: { lt: now } } });
+        }
+        return;
+      }
       for (let attempt = 0; attempt < 20; attempt += 1) {
         const current = await this.prisma!.authLoginFailure.findUnique({ where: { loginKeyHash } });
         if (!current) {
@@ -623,13 +691,31 @@ export abstract class AuthSessionService<
       return;
     }
     const now = Date.now();
+    const windowMs = Math.max(1, policy.windowMinutes) * 60_000;
     const current = this.loginFailures.get(loginKey);
-    const state =
-      current && now - current.firstFailedAt <= policy.windowMinutes * 60_000
-        ? current
-        : { count: 0, firstFailedAt: now };
+    if (!current && this.loginFailures.size >= MAX_MEMORY_LOGIN_FAILURES) {
+      for (const [key, item] of this.loginFailures) {
+        if ((!item.lockedUntil || item.lockedUntil <= now) && now - item.firstFailedAt > windowMs) {
+          this.loginFailures.delete(key);
+        }
+      }
+      if (this.loginFailures.size >= MAX_MEMORY_LOGIN_FAILURES) {
+        for (const [key, item] of this.loginFailures) {
+          if (!item.lockedUntil || item.lockedUntil <= now) {
+            this.loginFailures.delete(key);
+            if (this.loginFailures.size < MAX_MEMORY_LOGIN_FAILURES) break;
+          }
+        }
+      }
+      if (this.loginFailures.size >= MAX_MEMORY_LOGIN_FAILURES) {
+        const oldestKey = this.loginFailures.keys().next().value;
+        if (oldestKey !== undefined) this.loginFailures.delete(oldestKey);
+      }
+    }
+    const state = current && now - current.firstFailedAt <= windowMs ? current : { count: 0, firstFailedAt: now };
     state.count += 1;
-    if (state.count >= policy.maxFailures) state.lockedUntil = now + policy.lockMinutes * 60_000;
+    if (state.count >= policy.maxFailures) state.lockedUntil = now + Math.max(1, policy.lockMinutes) * 60_000;
+    this.loginFailures.delete(loginKey);
     this.loginFailures.set(loginKey, state);
   }
 

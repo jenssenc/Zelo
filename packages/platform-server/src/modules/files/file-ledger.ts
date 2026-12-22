@@ -46,6 +46,18 @@ export interface FileLedgerMetadataStore {
   };
 }
 
+function simulationFile(input: CreateFileAssetRequest, tenantId: string, id: string) {
+  const { businessModule, businessType, businessId, fileName, mimeType, uploadScene, uploadedBy } = input;
+  const extension = fileName.lastIndexOf(".");
+  return {
+    id, businessModule, businessType, businessId, fileName,
+    fileExt: extension < 0 ? undefined : fileName.slice(extension + 1),
+    mimeType, sizeBytes: Math.max(0, Math.round(input.sizeBytes ?? 0)),
+    storageProvider: "local_mock", storageKey: `mock/${tenantId}/${id}/${fileName}`,
+    publicUrl: `/api/files/${id}/download`, uploadScene, uploadedBy
+  };
+}
+
 export class FileLedgerApplication {
   private readonly filesByTenant: Map<string, FileAssetSummary[]>;
   private readonly files: readonly FileAssetSummary[];
@@ -69,29 +81,18 @@ export class FileLedgerApplication {
       if (authority.authorityKey(tenantId) !== key) throw new ServiceUnavailableException("文件读取期间授权范围已变化");
       return authority.filterReadable(tenantId, candidates);
     }
-    const limit = Math.min(Math.max(Number(query.limit ?? 80), 1), 200);
-    const candidates = this.memoryFilesForTenant(tenantId)
-      .filter((file) => {
-        if (this.participants.excludedScene && file.uploadScene === this.participants.excludedScene) return false;
-        if (query.businessModule && file.businessModule !== query.businessModule) {
-          return false;
-        }
-        if (query.businessType && file.businessType !== query.businessType) {
-          return false;
-        }
-        if (query.businessId && file.businessId !== query.businessId) {
-          return false;
-        }
-        if (query.uploadScene && file.uploadScene !== query.uploadScene) {
-          return false;
-        }
-        if (query.status && file.status !== query.status) {
-          return false;
-        }
-        return true;
-      })
-      .slice(0, limit)
-      .map(safeFileAssetSummary);
+    const limit = Math.trunc(Math.min(Math.max(Number(query.limit ?? 80), 1), 200)) || 0;
+    const candidates: FileAssetSummary[] = [];
+    for (const file of this.memoryFilesForTenant(tenantId)) {
+      if (candidates.length >= limit) break;
+      if (this.participants.excludedScene && file.uploadScene === this.participants.excludedScene) continue;
+      if (query.businessModule && file.businessModule !== query.businessModule) continue;
+      if (query.businessType && file.businessType !== query.businessType) continue;
+      if (query.businessId && file.businessId !== query.businessId) continue;
+      if (query.uploadScene && file.uploadScene !== query.uploadScene) continue;
+      if (query.status && file.status !== query.status) continue;
+      candidates.push(safeFileAssetSummary(file));
+    }
     return authority.filterReadable(tenantId, candidates);
   }
 
@@ -147,24 +148,9 @@ export class FileLedgerApplication {
   private createMemoryFile(input: CreateFileAssetRequest) {
     const tenantId = this.defaultTenantId;
     const fileId = `file_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    const fileExt = input.fileName.includes(".")
-      ? input.fileName.split(".").pop()
-      : undefined;
     const row: FileAssetSummary = {
-      id: fileId,
-      businessModule: input.businessModule,
-      businessType: input.businessType,
-      businessId: input.businessId,
-      fileName: input.fileName,
-      fileExt,
-      mimeType: input.mimeType,
-      sizeBytes: Math.max(0, Math.round(input.sizeBytes ?? 0)),
-      storageProvider: "local_mock",
-      storageKey: `mock/${tenantId}/${fileId}/${input.fileName}`,
-      publicUrl: `/api/files/${fileId}/download`,
-      uploadScene: input.uploadScene,
+      ...simulationFile(input, tenantId, fileId),
       status: "active",
-      uploadedBy: input.uploadedBy,
       createdAt: new Date().toISOString()
     };
     this.memoryFilesForTenant(tenantId).unshift(row);
@@ -196,26 +182,11 @@ export async function createSimulationFileAsset(
 ): Promise<FileAssetSummary> {
   if (!tenantId) throw new BadRequestException("文件登记缺少当前租户");
   const fileId = `file_${Math.random().toString(36).slice(2, 10)}`;
-  const fileExt = input.fileName.includes(".")
-    ? input.fileName.split(".").pop()
-    : undefined;
   const row = await database.fileAsset.create({
     data: {
-      id: fileId,
+      ...simulationFile(input, tenantId, fileId),
       tenantId,
-      businessModule: input.businessModule,
-      businessType: input.businessType,
-      businessId: input.businessId,
-      fileName: input.fileName,
-      fileExt,
-      mimeType: input.mimeType,
-      sizeBytes: Math.max(0, Math.round(input.sizeBytes ?? 0)),
-      storageProvider: "local_mock",
-      storageKey: `mock/${tenantId}/${fileId}/${input.fileName}`,
-      publicUrl: `/api/files/${fileId}/download`,
       checksum: `mock-sha256-${Math.random().toString(36).slice(2, 10)}`,
-      uploadScene: input.uploadScene,
-      uploadedBy: input.uploadedBy,
       metadata: (input.metadata ?? {}) as { [key: string]: PlatformJsonValue | undefined }
     }
   });

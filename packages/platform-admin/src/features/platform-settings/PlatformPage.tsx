@@ -29,6 +29,10 @@ function staffTone(seed: string) {
 const DATA_SCOPE_LABEL: Record<string, string> = { all: "全部", organization: "所属组织", store: "所属门店", own: "仅本人" };
 const ORG_TYPE_LABEL: Record<string, string> = { operator: "营运中心", car_shop: "业务公司", store: "门店", station: "履约点" };
 
+const accountFields = (row: SystemUserRow) => [row.account, row.displayName, row.phone];
+const accountStatus = (row: SystemUserRow) => row.isActive ? "active" : "disabled";
+const nameAndCode = (row: OrganizationSummary | SystemRoleRow) => [row.name, row.code];
+
 /** SaaS 账号、组织、角色和审计入口，复用公共客户端及当前会话权限。 */
 export function PlatformPage() {
   const runtime = useAdminRuntime();
@@ -56,9 +60,9 @@ function PlatformWorkspace() {
   const organizations = useQuery({ queryKey: ["platform-organizations", epoch], queryFn: ({ signal }) => api.organizations(signal) });
   const users = useQuery({ queryKey: ["platform-users", epoch], queryFn: ({ signal }) => api.users(signal) });
   const roles = useQuery({ queryKey: ["platform-roles", epoch], queryFn: ({ signal }) => api.roles(signal) });
-  const userFilter = useListFilter(users.data, { fields: row => [row.account, row.displayName, row.phone], status: row => row.isActive ? "active" : "disabled" });
-  const organizationFilter = useListFilter(organizations.data, { fields: row => [row.name, row.code] });
-  const roleFilter = useListFilter(roles.data, { fields: row => [row.name, row.code] });
+  const userFilter = useListFilter(users.data, { fields: accountFields, status: accountStatus });
+  const organizationFilter = useListFilter(organizations.data, { fields: nameAndCode });
+  const roleFilter = useListFilter(roles.data, { fields: nameAndCode });
   const permissions = useQuery({ queryKey: ["platform-permissions", epoch], queryFn: ({ signal }) => api.permissionTree(signal) });
   const audit = useQuery({ queryKey: ["platform-audit", epoch], queryFn: ({ signal }) => api.auditLogs(signal) });
 
@@ -78,8 +82,13 @@ function PlatformWorkspace() {
   const deleteRole = useMutation({ mutationFn: (id: string) => api.deleteRole(id), onSuccess: async () => { if (!isCurrent()) return;  await refreshPlatform(); if (!isCurrent()) return; message.success(t("角色已删除")); }, onError: () => { if (!isCurrent()) return; message.error(t("角色无法删除，可能是预设角色或仍被账号使用")); } });
 
   const permissionOptions = useMemo(() => (permissions.data ?? []).flatMap((module) => module.children.map((item) => ({ value: item.code, label: `${module.name} · ${item.name}` }))), [permissions.data]);
-  const roleOptions = (roles.data ?? []).filter((role) => role.isActive).map((role) => ({ value: role.id, label: role.name }));
-  const organizationOptions = (organizations.data ?? []).filter((item) => item.status === "enabled").map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }));
+  const roleOptions = useMemo(() => (roles.data ?? []).filter(role => role.isActive)
+    .map(role => ({ value: role.id, label: role.name })), [roles.data]);
+  const organizationOptions = useMemo(() => (organizations.data ?? []).filter(item => item.status === "enabled")
+    .map(item => ({ value: item.id, label: `${item.name} · ${item.code}` })), [organizations.data]);
+  const parentNames = useMemo(() => new Map(organizations.data?.map(item => [item.id, item.name])), [organizations.data]);
+  const parentOptions = useMemo(() => (organizations.data ?? []).filter(item => item.id !== editingOrganization?.id)
+    .map(item => ({ value: item.id, label: item.name })), [organizations.data, editingOrganization?.id]);
   const loading = organizations.isLoading || users.isLoading || roles.isLoading || audit.isLoading;
   const error = organizations.error ?? users.error ?? roles.error ?? audit.error;
 
@@ -150,7 +159,7 @@ function PlatformWorkspace() {
               children: <><Table<OrganizationSummary> toolbar={<><ListFilters filter={organizationFilter} placeholder="组织名称或编码" /></>} rowKey="id" onRefresh={() => organizations.refetch()} loading={organizations.isLoading} refreshing={organizations.isFetching} dataSource={organizationFilter.rows} pagination={organizationFilter.pagination} columns={[
                 { title: t("组织"), render: (_, record) => <DataTableText primary={record.name} secondary={record.code} /> },
                 { title: t("类型"), dataIndex: "type", render: (value) => <DataTableStatus variant="soft" tone="neutral">{t(ORG_TYPE_LABEL[String(value)] ?? String(value))}</DataTableStatus> },
-                { title: t("上级组织"), dataIndex: "parentId", render: (value) => organizations.data?.find((item) => item.id === value)?.name ?? t("根组织") },
+                { title: t("上级组织"), dataIndex: "parentId", render: value => parentNames.get(value) ?? t("根组织") },
                 { title: t("状态"), render: (_, record) => <Switch checked={record.status === "enabled"} loading={toggleOrganization.isPending} onChange={(checked) => toggleOrganization.mutate({ id: record.id, status: checked ? "enabled" : "disabled" })} /> },
                 { title: t("操作"), render: (_, record) => <Button type="link" icon={<EditOutlined />} onClick={() => openOrganization(record)}>{t("编辑")}</Button> }
               ]} /></>
@@ -185,7 +194,7 @@ function PlatformWorkspace() {
 
       <Drawer presentation="dialog" title={editingOrganization ? t("编辑组织") : t("新增组织")} open={editor === "organization"} size={500} destroyOnHidden onClose={closeEditor} extra={<SaveButton label={t("保存")} form={organizationForm} pending={saveOrganization.isPending} onSave={(values) => saveOrganization.mutateAsync({ ...values, id: editingOrganization?.id, operator })} />}>
         <Form form={organizationForm} layout="vertical" onFinish={(values) => saveOrganization.mutate({ ...values, id: editingOrganization?.id, operator })}>
-          <Form.Item name="tenantId" hidden><Input /></Form.Item><Form.Item name="name" label={t("组织名称")} rules={[{ required: true }]}><Input /></Form.Item><Form.Item name="code" label={t("组织编码")} rules={[{ required: true }]}><Input disabled={Boolean(editingOrganization)} /></Form.Item><Form.Item name="type" label={t("组织类型")} rules={[{ required: true }]}><Select options={[{ value: "operator", label: t("营运中心") }, { value: "car_shop", label: t("业务公司") }, { value: "store", label: t("门店") }, { value: "station", label: t("履约点") }]} /></Form.Item><Form.Item name="parentId" label={t("上级组织")}><Select allowClear options={(organizations.data ?? []).filter((item) => item.id !== editingOrganization?.id).map((item) => ({ value: item.id, label: item.name }))} /></Form.Item><Form.Item name="status" label={t("状态")}><Select options={[{ value: "enabled", label: t("启用") }, { value: "disabled", label: t("停用") }]} /></Form.Item>
+          <Form.Item name="tenantId" hidden><Input /></Form.Item><Form.Item name="name" label={t("组织名称")} rules={[{ required: true }]}><Input /></Form.Item><Form.Item name="code" label={t("组织编码")} rules={[{ required: true }]}><Input disabled={Boolean(editingOrganization)} /></Form.Item><Form.Item name="type" label={t("组织类型")} rules={[{ required: true }]}><Select options={[{ value: "operator", label: t("营运中心") }, { value: "car_shop", label: t("业务公司") }, { value: "store", label: t("门店") }, { value: "station", label: t("履约点") }]} /></Form.Item><Form.Item name="parentId" label={t("上级组织")}><Select allowClear options={parentOptions} /></Form.Item><Form.Item name="status" label={t("状态")}><Select options={[{ value: "enabled", label: t("启用") }, { value: "disabled", label: t("停用") }]} /></Form.Item>
         </Form>
       </Drawer>
 

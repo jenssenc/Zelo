@@ -1,7 +1,7 @@
 /** 宿主显式选择原 SaaS 模型配置页，复用唯一公共会话及缓存。
  * 页面登记不启用模型，也不提供 Core 业务权限。 */
 import type { AdminRuntime } from "@rental-os/platform-admin/runtime";
-import { canManagePublicResource } from "@rental-os/platform-admin/access";
+import { canManagePublicResource } from "@rental-os/platform-admin/access/permissions";
 import { AiAdminHostProvider, createAiAdminHost } from "./host";
 import { PlatformModelSettingsPage } from "./platform-model-settings/PlatformModelSettingsPage";
 import { PlatformModelSettingsView } from "./platform-model-settings/PlatformModelSettingsView";

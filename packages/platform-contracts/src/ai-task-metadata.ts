@@ -194,8 +194,9 @@ export interface AiTaskMetadataPageDraft {
 }
 
 function bindTaskReadDeadline(readValidity: AiTaskMetadataReadValidity | undefined, requestStartedAt: number, maxAgeMs: number) {
-  return (deadline: string | undefined) => requestStartedAt + (readValidity && deadline
-    ? Math.min(maxAgeMs, Date.parse(deadline) - Date.parse(readValidity.checkedAt)) : maxAgeMs);
+  const checkedAt = readValidity && Date.parse(readValidity.checkedAt);
+  return (deadline: string | undefined) => requestStartedAt + (checkedAt !== undefined && deadline
+    ? Math.min(maxAgeMs, Date.parse(deadline) - checkedAt) : maxAgeMs);
 }
 
 /** Convert a validated response to local monotonic deadlines. Counting from
@@ -220,14 +221,14 @@ export function projectAiTaskPreviewMetadata<T extends { task: TaskMetadata }>(c
   page: AiTaskMetadataPageDraft, verified: AiTaskMetadataPageDraft) {
   const validity = [page.readValidity, verified.readValidity].filter(value => value !== undefined);
   const observedAt = Math.max(...validity.map(value => Date.parse(value.checkedAt)));
-  const bound = (source: AiTaskMetadataReadValidity, deadline: string) => {
-    const end = Date.parse(deadline);
-    return Math.min(end, observedAt + (end - Date.parse(source.checkedAt)));
+  // Both deadlines are absolute server times. The later observation cannot
+  // extend the earlier deadline. A missing row in either bound expires it.
+  const deadlines = validity.map(source => new Map(source.items.map(item => [item.taskId, Date.parse(item.metadataUntil)])));
+  const validThrough = (taskId: string) => {
+    let until = Infinity;
+    for (const source of deadlines) until = Math.min(until, source.get(taskId) ?? -Infinity);
+    return until;
   };
-  const validThrough = (taskId: string) => Math.min(...validity.map(source => {
-    const observation = source.items.find(item => item.taskId === taskId);
-    return observation ? bound(source, observation.metadataUntil) : -Infinity;
-  }));
   const initialById = new Map(page.items.map(task => [task.taskId, task]));
   const verifiedById = new Map(verified.items.map(task => [task.taskId, task]));
   const hasCurrentTask = (task: TaskMetadata) => sameTaskMetadata(task, initialById.get(task.taskId))
@@ -238,8 +239,8 @@ export function projectAiTaskPreviewMetadata<T extends { task: TaskMetadata }>(c
   const anchor = page.items.at(-1);
   const cursorUntil = validity.length && page.nextCursor !== null
     ? page.readValidity?.nextCursorUntil && verified.readValidity?.nextCursorUntil && anchor
-      ? Math.min(bound(page.readValidity, page.readValidity.nextCursorUntil),
-        bound(verified.readValidity, verified.readValidity.nextCursorUntil), validThrough(anchor.taskId)) : -Infinity
+      ? Math.min(Date.parse(page.readValidity.nextCursorUntil), Date.parse(verified.readValidity.nextCursorUntil),
+        validThrough(anchor.taskId)) : -Infinity
     : Infinity;
   const nextCursor = sameWindow && page.nextCursor === verified.nextCursor && page.nextCursor && anchor
     && hasCurrentTask(anchor) && cursorUntil > observedAt ? page.nextCursor : null;

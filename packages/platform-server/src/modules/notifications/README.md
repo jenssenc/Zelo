@@ -27,7 +27,7 @@ const notifications = new NotificationLedgerApplication({
 });
 ```
 
-模板与日志字段沿 [公共合同](../../../../platform-contracts/src/notifications.ts) 单源定义。持久查询始终按租户限定，通知日志取最新 80 条，适配日志取最新 120 条。通知登记和随后适配日志分别提交；后一步失败向上传播，已登记的通知事实保留。
+模板与日志字段沿 [公共合同](../../../../platform-contracts/src/notifications.ts) 单源定义。持久查询始终按租户限定。PostgreSQL 17 宿主显式传入同库 `postgresLogReader` 时，先按精确大小写排除自动化站内专用模板，再取最新 80 条。其他适配继续在最近 80 条中按精确编号过滤。两条路径都保留模板编号为空或仅大小写不同的历史记录。适配日志取最新 120 条。通知登记和随后适配日志分别提交；后一步失败向上传播，已登记的通知事实保留。
 
 ## HTTP 接入
 

@@ -1,6 +1,5 @@
 /** Original C04 Step shapes. Business tool codes are fixed by the host's
  * registered catalogue and checked again at the persistence boundary. */
-import { AI_CORE_FACT_RESOURCE_TYPE_PATTERN, AI_ERROR_CODES } from './ai-task';
 import { leafClosed as closed, leafEnum as choice, leafId as id, leafList,
   leafRef as ref, leafInt, type AiLeafSchemaDraft } from './ai-leaf-schema';
 
@@ -12,12 +11,12 @@ const errorProperties = {
   missingFields: { ...list({ type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z][A-Za-z0-9_.\\[\\]-]*$" }, 32), uniqueItems: true }
 };
 const unknownError = closed({ ...errorProperties, code: choice("AI_RESULT_UNKNOWN"), retryable: { type: "boolean", enum: [false] }, nextAction: choice("reconcile") });
-const knownError = closed({ ...errorProperties, code: choice(...AI_ERROR_CODES.filter(code => code !== "AI_RESULT_UNKNOWN")), retryable: { type: "boolean" }, nextAction: choice("none", "clarify", "reconfirm", "reauthorize", "reconcile", "retry_later", "manual") });
 
-export const AI_TASK_FACT_SCHEMA = closed({
+export function buildTaskFactSchema(coreResourcePattern: string) {
+  return closed({
     scope: ref("AiExecutionScope"), resourceType: { oneOf: [
       choice("order", "quote", "configuration", "report", "inspection", "knowledge"),
-      { type: "string", pattern: AI_CORE_FACT_RESOURCE_TYPE_PATTERN }
+      { type: "string", pattern: coreResourcePattern }
     ] },
     resourceId: id(), observedAt: timestamp,
     basis: { oneOf: [
@@ -26,9 +25,14 @@ export const AI_TASK_FACT_SCHEMA = closed({
       closed({ kind: choice("missing"), reason: choice("snapshot_missing", "source_unavailable") }),
       closed({ kind: choice("legacy_current_fallback"), reason: choice("snapshot_missing") })
     ] }
-});
+  });
+}
 
-export function createAiStepDraftSchemas(toolCode: AiLeafSchemaDraft = id()): Record<'AiStepStateDraft' | 'AiStepOutcomeDraft', AiLeafSchemaDraft> {
+export function buildStepDraftSchemas(errorCodes: readonly string[], toolCode: AiLeafSchemaDraft = id()): Record<'AiStepStateDraft' | 'AiStepOutcomeDraft', AiLeafSchemaDraft> {
+  const knownError = closed({
+    ...errorProperties, code: choice(...errorCodes.filter(code => code !== "AI_RESULT_UNKNOWN")),
+    retryable: { type: "boolean" }, nextAction: choice("none", "clarify", "reconfirm", "reauthorize", "reconcile", "retry_later", "manual")
+  });
   return {
     AiStepOutcomeDraft: { oneOf: [
       closed({ status: choice("pending", "cancelled"), effect: choice("none") }),

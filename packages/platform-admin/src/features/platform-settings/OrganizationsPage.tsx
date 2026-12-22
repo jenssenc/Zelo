@@ -98,9 +98,12 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
   const baseline = useRef("");
   const epoch = runtime.currentSessionEpoch();
   const canWrite = sessionVerified && canWriteOrganizations(user);
+  const byId = useMemo(() => new Map(organizations.data?.map(row => [row.id, row])), [organizations.data]);
+  const parentOptions = useMemo(() => (organizations.data ?? []).filter(row => row.id !== editing?.id)
+    .map(row => ({ value: row.id, label: row.name })), [organizations.data, editing?.id]);
   const source = useMemo(() => editing
-    ? organizations.data?.find(row => row.id === editing.id)
-    : { tenantId: user?.tenantId, type: "store", code: "", name: "", parentId: undefined, status: "enabled" }, [editing, organizations.data, user?.tenantId]);
+    ? byId.get(editing.id)
+    : { tenantId: user?.tenantId, type: "store", code: "", name: "", parentId: undefined, status: "enabled" }, [editing, byId, user?.tenantId]);
   const isCurrent = useServerFormSync(form, open ? source : undefined, () => {
     if (source) {
       form.setFieldsValue(source as SaveOrganizationRequest);
@@ -261,7 +264,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
             </div>
           },
           { title: t("类型"), dataIndex: "type", render: value => typeLabel(String(value)) },
-          { title: t("上级组织"), dataIndex: "parentId", render: value => allRows.find(row => row.id === value)?.name ?? t("根组织") },
+          { title: t("上级组织"), dataIndex: "parentId", render: value => byId.get(value)?.name ?? t("根组织") },
           {
             title: t("状态"),
             key: "status",
@@ -335,7 +338,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
           { value: "station", label: typeLabel("station") },
         ]} /></Form.Item>
         <Form.Item name="parentId" label={t("上级组织")}>
-          <Select allowClear placeholder={t("根组织")} options={allRows.filter(row => row.id !== editing?.id).map(row => ({ value: row.id, label: row.name }))} />
+          <Select allowClear placeholder={t("根组织")} options={parentOptions} />
         </Form.Item>
         <Form.Item name="status" label={t("状态")}>
           <Select options={[{ value: "enabled", label: t("启用") }, { value: "disabled", label: t("停用") }]} />

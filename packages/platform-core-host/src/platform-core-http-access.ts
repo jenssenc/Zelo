@@ -15,7 +15,7 @@ export function composePlatformCoreHttpAccess<Tx extends PlatformCoreTransaction
   catalogue: CoreDeployedCatalogue;
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const access = new PlatformCoreAccess<Tx>(input.term, input.catalogue.availability, input.deploymentForTransaction);
   return async (method: string, url: string): Promise<CoreHttpPolicy> => {
     const actor = principals.current();

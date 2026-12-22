@@ -1,59 +1,50 @@
 /** 公共 Web 组合工厂，默认空Core。宿主注入登记页面，身份/权限来自原API。 */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { isAiTaskMetadataPage, type AuthUser, type PlatformLoginResponse } from "@rental-os/platform-contracts";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import type { AuthUser, PlatformLoginResponse } from "@rental-os/platform-contracts";
 import { AI_PUBLIC_WORK_CENTER_PERMISSION } from "@rental-os/platform-contracts/ai-work-center";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, RouterProvider, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { coreNavigationEntries, coreOriginalReadPage, corePageKey, corePageText } from "@rental-os/core-contracts";
+import { coreNavigationEntries, corePageKey } from "@rental-os/core-contracts";
 import { AdminRuntimeProvider } from "./runtime";
 import { isTenantLoginAliasPath, resolveLoginTenantCode } from "./features/auth/login-entry";
 import { BrandIconProvider } from "./app/BrandIconProvider";
 import { resolveAdminBrandName, resolveAdminLogo } from "./app/branding";
 import { AdminUiProvider } from "./AdminUiProvider";
-import { PlatformShell, type PlatformShellProps } from "./PlatformShell";
 import { WorkspaceGoals } from "./features/workbench/WorkspaceGoals";
 import { PageRecovery, RouteFailure, SessionCheck } from "./components/PageRecovery";
+import type { PlatformShellProps } from "./PlatformShell";
 import { coreNavigationMessage } from "./coreNavigationMessage";
-import { WorkbenchPage, WorkNavigationTracker } from "./features/workbench/WorkbenchPage";
-import { AgentSkills, AssistantDesk, PersonalWork, AgentWorkbench } from "./features/workbench/AgentWorkbench";
-import { isPermanentHistoryDenial, PublicAgentLanding } from "./features/workbench/PublicAgentLanding";
+import { WorkNavigationTracker } from "./features/workbench/WorkNavigationTracker";
+import type { PlatformAgentLandingReaders } from "./features/workbench/history-denial";
 import { validateCoreWorkSources } from "./core/work-sources";
 import { agentCapabilityKey, validateAgentCapabilities } from "./features/workbench/agent-capabilities";
 import { assembleAgentContributions } from "./features/workbench/agent-contributions";
-import { agentTaskContainerKeyForCore, agentTaskSourceIsInitiatorOnly, canReadAgentTaskSource, validateAgentTaskSources, visibleAgentTaskSources } from './features/workbench/agent-task-sources';
-import { AgentCapabilityDirectoryProvider, useAgentCapabilityDirectory } from "./features/workbench/useAgentCapabilities";
-import { AdminLoginPage, AdminPasswordPage, PasswordChangeGate } from "./session-pages";
+import { validateAgentTaskSources, visibleAgentTaskSources } from './features/workbench/agent-task-sources';
+import { useAgentCapabilityDirectory } from "./features/workbench/agent-capability-context";
+import { AdminLoginPage } from "./features/auth/LoginPage";
 import { LoadingState, PageHeading, QueryState, WorkspaceRouteReady } from "./shell";
 import { ActionButton, Alert, AnimatedIcon, Button, Result } from "./components/ui";
 import { SafetyCertificateOutlined } from "./components/ui/icons";
 import { useLocale } from "./app/locale";
-import { createCoreRouteElements, useCoreSession } from "./core";
+import { createCoreRouteElements } from "./core/CoreRoutes";
+import { useCoreSession } from "./core/useCoreSession";
 import { PlatformApplicationContext, usePlatformApplication, type PlatformAdminApplicationOptions } from "./application-context";
 import { createPublicAdminLocationAccess, LEGACY_PUBLIC_ADMIN_ROUTE_ALIASES, publicAdminNavigation,
   PLATFORM_AI_SETTINGS_PATH, TENANT_AI_SETTINGS_PATH, TENANT_AI_SETTINGS_PERMISSION } from "./application-navigation";
-import { AccountAppearancePage, SelfProfilePage, TenantAppearancePage, TenantProfilePage } from "./SettingsPage";
-import { CoreAccessPage } from "./CoreAccessPage";
-import { AgentCapabilitiesPage } from "./features/agent-capabilities/AgentCapabilitiesPage";
-import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/client";
-import { CorePackagesPage } from "./features/core-packages";
+import { lazyAdminPage } from "./lazyAdminPage";
+import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/access";
 import { canManagePublicResource } from "./application-access";
 import { useAdminRuntime, useAdminSession } from "./runtime";
 import { PublicManagementCoreProvider } from "./features/access/management-adapter";
 import { PublicManagementPage } from "./features/access/PublicManagementPages";
-import { TenantSubscriptionPage, SubscriptionProPage, SubscriptionRequestDetailPage, PlatformSubscriptionsPage,
-  PlatformSubscriptionDetailPage, SubscriptionCatalogPage, SubscriptionExpiryFloatingCard, SubscriptionRoute,
-  SUBSCRIPTION_ROUTES, hasSubscriptionPermission } from "./features/subscription";
-import { TenantIntegrationsPage, TENANT_INTEGRATIONS_ROUTE, hasTenantIntegrationPermission } from "./features/integrations";
-import { OrganizationsPage, PlatformPage, PlatformSystemPage, PlatformOperationsPage,
-  DemoRequestsPage, OfficialCalendarSourcePage, PLATFORM_SETTINGS_ROUTES } from "./features/platform-settings";
-import { PlatformToolsPage, PLATFORM_TOOLS_ROUTE, canManagePlatformTools } from "./features/platform-tools";
-import { AcceptOperatorInvitationPage, CustomerSupportPage, TenantDispatchPage, createOperatorInvitationApi,
-  hasTenantMessagingPermission } from "./features/messaging";
-
-const clientAuthorizationPath = "/settings/client-authorization";
-import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
+import { SubscriptionRoute } from "./features/subscription/SubscriptionRoute";
+import { SUBSCRIPTION_ROUTES } from "./features/subscription/subscriptionRoutes";
+import { TENANT_INTEGRATIONS_ROUTE } from "./features/integrations/integrationAccess";
+import { PLATFORM_SETTINGS_ROUTES } from "./features/platform-settings/platformSettingsAccess";
+import { PLATFORM_TOOLS_ROUTE } from "./features/platform-tools/platformToolsAccess";
+import { createOperatorInvitationApi } from "./features/messaging/client";
+import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/access";
 import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations, createExternalIntegrationsApi } from "./features/external-integrations/client";
-import { continueFederation, type FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
+import { continueFederation, type FederationLoginPageProps } from "./features/external-integrations/federation-redirect";
 import { clearFederationReturn, stageFederationReturn, takeFederationReturn } from "./runtime/federation-return";
 import { COMMERCE_TENANT_PATH, COMMERCE_OPERATOR_PATH, COMMERCE_ONBOARDING_PATH, canReadCommerce } from "./features/commerce/client";
 export type PlatformAutomationPageContribution = Pick<PlatformAdminApplicationOptions, "automationPage">;
@@ -63,7 +54,45 @@ export interface PlatformExternalIntegrationPageContribution {
   federationLoginPage?: ComponentType<FederationLoginPageProps>;
   federationSettingsPage?: ComponentType;
 }
-import { COLLABORATION_PAGE_PATH, canManageCollaboration } from "./features/collaboration/client";
+import { COLLABORATION_PAGE_PATH, canManageCollaboration } from "./features/collaboration/access";
+export { lazyAdminPage };
+
+const clientAuthorizationPath = "/settings/client-authorization";
+const AgentCapabilityDirectoryProvider = lazyAdminPage(() => import("./features/workbench/useAgentCapabilities").then(m => m.AgentCapabilityDirectoryProvider));
+const DefaultPlatformShell = lazyAdminPage(() => import("./PlatformShell").then(m => m.PlatformShell));
+const WorkbenchPage = lazyAdminPage(() => import("./features/workbench/WorkbenchPage").then(m => m.WorkbenchPage));
+const PublicAgentLanding = lazyAdminPage(() => import("./features/workbench/PublicAgentLanding").then(m => m.PublicAgentLanding));
+const SharedAgentLanding = lazyAdminPage(() => import("./features/workbench/SharedAgentLanding").then(m => m.SharedAgentLanding));
+const AdminPasswordPage = lazyAdminPage(() => import("./session-pages").then(m => m.AdminPasswordPage));
+const PasswordChangeGate = lazyAdminPage(() => import("./features/auth/PasswordChangeGate").then(m => m.PasswordChangeGate));
+const AccountAppearancePage = lazyAdminPage(() => import("./SettingsPage").then(m => m.AccountAppearancePage));
+const SelfProfilePage = lazyAdminPage(() => import("./SettingsPage").then(m => m.SelfProfilePage));
+const TenantProfilePage = lazyAdminPage(() => import("./SettingsPage").then(m => m.TenantProfilePage));
+const CoreAccessPage = lazyAdminPage(() => import("./CoreAccessPage").then(m => m.CoreAccessPage));
+const AgentCapabilitiesPage = lazyAdminPage(() => import("./features/agent-capabilities/AgentCapabilitiesPage").then(m => m.AgentCapabilitiesPage));
+const CorePackagesPage = lazyAdminPage(() => import("./features/core-packages/CorePackagesPage").then(m => m.CorePackagesPage));
+const TenantSubscriptionPage = lazyAdminPage(() => import("./features/subscription/TenantSubscriptionPage").then(m => m.TenantSubscriptionPage));
+const SubscriptionProPage = lazyAdminPage(() => import("./features/subscription/SubscriptionProPage").then(m => m.SubscriptionProPage));
+const SubscriptionRequestDetailPage = lazyAdminPage(() => import("./features/subscription/SubscriptionRequestDetailPage").then(m => m.SubscriptionRequestDetailPage));
+const PlatformSubscriptionsPage = lazyAdminPage(() => import("./features/subscription/PlatformSubscriptionsPage").then(m => m.PlatformSubscriptionsPage));
+const PlatformSubscriptionDetailPage = lazyAdminPage(() => import("./features/subscription/PlatformSubscriptionDetailPage").then(m => m.PlatformSubscriptionDetailPage));
+const SubscriptionCatalogPage = lazyAdminPage(() => import("./features/subscription/SubscriptionCatalogPage").then(m => m.SubscriptionCatalogPage));
+const TenantIntegrationsPage = lazyAdminPage(() => import("./features/integrations/TenantIntegrationsPage").then(m => m.TenantIntegrationsPage));
+const OrganizationsPage = lazyAdminPage(() => import("./features/platform-settings/OrganizationsPage").then(m => m.OrganizationsPage));
+const PlatformPage = lazyAdminPage(() => import("./features/platform-settings/PlatformPage").then(m => m.PlatformPage));
+const PlatformSystemPage = lazyAdminPage(() => import("./features/platform-settings/PlatformSystemPage").then(m => m.PlatformSystemPage));
+const PlatformOperationsPage = lazyAdminPage(() => import("./features/platform-settings/PlatformOperationsPage").then(m => m.PlatformOperationsPage));
+const DemoRequestsPage = lazyAdminPage(() => import("./features/platform-settings/DemoRequestsPage").then(m => m.DemoRequestsPage));
+const OfficialCalendarSourcePage = lazyAdminPage(() => import("./features/platform-settings/OfficialCalendarSourcePage").then(m => m.OfficialCalendarSourcePage));
+const PlatformToolsPage = lazyAdminPage(() => import("./features/platform-tools/PlatformToolsPage").then(m => m.PlatformToolsPage));
+const AcceptOperatorInvitationPage = lazyAdminPage(() => import("./features/messaging/AcceptOperatorInvitationPage").then(m => m.AcceptOperatorInvitationPage));
+const CustomerSupportPage = lazyAdminPage(() => import("./features/messaging/CustomerSupportPage").then(m => m.CustomerSupportPage));
+const TenantDispatchPage = lazyAdminPage(() => import("./features/messaging/TenantDispatchPage").then(m => m.TenantDispatchPage));
+const AgentSkills = lazyAdminPage(() => import("./features/workbench/AgentWorkbench").then(m => m.AgentSkills));
+const AssistantDesk = lazyAdminPage(() => import("./features/workbench/AgentWorkbench").then(m => m.AssistantDesk));
+const PersonalWork = lazyAdminPage(() => import("./features/workbench/AgentWorkbench").then(m => m.PersonalWork));
+const AgentWorkbench = lazyAdminPage(() => import("./features/workbench/AgentWorkbench").then(m => m.AgentWorkbench));
+
 export interface PlatformCollaborationPageContribution { collaborationPage?: ComponentType }
 type ApplicationOptions = PlatformAdminApplicationOptions & PlatformAutomationPageContribution & PlatformExternalIntegrationPageContribution & PlatformCollaborationPageContribution;
 
@@ -120,8 +149,9 @@ function useApplicationNavigationSections(): PlatformShellProps["publicSections"
   const { locale, t } = useLocale();
   const cores = useCoreSession();
   const presentation = options.useNavigationPresentation?.();
-  const entries = state.sessionVerified && state.user && cores.data
-    ? coreNavigationEntries(options.pages ?? new Map(), cores.data, locale) : [];
+  const directory = state.sessionVerified && state.user ? cores.data : undefined;
+  const entries = useMemo(() => options.pages && directory
+    ? coreNavigationEntries(options.pages, directory, locale) : [], [options.pages, directory, locale]);
   const publicSections = state.sessionVerified && state.user
     ? applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !entries.length) : [];
   const groups = new Map<string, PlatformShellProps["publicSections"][number]>(publicSections
@@ -140,7 +170,7 @@ function useApplicationNavigationSections(): PlatformShellProps["publicSections"
 
 function ApplicationRouterLayout() {
   const { RouterBridge } = usePlatformApplication();
-  return <>{RouterBridge && <RouterBridge />}<WorkNavigationTracker /><Outlet /></>;
+  return <>{RouterBridge && <RouterBridge />}<WorkNavigationTracker /><Suspense fallback={<LoadingState />}><Outlet /></Suspense></>;
 }
 
 function ClientAuthorization() {
@@ -173,11 +203,13 @@ function ProtectedLayout() {
   const navigate = useNavigate(), location = useLocation();
   const options = usePlatformApplication();
   const coreWorkspaces = options.useCoreWorkspaces?.();
-  const { session, brandName, brand, pages, Shell = PlatformShell } = options;
+  const { session, brandName, brand, pages, Shell = DefaultPlatformShell } = options;
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { locale } = useLocale(), en = locale === "en-US";
   const cores = useCoreSession();
   const previousOwner = useRef<LoginReturnOwner | undefined>(undefined);
+  const hasBusinessMenu = useMemo(() => Boolean(pages && cores.data && coreNavigationEntries(pages, cores.data, locale).length),
+    [pages, cores.data, locale]);
   useEffect(() => {
     if (state.sessionVerified && state.tenant && state.user) previousOwner.current = { tenantId: state.tenant.tenantId, subjectId: state.user.id };
   }, [state]);
@@ -185,10 +217,12 @@ function ProtectedLayout() {
   if (!state.sessionVerified || !state.user) return <Navigate to="/login" replace state={{
     returnTo: location.pathname + location.search + location.hash, returnEpoch: session.currentSessionEpoch(), returnOwner: previousOwner.current,
   }} />;
-  if (state.user.mustChangePassword) return <PasswordChangeGate key={session.currentSessionEpoch()} onChange={session.changePassword}
-    name={resolveAdminBrandName(state.tenant, state.user)} logo={resolveAdminLogo(state.tenant, state.user)} />;
-  const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
-  return <WorkspaceGoals groups={coreWorkspaces} ready={!!cores.data && cores.isCurrent()}><AgentCapabilityDirectoryProvider key={session.currentSessionEpoch()} enabled={Boolean(options.agentPage || options.agentWorkspace
+  if (state.user.mustChangePassword) return <Suspense fallback={<div className="auth-loader"><LoadingState /></div>}>
+    <PasswordChangeGate key={session.currentSessionEpoch()} onChange={session.changePassword}
+      name={resolveAdminBrandName(state.tenant, state.user)} logo={resolveAdminLogo(state.tenant, state.user)} />
+  </Suspense>;
+  return <WorkspaceGoals groups={coreWorkspaces} ready={!!cores.data && cores.isCurrent()}><Suspense fallback={<div className="auth-loader"><LoadingState /></div>}>
+    <AgentCapabilityDirectoryProvider key={session.currentSessionEpoch()} enabled={Boolean(options.agentPage || options.agentWorkspace
     && (options.agentWorkspaceChat || options.agentCapabilitySource || options.agentCapabilities?.length))}
     acceptsConversation={options.acceptsConversation} hasConversationSource={options.hasConversationSource}
     preview={Boolean(options.agentDemo && options.agentCapabilitySource === "preview")} presets={options.agentCapabilities} pages={pages ?? new Map()}>
@@ -203,8 +237,10 @@ function ProtectedLayout() {
     agentTaskSources={options.agentTaskSources}
     getCoreContainer={options.getCoreContainer}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>
-    <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>
-  </Shell></AgentCapabilityDirectoryProvider></WorkspaceGoals>;
+    <Suspense fallback={<LoadingState />}>
+      <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>
+    </Suspense>
+  </Shell></AgentCapabilityDirectoryProvider></Suspense></WorkspaceGoals>;
 }
 
 function AgentWorkspace() {
@@ -398,17 +434,24 @@ function Home() {
     if (target) return <Navigate to={target.path} replace />;
   }
   const needsOnboarding = location.state?.needsTenantOnboarding === true;
-  const checkingCores = tenant && cores.isPending && cores.fetchStatus !== "paused";
+  const start = needsOnboarding ? onboardingPage ?? initialPage : initialPage;
+  const preferredKey = start && corePageKey(start.coreId, start.pageId);
+  const registeredAgent = agentInitialPage && pages?.get(corePageKey(agentInitialPage.coreId, agentInitialPage.pageId));
+  const agentTarget = registeredAgent && !registeredAgent.path.includes(":") ? registeredAgent : undefined;
+  const usesSharedAgent = Boolean(tenant && user && agentWorkspace && !agentPage && (agentWorkspaceChat || agentTaskSources?.length));
   const needsCoreDirectory = needsOnboarding || user?.isSaasAdmin;
+  // The public Agent readers reauthorize their own tenant session. When no
+  // registered landing depends on this directory, start them in parallel.
+  const checksRegisteredLanding = Boolean(agentTarget || (preferredKey && pages?.size) || usesSharedAgent);
+  const checkingCores = (needsCoreDirectory || checksRegisteredLanding) && tenant && cores.isPending && cores.fetchStatus !== "paused";
   if (checkingCores || needsCoreDirectory && (cores.isPending || cores.error))
     return <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>{null}</QueryState>;
-  const available = cores.data && cores.isCurrent() ? coreNavigationEntries(pages ?? new Map(), cores.data, locale) : [];
-  const start = needsOnboarding ? onboardingPage ?? initialPage : initialPage;
-  const preferred = start && available.find(page => page.key === corePageKey(start.coreId, start.pageId));
+  const available = (needsOnboarding || preferredKey) && pages?.size && cores.data && cores.isCurrent()
+    ? coreNavigationEntries(pages, cores.data, locale) : [];
+  const preferred = preferredKey ? available.find(page => page.key === preferredKey) : undefined;
   const fallback = preferred?.path ?? (needsOnboarding ? available[0]?.path : undefined) ?? "/work";
-  const agentTarget = agentInitialPage && pages?.get(corePageKey(agentInitialPage.coreId, agentInitialPage.pageId));
   if (!needsOnboarding && !user?.isSaasAdmin) {
-    if (agentTarget && !agentTarget.path.includes(":") && cores.canAccess(agentTarget.coreId, agentTarget.definition.permissions))
+    if (agentTarget && cores.canAccess(agentTarget.coreId, agentTarget.definition.permissions))
       return <Navigate to={agentTarget.path} replace />;
     if (tenant && agentPage && agentLanding && canManagePublicResource(user, "tenant", AI_PUBLIC_WORK_CENTER_PERMISSION))
       return <PublicAgentLanding readers={agentLanding} fallback={fallback} />;
@@ -424,147 +467,6 @@ function Home() {
       <Alert type="info" showIcon title={en ? `Welcome to ${brandName}` : `欢迎使用 ${brandName}`}
         description={coreNavigationMessage(pages, cores, locale, Boolean(user?.isSaasAdmin))} />
     </QueryState></>;
-}
-
-/** Default entry only. History is checked through the original read port when
- * no configured conversation entry is available. This never checks execution. */
-function SharedAgentLanding({ fallback }: { fallback: string }) {
-  const { pages, agentWorkspaceChat, agentTaskSources, getCoreContainer } = usePlatformApplication();
-  const runtime = useAdminRuntime(), { tenant, user } = useAdminSession(), cores = useCoreSession();
-  const directory = useAgentCapabilityDirectory(), client = useQueryClient();
-  const navigate = useNavigate(), { locale } = useLocale();
-  const epoch = runtime.currentSessionEpoch(), tenantId = tenant?.tenantId, subjectId = user?.id;
-  const currentMember = () => {
-    const current = runtime.getSession();
-    return Boolean(tenantId && subjectId && runtime.currentSessionEpoch() === epoch && current.sessionVerified
-      && current.tenant?.tenantId === tenantId && current.user?.id === subjectId && !current.user.isSaasAdmin && !current.user.mustChangePassword);
-  };
-  const hasConversationEntry = () => Boolean(agentWorkspaceChat && directory.availability().state === "configured"
-    && directory.data.some(preset => preset.configuration && preset.conversationScene && directory.isCurrent(preset)));
-  const directoryState = agentWorkspaceChat ? directory.availability() : { state: "inactive" as const };
-  const waitingForDirectory = directoryState.state === "loading";
-  const directoryFailed = directoryState.state === "failed";
-  const registeredSources = agentTaskSources ?? [];
-  const coreDirectoryFailed = Boolean(cores.error);
-  const unresolvedCoreHistory = currentMember() && registeredSources.length > 0
-    && (coreDirectoryFailed || registeredSources.some(source => {
-      const entry = cores.data?.cores.find(candidate => candidate.core.id === source.coreId);
-      const registered = pages?.get(corePageKey(source.coreId, source.pageId));
-      if (!entry || entry.admission.state !== "unknown" || !pages || !registered || !cores.isCurrent(source.coreId)) return false;
-      const readPage = coreOriginalReadPage(pages, registered) ?? registered;
-      return readPage.definition.permissions.every(permission =>
-        entry.permissions.includes(`${source.coreId}:${permission.resource}:${permission.action}`));
-    }));
-  const sources = currentMember() && !hasConversationEntry()
-    ? visibleAgentTaskSources(registeredSources, pages ?? new Map(), cores.canAccess, '*', cores.canReadPage) : [];
-  const [, refreshScopes] = useState(0);
-  const mounted = useRef(false);
-  const owner = JSON.stringify([epoch, tenantId, subjectId]);
-  const scopeState = useRef({ owner, failed: new Set<string>(), generations: new Map<string, number>() });
-  if (scopeState.current.owner !== owner)
-    scopeState.current = { owner, failed: new Set<string>(), generations: new Map<string, number>() };
-  const lifetime = scopeState.current;
-  const live = useRef({ sources, getter: getCoreContainer, directory: cores.data });
-  live.current = { sources, getter: getCoreContainer, directory: cores.data };
-  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const sourceKey = (source: typeof sources[number]) => JSON.stringify([source.coreId, source.id]);
-  // A failed sample ends only this source's lifetime. Never reinterpret it as
-  // the valid empty tenant container, or restore old results after A -> error -> A.
-  const containerSnapshot = useSyncExternalStore(runtime.subscribe, () => JSON.stringify(sources.map(source => {
-    const id = sourceKey(source);
-    if (lifetime.failed.has(id)) return null;
-    try {
-      const scope = cores.data?.cores.find(entry => entry.core.id === source.coreId)?.core.scope;
-      const key = agentTaskContainerKeyForCore(scope, getCoreContainer?.(source.coreId, source.pageId));
-      if (key !== null) return key;
-    } catch { /* The failed source stays unavailable until explicit retry. */ }
-    lifetime.failed.add(id);
-    return null;
-  })));
-  const containerKeys: Array<string | null> = JSON.parse(containerSnapshot);
-  const entries = sources.map((source, index) => {
-    const id = sourceKey(source), containerKey = containerKeys[index];
-    const core = cores.data?.cores.find(entry => entry.core.id === source.coreId);
-    const grant = JSON.stringify(core), generation = lifetime.generations.get(id) ?? 0;
-    const key = ["agent-home-task-read", epoch, tenantId, subjectId, source.coreId, source.id, containerKey, grant, generation];
-    const current = () => {
-      if (!mounted.current || scopeState.current !== lifetime || lifetime.failed.has(id) || containerKey === null
-        || (lifetime.generations.get(id) ?? 0) !== generation || !currentMember()
-        || !live.current.sources.includes(source) || live.current.getter !== getCoreContainer
-        || JSON.stringify(live.current.directory?.cores.find(entry => entry.core.id === source.coreId)) !== grant
-        || !canReadAgentTaskSource(source, pages ?? new Map(), cores.canAccess, cores.canReadPage)) return false;
-      try {
-        if (agentTaskContainerKeyForCore(core?.core.scope, getCoreContainer?.(source.coreId, source.pageId)) === containerKey) return true;
-      } catch { /* Discard replies as soon as their original scope is lost. */ }
-      lifetime.failed.add(id);
-      queueMicrotask(() => { if (mounted.current && scopeState.current === lifetime) refreshScopes(value => value + 1); });
-      return false;
-    };
-    return { source, id, key, current, containerKey };
-  });
-  const history = useQueries({ queries: entries.map(({ source, id, key, current, containerKey }) => ({
-    queryKey: key, retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchInterval: false,
-    enabled: containerKey !== null && !lifetime.failed.has(id),
-    queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const active = AbortSignal.any([signal, runtime.currentSessionSignal()]);
-      const canRead = () => !active.aborted && current();
-      if (!canRead() || !subjectId) return false;
-      // The source reauthorizes the original history scope. Core business
-      // readiness and the capability directory do not authorize this read.
-      const request = { limit: 1, ...(agentTaskSourceIsInitiatorOnly(source) ? { initiatorId: subjectId } : {}) };
-      const result = await source.list(request, active, canRead);
-      if (!canRead()) return false;
-      if (!isAiTaskMetadataPage(result, request)) throw Error("AI_INVALID_HISTORY_RESPONSE");
-      return true;
-    },
-  })) });
-  const hasHistoryEntry = () => entries.some(({ key, current }) => {
-    const result = client.getQueryState<boolean>(key);
-    return result?.status === "success" && result.data === true && current();
-  });
-  // A slow creation directory cannot hold an independently authorized history
-  // entry. Either successful reader can establish the default landing.
-  const available = hasConversationEntry() || hasHistoryEntry();
-  const failed = entries.filter(
-    ({ id }, index) => lifetime.failed.has(id) || (history[index].isError && !isPermanentHistoryDenial(history[index].error)),
-  );
-  const waiting = !available && (waitingForDirectory || history.some((query, index) =>
-    entries[index].containerKey !== null && !lifetime.failed.has(entries[index].id) && query.isPending && query.fetchStatus !== "paused"));
-  const showRetry = !available && (directoryFailed || unresolvedCoreHistory || failed.length > 0);
-  const directoryLabel = locale === "en-US" ? "Agent capability directory" : "Agent 能力目录";
-  const coreDirectoryLabel = locale === "en-US" ? "Business directory" : "业务目录";
-  useEffect(() => {
-    if (!currentMember()) return;
-    if (hasConversationEntry() || hasHistoryEntry()) navigate("/agent", { replace: true });
-    else if (!waiting && !showRetry && !entries.some(({ id }) => lifetime.failed.has(id))) navigate(fallback, { replace: true });
-  });
-  return waiting || showRetry ? <>{waiting && <LoadingState />}
-    {unresolvedCoreHistory && <section aria-label={coreDirectoryLabel}>
-      <p>{coreDirectoryFailed
-        ? (locale === "en-US" ? "The business directory could not be loaded." : "业务目录暂时无法读取。")
-        : (locale === "en-US" ? "Task access for a business could not be confirmed." : "暂无法确认业务的任务读取状态。")}</p>
-      <QueryState loading={cores.isFetching} error={true} transitionKey={`${owner}:core-directory`} onRetry={() => {
-        if (currentMember()) void cores.refetch().catch(() => undefined);
-      }}>{null}</QueryState>
-    </section>}
-    {directoryFailed && <section aria-label={directoryLabel}>
-      <p>{directoryLabel}</p>
-      <QueryState loading={false} error={true} transitionKey={`${owner}:capability-directory`} onRetry={() => {
-        if (currentMember()) void directory.refetch().catch(() => undefined);
-      }}>{null}</QueryState>
-    </section>}
-    {failed.map(({ source, id }) => <section key={id} aria-label={corePageText(source.label, locale)}>
-      <p>{corePageText(source.label, locale)}</p>
-      <QueryState loading={false} error={true} transitionKey={`${owner}:${id}`} onRetry={() => {
-        if (!currentMember() || scopeState.current !== lifetime || !live.current.sources.includes(source)) return;
-        lifetime.failed.delete(id);
-        lifetime.generations.set(id, (lifetime.generations.get(id) ?? 0) + 1);
-        refreshScopes(value => value + 1);
-      }}>{null}</QueryState>
-    </section>)}
-    <Button onClick={() => {
-    if (currentMember()) navigate(fallback, { replace: true });
-  }}>{locale === "en-US" ? "Continue to business management" : "继续办理业务"}</Button></> : null;
 }
 
 function TenantSetting({ federationAvailable = false }: { federationAvailable?: boolean } = {}) {
@@ -687,15 +589,24 @@ export function createPlatformAdminApplication(input: ApplicationOptions) {
   ] }] }
   ] }]);
 
+  // Ordinary navigation belongs to RouterProvider. The theme only needs to
+  // observe transitions into/out of public login, not every pathname change.
+  const usesPublicAppearance = () => {
+    const { matches, location } = router.state;
+    const path = matches.at(-1)?.route.path;
+    return path === "/login" || path === "/login/:tenantCode" || path === COMMERCE_ONBOARDING_PATH
+      || path === "/:tenantCode" && isTenantLoginAliasPath(location.pathname);
+  };
+
   function PlatformAdminApplication() {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const pathname = useSyncExternalStore(router.subscribe, () => router.state.location.pathname);
-  const publicLogin = pathname === "/login" || pathname.startsWith("/login/") || pathname === COMMERCE_ONBOARDING_PATH || isTenantLoginAliasPath(pathname);
+  const publicLogin = useSyncExternalStore(router.subscribe, usesPublicAppearance);
   useEffect(() => { void session.bootstrap(); }, []);
   const identity = JSON.stringify([state.tenant?.tenantId, state.user?.id, state.user?.permissions, state.user?.dataScope,
     state.user?.locationScope, state.user?.organizationId, session.currentSessionEpoch(), state.sessionVerified]);
   const currentIdentity = useRef(identity); currentIdentity.current = identity;
-  return <AdminUiProvider queryClient={session.queryClient} scope={{ identity, currentIdentity: () => currentIdentity.current }}
+  const scope = useMemo(() => ({ identity, currentIdentity: () => currentIdentity.current }), [identity]);
+  return <AdminUiProvider queryClient={session.queryClient} scope={scope}
     messages={options.messages}
     soundScope={state.sessionVerified && state.user ? { key: JSON.stringify([state.tenant?.tenantId, state.user.id]), epoch: session.currentSessionEpoch() } : null}
     accountThemeColor={state.sessionVerified && !publicLogin
@@ -782,7 +693,7 @@ export function createPlatformAdminApplication(input: ApplicationOptions) {
   } });
 }
 export type { PlatformAdminApplicationOptions, PlatformAgentPageProps, PlatformAgentChatProps, PlatformSaasPage } from "./application-context";
-export type { PlatformAgentLandingReaders } from "./features/workbench/PublicAgentLanding";
+export type { PlatformAgentLandingReaders };
 export type { AgentCapabilityPreset } from "./features/workbench/agent-capabilities";
 export type { AssistantDefinition } from "./features/workbench/agent-capabilities";
 export { AgentChat, createAgentChat, type AgentChatPresentation, type AiChatProps, type ChatSuggestion } from "./features/workbench/chat/AgentChat";

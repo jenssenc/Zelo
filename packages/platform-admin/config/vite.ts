@@ -1,4 +1,5 @@
 /** 公共后台构建接点。统一 UIArc、Context 与动效适配；环境、代理和业务插件由宿主决定。 */
+import type { Plugin } from "vite";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { motionPreferenceAdapter, motionPreferenceStyles } from "./motionPreferenceAdapter";
@@ -7,6 +8,21 @@ import { nativeSidebarStyles } from "./nativeSidebarStyles";
 import { copilotArchiveStyles } from "./copilotArchiveStyles";
 import { kanbanBoardAdapter } from "./kanbanBoardAdapter";
 export { adaptKanbanRuntime, kanbanBoardAdapter } from "./kanbanBoardAdapter";
+
+/** 路由按需加载后，只合并初始静态依赖，避免共用的小模块各发一次请求。
+ * 不把仅异步页用到的第三方包拉回首屏，不覆盖宿主自定的构建策略。 */
+const adminEntryChunks: Plugin = {
+  name: "zelo-platform-admin-entry-chunks",
+  apply: "build",
+  config({ build }) {
+    const options = build?.rolldownOptions ?? build?.rollupOptions;
+    if (build?.lib || build?.ssr || options?.input || options?.output) return;
+    return { build: { rolldownOptions: { output: { codeSplitting: { groups: [
+      { name: "admin-vendor", test: /[\\/]node_modules[\\/]/, tags: ["$initial"], priority: 1 },
+      { name: "admin-entry", tags: ["$initial"] },
+    ] } } } } };
+  },
+};
 
 export function platformAdminVite() {
   const source = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -28,7 +44,7 @@ export function platformAdminVite() {
         "@rental-os/platform-contracts/client-session", "@rental-os/platform-contracts/ai-task-plan",
         "@rental-os/platform-contracts/ai-gateway", "@rental-os/platform-contracts/ai-provider-discovery", "@rental-os/platform-contracts/ai-delegation-mandate",
         "@rental-os/platform-contracts/ai-goal-plan", "@rental-os/platform-contracts/ai-goal-verification"] } }) },
-      motionPreferenceAdapter(), actionButtonIconAdapter(), kanbanBoardAdapter()],
+      adminEntryChunks, motionPreferenceAdapter(), actionButtonIconAdapter(), kanbanBoardAdapter()],
     postcss: [motionPreferenceStyles(), nativeSidebarStyles(), copilotArchiveStyles()],
     alias: {
       "@/registry": source("../../ui-arc/vendor/registry"),

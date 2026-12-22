@@ -14,7 +14,7 @@ export function composePlatformCoreScopeReader<Tx extends PlatformCoreTransactio
   catalogue: CoreDeployedCatalogue;
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const access = new PlatformCoreAccess<Tx>(input.term, input.catalogue.availability, input.deploymentForTransaction);
   return async (value: unknown): Promise<CoreScopeObservation> => {
     const parsed = CORE_SCOPE_HTTP.request.parse(value), actor = principals.current();

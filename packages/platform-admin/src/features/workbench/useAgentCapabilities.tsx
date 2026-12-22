@@ -1,7 +1,7 @@
 /** 员工能力目录共用原会话与Core目录；每个Core独立失败，旧身份/失败缓存不供菜单或创建入口使用。
  * 只有明确的开发预览可读静态目标。配置发现不启动模型、不创建任务，也不证明执行已接通。 */
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PlatformApplicationContext, type PlatformAdminApplicationOptions } from "../../application-context";
 import { agentTaskContainerKeyForCore } from "./agent-task-sources";
 import { recoverableCoreAiCapabilities } from "@rental-os/core-contracts/ai";
@@ -10,6 +10,7 @@ import { CorePageDescriptorSchema, corePageKey, corePermissionCode, type CoreReg
 import { useAdminRuntime, useAdminSession, isTransientRefreshError } from "../../runtime";
 import { useCoreSession } from "../../core/useCoreSession";
 import { agentCapabilityKey, visibleAgentCapabilities, type AgentCapabilityPreset } from "./agent-capabilities";
+import { AgentCapabilityDirectory, useAgentCapabilityDirectory, type AgentCapabilityDirectoryValue, type AgentDirectoryAvailability } from "./agent-capability-context";
 
 export interface AgentCapabilitiesSourceOptions {
   enabled: boolean;
@@ -19,9 +20,6 @@ export interface AgentCapabilitiesSourceOptions {
   presets?: readonly AgentCapabilityPreset[];
   pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>;
 }
-type AgentDirectoryAvailability =
-  | { state: "inactive" | "preview" | "loading" | "configured" | "empty" | "denied" | "unavailable" }
-  | { state: "failed"; error: unknown };
 
 type SkillBinding = {
   key: string;
@@ -41,22 +39,11 @@ function directoryFailure(error: unknown) {
   return "failed";
 }
 
-const AgentCapabilityDirectory = createContext<ReturnType<typeof useAgentCapabilities> | null>(null);
-const unavailable = new Error("工作能力须由共享应用装配同一目录");
-const unavailableDirectory: ReturnType<typeof useAgentCapabilities> = { data: [], errors: [unavailable], isPending: false,
-  availability: () => ({ state: "inactive" }), partial: false, retryFailed: async () => [],
-  draftBasis: () => { throw unavailable; },
-  pageScope: () => "unavailable",
-  matchesPageScope: () => false,
-  refetch: async (): Promise<never> => { throw unavailable; }, isCurrent: (_preset: AgentCapabilityPreset) => false };
 export function AgentCapabilityDirectoryProvider({ children, ...options }: AgentCapabilitiesSourceOptions & { children: ReactNode }) {
   const directory = useAgentCapabilities(options);
   return <AgentCapabilityDirectory.Provider value={directory}>{children}</AgentCapabilityDirectory.Provider>;
 }
-export function useAgentCapabilityDirectory() {
-  const directory = useContext(AgentCapabilityDirectory);
-  return directory ?? unavailableDirectory;
-}
+export { useAgentCapabilityDirectory, type AgentCapabilityDirectoryValue };
 
 export function useAgentCapabilities({ enabled, preview, presets = [], pages, acceptsConversation, hasConversationSource }: AgentCapabilitiesSourceOptions) {
   const runtime = useAdminRuntime(), client = useQueryClient(), session = useAdminSession(), cores = useCoreSession();

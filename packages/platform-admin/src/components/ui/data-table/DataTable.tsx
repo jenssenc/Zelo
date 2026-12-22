@@ -6,8 +6,9 @@
  */
 import { flexRender, type Cell, type Column, type Row, type RowData, type Table as TanstackTable } from "@tanstack/react-table";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { Check, ChevronDown, ChevronsUpDown, ChevronUp, EyeOff, X } from "lucide-react";
-export { DataTableViewOptions } from "./DataTableViewOptions";
+import * as Popover from "@radix-ui/react-popover";
+import { Command } from "cmdk";
+import { Check, ChevronDown, ChevronsUpDown, ChevronUp, EyeOff, Search, Settings2, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type TdHTMLAttributes, type ReactNode } from "react";
 import { useLocale } from "../../../app/locale";
 import { Button } from "../Button";
@@ -49,6 +50,31 @@ export function DataTableColumnHeader<T>({ column, label, disabled }: { column: 
 }
 
 /** Tablecn's searchable View popover. Column state stays in TanStack, not a second mirror. */
+export function DataTableViewOptions<T>({ table, label, disabled }: { table: TanstackTable<T>; label: (id: string) => string; disabled?: boolean }) {
+  const { t } = useLocale();
+  const [open, setOpen] = useState(false);
+  return <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Trigger asChild><Button size="small" className={styles.viewTrigger} disabled={disabled} role="combobox" title={t("显示列")} aria-label={t("显示或隐藏列")}><Settings2 size={16} /><span className={styles.toolLabel}>{t("显示列")}</span></Button></Popover.Trigger>
+    <Popover.Portal><Popover.Content className={styles.columnViewMenu} align="center" sideOffset={4} collisionPadding={12} aria-label={t("显示或隐藏列")} data-slot="popover-content">
+      <Command className={styles.columnCommand} data-slot="command">
+        <div className={styles.columnSearchWrapper} data-slot="command-input-wrapper">
+          <div className={styles.columnSearch} data-slot="input-group" role="group">
+            <Command.Input data-slot="command-input" placeholder={t("搜索列…")} aria-label={t("搜索列…")} />
+            <span className={styles.columnSearchAddon} data-slot="input-group-addon" data-align="inline-start" onClick={event => event.currentTarget.parentElement?.querySelector("input")?.focus()}><Search size={16} aria-hidden="true" /></span>
+          </div>
+        </div>
+        <Command.List className={styles.columnList} data-slot="command-list">
+          <Command.Empty className={styles.columnEmpty} data-slot="command-empty">{t("没有匹配的列")}</Command.Empty>
+          <Command.Group className={styles.columnGroup} data-slot="command-group">
+            {table.getAllLeafColumns().filter(column => column.getCanHide()).map(column => <Command.Item key={column.id} value={column.id} keywords={[label(column.id)]} className={styles.columnItem} data-slot="command-item" data-checked={column.getIsVisible()} onSelect={() => column.toggleVisibility(!column.getIsVisible())}>
+              <span className={styles.columnLabel}>{label(column.id)}</span><Check size={16} className={styles.columnViewCheck} aria-hidden="true" />
+            </Command.Item>)}
+          </Command.Group>
+        </Command.List>
+      </Command>
+    </Popover.Content></Popover.Portal>
+  </Popover.Root>;
+}
 
 /** Shared natural sizing. Explicit business minima override the default flow. */
 type ContentLayout = {
@@ -120,19 +146,26 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
   const headerRef = useRef<HTMLTableSectionElement>(null);
   const refreshRef = useRef<HTMLDivElement>(null);
   const visibleColumnsKey = JSON.stringify(columns.map(column => [column.id, columnIndexes.get(column), column.getIsPinned()]));
-  const hasPinnedColumns = columns.some(column => column.getIsPinned());
+  const left = columns.filter(column => column.getIsPinned() === "left");
+  const right = columns.filter(column => column.getIsPinned() === "right").reverse();
+  // Only a pinned neighbour needs the preceding width. A single column on
+  // either edge always has zero offset, even as text and fonts change.
+  const measuredIds = new Set([...left.slice(0, -1), ...right.slice(0, -1)].map(column => column.id));
+  const pinningCells = (element: HTMLTableElement) => {
+    const cells = element.querySelectorAll<HTMLTableCellElement>(showHeader
+      ? "thead th[data-column-id]" : "tbody tr:first-child td[data-column-id]");
+    return Array.from(cells).filter(cell => measuredIds.has(cell.dataset.columnId!));
+  };
   // TanStack's offsets use configured sizes. Natural columns need real widths,
   // including multi-column pinning, visibility changes and late font/image loads.
   const measurePinning = () => {
     const root = rootRef.current, element = tableRef.current;
-    if (!contentLayout || !hasPinnedColumns || !root || !element) return;
-    const widths = new Map(Array.from(element.querySelectorAll<HTMLTableCellElement>("thead th[data-column-id]")).map(cell => [cell.dataset.columnId, layoutWidth(cell)]));
-    if (!widths.size) {
-      element.querySelectorAll<HTMLTableCellElement>("tbody tr:first-child td[data-column-id]").forEach(cell => widths.set(cell.dataset.columnId, layoutWidth(cell)));
+    if (!contentLayout || !root || !element || !(left.length || right.length)) return;
+    const widths = new Map<string, number>();
+    if (measuredIds.size) {
+      for (const cell of pinningCells(element)) widths.set(cell.dataset.columnId!, layoutWidth(cell));
     }
-    for (const side of ["left", "right"] as const) {
-      const pinned = columns.filter(column => column.getIsPinned() === side);
-      if (side === "right") pinned.reverse();
+    for (const pinned of [left, right]) {
       let offset = 0;
       for (const column of pinned) {
         const property = `--table-pin-${columnIndexes.get(column)}`;
@@ -142,31 +175,33 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
     }
   };
   useLayoutEffect(measurePinning);
+  const firstBodyRow = showHeader ? undefined : loading ? "loading" : rows[0]?.id;
   useLayoutEffect(() => {
     const element = tableRef.current;
-    if (!contentLayout || !element || !hasPinnedColumns || typeof ResizeObserver === "undefined") return;
+    if (!contentLayout || !element || !measuredIds.size || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measurePinning);
     observer.observe(element);
-    element.querySelectorAll(showHeader ? "thead th" : "tbody tr:first-child td").forEach(cell => observer.observe(cell));
+    for (const cell of pinningCells(element)) observer.observe(cell);
     return () => observer.disconnect();
-  }, [table, contentLayout, visibleColumnsKey, showHeader]);
+  }, [table, contentLayout, visibleColumnsKey, showHeader, firstBodyRow, loading]);
   // Font loading, zoom or grouped headers can make the real header taller than
   // its minimum token. Never let the data placeholder cover that real header.
   useLayoutEffect(() => {
     const header = headerRef.current, overlay = refreshRef.current;
     if (!busy || loading || !header || !overlay) return;
     const measure = () => {
-      overlay.style.top = `${header.getBoundingClientRect().height}px`;
-      if (!contentLayout) return;
+      const top = `${header.getBoundingClientRect().height}px`;
       // A separate skeleton table cannot infer the real data's intrinsic widths.
       // Copy the current geometry only while the existing refresh overlay is shown.
-      const sourceTable = header.closest("table"), placeholder = overlay.querySelector("table");
-      if (!sourceTable || !placeholder) return;
+      const sourceTable = contentLayout && header.closest("table"), placeholder = contentLayout && overlay.querySelector("table");
+      if (!sourceTable || !placeholder) { overlay.style.top = top; return; }
       const width = `${layoutWidth(sourceTable)}px`;
+      const widths = new Map(Array.from(header.querySelectorAll<HTMLTableCellElement>("th[data-column-id]")).map(cell => [cell.dataset.columnId, layoutWidth(cell)]));
+      // Read every size before changing the placeholder layout.
+      overlay.style.top = top;
       overlay.style.width = width;
       placeholder.style.width = width;
       placeholder.style.tableLayout = "fixed";
-      const widths = new Map(Array.from(header.querySelectorAll<HTMLTableCellElement>("th[data-column-id]")).map(cell => [cell.dataset.columnId, layoutWidth(cell)]));
       overlay.querySelectorAll<HTMLTableCellElement>("td[data-column-id]").forEach(cell => {
         const size = widths.get(cell.dataset.columnId);
         if (size != null) cell.style.width = `${size}px`;
@@ -178,7 +213,7 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
     observer.observe(header);
     header.querySelectorAll("th").forEach(cell => observer.observe(cell));
     return () => observer.disconnect();
-  }, [busy, loading, contentLayout, visibleColumnsKey]);
+  }, [busy, loading, contentLayout, visibleColumnsKey, showHeader, rows.length]);
   const skeletonRows = (count: number) => Array.from({ length: count }, (_, index) => <tr key={`skeleton-${index}`} className={styles.skeletonRow} aria-hidden="true">
     {columns.map(column => <td key={column.id} style={columnStyle(column)} data-column-id={column.id} data-pinned={column.getIsPinned() || undefined}>
       <TableSkeletonCell columnId={column.id} />

@@ -3,6 +3,7 @@ import { BadRequestException, Controller, ForbiddenException, Get, Inject, Modul
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import { PLATFORM_DIAGNOSTICS_PATH, PLATFORM_DIAGNOSTICS_PERMISSION, PLATFORM_DIAGNOSTIC_SCHEMAS } from "@rental-os/platform-contracts/diagnostics";
 import type { RegisteredCoreHttpAccess } from "../platform-auth.guard";
+import { normalizeHttpReadMethod } from "../common/http-operation-index";
 import { getRequestIdentity } from "../common/request-identity";
 import { hasEffectivePermission } from "../permission-match";
 import { PlatformDiagnosticsApplication } from "./application";
@@ -33,7 +34,7 @@ export class PlatformDiagnosticsModule {
   }
 }
 export function platformDiagnosticsHttpPolicy(method: string, path: string) {
-  return method === "GET" && path === PLATFORM_DIAGNOSTICS_PATH
+  return normalizeHttpReadMethod(method) === "GET" && path === PLATFORM_DIAGNOSTICS_PATH
     ? { access: "saas" as const, permission: PLATFORM_DIAGNOSTICS_PERMISSION } : undefined;
 }
 export function withPlatformDiagnosticsHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
@@ -48,24 +49,27 @@ export function withPlatformDiagnosticsHttpAccess(previous: RegisteredCoreHttpAc
     }
   };
 }
+const toOpenApi = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(toOpenApi);
+  if (!value || typeof value !== "object") return value;
+  const schema = value as Record<string, unknown>, choices = schema.oneOf;
+  if (Array.isArray(choices) && choices.length === 2 && choices[1]?.type === "null")
+    return { ...toOpenApi(choices[0]) as object, nullable: true };
+  return Object.fromEntries(Object.entries(schema).map(([key, item]) => [key, toOpenApi(item)]));
+};
+let cachedDiagnosticSchemas: Record<string, Record<string, unknown>> | undefined;
 export function createPlatformDiagnosticsOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
   components: { schemas: Record<string, unknown> } }>(document: T): T {
   const result = structuredClone(document);
   const path = `/api${PLATFORM_DIAGNOSTICS_PATH}`;
   if (result.paths[path]) throw new Error("diagnostic_openapi_path_conflict");
   // 公共文档为 OpenAPI 3.0：JSON Schema 的 null 分支投影成 nullable，验证仍用原同源合同。
-  const toOpenApi = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(toOpenApi);
-    if (!value || typeof value !== "object") return value;
-    const schema = value as Record<string, unknown>, choices = schema.oneOf;
-    if (Array.isArray(choices) && choices.length === 2 && choices[1]?.type === "null")
-      return { ...toOpenApi(choices[0]) as object, nullable: true };
-    return Object.fromEntries(Object.entries(schema).map(([key, item]) => [key, toOpenApi(item)]));
-  };
-  for (const [name, schema] of Object.entries(PLATFORM_DIAGNOSTIC_SCHEMAS)) {
-    const key = `Diagnostics.${name}`;
+  cachedDiagnosticSchemas ??= Object.fromEntries(
+    Object.entries(PLATFORM_DIAGNOSTIC_SCHEMAS).map(([name, schema]) => [`Diagnostics.${name}`, toOpenApi(schema) as Record<string, unknown>])
+  );
+  for (const [key, schema] of Object.entries(cachedDiagnosticSchemas)) {
     if (result.components.schemas[key]) throw new Error("diagnostic_openapi_schema_conflict");
-    result.components.schemas[key] = toOpenApi(schema) as Record<string, unknown>;
+    result.components.schemas[key] = structuredClone(schema);
   }
   result.paths[path] = { get: { operationId: "readPlatformDiagnostics", summary: "读取当前维护权限下的脱敏分层状态和有界采样",
     tags: ["Diagnostics"], security: [{ bearerAuth: [] }], "x-permissions": [PLATFORM_DIAGNOSTICS_PERMISSION], "x-requiredPermissions": [PLATFORM_DIAGNOSTICS_PERMISSION],

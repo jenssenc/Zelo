@@ -58,7 +58,7 @@ export function composePlatformCorePackagePreparation<Tx extends PlatformCoreTra
   legacyApiRoutes?: CorePackageLegacyApiRoutes;
   now?: () => number;
 }): CorePackagePreparationApplication & { deploymentSourceGuard: CorePackageDeploymentSourceGuard } {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users, input.now ?? Date.now);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, input.now ?? Date.now, input.users.currentIdentity);
   const legacyApiRoutes = structuredClone(input.legacyApiRoutes ?? {});
 
   async function build(request: CorePackagePreparationRequest): Promise<CorePackagePreparationUnavailable

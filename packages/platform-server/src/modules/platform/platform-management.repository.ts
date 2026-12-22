@@ -309,15 +309,14 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
     const account = input.account.trim(), displayName = input.displayName.trim();
     if (!account || !displayName) throw new BadRequestException("账号和姓名不能为空");
     const duplicate = await tx.user.findFirst({ where: { tenantId, account,
-      ...(input.id ? { id: { not: input.id } } : {}) }, include: this.userInclude() });
+      ...(input.id ? { id: { not: input.id } } : {}) }, select: { id: true } });
     if (duplicate) throw new BadRequestException("该租户下账号已存在");
-    const adminRole = (await tx.role.findMany({ where: { tenantId, code: "TENANT_ADMIN" },
-      include: { permissions: { include: { permission: true } } } }))[0];
+    const adminRole = (await tx.role.findMany({ where: { tenantId, code: "TENANT_ADMIN" }, select: { id: true } }))[0];
     // 原固定管理员角色只经 isPlatformAdmin 分配，普通账号提交该 ID 时沿原规则剔除。
     const roleIds = input.isPlatformAdmin ? (adminRole ? [adminRole.id] : [])
       : [...new Set(input.roleIds ?? [])].filter(roleId => roleId !== adminRole?.id);
     const roles = await tx.role.findMany({ where: { tenantId, isActive: true, id: { in: roleIds } },
-      include: { permissions: { include: { permission: true } } } });
+      select: { id: true, fixedAllPermissions: true } });
     if (roles.length !== roleIds.length) throw new BadRequestException("角色不存在、已停用或不属于当前租户");
     if (!roles.length && (!input.isPlatformAdmin || !compatibility)) throw new BadRequestException("普通账号至少选择一个有效角色");
     if (!actorIsAdmin && (input.isPlatformAdmin || existing?.isPlatformAdmin || roles.some(role => role.fixedAllPermissions)))
@@ -341,8 +340,17 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
       ...(input.organizationId !== undefined ? { organizationId: input.organizationId } : {}),
       roleId: roleIds[0], isPlatformAdmin: Boolean(input.isPlatformAdmin), isActive: input.isActive } });
     else if (input.isActive === false) await tx.user.update({ where: { id }, data: { isActive: false } });
-    await tx.userRole.deleteMany({ where: { userId: id } });
-    if (roleIds.length) await tx.userRole.createMany({ data: roleIds.map(roleId => ({ userId: id, roleId })) });
+    // 新建普通单角色账号时，insertUser 已在本事务写入主角色关系。编辑则仅在已锁定
+    // 成员的原主角色和真实关系完全一致时保留，不能以去重后的权限投影代替关系核对。
+    const ordinarySingleRole = !compatibility && input.isActive !== false && !input.isPlatformAdmin
+      && roleIds.length === 1 && !roles[0].fixedAllPermissions;
+    const retainsAssignment = ordinarySingleRole && (!storedExisting || (storedExisting.isActive
+      && !storedExisting.isPlatformAdmin && storedExisting.role?.id === roleIds[0]
+      && storedExisting.roleAssignments.length === 1 && storedExisting.roleAssignments[0].role.id === roleIds[0]));
+    if (!retainsAssignment) {
+      await tx.userRole.deleteMany({ where: { userId: id } });
+      if (roleIds.length) await tx.userRole.createMany({ data: roleIds.map(roleId => ({ userId: id, roleId })) });
+    }
     if (input.isActive === false) await tx.authSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
     return { ...await this.user(tx, id, tenantId), temporaryPassword };
   }

@@ -16,7 +16,7 @@ export function composeCorePackageDeployment<Tx extends PlatformCoreTransaction>
   database: CoreHostSqlClient<Tx>; users: PlatformCoreUsers<Tx>; store?: CorePackagePreparationStore;
   guard: CorePackageDeploymentSourceGuard; executor?: CorePackageDeploymentExecutor; now?: () => number;
 }): CorePackageDeploymentApplication {
-  const now = input.now ?? Date.now, principals = new PlatformPrincipalAuthority(input.users, now);
+  const now = input.now ?? Date.now, principals = new PlatformPrincipalAuthority(input.users, now, input.users.currentIdentity);
   const executor = input.executor && { id: input.executor.id, authorize: input.executor.authorize.bind(input.executor),
     submit: input.executor.submit.bind(input.executor), observe: input.executor.observe.bind(input.executor) };
   const unavailable = (): CorePackageDeploymentResult => ({ status: "unavailable", error: {

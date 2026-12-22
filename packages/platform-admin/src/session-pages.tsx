@@ -143,4 +143,4 @@ export function AdminPasswordPage({ onChange, embedded = false, accountBindingAv
 export { PasswordChangeGate } from "./features/auth/PasswordChangeGate";
 export { AuthCodePreview } from "./features/auth/AuthCodePreview";
 export { GoogleBrandIcon } from "./features/auth/LoginProviderIcons";
-export { LoginShowcase } from "./features/auth/login-showcase/LoginShowcase";
+export { LoginShowcaseFrame as LoginShowcase } from "./features/auth/login-showcase/LoginShowcaseFrame";

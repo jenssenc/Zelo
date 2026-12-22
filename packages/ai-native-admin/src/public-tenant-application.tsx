@@ -1,6 +1,6 @@
 /** Selected tenant settings use the original editor and the public host's verified session. */
 import { useEffect, useMemo, useState } from 'react';
-import { canManagePublicResource } from "@rental-os/platform-admin/access";
+import { canManagePublicResource } from "@rental-os/platform-admin/access/permissions";
 import { AI_PROVIDER_DIRECTORY, AI_PROVIDER_DISCOVERY_RESULT_SCHEMA, type AiProviderDiscoveryResultDraft } from '@rental-os/platform-contracts/ai-provider-discovery';
 import { validateAiLeafSchemaValue } from '@rental-os/platform-contracts/ai-gateway';
 import type { AdminRuntime } from "@rental-os/platform-admin/runtime";

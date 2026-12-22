@@ -11,7 +11,7 @@ export function composePlatformCoreRemovalReader<Tx extends PlatformCoreTransact
   catalogue: CoreDeployedCatalogue;
   platform: CorePlatformRemovalSource;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const removal = new CoreRemovalService(input.catalogue, input.platform);
   return async (value: unknown) => {
     const query = CoreRemovalQuerySchema.parse(value), actor = principals.current();

@@ -5,6 +5,7 @@ import { CollaborationIdSchema } from "@rental-os/core-contracts/collaboration";
 import { COLLABORATION_HTTP_PATH, COLLABORATION_PERMISSION, COLLABORATION_REQUESTS,
   CollaborationMappingRejectionSchema, collaborationOpenApiSchema } from "@rental-os/core-contracts/collaboration/http";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
+import { indexHttpOperations, normalizeHttpReadMethod } from "../../common/http-operation-index";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
 import type { AutomationIdentityTransaction } from "../automation/authority";
@@ -57,9 +58,9 @@ const operations = [
   { method: "POST", path: "/runs/:id/mapping", id: "select", request: "SelectMapping", summary: "为未派发协作明确选择当前唯一映射" },
   { method: "POST", path: "/runs/:id/step", id: "step", request: "Step", summary: "继续未派发原步骤或安排原结果核对" }
 ] as const;
+const indexedCollaborationOperations = indexHttpOperations(operations, COLLABORATION_HTTP_PATH);
 export function platformCollaborationHttpPolicy(method: string, path: string) {
-  const operation = operations.find(operation => operation.method === method
-    && new RegExp(`^${COLLABORATION_HTTP_PATH}${operation.path.replace(":id", "[^/]+")}$`, "u").test(path));
+  const operation = indexedCollaborationOperations(normalizeHttpReadMethod(method), path);
   return operation && { ...operation, access: "tenant" as const, permission: COLLABORATION_PERMISSION };
 }
 export function withPlatformCollaborationHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
@@ -71,25 +72,24 @@ export function withPlatformCollaborationHttpAccess(previous: RegisteredCoreHttp
         || !hasEffectivePermission(identity.permissions ?? [], COLLABORATION_PERMISSION)) throw new ForbiddenException("需要当前租户协作管理权限");
     } };
 }
-export function createPlatformCollaborationOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
-  components: { schemas: Record<string, unknown> } }>(document: T): T {
-  const result = structuredClone(document);
-  if (result.components.schemas["Collaboration.MappingRejection"]) throw new Error("collaboration_openapi_schema_conflict");
-  result.components.schemas["Collaboration.MappingRejection"] = collaborationOpenApiSchema(CollaborationMappingRejectionSchema);
+let cachedCollaborationOpenApi: { schemas: Record<string, unknown>; paths: Record<string, Record<string, unknown>> } | undefined;
+function buildCollaborationOpenApi() {
+  if (cachedCollaborationOpenApi) return cachedCollaborationOpenApi;
+  const schemas: Record<string, unknown> = {
+    "Collaboration.MappingRejection": collaborationOpenApiSchema(CollaborationMappingRejectionSchema),
+  };
   for (const [name, schema] of Object.entries(COLLABORATION_REQUESTS)) {
-    const key = `Collaboration.${name}`;
-    if (result.components.schemas[key]) throw new Error("collaboration_openapi_schema_conflict");
-    result.components.schemas[key] = collaborationOpenApiSchema(schema);
+    schemas[`Collaboration.${name}`] = collaborationOpenApiSchema(schema);
   }
+  const idSchema = collaborationOpenApiSchema(CollaborationIdSchema);
+  const paths: Record<string, Record<string, unknown>> = {};
   for (const operation of operations) {
     const path = `/api${COLLABORATION_HTTP_PATH}${operation.path.replace(":id", "{id}")}`, method = operation.method.toLowerCase();
-    result.paths[path] ??= {};
-    if (result.paths[path][method]) throw new Error("collaboration_openapi_path_conflict");
-    const query = "query" in operation ? collaborationOpenApiSchema(COLLABORATION_REQUESTS[operation.query]) : null;
-    result.paths[path][method] = { operationId: `collaboration_${operation.id}`, summary: operation.summary,
+    paths[path] ??= {};
+    const query = "query" in operation ? schemas[`Collaboration.${operation.query}`] as { properties?: Record<string, unknown> } : null;
+    paths[path][method] = { operationId: `collaboration_${operation.id}`, summary: operation.summary,
       tags: ["Collaboration"], security: [{ bearerAuth: [] }], "x-permissions": [COLLABORATION_PERMISSION], "x-requiredPermissions": [COLLABORATION_PERMISSION],
-      parameters: [...(operation.path.includes(":id") ? [{ name: "id", in: "path", required: true,
-        schema: collaborationOpenApiSchema(CollaborationIdSchema) }] : []),
+      parameters: [...(operation.path.includes(":id") ? [{ name: "id", in: "path", required: true, schema: idSchema }] : []),
         ...Object.entries(query?.properties ?? {}).map(([name, schema]) => ({ name, in: "query", required: false, schema }))],
       ...("request" in operation ? { requestBody: { required: true, content: { "application/json": {
         schema: { $ref: `#/components/schemas/Collaboration.${operation.request}` } } } } } : {}),
@@ -101,6 +101,24 @@ export function createPlatformCollaborationOpenApi<T extends { paths: Record<str
           content: { "application/json": { schema: { anyOf: [{ $ref: "#/components/schemas/Collaboration.MappingRejection" },
             { type: "object", description: "普通会话/权限/原键拒绝，不证明未提交" }] } } }
         }])) : {}) } };
+  }
+  cachedCollaborationOpenApi = { schemas, paths };
+  return cachedCollaborationOpenApi;
+}
+export function createPlatformCollaborationOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
+  components: { schemas: Record<string, unknown> } }>(document: T): T {
+  const result = structuredClone(document);
+  const fragment = buildCollaborationOpenApi();
+  for (const [key, schema] of Object.entries(fragment.schemas)) {
+    if (result.components.schemas[key]) throw new Error("collaboration_openapi_schema_conflict");
+    result.components.schemas[key] = structuredClone(schema);
+  }
+  for (const [path, methods] of Object.entries(fragment.paths)) {
+    result.paths[path] ??= {};
+    for (const [method, spec] of Object.entries(methods)) {
+      if (result.paths[path][method]) throw new Error("collaboration_openapi_path_conflict");
+      result.paths[path][method] = structuredClone(spec);
+    }
   }
   return result;
 }

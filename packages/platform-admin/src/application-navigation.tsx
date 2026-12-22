@@ -10,12 +10,12 @@ import { ApiOutlined, AppstoreOutlined, BgColorsOutlined, CalendarOutlined, Cont
 import type { ShellNavigationSection } from "./components/animate-sidebar/NativeNavigation";
 import { AnimatedIcon, type AnimatedIconName } from "./components/ui/AnimatedIcon";
 import { canManagePublicResource } from "./application-access";
-import { hasSubscriptionPermission } from "./features/subscription";
-import { hasTenantIntegrationPermission } from "./features/integrations";
-import { hasTenantMessagingPermission } from "./features/messaging";
+import { hasSubscriptionPermission } from "./features/subscription/subscription-access";
+import { hasTenantIntegrationPermission } from "./features/integrations/integrationAccess";
+import { hasTenantMessagingPermission } from "./features/messaging/messagingAccess";
 import { canReadOrganizations, canReadSecurityBaseline, PLATFORM_SETTINGS_ROUTES } from "./features/platform-settings/platformSettingsAccess";
 import { canManagePlatformTools, PLATFORM_TOOLS_ROUTE } from "./features/platform-tools/platformToolsAccess";
-import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/client";
+import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/access";
 
 /** 兼容旧链接，页面实现和请求仍使用同一公共应用实例。 */
 export const PUBLIC_ADMIN_ROUTE_ALIASES = {

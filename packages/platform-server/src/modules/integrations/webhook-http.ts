@@ -6,6 +6,7 @@ import { firstValueFrom, isObservable } from "rxjs";
 import { WEBHOOK_REQUEST_SCHEMAS, WebhookIdSchema } from "@rental-os/core-contracts/external-webhooks";
 import { WEBHOOK_MANAGEMENT_PATH, WEBHOOK_RECEIVER_PATH } from "@rental-os/platform-contracts/external-webhooks";
 import { SERVICE_IDENTITIES_PERMISSION } from "@rental-os/platform-contracts/service-identities";
+import { indexHttpOperations, normalizeHttpReadMethod } from "../../common/http-operation-index";
 import { RAW_HTTP_RESPONSE } from "../../common/request-id.interceptor";
 import { getRequestIdentity } from "../../common/request-identity";
 import { matchableRequestPath } from "../../common/request-path";
@@ -95,18 +96,25 @@ export const WEBHOOK_HTTP_OPERATIONS: readonly { method: "GET" | "POST" | "PUT";
   { method: "POST", suffix: "/deliveries/{id}/reconcile", request: "Empty" },
   { method: "POST", suffix: "/receipts/{id}/process", request: "Empty" }, { method: "POST", suffix: "/prune", request: "Empty" }
 ];
-const receiver = (method: string, path: string) => ["GET", "POST"].includes(method)
-  && new RegExp(`^${WEBHOOK_RECEIVER_PATH}/[0-9a-f-]{36}$`, "u").test(path);
+const webhookReceiverPattern = new RegExp(`^${WEBHOOK_RECEIVER_PATH}/[0-9a-f-]{36}$`, "u");
+const receiver = (method: string, path: string) => {
+  const verb = normalizeHttpReadMethod(method);
+  return (verb === "GET" || verb === "POST") && webhookReceiverPattern.test(path);
+};
+const indexedWebhookManagement = indexHttpOperations(
+  WEBHOOK_HTTP_OPERATIONS.map(op => ({ method: op.method, path: op.suffix.replace("{id}", ":id") })),
+  WEBHOOK_MANAGEMENT_PATH,
+  { id: "[0-9a-f-]{36}" },
+);
 export function withWebhookGuard(previous: CanActivate): { canActivate(context: ExecutionContext): Promise<boolean> } {
   return { async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<WebhookRequest>();
-    if (receiver(request.method.toUpperCase(), matchableRequestPath(request.url))) return true;
+    if (receiver(request.method, matchableRequestPath(request.url))) return true;
     const result = previous.canActivate(context); return isObservable(result) ? firstValueFrom(result) : result;
   } };
 }
 export function withWebhookHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
-  const matches = (method: string, path: string) => WEBHOOK_HTTP_OPERATIONS.some(op => op.method === method
-    && new RegExp(`^${WEBHOOK_MANAGEMENT_PATH}${op.suffix.replace("{id}", "[0-9a-f-]{36}")}$`, "u").test(path));
+  const matches = (method: string, path: string) => Boolean(indexedWebhookManagement(normalizeHttpReadMethod(method), path));
   return { registered(method, path, audience) { return audience === "operator" && matches(method, path) || previous.registered(method, path, audience); },
     async authorize(method, path) {
       if (!matches(method, path)) return previous.authorize(method, path);

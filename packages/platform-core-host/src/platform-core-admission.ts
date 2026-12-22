@@ -16,7 +16,7 @@ export function composePlatformCoreAdmission<Tx extends PlatformCoreTransaction>
   users: PlatformCoreUsers<Tx>;
   deployment: CoreDeploymentAvailability;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const execution = createPostgresCoreDeploymentAdmissionExecution(input.database, {
     async lock(transaction, request) {
       const lease = await principals.lock(transaction, request.actor, "tenant_platform");

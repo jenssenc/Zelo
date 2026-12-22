@@ -13,7 +13,7 @@ export function createPlatformBusinessExecution<Tx extends PlatformCoreTransacti
   /** Core原绑定兼容判定；目录存在不代替其数据版本及当前状态。 */
   assertBinding(tx: Tx, object: BusinessObject, principal: CorePrincipal): Promise<void>;
 }): BusinessExecution<Tx> {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const join = async <T>(native: Tx, principal: CorePrincipal, object: BusinessObject, purpose: "business" | "original_receipt",
     work: (context: BusinessTransaction<Tx>) => Promise<T>): Promise<T> => {
       const lease = await principals.lock(native, principal, principal.tenantId);

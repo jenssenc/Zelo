@@ -2,10 +2,10 @@
  * 公共账号、状态及密码仍使用原服务端接口；按钮与回车共享一次保存。 */
 import type { SaveSystemUserRequest, SystemRoleRow, SystemUserRow } from "@rental-os/platform-contracts";
 import { RoleScope } from "@rental-os/platform-contracts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, Row, Typography } from "antd";
 import { KeyRound, LockKeyhole, Mail, Pencil, UserCog } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
 import { formSnapshotFingerprint } from "../../forms";
@@ -24,6 +24,7 @@ import accessStyles from "./TenantAccess.module.css";
 import { PublicMemberInvitations } from "./PublicMemberInvitations";
 
 type AccountForm = Omit<SaveSystemUserRequest, "roleIds"> & { roleId?: string };
+type EditorPreparation = { user?: SystemUserRow; error?: unknown };
 function listPhone(phone?: string) {
   if (!phone) return "—";
   const regular = /^(\+?86[- ]?)?(1\d{2})\d{4}(\d{4})$/.exec(phone.trim());
@@ -44,6 +45,11 @@ export interface PublicUserBusinessAccess {
   invitations(props: { open: boolean; onClose(): void; roles: SystemRoleRow[] }): ReactNode;
 }
 
+const accountSearch = {
+  fields: (row: SystemUserRow) => [row.account, row.displayName, row.phone, row.organizationName],
+  status: (row: SystemUserRow) => row.isActive ? "active" : "disabled"
+};
+
 export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, business, routeEdit = false, routeAction = false }: {
   Heading?: ManagementHeading; business?: PublicUserBusinessAccess; routeEdit?: boolean; routeAction?: boolean;
 }) {
@@ -52,15 +58,22 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
   const life = useManagementLifetime("tenant", "system:user:manage");
   const { user: currentUser } = useAdminSession(), currentUserId = currentUser?.id;
   const key = ["public-management", life.epoch] as const;
-  const organizations = useQuery({ queryKey: [...key, "organizations"], queryFn: ({ signal }) => api.organizations(signal), meta: { liveRefresh: false } });
+  const [drawerOpen, setDrawerOpen] = useState(false), [invitationOpen, setInvitationOpen] = useState(false);
+  const [preparing, setPreparing] = useState<EditorPreparation>();
+  const preparation = useRef<EditorPreparation | undefined>(undefined);
+  // The account projection already carries both display labels. Only the
+  // editor and an installed host adapter need the underlying directories.
+  const readEditorOptions = Boolean(business || routeEdit || drawerOpen);
+  const organizationOptions = queryOptions({ queryKey: [...key, "organizations"], queryFn: ({ signal }) => api.organizations(signal), meta: { liveRefresh: false } });
+  const roleOptions = queryOptions({ queryKey: [...key, "roles"], queryFn: ({ signal }) => api.roles(signal), meta: { liveRefresh: false } });
+  const organizations = useQuery({ ...organizationOptions, enabled: readEditorOptions });
+  const roles = useQuery({ ...roleOptions, enabled: readEditorOptions });
   const users = useQuery({ queryKey: [...key, "users"], queryFn: ({ signal }) => api.users(signal), meta: { liveRefresh: false } });
-  const roles = useQuery({ queryKey: [...key, "roles"], queryFn: ({ signal }) => api.roles(signal), meta: { liveRefresh: false } });
-  const accountFilter = useListFilter(users.data, { fields: row => [row.account, row.displayName, row.phone, row.organizationName], status: row => row.isActive ? "active" : "disabled" });
+  const accountFilter = useListFilter(users.data, accountSearch);
   const accountFormId = useId();
   const [form] = Form.useForm<AccountForm>();
   const [editing, setEditing] = useState<SystemUserRow>();
   const [pendingValues, setPendingValues] = useState<Partial<AccountForm> | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false), [invitationOpen, setInvitationOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [dirty, setDirty] = useState(false);
   const needsRead = useRef(false);
@@ -68,12 +81,12 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
   const baseline = useRef<string | undefined>(undefined);
   const draftBaseline = useRef("");
   const routeOpened = useRef<string | undefined>(undefined), navigate = useNavigate(), { id } = useParams();
-  const activeRoles = (roles.data ?? []).filter(role => role.isActive);
-  const defaultRoleId = activeRoles.find(role => role.scope === RoleScope.Store && !role.fixedAllPermissions)?.id
-    ?? activeRoles.find(role => !role.fixedAllPermissions)?.id ?? activeRoles[0]?.id;
-  const loading = organizations.isLoading || users.isLoading || roles.isLoading || Boolean(business?.loading);
-  const error = organizations.error ?? users.error ?? roles.error ?? business?.error;
-  const ready = Boolean(organizations.data && users.data && roles.data && !error && (!business || business.ready));
+  const activeRoles = useMemo(() => (roles.data ?? []).filter(role => role.isActive), [roles.data]);
+  const editorError = organizations.error ?? users.error ?? roles.error ?? business?.error;
+  const ready = Boolean(organizations.data && users.data && roles.data && !editorError && (!business || business.ready));
+  const listLoading = users.isLoading || Boolean(business && (organizations.isLoading || roles.isLoading || business.loading));
+  const listError = business ? editorError : users.error;
+  const listReady = business ? ready : Boolean(users.data && !listError);
   const current = () => { const signal = life.current(); business?.assertCurrent(); return signal; };
   const refresh = async () => {
     await Promise.all([
@@ -128,23 +141,47 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
     onError: () => { if (life.isCurrent()) message.error(t("密码重置失败")); },
   });
   async function openEditor(user?: SystemUserRow) {
-    if (!ready || pending.current) return;
-    current();
-    if (needsRead.current) {
-      try {
-        const latest = await users.refetch({ throwOnError: true });
-        await business?.refresh(); current();
-        if (user) { user = latest.data?.find(row => row.id === user?.id); if (!user) return; }
-        needsRead.current = false;
-      } catch { if (life.isCurrent()) message.error(t("请先读取并核对当前资料。")); return; }
+    if (!listReady || pending.current || preparation.current || !life.isCurrent()) return;
+    const attempt: EditorPreparation = { user };
+    const stillOpening = () => preparation.current === attempt && life.isCurrent();
+    preparation.current = attempt;
+    setPreparing(attempt);
+    try {
+      current();
+      const selectedRoles = business ? roles.data ?? [] : (await Promise.all([
+        queryClient.fetchQuery(organizationOptions), queryClient.fetchQuery(roleOptions),
+      ]))[1];
+      if (!stillOpening()) return;
+      current();
+      const checkOriginal = needsRead.current;
+      if (checkOriginal) {
+        await users.refetch({ throwOnError: true });
+        if (!stillOpening()) return;
+        await business?.refresh();
+        if (!stillOpening()) return;
+        current();
+      }
+      if (user) {
+        const requestedId = user.id;
+        user = queryClient.getQueryData<SystemUserRow[]>([...key, "users"])?.find(row => row.id === requestedId);
+        if (!user) throw new Error(t("请先读取并核对当前资料。"));
+      }
+      if (checkOriginal) needsRead.current = false;
+      const availableRoles = selectedRoles.filter(role => role.isActive);
+      const defaultRoleId = availableRoles.find(role => role.scope === RoleScope.Store && !role.fixedAllPermissions)?.id
+        ?? availableRoles.find(role => !role.fixedAllPermissions)?.id ?? availableRoles[0]?.id;
+      business?.openEditor(user, defaultRoleId, selectedRoles);
+      setEditing(user); setFailed(false); baseline.current = user && formSnapshotFingerprint(user);
+      setPendingValues(user ? { id: user.id, account: user.account, displayName: user.displayName, phone: user.phone,
+        organizationId: user.organizationId, roleId: user.roleIds[0], isPlatformAdmin: user.isPlatformAdmin, isActive: user.isActive }
+        : { account: "", displayName: "", roleId: defaultRoleId, isPlatformAdmin: false, isActive: true });
+      setDirty(false);
+      setDrawerOpen(true); setPreparing(undefined);
+    } catch (error) {
+      if (stillOpening()) setPreparing({ ...attempt, error: error || new Error(t("请先读取并核对当前资料。")) });
+    } finally {
+      if (preparation.current === attempt) preparation.current = undefined;
     }
-    business?.openEditor(user, defaultRoleId, roles.data ?? []);
-    setEditing(user); setFailed(false); baseline.current = user && formSnapshotFingerprint(user);
-    setPendingValues(user ? { id: user.id, account: user.account, displayName: user.displayName, phone: user.phone,
-      organizationId: user.organizationId, roleId: user.roleIds[0], isPlatformAdmin: user.isPlatformAdmin, isActive: user.isActive }
-      : { account: "", displayName: "", roleId: defaultRoleId, isPlatformAdmin: false, isActive: true });
-    setDirty(false);
-    setDrawerOpen(true);
   }
   useEffect(() => {
     if (!drawerOpen) {
@@ -160,6 +197,7 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
   function closeEditor() {
     if (pending.current) return;
     if (!dirty) {
+      preparation.current = undefined; setPreparing(undefined);
       setDrawerOpen(false);
       if (routeEdit) navigate("/tenant/accounts");
       return;
@@ -171,6 +209,7 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
       cancelText: t("放弃修改"),
       onOk: () => undefined,
       onCancel: () => {
+        preparation.current = undefined; setPreparing(undefined);
         setDirty(false);
         setDrawerOpen(false);
         if (routeEdit) navigate("/tenant/accounts");
@@ -183,25 +222,25 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
       onOk: () => resetPassword.mutateAsync(user.id) });
   }
   useEffect(() => {
-    if ((!routeEdit && !routeAction) || !ready) return;
+    if ((!routeEdit && !routeAction) || !listReady) return;
     const target = id ?? "new";
     if (routeOpened.current === target) return;
     const row = id ? users.data?.find(item => item.id === id) : undefined;
     if (id && !row) return;
     routeOpened.current = target;
     if (routeAction && row) confirmReset(row); else openEditor(row);
-  }, [routeEdit, routeAction, id, ready, users.data]);
+  }, [routeEdit, routeAction, id, listReady, users.data]);
   if ((routeEdit || routeAction) && id && users.data && !users.data.some(row => row.id === id)) return <Result status="404" title="404" />;
 
   return <>
     <Heading title={t("运营账号")} toolsPlacement="view" view={<div className={accessStyles.accountSummary}><strong>{t("运营账号")}</strong>
-      {ready && <><span>{t("账号")} {accountFilter.rows.length}</span><span>{t("已启用")} {accountFilter.rows.filter(row => row.isActive).length}</span></>}</div>}
+      {listReady && <><span>{t("账号")} {accountFilter.rows.length}</span><span>{t("已启用")} {accountFilter.rows.filter(row => row.isActive).length}</span></>}</div>}
       tools={<><Button icon={<Mail size={16} aria-hidden="true" />} onClick={() => setInvitationOpen(true)}>{t("邀请运营用户")}</Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor()}>{t("新增运营账号")}</Button></>}
       note={{ title: t("权限分为两层"), description: t("角色决定可以执行哪些操作；数据范围决定在获准操作内可以看哪些数据。经营空间访问权单独授予，不能只靠隐藏菜单代替。") }} />
     {business ? business.invitations({ open: invitationOpen, onClose: () => setInvitationOpen(false), roles: roles.data ?? [] })
       : <PublicMemberInvitations open={invitationOpen} onClose={() => setInvitationOpen(false)} />}
-    <QueryState loading={loading} error={error}>
+    <QueryState loading={listLoading} error={listError}>
       <ListSection controls={<ListFilters filter={accountFilter} placeholder="账号、姓名或手机号" options={[{ value: "active", label: "已启用" }, { value: "disabled", label: "已停用" }]} />}>
         <Table<SystemUserRow> toolbarNote={false} rowKey="id" onRefresh={refresh} loading={users.isLoading} refreshing={users.isFetching} dataSource={accountFilter.rows} pagination={accountFilter.pagination}
           cardView={{ preferCardsOnPhone: true, title: row => row.displayName, subtitle: row => row.account,
@@ -225,9 +264,9 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
     </QueryState>
     <Drawer
       headerIcon={<span className="uxd-symbol" aria-hidden="true"><UserCog size={19} /></span>}
-      headerDescription={editing ? editing.account : t("运营账号")}
-      title={editing ? t("编辑运营账号") : t("新增运营账号")}
-      open={drawerOpen}
+      headerDescription={(preparing ? preparing.user : editing)?.account ?? t("运营账号")}
+      title={(preparing ? preparing.user : editing) ? t("编辑运营账号") : t("新增运营账号")}
+      open={drawerOpen || Boolean(preparing)}
       size="large"
       destroyOnHidden
       keyboard={!save.isPending}
@@ -235,9 +274,11 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
       onClose={closeEditor}
       footer={<div className={accessStyles.drawerFooter}>
         <Button disabled={save.isPending} onClick={closeEditor}>{t("取消")}</Button>
-        <SaveButton label={t(business ? "保存账号与空间权限" : "保存账号")} form={form} formId={accountFormId} pending={save.isPending} disabled={failed || !ready} onSave={submit} />
+        <SaveButton label={t(business ? "保存账号与空间权限" : "保存账号")} form={form} formId={accountFormId} pending={save.isPending} disabled={failed || !ready || Boolean(preparing)} onSave={submit} />
       </div>}>
-      {dirty && <div className={accessStyles.dirtyBadge} role="status"><i aria-hidden="true" /><span>{t("有未保存的更改")}</span></div>}
+      {preparing ? <QueryState loading={!preparing.error} error={preparing.error}
+        onRetry={() => openEditor(preparing.user)}>{null}</QueryState> : <>
+        {dirty && <div className={accessStyles.dirtyBadge} role="status"><i aria-hidden="true" /><span>{t("有未保存的更改")}</span></div>}
       <Form<AccountForm> id={accountFormId} form={form} layout="vertical"
         onValuesChange={() => setDirty(formSnapshotFingerprint(form.getFieldsValue(true)) !== draftBaseline.current)}
         onFinish={values => { void submit(values).catch(() => undefined); }}>
@@ -256,7 +297,7 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
           ...(business ? [business.editorSection({ editing, currentUserId, activeRoles, roles: roles.data ?? [], classNames: { permissionSummary: accessStyles.permissionSummary, workspaceFields: accessStyles.workspaceFields } })] : []),
         ]} />
       </Form>
-      <UnsavedChangesGuard dirty={drawerOpen && dirty} busy={save.isPending} />
+      <UnsavedChangesGuard dirty={drawerOpen && dirty} busy={save.isPending} /></>}
     </Drawer>
   </>;
 }

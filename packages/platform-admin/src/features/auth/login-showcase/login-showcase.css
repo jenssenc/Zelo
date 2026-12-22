@@ -1,19 +1,3 @@
-.login-showcase {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  height: calc(100dvh - 24px);
-  min-height: 320px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--rental-ui-radius-container);
-  background: var(--ux-sidebar);
-  color: var(--foreground);
-}
 .login-showcase-background { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .12; }
 .login-showcase-stage { display: grid; place-items: center; position: relative; flex: 1; min-height: 0; margin: clamp(12px, 3dvh, 32px) clamp(12px, 2vw, 24px) 0; }
 .login-showcase-slide { position: absolute; inset: 0; display: grid; place-items: center; }
@@ -233,4 +217,3 @@
 .login-showcase-highlights dt { font-weight: 500; }
 .login-showcase-highlights dd { margin: 4px 0 0; opacity: .75; }
 @media (max-width: 1100px) { .login-showcase-footer { padding-inline: 24px; } .login-showcase-caption { grid-column: 1 / -1; } .login-showcase-controls { justify-self: end; grid-column: 2; } }
-@media (max-width: 879px) { .login-showcase { display: none; } }

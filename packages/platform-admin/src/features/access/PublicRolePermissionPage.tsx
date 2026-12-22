@@ -5,7 +5,7 @@ import { RoleScope } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, Row, Space } from "antd";
 import { AlertCircle, Check, Info, Minus, Plus, ShieldCheck, Users } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
 import { canManagePublicResource } from "../../application-access";
@@ -36,6 +36,11 @@ const SCOPE_LABELS: Record<string, string> = {
   station: "履约点"
 };
 
+const roleSearch = {
+  fields: (row: SystemRoleRow) => [row.name, row.code],
+  status: (row: SystemRoleRow) => row.isActive ? "active" : "disabled"
+};
+
 function dataScopeTag(scope: SystemDataScope, translate: (value: string) => string) {
   return <DataTableStatus variant="soft" tone={scope === "all" ? "info" : scope === "own" ? "neutral" : "info"}>{translate(DATA_SCOPE_OPTIONS.find(item => item.value === scope)?.label ?? scope)}</DataTableStatus>;
 }
@@ -58,7 +63,7 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
   const allowed = sessionVerified && canManagePublicResource(user, "tenant", "system:role:manage");
   const roles = useQuery({ queryKey: roleKey, queryFn: ({ signal }) => api.roles(signal), enabled: allowed, meta: { liveRefresh: false } });
   const permissions = useQuery({ queryKey: ["public-management", epoch, "permission-tree"], queryFn: ({ signal }) => api.permissionTree(signal), enabled: allowed, meta: { liveRefresh: false } });
-  const roleFilter = useListFilter(roles.data, { fields: row => [row.name, row.code], status: row => row.isActive ? "active" : "disabled" });
+  const roleFilter = useListFilter(roles.data, roleSearch);
   const roleFormId = useId();
   const [form] = Form.useForm<SaveSystemRoleRequest>();
   const [editing, setEditing] = useState<SystemRoleRow>();
@@ -73,7 +78,8 @@ export function PublicRolePermissionPage({ Heading = ManagementPageHeading, defa
   const lifetime = useRef<AbortController | null>(null);
   const readOnlyRole = Boolean(editing && isFixedRole(editing));
   const reviewChanges = editing && permissionDraft?.roleId === editing.id ? permissionDraftChanges(editing, permissionDraft) : undefined;
-  const permissionMeta = new Map((permissions.data ?? []).flatMap(module => module.children.map(permission => [permission.code, { name: t(permission.name), module: t(module.name) }])));
+  const permissionMeta = useMemo(() => new Map((permissions.data ?? []).flatMap(module =>
+    module.children.map(permission => [permission.code, { name: t(permission.name), module: t(module.name) }] as const))), [permissions.data, t]);
   const navigate = useNavigate();
   const { id } = useParams();
   const routeOpened = useRef<string | undefined>(undefined);

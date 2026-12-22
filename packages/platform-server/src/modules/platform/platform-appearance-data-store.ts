@@ -7,11 +7,12 @@ export interface StoredTenantAppearance {
   adminButtonRadius: number | null; adminInputRadius: number | null; updatedAt: Date;
 }
 type AppearanceWrite = Partial<Omit<StoredTenantAppearance, "revision" | "updatedAt">>;
+type AppearanceSelect = Record<keyof StoredTenantAppearance, true>;
 export interface PlatformAppearanceDataStore {
   tenantAppearanceProfile: {
-    findUnique(query: { where: { tenantId: string } }): PromiseLike<StoredTenantAppearance | null>;
-    update(query: { where: { tenantId: string; revision: number }; data: AppearanceWrite & { revision: { increment: number } } }): PromiseLike<StoredTenantAppearance>;
-    create(query: { data: AppearanceWrite & { tenantId: string } }): PromiseLike<StoredTenantAppearance>;
+    findUnique(query: { where: { tenantId: string }; select?: AppearanceSelect }): PromiseLike<StoredTenantAppearance | null>;
+    update(query: { where: { tenantId: string; revision: number }; data: AppearanceWrite & { revision: { increment: number } }; select?: AppearanceSelect }): PromiseLike<StoredTenantAppearance>;
+    create(query: { data: AppearanceWrite & { tenantId: string }; select?: AppearanceSelect }): PromiseLike<StoredTenantAppearance>;
   };
   userAppearancePreference: {
     findUnique(query: { where: { userId: string }; select?: { themeColor: true } }): PromiseLike<{ themeColor: string | null; updatedAt?: Date } | null>;

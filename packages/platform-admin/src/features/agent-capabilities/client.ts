@@ -4,11 +4,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CORE_AI_CONFIGURATION_HTTP as routes, CORE_AI_CONFIGURATION_HTTP_BASE } from "@rental-os/core-contracts/ai/http";
 import type { ChangeCoreAiTenantConfiguration, CoreAiPresetReference } from "@rental-os/core-contracts/ai";
 import { useAdminRuntime, type AdminRuntime } from "../../runtime";
-import { canManagePublicResource } from "../../application-access";
+import { AGENT_CAPABILITIES_PATH, canManageAgentCapabilities } from "./access";
 
-export const AGENT_CAPABILITIES_PATH = "/settings/agent-capabilities";
-export const canManageAgentCapabilities = (user: ReturnType<AdminRuntime["getSession"]>["user"]) =>
-  canManagePublicResource(user, "tenant", "system:user:manage");
+export { AGENT_CAPABILITIES_PATH, canManageAgentCapabilities };
 export type TemplateEntry = ReturnType<typeof routes.templates.response.parse>[number];
 export function capabilityLocation(ref: CoreAiPresetReference) {
   return `${AGENT_CAPABILITIES_PATH}?${new URLSearchParams({ core: ref.coreId, preset: ref.presetId, version: ref.templateVersion })}`;

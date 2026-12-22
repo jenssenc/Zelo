@@ -1,6 +1,6 @@
 /** 公共工作入口仅聚合获权读取与登记导航；领域操作仍由所属Core原页面执行。 */
-import { useEffect, useMemo, useState } from "react";
-import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, FolderOpen, History, Star } from "lucide-react";
 import { coreNavigationEntries, corePageKey, type CorePageLocation } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
@@ -17,20 +17,8 @@ import { WorkSource } from "./WorkSource";
 import { WorkEntries } from "./WorkEntries";
 import { WorkWelcome } from "./WorkWelcome";
 import { useWorkPreferences } from "./preferences";
+export { WorkNavigationTracker } from "./WorkNavigationTracker";
 import "./workbench.css";
-
-export function WorkNavigationTracker() {
-  const { pages } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
-  const { pathname } = useLocation(), preferences = useWorkPreferences();
-  const available = useMemo(() => pages && cores.data ? coreNavigationEntries(pages, cores.data, locale) : [], [pages, cores.data, locale]);
-  const matched = useMemo(() => matchNavigationPath(available, pathname), [available, pathname]);
-  useEffect(() => {
-    if (!matched || preferences.recent[0] === matched.key || !cores.isCurrent(matched.coreId)) return;
-    try { preferences.update(value => ({ ...value, recent: [matched.key, ...value.recent.filter(key => key !== matched.key)].slice(0, 8) })); }
-    catch { /* 最近页面是可选偏好；不可写不能阻止原业务导航。 */ }
-  }, [matched?.key, preferences.key, preferences.recent[0]]);
-  return null;
-}
 
 export function WorkbenchPage() {
   const session = useAdminSession(), runtime = useAdminRuntime();

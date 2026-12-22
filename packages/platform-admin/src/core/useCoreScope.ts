@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import type { CoreScopeReference, CoreScopeObservation } from "@rental-os/core-contracts";
 import { useAdminSession, useAdminRuntime } from "../runtime";
 import { useCoreManagementApi } from "./management-client";
+import { projectQuery } from "../runtime/project-query";
 import { coreAccessRefresh, useCoreSession } from "./useCoreSession";
 
 export function useCoreScope(coreId: string, container?: CoreScopeReference["container"]) {
@@ -41,7 +42,7 @@ export function useMemberCoreScope(session: ReturnType<typeof useCoreSession>, c
     enabled: sessionVerified && Boolean(tenant && user) && permitted
   });
   const scopeSnapshot = useMemo(() => JSON.stringify(query.data), [query.data]);
-  return { ...query, data: permitted && !session.error && !query.error ? query.data : undefined,
+  return projectQuery(query, { data: permitted && !session.error && !query.error ? query.data : undefined,
     isPending: session.isPending || permitted && query.isPending, error: session.error ?? query.error,
     isCurrent: () => {
       const current = runtime.getSession();
@@ -51,5 +52,5 @@ export function useMemberCoreScope(session: ReturnType<typeof useCoreSession>, c
         && query.data && !query.error && cached?.status === "success" && !cached.error
         && scopeSnapshot === JSON.stringify(cached.data));
     },
-    ready: Boolean(permitted && !session.error && !query.error && query.data?.status === "bound" && query.data.readiness.status === "ready") };
+    ready: Boolean(permitted && !session.error && !query.error && query.data?.status === "bound" && query.data.readiness.status === "ready") });
 }
