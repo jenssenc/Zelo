@@ -1,10 +1,11 @@
 /** 票据参加原企业事务；原费用与主体权威只读消费，原始文件仍经公共文件ACL核实。 */
 import type { Enterprise } from "../contracts";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, StoredReceipt } from "../service";
+import type { Charge } from "../settlements/contracts";
 import type { SettlementRepository, SettlementSources } from "../settlements/ports";
 import type { SettlementReadScope } from "../settlements/list-scope/contracts";
 import type { InvoiceContext } from "./context";
-import type { InvoiceAllocation, InvoiceBasis, InvoiceBook, InvoiceCorrection, InvoiceDocument, InvoiceEvent, InvoiceMatch, InvoiceObservation, InvoicePermission, InvoiceQuery, InvoiceRequest, InvoiceResult, InvoiceTranscription, VerifiedInvoiceBasis } from "./contracts";
+import type { InvoiceAllocation, InvoiceBasis, InvoiceBook, InvoiceBookQuery, InvoiceCorrection, InvoiceDocument, InvoiceEvent, InvoiceMatch, InvoiceObservation, InvoicePermission, InvoiceQuery, InvoiceRequest, InvoiceResult, InvoiceTranscription, VerifiedInvoiceBasis } from "./contracts";
 /** 仅由原领域已核申请、账簿及费用产生；写入引用须持有文件版本至原事务提交。 */
 export interface InvoiceAttachmentUse {
   write: boolean;
@@ -13,6 +14,8 @@ export interface InvoiceAttachmentUse {
 export interface InvoiceRepository {
   verifiedBases(enterpriseId: string, chargeId: string): Promise<VerifiedInvoiceBasis[]>;
   appendVerifiedBasis(value: VerifiedInvoiceBasis): Promise<void>;
+  /** 仅回读本企业原采购费用收据的准确修订，用于核对既有来票依据。 */
+  basisPayableRevision?(enterpriseId: string, chargeId: string, revision: number): Promise<Charge | undefined>;
   /** 普通列表须提供同事务完整业务范围；无scope仅供已核独立全企业读权的内部投影。 */
   requests(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope): Promise<{ rows: InvoiceRequest[]; total: number }>;
   request(enterpriseId: string, id: string): Promise<InvoiceRequest | undefined>;
@@ -25,7 +28,7 @@ export interface InvoiceRepository {
   documentRedIds(id: string): Promise<string[]>;
   documentRedPending(id: string): Promise<boolean>;
   appendDocument(value: InvoiceDocument): Promise<void>;
-  books(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope): Promise<{ rows: InvoiceBook[]; total: number }>;
+  books(enterpriseId: string, query: InvoiceBookQuery, scope?: SettlementReadScope): Promise<{ rows: InvoiceBook[]; total: number }>;
   book(enterpriseId: string, id: string): Promise<InvoiceBook | undefined>;
   bookByDocument(enterpriseId: string, documentId: string): Promise<InvoiceBook | undefined>;
   bookByRequest(enterpriseId: string, requestId: string): Promise<InvoiceBook | undefined>;

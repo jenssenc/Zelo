@@ -45,7 +45,10 @@ export type LogisticsBusinessResult = z.infer<typeof LogisticsBusinessResult>;
 export const LogisticsRequest = z.object({ connectionRevision: Revision, fields: z.array(LogisticsField).min(1).max(LOGISTICS_FIELDS.length), query: LogisticsQuery }).strict();
 export const LogisticsResultRequest = z.object({ connectionRevision: Revision, fields: z.array(LogisticsField).min(1).max(LOGISTICS_FIELDS.length), query: LogisticsOriginalQuery }).strict();
 export const LogisticsChoicesQuery = z.object({ kind: z.enum(["sale", "commission"]), offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
-export const LogisticsChoices = z.object({ rows: z.array(z.object({ anchor: LogisticsAnchor, title: z.string(), orderId: Id, projectId: Id.nullable() }).strict()), total: z.number().int().min(0).nullable(), complete: z.boolean() }).strict();
+export const LogisticsChoice = z.object({ anchor: LogisticsAnchor, title: z.string(), orderId: Id, projectId: Id.nullable() }).strict();
+/** 准确原号只定位对象；修订、企业及连接范围由原Native来源核定，不接受请求自报。 */
+export const LogisticsAnchorRequest = z.object({ connectionRevision: Revision, kind: LogisticsAnchor.shape.kind, id: Id }).strict();
+export const LogisticsChoices = z.object({ rows: z.array(LogisticsChoice), total: z.number().int().min(0).nullable(), complete: z.boolean() }).strict();
 export type LogisticsChoices = z.infer<typeof LogisticsChoices>;
 export const LogisticsCatalog = z.object({ connectionId: Id, revision: Revision, state: z.string(), capabilities: z.array(z.object({ operation: z.string(), fields: z.array(LogisticsField) }).strict()) }).strict();
 export const ExchangeQuery = z.object({ anchor: LogisticsAnchor, after: Id.optional(), limit: z.number().int().min(1).max(100).default(20), cutoffAt: at.optional() }).strict();

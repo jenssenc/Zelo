@@ -23,7 +23,7 @@ export const PROFILE_CLIENT_HTTP = {
   addressCatalog: client(PROFILE_HTTP.addressCatalog), addresses: client(PROFILE_HTTP.addresses), address: client(PROFILE_HTTP.address),
   saveAddress: client(PROFILE_HTTP.saveAddress), changeAddress: client(PROFILE_HTTP.changeAddress), addressOperation: client(PROFILE_HTTP.addressOperation),
   account: { ...read, path: "my/profile/account", targetAudience: "client", permission: "profile:read", response: AccountView, summary: "读取本人原账户资料及实际能力" },
-  saveAccount: { ...write, path: "my/profile/account", targetAudience: "client", permission: "profile:manage", body: SaveAccountProfile, response: ProfileReceipt, summary: "原身份合同保存本人允许字段" },
+  saveAccount: { ...write, path: "my/profile/account", targetAudience: "client", permission: "profile:manage", body: SaveAccountProfile, response: ProfileReceipt, summary: "保存本人业务联系资料或原身份允许字段" },
   accountOperation: { ...read, path: "my/profile/account-operations/:recordId", purpose: "original_receipt", targetAudience: "client", permission: "profile:read", params, response: ProfileReceiptLookup, summary: "读取原本人资料办理结果" }
 } as const;
 function query(input: unknown) {

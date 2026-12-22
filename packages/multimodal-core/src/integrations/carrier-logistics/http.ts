@@ -7,13 +7,14 @@ import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { createCarrierLogisticsManagement } from "./management";
 import { OutboundOriginal, OutboundOriginalRequest, OutboundPage, OutboundRequest } from "./outbound-contracts";
 import { OutboundCommandOriginal, OutboundCommandOriginalRequest, OutboundCommandPage, OutboundCommandRequest } from "./command-contracts";
-import { LogisticsCatalog, LogisticsChoices, LogisticsChoicesQuery, LogisticsRequest, LogisticsResultRequest, LogisticsPage, LogisticsOriginal,
+import { LogisticsAnchorRequest, LogisticsCatalog, LogisticsChoice, LogisticsChoices, LogisticsChoicesQuery, LogisticsRequest, LogisticsResultRequest, LogisticsPage, LogisticsOriginal,
   ExchangePage, ExchangeQuery, ExchangeReview, ExchangeReviewRequest, ExchangeIntake } from "./contracts";
 const params = z.object({ enterpriseId: Id, connectionId: Id }).strict(), path = "enterprises/:enterpriseId/carrier-connections/:connectionId/logistics";
 const read = { permission: "carrier-integrations:read", purpose: "business", startsNewBusiness: false, params } as const;
 export const MULTIMODAL_CARRIER_LOGISTICS_HTTP = {
   carrierLogisticsCatalog: { ...read, method: "GET", path: `${path}/catalog`, response: LogisticsCatalog, summary: "读取本连接运输能力与原版本" },
   carrierLogisticsChoices: { ...read, method: "GET", path: `${path}/choices`, query: LogisticsChoicesQuery, response: LogisticsChoices, summary: "选择本方合同或真实受托段" },
+  carrierLogisticsAnchor: { ...read, method: "POST", path: `${path}/anchor`, body: LogisticsAnchorRequest, response: LogisticsChoice, summary: "按准确原号核定当前合同或真实受托段" },
   carrierLogisticsQuery: { ...read, method: "POST", path: `${path}/query`, body: LogisticsRequest, response: LogisticsPage, summary: "有界读取本方运输执行与原版本" },
   carrierLogisticsOriginal: { ...read, purpose: "original_receipt", method: "POST", path: `${path}/original`, body: LogisticsResultRequest, response: LogisticsOriginal, summary: "只查原运输操作及准确版本" },
   carrierLogisticsExchanges: { ...read, method: "POST", path: `${path}/exchanges`, body: ExchangeQuery, response: ExchangePage, summary: "读取本方已存交换历史" },
@@ -33,6 +34,8 @@ export function createCarrierLogisticsHttpHandlers<Native extends CarrierSourceN
       const p = params.parse(raw), query = input && typeof input === "object" && !Array.isArray(input) ? { ...input } as Record<string, unknown> : input;
       if (query && typeof query === "object") for (const key of ["offset", "limit"]) { const value = query as Record<string, unknown>; if (typeof value[key] === "string" && /^\d+$/.test(value[key] as string)) value[key] = Number(value[key]); }
       return service.choices(principal, p.enterpriseId, p.connectionId, query);
+    }, carrierLogisticsAnchor(principal: CorePrincipal, raw: unknown, body: unknown) {
+      const p = params.parse(raw); return service.anchor(principal, p.enterpriseId, p.connectionId, body);
     }, carrierLogisticsQuery: call("query"), carrierLogisticsOriginal: call("original"), carrierLogisticsExchanges: call("exchanges"), carrierLogisticsReview: call("review"), carrierLogisticsIntake: call("intake"),
     carrierLogisticsOutbound: call("outbound"), carrierLogisticsOutboundOriginal: call("outboundOriginal"),
     carrierLogisticsOutboundCommands: call("outboundCommands"), carrierLogisticsOutboundCommandOriginal: call("outboundCommandOriginal") };

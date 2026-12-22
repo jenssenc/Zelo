@@ -8,7 +8,11 @@ import { decodeSettlementResult, SettlementReceiptSchema, type SettlementReceipt
 import { settlementConflict } from "./ledger";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
 import { assertSettlementReceiptAuthority } from "./receipt-authority";
-export interface SettlementContext { store: SettlementStore; access: SettlementAccess; enterprise: Enterprise }
+export interface SettlementContext {
+  store: SettlementStore; access: SettlementAccess; enterprise: Enterprise;
+  /** 仅原费用服务在本次确实追加销售调减后登记；不会从请求或历史收据恢复。 */
+  postedChargeCreditId?: string;
+}
 export class SettlementContextRunner {
   constructor(private readonly execution: SettlementExecution, private readonly visible: SettlementEnterpriseReader,
     readonly sources: Partial<SettlementSources>, readonly clock: () => Date) {}
@@ -101,6 +105,8 @@ export class SettlementContextRunner {
   async assertReceipt(store: SettlementStore, access: SettlementAccess, receipt: SettlementStoredReceipt) {
     const result = decodeSettlementResult(receipt.settlement, access.tenantId, receipt.enterprise.id);
     if (!result) return;
+    if (result.kind === "charge" && result.value.noReceivable && (result.value.noReceivable.operationId !== receipt.operationId
+      || result.value.updatedBy !== receipt.actorId)) throw new MultimodalError("denied", "核定无应收与原财务操作不一致");
     const context = await this.context(store, access, receipt.enterprise.id); await this.authorize(context, "settlements:read");
     if (result.kind === "closeout") await this.assertCloseout(context, result.value);
     if (result.kind === "payment_order" && access.operationsRead) assertOperationsEnterprises(access, result.value.items.map(item => item.enterpriseId));

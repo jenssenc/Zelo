@@ -6,7 +6,7 @@ import { DIRECT_TRANSFER_SERVICE, DirectTransferController } from "./direct-tran
 import { createDirectTransferServices, type DirectTransferModuleContext, type DirectTransferModuleServices } from "./direct-transfer-services";
 export { createDirectTransferServices, type DirectTransferModuleContext, type DirectTransferModuleServices } from "./direct-transfer-services";
 
-const assets = ["direct-transfer", "direct-transfer-contracts", "direct-transfer-http-contracts", "direct-transfer-http", "direct-transfer-nest", "direct-transfer-module", "direct-transfer-services"];
+const assets = ["direct-transfer", "direct-transfer-contracts", "direct-transfer-http-contracts", "direct-transfer-http", "direct-transfer-nest", "direct-transfer-module", "direct-transfer-services", "direct-box-transfer"];
 export const directTransferModule: SubdomainModuleContribution<DirectTransferModuleContext, DirectTransferModuleServices, typeof MULTIMODAL_DIRECT_TRANSFER_HTTP> = {
   id: "direct-transfer", createServices: createDirectTransferServices, http: MULTIMODAL_DIRECT_TRANSFER_HTTP, serviceHttp: {}, permissions: [], openApiSchema: () => undefined,
   controllers: [DirectTransferController], providers: [{ provide: DIRECT_TRANSFER_SERVICE, inject: [MULTIMODAL_HTTP_SERVICE],

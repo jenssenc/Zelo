@@ -6,6 +6,7 @@ import { ProjectExecutionReference } from "../transport-plans/project-execution-
 import { TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
 import { AssignWaybill, DirectLoadTargetQuery, LoadWaybill } from "../waybills/contracts";
 import { ConfirmHandover, HandoverSchema, HandoversQuery } from "./contracts";
+import { WholeBoxObservation, WholeBoxObservations } from "./whole-box-contracts";
 
 const source = z.object({ waybillId: Id, expectedRevision: TransportRevision,
   allocations: AssignWaybill.shape.allocations }).strict();
@@ -22,15 +23,18 @@ export const ProjectDirectTransferPreparation = z.object({ node: TransportRefere
 export type ProjectDirectTransferPreparation = z.infer<typeof ProjectDirectTransferPreparation>;
 
 export const ConfirmProjectDirectTransfer = LoadWaybill.omit({ expectedRevision: true }).extend({ target: DirectLoadTargetQuery,
+  measurements: LoadWaybill.shape.measurements.min(0), sealedBoxes: WholeBoxObservations.optional(),
   sources: z.array(ConfirmHandover.pick({ expectedRevision: true, lines: true }).extend({ handoverId: Id }).strict()).min(1).max(100) }).strict();
 export type ConfirmProjectDirectTransfer = z.infer<typeof ConfirmProjectDirectTransfer>;
 
 export const DirectTransferTargetsQuery = HandoversQuery.pick({ offset: true, limit: true });
+const directBoxOption = WholeBoxObservation.pick({ registry: true, identifier: true }).extend({ container: TransportReference,
+  containerType: z.string().min(1).max(80), teu: TransportQuantity }).strict();
 export const DirectTransferTargets = z.object({ source: z.object({ revision: TransportRevision, arrivedAt: z.string().datetime(),
-  positions: z.array(selected) }).strict(), total: z.number().int().min(0), rows: z.array(z.object({ waybillId: Id, revision: TransportRevision,
+  positions: z.array(selected), boxes: z.array(directBoxOption).max(100).optional() }).strict(), total: z.number().int().min(0), rows: z.array(z.object({ waybillId: Id, revision: TransportRevision,
     number: z.string(), enterpriseId: Id, legalName: z.string(), commissionId: Id.nullable(), cargo: z.array(CargoLine) }).strict()) }).strict();
 export type DirectTransferTargets = z.infer<typeof DirectTransferTargets>;
 const pendingSource = HandoverSchema.pick({ id: true, revision: true, waybillId: true, operatorEnterpriseId: true, node: true, lines: true, occurredAt: true,
-  evidence: true, photos: true }).extend({ waybillNumber: z.string(), legalName: z.string() }).strict();
+  evidence: true, photos: true, wholeBoxTransfer: true }).extend({ waybillNumber: z.string(), legalName: z.string() }).strict();
 export const DirectTransferPending = z.object({ waybillId: Id, revision: TransportRevision, rows: z.array(pendingSource).max(100) }).strict();
 export type DirectTransferPending = z.infer<typeof DirectTransferPending>;

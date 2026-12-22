@@ -19,7 +19,8 @@ export const PartyFields = z.object({ kind: PartyKind, entityKind: z.enum(["orga
 export const PartySchema = PartyFields.extend({ ...common, state: PartyState, linkedEnterpriseId: Id.nullable(),
   linkageEvidence: Evidence.nullable(), activatedAt: z.string().datetime().nullable(), source: z.literal("manual") }).strict();
 export type Party = z.infer<typeof PartySchema>;
-export const SaveParty = PartyFields.extend({ operationId: Id, id: Id.optional(), expectedRevision: ExpectedRevision }).strict();
+export const SaveParty = PartyFields.extend({ operationId: Id, id: Id.optional(), expectedRevision: ExpectedRevision,
+  application: z.object({applicationNo:Id,revision:Revision}).strict().optional() }).strict();
 export const PartyDecision = z.object({ operationId: Id, expectedRevision: Revision, state: z.enum(["active", "inactive", "deleted"]), evidence: Evidence }).strict();
 export const LinkCarrier = z.object({ operationId: Id, expectedRevision: Revision, linkedEnterpriseId: Id, evidence: Evidence }).strict();
 export const LinkCustomer = LinkCarrier;
@@ -46,9 +47,13 @@ export type SettlementAccount = z.infer<typeof AccountSchema>;
 export const SaveAccount = AccountFields.extend({ operationId: Id, id: Id.optional(), expectedRevision: ExpectedRevision }).strict();
 export const VerifyAccount = z.object({ operationId: Id, expectedRevision: Revision, decision: z.enum(["verify", "disable"]), evidence: Evidence }).strict();
 export const CustomerMemberRole = z.enum(["administrator", "business", "finance", "viewer"]);
+export const CustomerLinkNumber = z.string().regex(/^KH[A-F0-9]{16}$/);
+const CustomerLink = z.object({ number: CustomerLinkNumber, partyRevision: Revision }).strict();
 export const CustomerMemberSchema = z.object({ enterpriseId: Id, partyId: Id, userId: UserId, role: CustomerMemberRole, active: z.boolean(),
-  evidence: Evidence, revision: Revision, updatedBy: UserId, updatedAt: z.string().datetime() }).strict();
+  evidence: Evidence, revision: Revision, updatedBy: UserId, updatedAt: z.string().datetime(), link: CustomerLink.optional(),
+  organizationDecision: z.object({ basis: z.string().regex(/^[a-f0-9]{64}$/), administratorRevision: Revision,
+    partyRevision: Revision }).strict().optional() }).strict();
 export type CustomerMember = z.infer<typeof CustomerMemberSchema>;
 export const SetCustomerMember = z.object({ operationId: Id, userId: UserId, role: CustomerMemberRole, active: z.boolean(),
-  evidence: Evidence, expectedRevision: ExpectedRevision }).strict();
+  evidence: Evidence, expectedRevision: ExpectedRevision, link: CustomerLink.optional() }).strict();
 export const SubjectQuery = z.object({ partyId: Id.optional() }).strict();

@@ -3,11 +3,12 @@ import { isReverseHandoverExecution } from "../../src/handovers/execution-contra
 import type { z } from "zod";
 import { Alert, Button, Form, Select } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
-import type { HandoverRecord } from "../../src/handovers/contracts";
+import type { Handover, HandoverRecord } from "../../src/handovers/contracts";
 import { MULTIMODAL_HANDOVERS_HTTP as handovers } from "../../src/handovers/http";
 import { MULTIMODAL_PICKUP_HANDOVERS_HTTP as pickup } from "../../src/handovers/pickup-http";
 import { MULTIMODAL_STATIONS_HTTP as stations } from "../../src/handovers/station-http";
-import { CargoFields, dateField, noteField, quantityField, textField } from "./fields";
+import { CargoFields, dateField, noteField, quantityField, textField, WholeBoxFields, wholeBoxObservationsInput } from "./fields";
+import { wholeBoxManifestMeasurement } from "../../src/handovers/whole-box-contracts";
 import { ArrivalWeighingFileFields, type useWeighingAttachmentActivity } from "./weighing/fields";
 import { HandoverWeighingPreviewField } from "./weighing/preview";
 export type HandoverCommand = { id: string; label: string; route: { path: string; permission: string; body: z.ZodTypeAny }; signature?: boolean; receiptTime?: boolean; occurrence?: boolean; progress?: boolean; dangerous?: boolean };
@@ -20,10 +21,10 @@ export function availableCommands(record: HandoverRecord, enterpriseId: string, 
     if (own && value.state === "draft") add("submit", "提交交出并冻结", handovers.handoversSubmit);
     if (own && value.state === "submitted") add("withdraw", "撤回待确认交接", handovers.handoversWithdraw, { dangerous: true });
     if (receiver && secondActor && value.state === "submitted") {
-      if (!value.directTarget) add("confirm", "确认本次实收", handovers.handoversConfirm, { signature: external, receiptTime: true });
+      if (!value.directTarget) add("confirm", value.wholeBoxTransfer?.sharedArrival ? "共同确认整箱实收" : value.wholeBoxTransfer ? "确认未开箱实收" : "确认本次实收", handovers.handoversConfirm, { signature: external, receiptTime: true });
       add("reject", "拒绝本次交接", handovers.handoversReject, { signature: external, dangerous: true });
     }
-    if (own && value.state === "confirmed" && !value.directTarget) add("request-reversal", "申请反向更正", handovers.handoversRequestReversal, { dangerous: true });
+    if (own && value.state === "confirmed" && !value.directTarget && !value.wholeBoxTransfer) add("request-reversal", "申请反向更正", handovers.handoversRequestReversal, { dangerous: true });
     if (own && value.state === "correction_requested") add("withdraw-reversal", "撤回更正申请", handovers.handoversWithdrawReversal, { dangerous: true });
     if (receiver && secondActor && value.state === "correction_requested") {
       add("reverse", "确认反向更正", handovers.handoversReverse, { signature: external, dangerous: true });
@@ -67,18 +68,35 @@ export function availableCommands(record: HandoverRecord, enterpriseId: string, 
   }
   return commands;
 }
-export function commandPayload(command: HandoverCommand, record: HandoverRecord, values: Record<string, unknown>) {
+export function commandPayload(command: HandoverCommand, record: HandoverRecord, values: Record<string, unknown>, members?: readonly Handover[]) {
+  const sealed = command.id === "confirm" && record.kind === "handover" && record.value.wholeBoxTransfer;
+  const observations = sealed ? wholeBoxObservationsInput(values.sealedBoxes) : undefined;
+  const shared = command.id === "confirm" && record.kind === "handover" && record.value.wholeBoxTransfer?.sharedArrival;
+  const evidence = values.evidence as string, at = values.receivedAt as string;
+  if (shared && (!members || members.length < 2 || observations?.length !== 1 || !members.some(row => row.id === record.value.id && row.revision === record.value.revision)))
+    throw new Error("须先核对本次同箱全部待收交出");
+  const exteriors = [...(members ?? []).map(value => value.wholeBoxTransfer?.boxes[0]?.sent.exterior), observations?.[0]?.exterior],
+    difference = exteriors.includes("damaged") ? "damage" : exteriors.every(value => value === "intact") ? "none" : "needs_review";
+  const lines = shared && record.kind === "handover" ? record.value.lines.map(line => ({ positionId: line.positionId, acceptedQuantity: line.quantity,
+    difference, evidence, measurement: wholeBoxManifestMeasurement(at, evidence) })) : sealed && Array.isArray(values.lines) ? values.lines.map(line => ({ ...line,
+    measurement: wholeBoxManifestMeasurement(values.receivedAt as string, line.evidence) })) : values.lines;
   return command.route.body.parse({ operationId: crypto.randomUUID(), expectedRevision: record.value.revision, evidence: values.evidence,
     ...(record.kind === "handover" && ["confirm", "reject", "reverse", "reject-reversal"].includes(command.id) ? { externalSignature: command.signature ? values.externalSignature : null } : {}),
-    ...(command.receiptTime ? { receivedAt: values.receivedAt, lines: values.lines } : {}), ...(command.occurrence ? { occurredAt: values.occurredAt } : {}),
+    ...(command.receiptTime ? { receivedAt: values.receivedAt, lines } : {}), ...(sealed ? { sealedBoxes: observations } : {}),
+    ...(shared && members ? { sharedBoxCompanions: members.filter(row => row.id !== record.value.id).map(({ id, revision }) => ({ id, revision })) } : {}),
+    ...(command.occurrence ? { occurredAt: values.occurredAt } : {}),
     ...(command.progress ? { completed: values.completed ?? [] } : {}) }) as Record<string, unknown>;
 }
 export function CommandFields({ command, record, enterpriseId, disabled, attachmentBusy, onDirty, activity }: { command?: HandoverCommand; record: HandoverRecord; enterpriseId: string;
   disabled: boolean; attachmentBusy: boolean; onDirty(): void; activity: ReturnType<typeof useWeighingAttachmentActivity>["change"] }) {
   if (!command) return null;
-  return <>{command.receiptTime && <>{dateField(["receivedAt"], "实际接收时间", disabled || attachmentBusy)}<CargoFields accepted measured disabled={disabled || attachmentBusy}
-    extra={index => record.kind === "handover" && <ArrivalWeighingFileFields index={index} handover={record.value} enterpriseId={enterpriseId} disabled={disabled} onDirty={onDirty} activity={activity} />} />
-    {record.kind === "handover" && <HandoverWeighingPreviewField handover={record.value} enterpriseId={enterpriseId} disabled={disabled || attachmentBusy} />}
+  const sealed = record.kind === "handover" ? record.value.wholeBoxTransfer : undefined;
+  const shared = Boolean(sealed?.sharedArrival);
+  return <>{command.receiptTime && <>{dateField(["receivedAt"], "实际接收时间", disabled || attachmentBusy)}
+    {sealed && <WholeBoxFields disabled={disabled} expected={sealed.boxes.map(box => box.sent)} />}
+    {!shared && <CargoFields accepted measured manifest={Boolean(sealed)} disabled={disabled || attachmentBusy}
+    extra={index => record.kind === "handover" && !sealed && <ArrivalWeighingFileFields index={index} handover={record.value} enterpriseId={enterpriseId} disabled={disabled} onDirty={onDirty} activity={activity} />} />}
+    {record.kind === "handover" && !sealed && <HandoverWeighingPreviewField handover={record.value} enterpriseId={enterpriseId} disabled={disabled || attachmentBusy} />}
     {record.kind === "handover" ? <Alert type="info" title="确认前先核卸货实绩" description="每份实收须已有对应卸货完成记录；短少与破损分别保留原差异和隔离。" />
       : <Alert type="info" title="逐项核实节点实际接收" description="仅确认本次实际接管量；短少仍待核，破损实收单独隔离。" />}</>}
     {command.signature && <FormSection title="未入驻方本次真实签署">{textField(["externalSignature", "signedBy"], "实际签署人", 160, disabled)}{dateField(["externalSignature", "signedAt"], "真实签署时间", disabled)}{noteField(["externalSignature", "evidence"], "外部原签署凭证", disabled)}</FormSection>}

@@ -10,6 +10,7 @@ import type { SettlementExecution, SettlementSources, SettlementPrepaidSources }
 import type { SettlementMoneyService } from "../money";
 import { FinalPrepaidBasis, PrepaidSelection, type PrepaidAction } from "./contracts";
 import type { PrepaidContext, PrepaidRepositories } from "./ports";
+import { prepaidMember } from "./authority";
 import { createPrepaidBalanceService, type PrepaidBalanceService } from "./service";
 
 export interface PrepaidFinalBasisHost {
@@ -55,24 +56,26 @@ export function createPrepaidBalanceServices(options: PrepaidBalanceModuleContex
       || context.enterprise.id !== request.enterpriseId || context.enterprise.tenantId !== context.access.tenantId)
       throw new MultimodalError("denied", "预收用途读取缺少准确原消费者和当前事务");
     const movement = await context.store.settlements.movement(context.enterprise.id, request.movementId);
-    if (!movement || movement.id !== request.movementId || movement.tenantId !== context.access.tenantId
+    if (!movement || movement.claim || movement.kind !== "receipt" || movement.id !== request.movementId || movement.tenantId !== context.access.tenantId
       || movement.enterpriseId !== context.enterprise.id || movement.counterpartyId !== request.customerId)
       throw new MultimodalError("denied", "原用途款项与当前业务主体不符");
     if (request.purpose !== "payment" && principal.audience === "operator")
       await options.settlementRunner.authorize(context, "settlements:read");
     if (principal.audience === "client") {
-      const member = (await context.store.directory.customerMembers(context.enterprise.id, request.customerId))
-        .find(value => value.active && value.userId === context.access.userId);
-      if (!member || request.purpose !== "payment" && !context.access.settlementPermissions?.includes("settlements:self"))
+      await prepaidMember(context, request.customerId);
+      if (request.purpose !== "payment" && !context.access.settlementPermissions?.includes("settlements:self"))
         throw new MultimodalError("denied", "客户没有当前本方款项读取关系");
     }
     if (request.business) {
       const fact = principal.audience === "client"
         ? await options.settlementSources.customerBusiness(context.store, context.access, context.enterprise.id, request.customerId, request.business)
-        : await options.settlementSources.business(context.store, context.access, context.enterprise.id, request.business);
+        : await options.settlementSources.business(context.store, context.access, context.enterprise.id, request.business,
+          { counterpartyId: movement.counterpartyId, direction: "receivable" });
       if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== context.enterprise.id
         || fact.business.kind !== request.business.kind || fact.business.id !== request.business.id
-        || ("customerId" in fact ? fact.customerId : fact.counterpartyId) !== request.customerId)
+        || (principal.audience === "client"
+          ? !("customerId" in fact) || fact.userId !== principal.subjectId || fact.customerId !== request.customerId
+          : !("counterpartyId" in fact) || fact.direction !== "receivable" || fact.counterpartyId !== request.customerId))
         throw new MultimodalError("denied", "当前身份不可读取该原合同的资金用途");
     }
   }

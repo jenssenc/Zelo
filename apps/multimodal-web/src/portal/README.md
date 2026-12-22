@@ -2,4 +2,32 @@
 
 [index.ts](index.ts) 导出 [public.tsx](public.tsx) 的 `MultimodalPublicPortal` 与 [client.ts](client.ts) 的 `portalClientRoutes`。公共内容区域接已有网站 Shell、路由、主题和只读公共 HTTP；本人操作加入原 `CustomerWebsite` 的正式 client contribution，由原会话、准入、未保存保护和原操作存储处理。
 
-正式依赖为 `@rental-os/multimodal-core/portal-contracts` 及 `@rental-os/multimodal-core/client-portal`。入口装配、站点绑定、公共 QR、受控文件流、版本下载以及需要负责人接入的具体边界见 [Core 模块导读](../../../../packages/multimodal-core/src/portal/README.md)。本目录未复制 Rental 官网、登录逻辑、HTTP/token 或 CSS 主题；页面只消费同源发布投影。
+正式依赖为 `@rental-os/multimodal-core/portal-contracts` 及 `@rental-os/multimodal-core/client-portal`。站点绑定、公共 QR、受控文件流及版本下载的业务边界见 [Core 模块导读](../../../../packages/multimodal-core/src/portal/README.md)。页面只消费同源发布投影和原公共样式。
+
+[urls.ts](urls.ts) 的 `createPortalPublicUrls({siteOrigin, basePath, corePath})` 编解码宿主固定挂载内的八个原栏目。例如固定 `basePath=/portal` 时，列表为 `/portal/news`，原版本为 `/portal/news/<id>/versions/<revision>`；列表筛选只接原有限字段，客户 hash、身份参数、重复参数、外源和路径逃逸均拒绝。`read` 对未登记或损坏地址返回 `undefined`，宿主显示真实不可用状态，不回退到另一站点。原版本为零仍可分享；详情按响应核版本，不把最新正文当作所分享原版本。
+
+[http.ts](http.ts) 的 `createPortalPublicHttp` 只消费已登记的[七个公开 JSON GET](../../../../packages/multimodal-core/src/portal/http.ts) 和公共 `ApiResult` 信封。`corePath` 是宿主登记的 `/api/cores/multimodal` 等固定本源根；`assertCurrent` 核原站点绑定与挂载寿命。请求不带会话、Cookie 或 Bearer，采用 `credentials:omit`、`same-origin`、`no-store`、`redirect:error`、原取消信号，不自动重试。失败、撤回和返回页面继续由原组件重新读取。`readTarget` 核准确 id/revision，只返回原目标投影，不能把其 URL 直接用作备用导航；媒体不进入 JSON 读取器。
+
+[host.ts](host.ts) 的 `createPortalPublicHost` 将这些端口交原 `MultimodalPublicPortal`，导航只把已生成路径交宿主。客户目的地转换只接受原合作、评论、订阅、兴趣、需求及班期入口，在原唯一官网实际登记的 `multimodal.*` 集合中查找；缺项拒绝，原参数与版本保持，登录、准入及后续业务仍交原客户区。二维码必须注入真实 `renderQr`，只编码本源原版本／目标入口，无占位二维码。
+
+宿主还须接公开干净路径的首次解析、push/pop 导航、卸载及站点变更寿命；不能用会随客户会话清 hash 的 `bindClientBrowser` 顶替。原 `PortalPublicRoute` 的 `target` 路径为 `/portal/download|external_link/<id>/versions/<revision>/target`，必须由宿主登记并在每次进入／返回时用同一公开 HTTP 复核后沿受控目标映射处理；本目录不另建目标页或 Router。`media` 路径准确指向原公开媒体端点，只由宿主匿名 Guard、只读事务及受控文件流返回，禁止公开 `internalFilePath`。站点租户绑定、公开限流与真实媒体流仍需根装配。
+
+原详情 GET 将分享 revision 传给服务端，服务端和页面都核当前仍可读的准确发布版本；旧链接不扩大历史可见性。target/media 与 `PortalReference` 使用同一非负版本合同，零版本仍指原对象，不换号或外链回退。以上源码接点不代表公开宿主、真实 HTTP、媒体、二维码或浏览器已验收。
+
+## 站点品牌与开户
+
+[渠道外壳](channel.tsx) 首次进入和窗口重新可见时读取本站公开配置。顶栏、登录页、货主中心与页脚共用租户品牌。租户未设置名称、标志或浏览器图标时，逐项使用官网已发布的备用值。图片加载失败时尝试备用标志，再回退到文字标识。租户上传图片须由同源的当前租户公开资源接口提供，官网备用图片及栏目照片使用 `/branding/` 下预先发布的 PNG、JPG 或 WebP。站点不匹配或配置不可用时使用 Zelo 默认值。
+
+后台「系统设置 → 客户端渠道管理」可配置网页标题、简介、搜索关键词、首页各栏目及图片、登录页、联系方式与备案。网站标题保留默认值时跟随品牌名。首页主图、助手配图、页尾和登录背景缺失时使用内置照片。公开电话与邮箱可直接拨号或写信，未配置时隐藏。
+
+主按钮优先采用官网发布色，其次沿用租户品牌色，均为空时使用黑白。链接按明暗背景调整对比度。浅色正文纯白底、纯黑字，深色正文纯黑底、纯白字。菜单、辅助文字及分隔线只用 RGB 三通道相等的灰阶。草稿和管理账号的个人主题不影响官网。
+
+内置通道照片来自 Unsplash 的[港口](https://images.unsplash.com/photo-1578575437130-527eed3abbec)、[铁路](https://images.unsplash.com/photo-1474487548417-781cb71495f3)和[机场](https://images.unsplash.com/photo-1542296332-2e4473faf563)。
+
+首页、栏目页和登录页使用本地 WebP 照片，来源为 [集装箱码头](https://unsplash.com/photos/cargo-ship-loaded-with-colorful-containers-at-a-busy-port-4ZornyPnGlA)、[铁路与田野](https://unsplash.com/photos/an-aerial-view-of-a-train-on-the-tracks-cMGuoMtCdw8)、[货运列车](https://unsplash.com/photos/a-freight-train-travels-through-a-dry-rural-landscape-q2QWsSe26mA)、[公路运输](https://unsplash.com/photos/trucks-drive-on-a-highway-at-sunset-qms-kprAgJM)、[海上货轮](https://unsplash.com/photos/an-aerial-view-of-a-cargo-ship-in-the-ocean-0A7YwYhZhWw)。使用与分发遵循 [Unsplash 许可](https://unsplash.com/license)。
+
+[申请开户](register-page.tsx) 先选货主或物流企业，货主再选企业或个人。登录客户和站点申请人各沿原身份读取自己的申请。重复递件返回 existing 时切回原提交编号，补件沿原申请号和修订。身份未核实或服务未开放时只显示材料说明，不能查询他人申请或创建本地成功记录。
+
+[货主助手](assistant-guide.tsx) 只在客户主动选择后读取本人需求、合同、报价、订舱和账票入口，首页展示的示例不读取客户业务。摘要沿原登记路由和会话复权，切换范围或离开即失效。货主工作台可在合同列表直接展开[原查运任务面板](../transport/task-panel.tsx)，先经本人详情复核合同和修订，再与详情共用同一个任务及结果。全新查询在保存操作号前核对任务回查服务是否可用。中断的查询只按原号核对。查运使用结构化任务，不提供自由模型对话。
+
+[对话发货](shipping-assistant.tsx) 在本次新建页内按明确字段整理单项货物，用户确认后只填空白地区和未编辑的货物行。多项、估算数量和含义不明的箱数须手填。对话不写浏览器存储、不发给外部模型，不替用户判断危险品、温控、超限或提交需求。

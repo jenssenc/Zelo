@@ -1,5 +1,5 @@
 /** 只定位当前岗位。跨企业查询和企业经营仍由各业务原服务授权，切换经原导航保护。 */
-import { Fragment, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CorePage, QueryState, Select, useCorePageHost, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
@@ -14,6 +14,9 @@ const names = {administrator:"企业管理员",business:"业务",dispatch:"调�
 const switchPage = "my-workplaces";
 const menus = new Map([
   ["my-business","my-business"],
+  ["assistant-carrier","assistant-carrier-enterprise"],
+  ["customer-accounts","customer-accounts"],
+  ["customer-address-books","customer-address-books"],
   ["billing","billing-charges"], ["benefits","benefits-enterprise"], ["settlements","settlements-enterprise"],
   ["invoices","invoices-enterprise"], ["reporting","reporting-workspace"], ["my-members","members"],
   ["orders","orders-enterprise"], ["transport-plans","transport-plans-enterprise"], ["waybills","waybills-enterprise"],
@@ -30,7 +33,9 @@ export function businessWorkplaces(scope:WorkplaceScope, pageId:string) {
   if(scope.platform) return [];
   return scope.rows.filter(({role})=>{
     if(pageId==="members") return role==="administrator";
-    if(["settlements-enterprise","invoices-enterprise"].includes(pageId)) return role==="administrator" || role==="finance";
+    if(pageId==="customer-accounts") return role==="administrator" || role==="business";
+    if(["settlements-enterprise","invoices-enterprise","accounts"].includes(pageId)) return role==="administrator" || role==="finance";
+    if(pageId==="portal-edit") return role==="administrator" || role==="business";
     if(["billing-charges","benefits-enterprise"].includes(pageId)) return role==="administrator" || role==="finance" || role==="business";
     return true;
   });
@@ -46,17 +51,24 @@ function WorkplaceEntry({pageId,render,children,switching=false}:{
   const [chosen,setChosen]=useState<string>();
   const [entered,enter]=useState<Workplace>();
   const target=host.pages.get(corePageKey("multimodal",pageId));
-  const allowed=!!target && host.canAccess("multimodal",target.definition.permissions)
+  const allowed=session.isCurrent("multimodal") && !!target && host.canAccess("multimodal",target.definition.permissions)
     && session.canAccess("multimodal",permission);
   const scope=useQuery({queryKey:[...queryKey,"my-effective-workplaces",pageId],enabled:allowed,gcTime:0,
-    refetchOnMount:"always",refetchOnWindowFocus:false,refetchOnReconnect:false,meta:{liveRefresh:false},
+    refetchOnMount:"always",refetchOnWindowFocus:"always",refetchOnReconnect:"always",retry:false,meta:{liveRefresh:false},
     queryFn:async({signal})=>{
       const value=WorkplaceScope.parse(await request("/enterprise-workspaces",{signal}));
       if(value.tenantId!==session.data?.tenantId || value.userId!==session.data.subjectId || !session.isCurrent("multimodal")
         || new Set(value.rows.map(row=>row.enterpriseId)).size!==value.rows.length) throw new Error("企业范围已变化，请重新进入");
       return value;
     }});
-  if(!switching && session.data && !session.canAccess("multimodal",permission)) return <>{children}</>;
+  // 单岗直达后固定本页首次任职；重新取得权限时若换成另一企业，必须先确认，不能将当前页面静默转给新主体。
+  useEffect(()=>{
+    if(!allowed || !session.data || switching || entered || preferences.has(session.data)
+      || !scope.isSuccess || !scope.isFetchedAfterMount || scope.isPlaceholderData || scope.data.platform)return;
+    const rows=businessWorkplaces(scope.data,pageId);
+    if(rows.length===1)enter(rows[0]);
+  },[allowed,session.data,switching,entered,scope.isSuccess,scope.isFetchedAfterMount,scope.isPlaceholderData,scope.data,pageId]);
+  if(!switching && session.data && session.isCurrent("multimodal") && !session.canAccess("multimodal",permission)) return <>{children}</>;
   if(!allowed || !session.data) return <CorePage><Alert type="warning" title="请核对当前企业及业务读取权限"/></CorePage>;
   if(!scope.isSuccess || scope.isPlaceholderData || !scope.isFetchedAfterMount) return <CorePage>
     <QueryState loading={!scope.error} error={scope.error} onRetry={()=>scope.refetch({throwOnError:true})}>{null}</QueryState></CorePage>;
@@ -86,11 +98,11 @@ function WorkplaceEntry({pageId,render,children,switching=false}:{
   const menu=switching?host.params?.menu:host.page.definition.id;
   const preferred=entered??preferences.get(session.data);
   const selected=currentWorkplace(rows,preferred);
-  const open=(id:string,params?:Record<string,string>)=>{
+  const locationFor=(id:string,params?:Record<string,string>)=>{
     const destination=host.pages.get(corePageKey("multimodal",id));
     if (!destination || !session.isCurrent("multimodal") || !host.canAccess("multimodal",destination.definition.permissions))
       throw new Error("当前业务页面不可用");
-    host.navigate(resolveCorePageLocation(host.pages,{coreId:"multimodal",pageId:id,params}));
+    return resolveCorePageLocation(host.pages,{coreId:"multimodal",pageId:id,params});
   };
   if(switching || !selected) {
     const pick=rows.find(r=>r.enterpriseId===(chosen??selected?.enterpriseId));
@@ -101,18 +113,20 @@ function WorkplaceEntry({pageId,render,children,switching=false}:{
         onChange={(id:string)=>setChosen(id)}/>
       <Button disabled={!pick || scope.isFetching} onClick={()=>{
         if(!pick || !session.data || !session.isCurrent("multimodal") || scope.isFetching || !menu || menus.get(menu)!==pageId)return;
+        // 官网只有新建时能切换企业。返回必须带已登记的 new 段，不能沿用其他企业的稿件编号。
+        const destination=switching?locationFor(menu,menu==="portal-edit"?{id:"new"}:undefined):undefined;
         preferences.set(session.data,{enterpriseId:pick.enterpriseId,membershipRevision:pick.membershipRevision});
-        if(switching)open(menu);
+        if(destination)host.navigate(destination);
         else enter(pick);
       }}>进入企业</Button>
     </ListSection></CorePage>;
   }
-  return <Fragment key={JSON.stringify([selected.enterpriseId,selected.membershipRevision])}>
+  return <Fragment key={JSON.stringify([selected.enterpriseId,selected.membershipRevision,selected.role,selected.state])}>
     <RecordFacts items={[{key:"company",label:"当前企业",value:selected.legalName},
       {key:"role",label:"本人岗位",value:names[selected.role]},
       ...(selected.state==="suspended"?[{key:"state",label:"企业状态",value:"暂停新增业务，可查看历史业务"}]:[]),
       ...(rows.length>1 && menu && menus.get(menu)===pageId?[{key:"switch",label:"任职企业",value:
-        <Button onClick={()=>open(switchPage,{menu})}>切换企业</Button>}]:[])]}/>
+        <Button onClick={()=>host.navigate(locationFor(switchPage,{menu}))}>切换企业</Button>}]:[])]}/>
     {render(selected.enterpriseId,selected)}
   </Fragment>;
 }

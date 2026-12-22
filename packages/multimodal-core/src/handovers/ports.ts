@@ -10,7 +10,8 @@ import type { MultimodalTransportPlansService } from "../transport-plans/service
 import type { HandoverWeighingDocuments } from "./weighing/ports";
 import type { ContainersRepository } from "./containers/ports";
 export type HandoversAccess = WaybillsAccess & { handoverPermissions: readonly HandoverPermission[] };
-export type HandoversStore = WaybillsStore & { handovers: HandoversRepository; containers?: Pick<ContainersRepository, "bindings"> };
+export type HandoversStore = WaybillsStore & { handovers: HandoversRepository;
+  containers?: Pick<ContainersRepository, "bindings"> & Partial<Pick<ContainersRepository, "get" | "seals">> };
 export interface HandoversContext { store: HandoversStore; access: HandoversAccess; principal: CorePrincipal }
 export interface HandoversExecution {
   run<Result>(request: Omit<ExecutionRequest, "permission"> & { permission: HandoverPermission }, work: (store: HandoversStore, access: HandoversAccess) => Promise<Result>): Promise<Result>;

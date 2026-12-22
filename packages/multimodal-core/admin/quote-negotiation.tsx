@@ -22,7 +22,7 @@ import {
   StatusPill,
   TabularText,
 } from "./list-ui";
-import { EnterprisePickerList } from "./transport-resources/shared";
+import { EnterpriseEntry, EnterprisePickerList } from "./transport-resources/shared";
 import { transportOperationFailure, useMultimodalOriginalOperation } from "./transport-resources/operation";
 
 const home = "quote-negotiations", list = "enterprise-quote-negotiations", detail = "quote-negotiation-detail";
@@ -41,14 +41,16 @@ function useNavigation() {
 }
 function NegotiationHome() {
   const { navigate } = useNavigation();
-  return <CorePage title="报价议价"><EnterprisePickerList
+  return <EnterpriseEntry pageId="enterprise-quote-negotiations" render={id => <NegotiationList direct={id} />}>
+    <CorePage title="报价议价"><EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate(list, { enterpriseId: row.id })}>查看议价</RowAction>}
     cardActions={(row, afterClose) => <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate(list, { enterpriseId: row.id }))}>查看议价</NativeButton>}
-  /></CorePage>;
+  /></CorePage>
+  </EnterpriseEntry>;
 }
-function NegotiationList() {
+function NegotiationList({ direct }: { direct?: string }) {
   const { request, queryKey } = useCoreRequest(), { params, navigate } = useNavigation(), { data } = useCoreSession();
-  const enterpriseId = Id.parse(params.enterpriseId), tenantId = data?.tenantId;
+  const enterpriseId = Id.parse(direct ?? params.enterpriseId), tenantId = data?.tenantId;
   return <EnterpriseNegotiations key={JSON.stringify([queryKey, enterpriseId, tenantId])} {...{ enterpriseId, tenantId, request, queryKey, navigate }} />;
 }
 function EnterpriseNegotiations({ enterpriseId, tenantId, request, queryKey, navigate }: { enterpriseId: string; tenantId?: string;

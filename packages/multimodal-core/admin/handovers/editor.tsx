@@ -16,7 +16,8 @@ import { verifyProjectReceiving } from "./project-selection";
 import { projectDestinationKey, readProjectSending, verifyProjectSending } from "./project-sending";
 import { ProjectExecutionFacts } from "./project-facts";
 import { ProjectOutboundChoice, ProjectTaskCargoFields } from "./project-task";
-import { CapacityFields, CargoFields, dateField, noteField, numericField, ObservationFields, QualityStandardSelect, quantityField, ReferenceSelect, SourceRevisionChoice, StaffingFields, StationFields, textField } from "./fields";
+import { CapacityFields, CargoFields, dateField, noteField, numericField, ObservationFields, QualityStandardSelect, quantityField, ReferenceSelect, SourceRevisionChoice, StaffingFields, StationFields,
+  textField, WholeBoxFields, wholeBoxObservationFields, wholeBoxObservationsInput } from "./fields";
 import { cargoUnitOptions, createLabels, destination, HandoverFeedback, kinds, modeLabels, options, permit, processes, recordPath, useHandoverNavigation, useHandoverOperation } from "./shared";
 import { useEnterpriseWorkAccess } from "../directory-shared";
 import { OriginWeighingFields, useWeighingAttachmentActivity } from "./weighing/fields";
@@ -41,6 +42,7 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   const receivingMode = Form.useWatch("receivingMode", form) as string | undefined, [destinationOffset, setDestinationOffset] = useState(0);
   const stayId = Form.useWatch("stayId", form) as string | undefined, process = Form.useWatch("process", form) as StationTask["process"] | undefined;
   const selectedStay = Form.useWatch("stationStayId", form) as string | undefined;
+  const boxMode = Form.useWatch("boxMode", form) === "whole_box";
   const origin = useQuery({ queryKey: [...queryKey, "handover-prepare-source", enterpriseId, kind, params.sourceId], enabled: isNew && Boolean(params.sourceId), meta: { liveRefresh: false }, queryFn: async ({ signal }): Promise<{ fields: Values; label: string }> => {
     // 地址仅定位来源；回读当前范围下的原对象后再准备草稿，不能从URL传入经营授权或数量。
     if (kind === "handover") {
@@ -95,10 +97,15 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
         if (previous?.kind === "handover" && target.id !== previous.value.stationStayId) throw new Error("原交接草稿不能更换存储关系");
         Object.assign(fields, await verifyProjectSending(request, enterpriseId, waybill.data, current.stationStayId, destinationOffset));
       } else delete fields.receiverExecution;
-      if (Array.isArray(fields.lines)) fields.lines = fields.lines.map((line: Values) => {
+      if (boxMode && !projectSending) {
+        fields.sealedBoxes = wholeBoxObservationsInput(current.sealedBoxes); fields.lines = [];
+      } else {
+        delete fields.sealedBoxes;
+        if (Array.isArray(fields.lines)) fields.lines = fields.lines.map((line: Values) => {
         const origin = line.originWeighing as { measurement: unknown; receiptFileId: unknown } | undefined;
         return { ...line, containerMarks: line.containerMarks ?? [], ...(origin ? { originWeighing: { measurement: origin.measurement, receiptFileId: origin.receiptFileId } } : {}) };
-      });
+        });
+      }
     }
     if (kind === "stay") {
       if (!station.data || station.isFetching || station.error || station.data.state !== "active") throw new Error("须重新读取本企业已启用的场站");
@@ -106,10 +113,13 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
       fields.expectedStationRevision = current.expectedStationRevision;
       if (current.receivingMode === "project") {
         if (!current.projectReceiving) throw new Error("请选择本方项目合同或原委托与真实上段运单");
+        delete fields.sharedBoxId;
         Object.assign(fields, await verifyProjectReceiving(request, enterpriseId, current.projectReceiving, station.data.node));
       } else {
         if (previous?.kind === "stay" && previous.value.projectTransfer) throw new Error("原项目存储不能改用历史单合同来源");
         delete fields.receiverExecution;
+        const sharedBoxId = typeof fields.sharedBoxId === "string" ? fields.sharedBoxId.trim() : "";
+        if (sharedBoxId) fields.sharedBoxId = Id.parse(sharedBoxId); else delete fields.sharedBoxId;
       }
     }
     if (kind === "task" && (!stay.data || stay.error || stay.isFetching)) throw new Error("须先读取原存储任务");
@@ -121,8 +131,12 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
     const value = row.value as unknown as Values;
     const fields = Object.fromEntries(Object.keys(contract.body.shape).filter(key => key in value).map(key => [key, value[key]]));
     if (row.kind === "quality") fields.expectedPositionRevision = row.value.positionRevision;
-    if (row.kind === "handover") fields.expectedWaybillRevision = row.value.waybillRevision;
+    if (row.kind === "handover") {
+      fields.expectedWaybillRevision = row.value.waybillRevision;
+      if (row.value.wholeBoxTransfer) { fields.boxMode = "whole_box"; fields.sealedBoxes = row.value.wholeBoxTransfer.boxes.map(box => wholeBoxObservationFields(box.sent)); }
+    }
     if (row.kind === "stay") {
+      if (row.value.sharedBox) fields.sharedBoxId = row.value.sharedBox.container.id;
       fields.expectedStationRevision = row.value.stationRevision;
       fields.receivingMode = row.value.projectTransfer ? "project" : "legacy";
       if (row.value.projectTransfer) fields.projectReceiving = { waybillId: row.value.waybillId, receiverExecution: row.value.projectTransfer.receiver };
@@ -191,9 +205,11 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
         </QueryState> : <>{textField(["receiverEnterpriseId"], "原接收企业", 36, disabled)}{textField(["receiverCommissionId"], "下一段已接受委托（整单企业自行接收可留空）", 36, disabled, false)}
           {textField(["stationStayId"], "接收方已预留存储任务", 36, disabled || !isNew)}</>}{dateField(["occurredAt"], "实际交出时间", disabled)}
         <Alert type="info" title="按原运输关系填写" description="接收方须先预留仓位。交出引用本运单已到达保管位置和准确版本；未入驻方由原业务关系指定代录方，不能自行指定外部签署方式。" />
-      </FormSection><CargoFields measured disabled={disabled || attachments.busy} extra={index => <OriginWeighingFields index={index} handoverId={isNew ? undefined : id} enterpriseId={enterpriseId} disabled={disabled}
+        {!projectSending && waybill.data && <Form.Item name="boxMode" label="交出方式"><Select disabled={disabled || Boolean(previous?.kind === "handover" && previous.value.wholeBoxTransfer)}
+          options={options({ loose: "按货物行交出", whole_box: "整箱未拆封，场站暂存" })} /></Form.Item>}
+      </FormSection>{boxMode && !projectSending ? <WholeBoxFields disabled={disabled} /> : <CargoFields measured disabled={disabled || attachments.busy} extra={index => <OriginWeighingFields index={index} handoverId={isNew ? undefined : id} enterpriseId={enterpriseId} disabled={disabled}
         busy={attachments.busy} activity={attachments.change} onDirty={() => editor.formProps.onValuesChange?.({}, form.getFieldsValue())} />} positions={projectSending ? destinations.isFetching || destinations.error ? [] : destinations.data?.positions ?? [] : undefined}
-        onPosition={adoptPosition} /><FormSection title="现场照片依据"><Form.List name="photos">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`照片 ${item.name + 1}`}>{noteField([item.name], "原照片或影像凭据", disabled)}<Button disabled={disabled} onClick={() => remove(item.name)}>移除本项</Button></FormSection>)}<Button disabled={disabled || fields.length >= 30} onClick={() => add("")}>添加照片依据</Button></>}</Form.List></FormSection></>}
+        onPosition={adoptPosition} />}<FormSection title="现场照片依据"><Form.List name="photos">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`照片 ${item.name + 1}`}>{noteField([item.name], "原照片或影像凭据", disabled)}<Button disabled={disabled} onClick={() => remove(item.name)}>移除本项</Button></FormSection>)}<Button disabled={disabled || fields.length >= 30} onClick={() => add("")}>添加照片依据</Button></>}</Form.List></FormSection></>}
       {kind === "quality" && <><Alert type="info" title="检验草稿与判定分开" description="沿原实际保管位置、本次真实采样与MM18标准保存；正式登记后才核原隔离。项目来源可从本企业项目检验入口选择。" />
       <FormSection title="原货物与检验标准">{textField(["orderId"], "原运输订单", 36, disabled || !isNew)}{textField(["positionId"], "原节点实存位置", 36, disabled || !isNew)}{numericField(["expectedPositionRevision"], "当前货物位置版本", disabled)}{quantityField(["quantity"], "本次检验量", disabled)}
         <Form.Item name="mode" label="运输方式" rules={[{ required: true }]}><Select options={options(modeLabels)} disabled={disabled} /></Form.Item>
@@ -208,7 +224,9 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
         <Form.Item name="receivingMode" label="接收依据"><Select disabled={disabled || !isNew} options={[{ value: "project", label: "项目共同计划" }, { value: "legacy", label: "历史单合同委托" }]} /></Form.Item>
         {receivingMode === "project" ? <Form.Item name="projectReceiving" rules={[{ required: true, message: "请选择本方项目的原接收运单" }]}><ProjectReceivingChoice enterpriseId={enterpriseId} disabled={disabled}
           fixed={previous?.kind === "stay" && previous.value.projectTransfer ? { waybillId: previous.value.waybillId, receiverExecution: previous.value.projectTransfer.receiver } : undefined} /></Form.Item>
-          : <>{textField(["waybillId"], "将到站的原运单", 36, disabled || !isNew)}{textField(["receiverCommissionId"], "本方下一段接受委托（整单自接可留空）", 36, disabled, false)}</>}
+          : <>{textField(["waybillId"], "原入站运单", 36, disabled || !isNew)}{textField(["receiverCommissionId"], "本方下一段接受委托（整单自接可留空）", 36, disabled, false)}
+            {textField(["sharedBoxId"], "同趟同箱多票的原箱档案编号（普通预留留空）", 36, disabled || !isNew, false)}
+            <p>同一只箱分属多张已到达运单时，各票沿同一场站、货位、时间和整箱容量分别预留，实收时一并确认。</p></>}
         {dateField(["from"], "预留开始", disabled)}{dateField(["until"], "预计离库", disabled)}{textField(["locationCode"], "存储区域或货位", 160, disabled)}</FormSection><FormSection title="分维度预留"><CapacityFields name={["reservedCapacity"]} disabled={disabled} /></FormSection></>}
       {kind === "task" && <><FormSection title="存储与工序"><Form.Item name="stayId" label="存储预留" rules={[{ required: true }]}><HandoverChoice enterpriseId={enterpriseId} kind="stay" disabled={disabled || !isNew || !!source} onChange={() => form.setFieldsValue({ predecessorIds: [], outboundWaybillId: null, qualityId: null, lines: [] })} /></Form.Item>
         <Form.Item name="process" label="作业工序" rules={[{ required: true }]}><Select disabled={disabled} options={options(processes)} onChange={() => { form.setFieldValue("outboundWaybillId", null); form.setFieldValue("qualityId", null); }} /></Form.Item>

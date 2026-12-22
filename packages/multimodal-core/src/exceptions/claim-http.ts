@@ -2,7 +2,8 @@
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ExceptionAction, ExceptionsReceiptSchema, type ExceptionPermission } from "./contracts";
-import { ClaimFinanceStatusSchema, ClaimPreparationSchema, DecideTransportClaim, OfferTransportClaim, RegisterClaimDecision, SubmitSupplierRecovery, SubmitTransportClaim } from "./claim-contracts";
+import { ClaimFinanceStatusSchema, ClaimPreparationSchema, DecideTransportClaim, OfferTransportClaim, ReferencedClaimPolicyQuery, ReferencedClaimPolicyRecord,
+  RegisterClaimDecision, SubmitSupplierRecovery, SubmitTransportClaim } from "./claim-contracts";
 import type { MultimodalExceptionsService } from "./service";
 const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), id = z.object({ id: z.string().uuid() }).strict(), owned = enterprise.extend(id.shape);
 type Endpoint<Response extends z.ZodTypeAny> = { method: "GET" | "POST"; path: string; purpose: "business"; startsNewBusiness: false;
@@ -19,6 +20,7 @@ export interface TransportClaimsHttp {
   exceptionsClaimWithdraw: Write<typeof ExceptionAction> & { params: typeof owned };
   customerClaimPreparation: Endpoint<typeof ClaimPreparationSchema> & { params: typeof id };
   customerClaimFinance: Endpoint<typeof ClaimFinanceStatusSchema> & { params: typeof id };
+  customerClaimReferencedPolicy: Endpoint<typeof ReferencedClaimPolicyRecord> & { params: typeof id; query: typeof ReferencedClaimPolicyQuery };
   customerClaimSubmit: Write<typeof SubmitTransportClaim>;
   customerClaimDecision: Write<typeof DecideTransportClaim> & { params: typeof id };
   customerClaimWithdraw: Write<typeof ExceptionAction> & { params: typeof id };
@@ -37,6 +39,8 @@ export const TRANSPORT_CLAIMS_HTTP: TransportClaimsHttp = {
   exceptionsClaimWithdraw: { ...write, path: "enterprises/:enterpriseId/transport-claims/:id/withdraw", params: owned, body: ExceptionAction, summary: "原登记人在原入口撤回未确认索赔" },
   customerClaimPreparation: { ...read, ...customer, path: "my/transport/incidents/:id/claim-preparation", params: id, response: ClaimPreparationSchema, summary: "本人异常原合同索赔范围" },
   customerClaimFinance: { ...read, ...customer, path: "my/transport/claims/:id/finance", params: id, response: ClaimFinanceStatusSchema, summary: "本人赔付原费用状态，不公开供应商追偿" },
+  customerClaimReferencedPolicy: { ...read, ...customer, path: "my/transport/claims/:id/referenced-policy", params: id, query: ReferencedClaimPolicyQuery,
+    response: ReferencedClaimPolicyRecord, summary: "沿本人当前索赔读取获权的原保单引用修订" },
   customerClaimSubmit: { ...write, ...customer, path: "my/transport/claims", body: SubmitTransportClaim, summary: "本人向相应合同责任企业提交索赔" },
   customerClaimDecision: { ...write, ...customer, path: "my/transport/claims/:id/decide", params: id, body: DecideTransportClaim, summary: "本人确认或拒绝本版本赔付方案" },
   customerClaimWithdraw: { ...write, ...customer, path: "my/transport/claims/:id/withdraw", params: id, body: ExceptionAction, summary: "本人撤回未确认索赔" }
@@ -55,6 +59,7 @@ export function createTransportClaimsHandlers(service: MultimodalExceptionsServi
     exceptionsClaimWithdraw: (principal, params, input) => { const p = owned.parse(params); return service.claims.withdraw(principal, p.enterpriseId, p.id, input); },
     customerClaimPreparation: (principal, params) => service.claims.preparation(principal, null, id.parse(params).id),
     customerClaimFinance: (principal, params) => service.claims.finance(principal, null, id.parse(params).id),
+    customerClaimReferencedPolicy: (principal, params, input) => service.claims.referencedPolicy(principal, id.parse(params).id, input),
     customerClaimSubmit: (principal, input) => service.claims.submit(principal, null, input),
     customerClaimDecision: (principal, params, input) => service.claims.decide(principal, id.parse(params).id, input),
     customerClaimWithdraw: (principal, params, input) => service.claims.withdraw(principal, null, id.parse(params).id, input)

@@ -211,13 +211,27 @@ export class WaybillsWorkflow {
         const trip = await context.store.waybills.version("trip", loaded.tripId, transfer.tripRevision);
         if (!trip || trip.tenantId !== receipt.tenantId || trip.enterpriseId !== receipt.enterpriseId || trip.state !== "scheduled")
           return waybillDenied("原直接装载收据缺少准确趟次依据");
+        const boxed = Boolean(transfer.wholeBoxes), boxes = new Set<string>();
+        if (boxed && (loaded.projectExecution || loaded.reverseExecution || loaded.loadingMeasurements.length))
+          return waybillDenied("未开箱直转原始计量及执行范围不符");
         for (const row of transfer.handovers) {
           const handover = await handovers.version("handover", row.id, row.revision);
           if (!handover || handover.tenantId !== receipt.tenantId || handover.state !== "confirmed" || handover.receiverEnterpriseId !== receipt.enterpriseId
             || handover.directTarget?.waybillId !== loaded.id || handover.directTarget.revision + 1 !== loaded.revision
             || handover.directResult?.operationId !== receipt.operationId || handover.directResult.waybillRevision !== loaded.revision
-            || JSON.stringify(handover.projectTransfer?.receiver) !== JSON.stringify(loaded.projectExecution)) return waybillDenied("原直接装载缺少双边交接确认版本");
+            || JSON.stringify(handover.projectTransfer?.receiver) !== JSON.stringify(loaded.projectExecution)
+            || boxed !== Boolean(handover.wholeBoxTransfer)) return waybillDenied("原直接装载缺少双边交接确认版本");
+          if (boxed) {
+            if (handover.orderId !== loaded.orderId || handover.receiverCommissionId !== loaded.commissionId || handover.stationStayId !== null)
+              return waybillDenied("整箱直转收据不属于原下段合同、委托或保管方式");
+            for (const box of handover.wholeBoxTransfer!.boxes) {
+              if (!box.received || boxes.has(box.container.id) || !transfer.wholeBoxes!.some(record => record.container.id === box.container.id
+                && record.container.version === box.container.version)) return waybillDenied("缺少同一次直转的原箱及实收证据");
+              boxes.add(box.container.id);
+            }
+          }
         }
+        if (boxed && boxes.size !== transfer.wholeBoxes!.length) return waybillDenied("原直转箱数、版本及收据不符");
       }
     }
     await assertRailwayReceiptIn(context, receipt);

@@ -3,7 +3,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Calendar, ClipboardCheck, Clock, ShieldCheck, User, Wrench } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { AppliedListSearch, EnterprisePickerList, modeLabels } from "../transport-resources/shared";
+import { AppliedListSearch, EnterpriseEntry, EnterprisePickerList, modeLabels } from "../transport-resources/shared";
 import { Alert, CorePage, DataTableText, Form, ListSection, QueryState, Select, Table, useCoreForm, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, RecordFacts, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -37,18 +37,24 @@ const severityTone = (v: "low" | "medium" | "high" | "critical"): "error" | "war
 const outcomeLabels = { passed: "合格", needs_review: "待复核", failed: "不合格" } as const;
 const activityLabels = { driving: "驾驶", work: "作业", rest: "休息" } as const;
 
+function safetyHomeActions() {
+  return [
+    { id: "public", kind: "navigate" as const, label: "公共场站安全", permissions: permit("transport-public:manage"), to: destination("resource-safety-list", { owner: "public", kind: "standard" }) }
+  ];
+}
+
 function SafetyHome() {
   const { can, navigate } = useSafetyNavigation();
-  return <CorePage actions={[
-    { id: "public", kind: "navigate", label: "公共场站安全", permissions: permit("transport-public:manage"), to: destination("resource-safety-list", { owner: "public", kind: "standard" }) }
-  ]}>
+  return <EnterpriseEntry pageId="resource-safety-list" render={id => <SafetyList kind="plan" direct={id} />}>
+    <CorePage actions={safetyHomeActions()}>
     {can("enterprise:read") ? <EnterprisePickerList
       actions={row => <RowAction onClick={() => navigate("resource-safety-list", { owner: row.id, kind: "plan" })}>进入安全维护</RowAction>}
       cardActions={(row, afterClose) => (
         <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("resource-safety-list", { owner: row.id, kind: "plan" }))}>进入安全维护</NativeButton>
       )}
     /> : <Alert type="info" title="按当前授权进入安全范围" description="企业目录须具有当前企业读取权限；公共场站资料从页头入口办理。" />}
-  </CorePage>;
+  </CorePage>
+  </EnterpriseEntry>;
 }
 
 function SafetyListPage() {
@@ -153,8 +159,8 @@ function buildSafetyCardView(
   };
 }
 
-function SafetyList({ kind }: { kind: SafetyKind }) {
-  const { params, navigate } = useSafetyNavigation(), enterpriseId = params.owner === "public" ? undefined : params.owner, { request, queryKey } = useCoreRequest();
+function SafetyList({ kind, direct }: { kind: SafetyKind; direct?: string }) {
+  const { params, navigate } = useSafetyNavigation(), owner = direct ?? params.owner, enterpriseId = owner === "public" ? undefined : owner, { request, queryKey } = useCoreRequest();
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState(""), [state, setState] = useState<string>();
   const key = [...queryKey, "safety-list", enterpriseId, kind, offset, limit, search, state];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
@@ -170,9 +176,9 @@ function SafetyList({ kind }: { kind: SafetyKind }) {
     { title: "操作", ...columnRole.actions(116), render: (_, row) => <RowActions><RowAction onClick={() => navigate("resource-safety-detail", { recordId: row.id })}>查看事实与办理</RowAction></RowActions> },
   ];
   return <CorePage title={safetyKindLabels[kind]}
-    view={<Tabs className="uxd-section-tabs" activeKey={kind} onChange={value => navigate("resource-safety-list", { owner: params.owner, kind: value })} items={options(safetyKindLabels).filter(item => enterpriseId || item.value !== "driver_work").map(item => ({ key: item.value, label: item.label }))} />}
-    actions={[{ id: "back", kind: "navigate", label: "选择安全范围", slot: "navigation", to: destination("resource-safety") },
-      { id: "new", kind: "navigate", label: `新增${safetyKindLabels[kind]}`, permissions: permit("resource-safety:manage"), emphasis: "primary", to: destination("resource-safety-edit", { owner: params.owner, kind, recordId: "new" }) }]}>
+    view={<Tabs className="uxd-section-tabs" activeKey={kind} onChange={value => navigate("resource-safety-list", { owner, kind: value })} items={options(safetyKindLabels).filter(item => enterpriseId || item.value !== "driver_work").map(item => ({ key: item.value, label: item.label }))} />}
+    actions={[...(direct ? safetyHomeActions() : [{ id: "back", kind: "navigate" as const, label: "选择安全范围", slot: "navigation" as const, to: destination("resource-safety") }]),
+      { id: "new", kind: "navigate", label: `新增${safetyKindLabels[kind]}`, permissions: permit("resource-safety:manage"), emphasis: "primary", to: destination("resource-safety-edit", { owner, kind, recordId: "new" }) }]}>
     <MultimodalList<SafetyRecord> query={query} queryKey={key} rowKey="id" caption={safetyKindLabels[kind]}
       cardView={buildSafetyCardView(kind, navigate)}
       pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}

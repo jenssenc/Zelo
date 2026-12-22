@@ -1,14 +1,14 @@
 /** 报表写入复用原操作账，审计只投影对象与修订，不复制企业账务。 */
-import { z } from "zod";
-import { EnterpriseSchema, Id, MultimodalError } from "../contracts";
+import { MultimodalError } from "../contracts";
 import { ReportingResultSchema, type ReportSnapshot } from "./contracts";
 import type { ReportingStoredReceipt } from "./ports";
-export const ReportingReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, reporting: ReportingResultSchema }).strict();
+export { ReportingReceiptSchema, type ReportingReceipt } from "./receipt-contracts";
 export function reportSnapshotReferences(value: ReportSnapshot) {
   const records = [...value.output.metrics.flatMap(metric => metric.rows), ...value.output.capacities, ...value.output.performance, ...value.output.modeRows,
     ...value.output.transferRows, ...value.output.trips, ...value.output.aggregates, value.output.orderComposition,
     ...value.output.trips.flatMap(trip => trip.consumption)];
-  return [...new Map(records.flatMap(row => row.references).map(reference => [`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`, reference])).values()];
+  // 原ID和版本可含分隔字符；必须按完整元组去重，否则可能漏核另一份来源的当前权限。
+  return [...new Map(records.flatMap(row => row.references).map(reference => [JSON.stringify([reference.enterpriseId, reference.kind, reference.id, reference.version]), reference])).values()];
 }
 export function assertReportSnapshotScope(value: ReportSnapshot, tenantId: string, enterpriseId: string) {
   if (value.tenantId !== tenantId || value.enterpriseId !== enterpriseId || value.output.scope.tenantId !== tenantId

@@ -1,7 +1,7 @@
 /** 下单选址消费原本人/组织地址簿；导航只携引用，完整资料每次复权读取，快照由保存事务产生。 */
 import { z } from "zod";
 import { ClientError, type ClientItem, type ClientPageRequest, type ClientRoute } from "@rental-os/platform-client-contracts";
-import { AddressBookCatalog, AddressBookReference, AddressDetail, AddressPage, AddressReference, type AddressSnapshot } from "../customer-profile/contracts";
+import { BookDirectoryPage, AddressBookReference, AddressDetail, AddressPage, AddressReference, type AddressSnapshot } from "../customer-profile/contracts";
 import { SaveDemand, type DemandPayload } from "./contracts";
 import { CustomerOrderDocument } from "./projections";
 import type { DemandAddressSelections, DemandAddressSnapshots } from "./address-selection";
@@ -73,10 +73,20 @@ export function createOrdersAddressClient({ read, prepare }: ProjectClientDepend
     if (!keysOf(kindOf(request)).includes(key)) throw new ClientError("unavailable"); return key;
   };
   const addressBooks: ClientRoute["load"] = async (request, scope, lifetime) => {
-    const kind = kindOf(request), key = selectedKey(request), catalog = AddressBookCatalog.parse(await read("/my/profile/address-books", scope, lifetime));
-    return { title: `选择${labels[key]}地址簿`, description: "先选地址，再填写本次需求；组织地址仍按当前客户成员关系读取。", emptyText: "当前没有可读地址簿。", items: catalog.books.map((book, index) => ({
-      id: String(index), title: book.label, destination: { routeId: ADDRESS_CLIENT_ROUTES.addressChoices, params: { ...params(request, kind), addressKey: key, book: JSON.stringify(book.reference) } }
-    })) };
+    const kind=kindOf(request), key=selectedKey(request);
+    const offset=z.number().int().min(0).max(1000000).parse(Number(request.params.bookOffset??0));
+    const page=BookDirectoryPage.parse(await read("/my/profile/address-directory",scope,lifetime,{offset,limit:20}));
+    // 地址簿页码不能成为后续地址列表的起点，已选的另一端地址只保留原引用。
+    const original={...params(request,kind),addressKey:key};
+    const choose=(book:AddressBookReference)=>({routeId:ADDRESS_CLIENT_ROUTES.addressChoices,
+      params:{...original,book:JSON.stringify(book)}});
+    const browse=(start:number)=>({routeId:ADDRESS_CLIENT_ROUTES.addressBooks,params:{...original,bookOffset:String(start)}});
+    const items:ClientItem[]=[{id:"personal",title:"本人地址簿",destination:choose({kind:"personal"})}];
+    for(const {reference,customerName,enterpriseName} of page.rows)items.push({
+      id:reference.enterpriseId+"-"+reference.customerId,title:customerName,detail:enterpriseName,destination:choose(reference)});
+    if(offset)items.push({id:"previous",title:"上一页组织",destination:browse(Math.max(0,offset-20))});
+    if(offset+20<page.total)items.push({id:"next",title:"下一页组织",destination:browse(offset+20)});
+    return {title:`选择${labels[key]}地址簿`,description:"先选地址，再填写本次需求；组织地址仍按当前客户成员关系读取。",emptyText:"当前没有可读地址簿。",items};
   };
   const addressChoices: ClientRoute["load"] = async (request, scope, lifetime) => {
     const kind = kindOf(request), key = selectedKey(request), book = AddressBookReference.parse(JSON.parse(request.params.book ?? "null"));

@@ -100,6 +100,16 @@ export async function procurementFeeIn(context: Context, plans: MultimodalTransp
   if (side === "supplier") return conflict("供应商应收须先核实本企业收费项及科目映射，不能沿用采购方内部计价配置");
   if (current.state !== "accepted") return undefined;
   const value = await originalAcceptance(context, current);
+  const fee = await acceptedProcurementLineIn(context, enterpriseId, value, source);
+  await assertCommission(context, plans, enterpriseId, current, side);
+  return fee && { ...fee, contractEffective: true };
+}
+
+/** 仅还原已核权的首次接受条款。取消后的历史对账也要核原价，不向费用办理提供合同生效结论。 */
+export async function acceptedProcurementLineIn(context: Context, enterpriseId: string, value: Commission,
+  source: FeeSourceReference): Promise<Omit<SettlementFeeFact, "contractEffective"> | undefined> {
+  if (source.kind !== "commission" || value.id !== source.id || value.enterpriseId !== enterpriseId
+    || value.tenantId !== context.access.tenantId || value.arrangement !== "delegated" || !value.supplier) return undefined;
   if (value.state !== "accepted" || !value.respondedAt || !value.respondedBy || !value.responseEvidence
     || !["platform", "external_evidence"].includes(value.responseMethod ?? "")) return undefined;
   const parties = value.procurementParties, terms = value.settlementTerms;
@@ -121,7 +131,6 @@ export async function procurementFeeIn(context: Context, plans: MultimodalTransp
   if (!order || order.tenantId !== value.tenantId || order.enterpriseId !== enterpriseId || order.kind !== "transport") return undefined;
   if (value.responseMethod === "external_evidence" && (!value.externalResponse || value.supplierEnterpriseId !== null)) return undefined;
   const hex = createHash("sha256").update(JSON.stringify(["multimodal-trade-v1", value.tenantId, source])).digest("hex");
-  await assertCommission(context, plans, enterpriseId, current, side);
   return { tenantId: value.tenantId, enterpriseId, source, business: { kind: "transport", id: value.orderId }, direction: "payable",
     counterpartyId: supplier.directoryPartyId, tradeId: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`,
     buyer: { kind: "organization", enterpriseId: buyer.enterpriseId, directoryPartyId: null, legalName: buyer.legalName, registrationCode: buyer.registrationCode, revision: buyer.revision },
@@ -129,7 +138,7 @@ export async function procurementFeeIn(context: Context, plans: MultimodalTransp
       legalName: supplier.legalName, registrationCode: supplier.registrationCode, revision: supplier.revision },
     segmentId: value.segmentId, waybillId: null, jobId: null, billing: line, benefits: null, amounts: line.amounts, amountAuthority: "core_calculation",
     amountEvidence: value.responseEvidence, occurredAt: value.externalResponse?.signedAt ?? value.respondedAt,
-    dueAt: due[0].dueAt, evidence: value.responseEvidence, contractEffective: true, project: financialProjectSnapshot(order) };
+    dueAt: due[0].dueAt, evidence: value.responseEvidence, project: financialProjectSnapshot(order) };
 }
 
 /** 供应商核准依据复用同一委托授权和首次接受历史，避免另建不同的采购权威。 */

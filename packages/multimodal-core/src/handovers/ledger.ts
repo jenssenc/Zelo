@@ -11,6 +11,7 @@ import type { HandoversWorkflow } from "./context";
 import { ProjectTransferHandoverSchema } from "../transport-plans/project-handover-contracts";
 import { ReverseHandoverCargoTransactions } from "./reverse-ledger";
 import { inspectProjectCargoIn } from "./project-quality/ledger";
+import { assertManifestLine, isWholeBoxLine } from "./whole-box-transfer";
 
 export class HandoverCargoTransactions {
   private readonly reverse: ReverseHandoverCargoTransactions;
@@ -50,7 +51,8 @@ export class HandoverCargoTransactions {
     for (const line of handover.lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
       if (!position || position.reverseCustody || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("交出数量须来自原普通到达保管，逆向交接须给出原上下段依据");
-      this.measure(position, line.quantity, line.measurement, handover.occurredAt);
+      if (isWholeBoxLine(handover, line.positionId)) assertManifestLine(line.measurement, handover.occurredAt, this.workflow.clock());
+      else this.measure(position, line.quantity, line.measurement, handover.occurredAt);
       if (compare(positive(line.quantity, position.unit), positionAvailability(position, facts.reservations, facts.holds).free) > 0) planConflict("本次交出量超过尚未交接且未冻结的保管量");
       const hold = this.hold(context, order, position, line.quantity, handover.id, "原交接已提交，待对方确认"); holdIds.push(hold.id);
       changes.push({ kind: "hold", value: hold }, { kind: "position", value: { ...position, ...this.stamp(context, order, position) } });
@@ -74,6 +76,9 @@ export class HandoverCargoTransactions {
   async confirmIn(context: HandoversContext, order: Order, handover: Handover, accepted: HandoverAcceptedLine[], operationId: string, occurredAt: string, evidence: string) {
     if (handover.reverseTransfer) return this.reverse.confirmIn(context, handover, accepted, operationId, occurredAt, evidence);
     if (order.projectScope) return this.workflow.projects().handovers.confirmIn(context, handover.receiverEnterpriseId, ProjectTransferHandoverSchema.parse(handover), accepted, operationId, occurredAt, evidence);
+    const direct = handover.directTarget;
+    if (direct && (handover.stationStayId || !handover.wholeBoxTransfer || handover.wholeBoxTransfer.sharedArrival
+      || handover.wholeBoxTransfer.boxes.some(box => !box.received))) planConflict("普通合同直转须有完整双签原箱及实装依据");
     if (accepted.length !== handover.lines.length || new Set(accepted.map(value => value.positionId)).size !== accepted.length) planConflict("须逐项确认本次交出位置，不能遗漏或重复");
     await context.store.transportPlans.lockPositions(handover.lines.map(value => value.positionId)); const facts = await this.facts(context, order), changes: PlanRecord[] = [], from: CargoMovement["from"] = [], to: CargoMovement["to"] = [], holdIds: string[] = [];
     for (const line of handover.lines) {
@@ -83,11 +88,13 @@ export class HandoverCargoTransactions {
       const received = decimal(actual.acceptedQuantity), difference = subtract(decimal(line.quantity), received);
       if (compare(difference, exact(0n)) < 0) planConflict("超收不能凭交接扩大合同，须先沿异常核实来源");
       if (compare(difference, exact(0n)) !== 0 && actual.difference === "none") planConflict("实收短少须保留差异类别和依据");
-      this.measure(position, actual.acceptedQuantity, actual.measurement, occurredAt);
+      if (isWholeBoxLine(handover, line.positionId)) assertManifestLine(actual.measurement, occurredAt, this.workflow.clock());
+      else this.measure(position, actual.acceptedQuantity, actual.measurement, occurredAt);
       if (compare(received, exact(0n)) > 0) {
         positive(actual.acceptedQuantity, position.unit);
         const target: CargoPosition = { ...this.stamp(context, order), state: "recorded", batchId: position.batchId, lineId: position.lineId,
-          unit: position.unit, quantity: actual.acceptedQuantity, location: { kind: "node", node: handover.node } };
+          unit: position.unit, quantity: actual.acceptedQuantity,
+          location: direct ? { kind: "waybill", waybillId: direct.waybillId, phase: "loaded" } : { kind: "node", node: handover.node } };
         changes.push({ kind: "position", value: target });
         from.push({ positionId: position.id, batchId: position.batchId, lineId: position.lineId, unit: position.unit, quantity: actual.acceptedQuantity });
         to.push({ positionId: target.id, batchId: target.batchId, lineId: target.lineId, unit: target.unit, quantity: target.quantity });

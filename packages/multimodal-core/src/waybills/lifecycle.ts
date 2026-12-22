@@ -11,11 +11,13 @@ import { AssignWaybill, LoadWaybill, SaveWaybill, TripOccurrence, WaybillAction,
 import type { WaybillsContext } from "./ports";
 import { waybillDenied, waybillOperationFingerprint, WaybillsWorkflow, type WaybillBasis } from "./context";
 import { WaybillResources } from "./resources";
+import { assertBoxLoadIn, placeDirectBoxes, type DirectMeasuredBox } from "./box-capacity";
 import { assertRailwayCancellation, assertRailwayTransportIn, railwayRestorationIn } from "./rail-requests/gates";
 import { allocateRailwayGoodsIn, restoreRailwayGoodsIn } from "./rail-requests/cargo";
 import type { ConfirmProjectDirectTransfer } from "../handovers/direct-transfer-contracts";
 
 interface DirectLoadSources { handovers: { id: string; revision: number }[]; positionIds: string[]; publish(): Promise<void> }
+interface DirectBoxTransfer { measured: DirectMeasuredBox[]; apply(): Promise<DirectLoadSources> }
 
 export class WaybillLifecycle {
   readonly cargo: CargoExecutionTransactions;
@@ -182,8 +184,10 @@ export class WaybillLifecycle {
         : scope.reverse ? await workflow.reverses().reverseExecution.reserveIn(context, enterpriseId, scope.reverse.reference, id, command.allocations, command.evidence)
         : scope.project ? await workflow.projects().execution.reserveIn(context, enterpriseId, scope.project.reference, id, command.allocations, command.evidence)
         : await this.cargo.reserveIn(this.cargoContext(context), scope.order, scope.plan, previous.segmentId, id, command.allocations, command.evidence);
-      const capacities = await this.resources.reserveCargoIn(context, previous, trip, command.capacities, command.evidence, command.operationId, command.bookingId, command.railwayAllocationOperationId), now = workflow.clock().toISOString();
+      const capacities = await this.resources.reserveCargoIn(context, previous, trip, command.capacities, command.evidence, command.operationId, command.bookingId, command.railwayAllocationOperationId, command.boxPlacements),
+        boxCapacityTargets = command.capacities.filter(value => value.unit === "teu").map(value => value.target), now = workflow.clock().toISOString();
       const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "planned", tripId: trip.id,
+        ...(boxCapacityTargets.length && { boxCapacityTargets }),
         cargoReservationIds: reservations.map(value => value.id), assignedAt: now, acceptedBy: context.access.userId, acceptedAt: now, evidence: command.evidence };
       if (railway) value.railwayBookingId = railway.booking.id;
       await context.store.waybills.save({ kind: "waybill", value }, previous.revision);
@@ -230,11 +234,15 @@ export class WaybillLifecycle {
     if (Date.parse(occurrence.occurredAt) > Date.parse(now) || previous && Date.parse(occurrence.occurredAt) < Date.parse(previous.occurredAt)) planConflict("实际运输事件不能在未来或早于原执行事实，迟到更正须沿原异常流程");
     return { ...occurrence, action, recordedAt: now };
   }
-  private async inspectLoadingIn(context: WaybillsContext, previous: Waybill, trip: Trip, command: Pick<ConfirmProjectDirectTransfer, "occurrence" | "measurements">) {
+  private async inspectLoadingIn(context: WaybillsContext, previous: Waybill, trip: Trip, command: Pick<ConfirmProjectDirectTransfer, "occurrence" | "measurements">, sealed = false) {
     const { workflow } = this;
     if (trip.state !== "scheduled") planConflict("原趟次已经发运或不可装载");
     if (Date.parse(command.occurrence.occurredAt) < Date.parse(trip.loadFrom) || Date.parse(command.occurrence.occurredAt) > Date.parse(trip.departureAt)) planConflict("实际装载不在原趟次安排内，须先办理真实调整");
     await this.resources.checkTripIn(context, trip, true, true);
+    if (sealed) {
+      if (command.measurements.length) planConflict("未开箱换装使用整箱实测，不能把箱内清单当逐件装载计量");
+      return this.occurrence(previous, "load", command.occurrence);
+    }
     if (new Set(command.measurements.map(value => value.lineId)).size !== command.measurements.length || command.measurements.length !== previous.cargo.length) planConflict("装载须逐行提供唯一真实计量");
     for (const line of previous.cargo) {
       const measured = command.measurements.find(value => value.lineId === line.lineId)?.measurement;
@@ -246,35 +254,50 @@ export class WaybillLifecycle {
   }
 
   /** 交接域在外层原事务核双方实收；本域仅以本次真实保管、原容量和唯一装载收据落账。 */
-  async loadDirectIn(context: WaybillsContext, enterpriseId: string, command: ConfirmProjectDirectTransfer, transferIn: (previous: Waybill) => Promise<DirectLoadSources>) {
+  async loadDirectIn(context: WaybillsContext, enterpriseId: string, command: ConfirmProjectDirectTransfer, transferIn: (previous: Waybill) => Promise<DirectLoadSources>,
+    prepareBoxesIn?: (previous: Waybill, trip: Trip) => Promise<DirectBoxTransfer>) {
     const { workflow } = this, query = command.target;
     await workflow.enterprise(context, enterpriseId, "waybills:manage", true, true);
     return workflow.changeIn(context, enterpriseId, "waybills:execute", "load_waybill", query.waybillId, command, true, async context => {
       const previous = await workflow.get(context, "waybill", query.waybillId), trip = await workflow.get(context, "trip", query.tripId);
       expectPlanRevision(previous, query.expectedRevision); expectPlanRevision(trip, query.expectedTripRevision);
       const scope = await this.assignmentScope(context, enterpriseId, previous, trip);
-      if (!scope.project || scope.reverse || !scope.project.flow.sources.length || previous.directLoad
-        || previous.cargo.some(line => line.containerIds.length || line.containerType !== null || line.unit === "container"))
-        return planConflict("直接装载须沿原项目下段散货运单及真实前序");
+      const sealed = !scope.project;
+      if (scope.reverse || previous.directLoad || sealed && (!prepareBoxesIn || !command.sealedBoxes?.length
+        || previous.cargo.some(line => !line.containerType || !line.containerIds.length))
+        || !sealed && (!scope.project!.flow.sources.length || command.sealedBoxes || query.boxPlacements
+          || previous.cargo.some(line => line.containerIds.length || line.containerType !== null || line.unit === "container")))
+        return planConflict("直接装载须沿原项目散货或普通合同完整在箱的真实前序");
       if (previous.railwayService === "bulk_request" || query.railwayAllocationOperationId)
         return planConflict("铁路大宗须沿原请车货物预留、转配和实装依据办理");
       await this.quantities(context, previous);
-      const occurrence = await this.inspectLoadingIn(context, previous, trip, command);
-      const reserved = await this.resources.reserveCargoIn(context, previous, trip, query.capacities, command.evidence, command.operationId, query.bookingId);
-      const sources = await transferIn(previous), positions = (await context.store.transportPlans.projects.records(scope.project.project.id, "position"))
+      const occurrence = await this.inspectLoadingIn(context, previous, trip, command, sealed);
+      const transfer = sealed ? await prepareBoxesIn!(previous, trip) : undefined,
+        placed = transfer ? placeDirectBoxes(trip, query.capacities, transfer.measured, query.boxPlacements) : undefined,
+        boxCapacityTargets = placed ? query.capacities.filter(row => row.unit === "teu").map(row => row.target) : undefined;
+      const reserved = await this.resources.reserveCargoIn(context, previous, trip, query.capacities, command.evidence, command.operationId, query.bookingId,
+        undefined, query.boxPlacements, placed);
+      const sources = transfer ? await transfer.apply() : await transferIn(previous);
+      const positions = (scope.project ? await context.store.transportPlans.projects.records(scope.project.project.id, "position")
+        : await context.store.transportPlans.records(previous.orderId, "position"))
         .filter(row => row.location.kind === "waybill" && row.location.waybillId === previous.id && row.location.phase === "loaded" && row.quantity !== "0");
       const selected = new Set(sources.positionIds);
       if (!sources.handovers.length || !selected.size || selected.size !== sources.positionIds.length || selected.size !== positions.length
-        || positions.some(row => !selected.has(row.id) || row.tenantId !== previous.tenantId || row.contractId !== previous.orderId || row.sourceFlowId !== previous.flowId
-          || row.custodianEnterpriseId !== enterpriseId || !previous.cargo.some(line => line.lineId === row.lineId && line.unit === row.unit))
+        || positions.some(row => !selected.has(row.id) || row.tenantId !== previous.tenantId
+          || ("projectId" in row ? sealed || row.contractId !== previous.orderId || row.sourceFlowId !== previous.flowId || row.custodianEnterpriseId !== enterpriseId
+            : !sealed || row.orderId !== previous.orderId || row.enterpriseId !== previous.enterpriseId || row.reverseCustody)
+          || !previous.cargo.some(line => line.lineId === row.lineId && line.unit === row.unit))
         || previous.cargo.some(line => compare(sumQuantity(positions.filter(row => line.lineId === row.lineId && line.unit === row.unit), row => row.quantity), decimal(line.quantity)) !== 0))
         planConflict("双方实际移入的保管量须在下段运单逐行完整对平");
-      const capacities = await this.resources.setCapacityStateIn(context, { waybillId: previous.id }, "occupied", command.evidence);
+      const capacities = await this.resources.setCapacityStateIn(context, { waybillId: previous.id, ...(sealed ? { tripId: trip.id } : {}) }, "occupied", command.evidence,
+        undefined, boxCapacityTargets);
       capacities.push(...await this.resources.setCapacityStateIn(context, { tripId: trip.id, physicalOnly: true }, "occupied", command.evidence));
       const now = workflow.clock().toISOString();
       const value = WaybillSchema.parse({ ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "loaded", tripId: trip.id,
         assignedAt: now, acceptedBy: context.access.userId, acceptedAt: now, loadedAt: occurrence.occurredAt, custodyPositionIds: sources.positionIds,
-        directLoad: { operationId: command.operationId, tripRevision: trip.revision, handovers: sources.handovers },
+        ...(boxCapacityTargets ? { boxCapacityTargets } : {}),
+        directLoad: { operationId: command.operationId, tripRevision: trip.revision, handovers: sources.handovers,
+          ...(placed ? { wholeBoxes: placed.map(({ container, carrier, grossKg, volumeM3 }) => ({ container, carrier, grossKg, volumeM3 })) } : {}) },
         loadingMeasurements: command.measurements, occurrences: [...previous.occurrences, occurrence], evidence: command.evidence });
       await context.store.waybills.save({ kind: "waybill", value }, previous.revision);
       // 趟次关联新增了已实装运单，和并行发运争同一趟次修订，后提交一方重新读取。
@@ -299,12 +322,13 @@ export class WaybillLifecycle {
       await workflow.dependencies.handovers.assertLoadIn(context, previous, command.occurrence.occurredAt);
       if (!workflow.dependencies.containers) planConflict("原箱货参加者尚未接入，不能核实本次实装货物");
       await workflow.dependencies.containers!.assertLoadIn(context, previous, command.occurrence.occurredAt);
+      await assertBoxLoadIn(context, previous, trip, command.occurrence.occurredAt);
       const custody = scope.reverse ? await workflow.reverses().reverseExecution.loadIn(context, enterpriseId, scope.reverse.reference, id, previous.revision + 1,
         previous.cargoReservationIds, command.operationId, command.occurrence.occurredAt, command.evidence)
         : scope.project ? await workflow.projects().execution.loadIn(context, enterpriseId, scope.project.reference, id, previous.revision + 1,
         previous.cargoReservationIds, command.operationId, command.occurrence.occurredAt, command.evidence)
         : await this.cargo.loadIn(this.cargoContext(context), scope.order, id, previous.revision + 1, previous.cargoReservationIds, command.operationId, command.occurrence.occurredAt, command.evidence);
-      const capacities = await this.resources.setCapacityStateIn(context, { waybillId: id }, "occupied", command.evidence);
+      const capacities = await this.resources.setCapacityStateIn(context, { waybillId: id, tripId: trip.id }, "occupied", command.evidence, undefined, previous.boxCapacityTargets);
       capacities.push(...await this.resources.setCapacityStateIn(context, { tripId: trip.id, physicalOnly: true }, "occupied", command.evidence));
       const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "loaded", loadedAt: command.occurrence.occurredAt,
         custodyPositionIds: custody.map(value => value.id), loadingMeasurements: command.measurements, occurrences: [...previous.occurrences, occurrence], evidence: command.evidence };
@@ -326,8 +350,9 @@ export class WaybillLifecycle {
       else if (scope.project) await workflow.projects().execution.unloadIn(context, enterpriseId, scope.project.reference, id, previous.revision + 1, command.operationId, command.occurrence.occurredAt, command.evidence);
       else await this.cargo.unloadIn(this.cargoContext(context), scope.order, id, previous.revision + 1, command.operationId, command.occurrence.occurredAt, command.evidence);
       if (booking) await restoreRailwayGoodsIn(this, context, scope, booking, id, previous.cargoReservationIds, command.evidence);
-      const capacities = await this.resources.setCapacityStateIn(context, { waybillId: id }, "released", command.evidence, command.operationId);
-      const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: "draft", tripId: null, loadedAt: null,
+      const capacities = await this.resources.setCapacityStateIn(context, { waybillId: id, tripId: trip.id }, "released", command.evidence, command.operationId, previous.boxCapacityTargets);
+      const { boxCapacityTargets: _boxCapacityTargets, ...unloaded } = previous;
+      const value: Waybill = { ...unloaded, ...workflow.stamp(context, previous.enterpriseId, previous), state: "draft", tripId: null, loadedAt: null,
         cargoReservationIds: [], custodyPositionIds: [], loadingMeasurements: [], assignedAt: null, acceptedBy: null, acceptedAt: null, occurrences: [...previous.occurrences, occurrence], evidence: command.evidence };
       await context.store.waybills.save({ kind: "waybill", value }, previous.revision);
       await this.resources.bookingEventsIn(context, capacities, command.operationId, "booking_restored", command.evidence);
@@ -348,7 +373,8 @@ export class WaybillLifecycle {
         else if (scope.project) await workflow.projects().execution.releaseIn(context, enterpriseId, scope.project.reference, id, previous.cargoReservationIds, command.evidence);
         else await this.cargo.releaseIn(this.cargoContext(context), scope.order, id, previous.cargoReservationIds, command.evidence);
         if (booking) await restoreRailwayGoodsIn(this, context, scope, booking, id, previous.cargoReservationIds, command.evidence);
-        records.push(...await this.resources.setCapacityStateIn(context, { waybillId: id }, "released", command.evidence, command.operationId));
+        records.push(...await this.resources.setCapacityStateIn(context, { waybillId: id, ...(previous.tripId && { tripId: previous.tripId }) },
+          "released", command.evidence, command.operationId, previous.boxCapacityTargets));
       }
       const value: Waybill = { ...previous, ...workflow.stamp(context, previous.enterpriseId, previous), state: remove ? "deleted" : "cancelled", evidence: command.evidence };
       await context.store.waybills.save({ kind: "waybill", value }, previous.revision);

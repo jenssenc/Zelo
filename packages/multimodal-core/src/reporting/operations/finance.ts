@@ -2,6 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import { invoiceBookDocumentSource } from "../../invoices/documents";
+import { readChargeDue } from "../../settlements/charge-due";
 import type { ReportingStore } from "../ports";
 import type { MultimodalReportingService } from "../service";
 import type { OperationsAccess, OperationsSources } from "./service";
@@ -25,10 +26,14 @@ export async function financeOperationsPage(store: ReportingStore, access: Opera
       sourceUpdatedAt: rows.length ? rows.map(value => value.sourceUpdatedAt!).sort().at(-1)! : null, missing: [] });
   }
   switch (dataset) {
-    case "charges": return page(() => store.settlements.charges(enterpriseId, pageQuery), () => store.settlements.charge(enterpriseId, recordId!), value => row(value, value.state,
-      { name: value.chargeName, business_kind: value.business.kind, business_id: value.business.id, project_id: value.project?.projectId ?? null,
+    case "charges": return page(() => store.settlements.charges(enterpriseId, pageQuery), () => store.settlements.charge(enterpriseId, recordId!), async value => {
+      if (value.tenantId !== access.tenantId || value.enterpriseId !== enterpriseId) throw new MultimodalError("denied", "原财务对象不在当前企业");
+      const due = await readChargeDue(store.settlements, value);
+      const stamp = due && Date.parse(due.createdAt) > Date.parse(value.updatedAt) ? { ...value, updatedAt: due.createdAt } : value;
+      return row(stamp, value.state, { name: value.chargeName, business_kind: value.business.kind, business_id: value.business.id, project_id: value.project?.projectId ?? null,
         direction: value.direction, counterparty_id: value.counterpartyId, currency: value.currency, amount: value.amounts.gross, net: value.amounts.net,
-        tax: value.amounts.tax, due_at: value.dueAt, source_version: value.sourceFingerprint }));
+        tax: value.amounts.tax, due_at: due?.dueAt ?? value.dueAt, source_version: value.sourceFingerprint }, due ? { charge: value, due } : value);
+    });
     case "movements": return page(() => store.settlements.movements(enterpriseId, pageQuery), () => store.settlements.movement(enterpriseId, recordId!), value => row(value, value.state,
       { direction: value.kind, business_kind: value.business?.kind ?? null, business_id: value.business?.id ?? null, counterparty_id: value.counterpartyId,
         currency: value.currency, amount: value.amount, occurred_at: value.occurredAt }));

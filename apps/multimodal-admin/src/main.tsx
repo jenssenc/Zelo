@@ -13,7 +13,7 @@ import manifest from "virtual:core-manifest";
 const registered = registerCoreAdminPages([{ manifest, contribution: createMultimodalAdmin() }]);
 if (!registered.ok) throw new Error(registered.issues.map(issue => `${issue.field}: ${issue.message}`).join("\n"));
 const session = createBrowserAdminSession({ baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api", storageKey: "zelo:multimodal-admin" });
-const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages: registered.pages });
+const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages: registered.pages, initialPage: {coreId: "multimodal", pageId: "my-business"} });
 applyMotionPreference(); MotionGlobalConfig.skipAnimations = isMotionReduced();
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
 if (import.meta.hot) import.meta.hot.dispose(() => session.dispose());

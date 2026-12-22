@@ -4,13 +4,14 @@ import { z } from "zod";
 import { EnterpriseSchema, Id, MultimodalError, PlatformId } from "../contracts";
 import { BillingMoney } from "../billing/contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
+import { multimodalSql as mmSql } from "../postgres-sql";
 import type { ReportingAccess, ReportingSources, ReportingStore } from "../reporting/ports";
 import { ReportReference, type ReportReference as Reference } from "../reporting/contracts";
 import { AdjustCharge, ChargeAdjustmentSchema, ChargeSchema, PostChargeAdjustment, SetDeductibleTax, SettlementResultSchema, type Charge, type ChargeAdjustment } from "./contracts";
 import { chargeAmounts, moneyCents, settlementConflict } from "./ledger";
-import type { SettlementStoredReceipt } from "./ports";
-import { multimodalSql as mmSql } from "../postgres-sql";
-
+import type { SettlementContext, SettlementContextRunner } from "./context";
+import type { SettlementAccess, SettlementStore, SettlementStoredReceipt } from "./ports";
+import { assertSettlementReceiptAuthority } from "./receipt-authority";
 
 const common = { tenantId: PlatformId, enterpriseId: Id, chargeId: Id, chargeRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/), sourceUpdatedAt: z.string().datetime().nullable() };
@@ -35,39 +36,37 @@ type HistoryEntry = { receipt: SettlementStoredReceipt; value: Charge; adjustmen
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
-export function createChargeHistoryReportingSources(options: ChargeHistorySourceOptions): Pick<ReportingSources, "reference"> & { costTaxBasis: CostTaxBasisReader } {
-  const identity = (store: ReportingStore, access: ReportingAccess) => {
+function chargeHistoryReaders<Store extends SettlementStore | ReportingStore, Access extends SettlementAccess | ReportingAccess>(options: {
+  nativeIn(store: Store, access: Access): MultimodalSqlTransaction;
+  assertAccess(access: Access): void;
+  assertChargeIn(store: Store, access: Access, charge: Charge): Promise<void>;
+  assertReceiptIn(store: Store, access: Access, receipt: SettlementStoredReceipt): Promise<void>;
+}) {
+  const identity = (store: Store, access: Access) => {
     const principal = access.principal;
-    if (!principal || principal.audience !== "operator" || principal.subjectId !== access.userId || principal.tenantId !== access.tenantId
-      || !access.operationsRead && !access.reportingPermissions?.includes("reporting:read"))
-      throw new MultimodalError("denied", "费用历史须沿当前获权报表主体读取");
+    if (!principal || principal.audience !== "operator" || principal.subjectId !== access.userId || principal.tenantId !== access.tenantId)
+      throw new MultimodalError("denied", "费用历史须沿当前获权主体读取");
+    options.assertAccess(access);
     const native = options.nativeIn(store, access);
     if (!native || "$transaction" in native || typeof native.$queryRaw !== "function")
       throw new MultimodalError("denied", "费用历史只能参加原Native读取");
     return native;
   };
-  const authorize = async (store: ReportingStore, access: ReportingAccess, value: Charge) => {
-    const reference = ReportReference.parse({ enterpriseId: value.enterpriseId, kind: "charge", id: value.id, version: String(value.revision) });
-    const current = await options.referenceIn(store, access, reference);
-    if (!current || current.tenantId !== access.tenantId || current.enterpriseId !== value.enterpriseId || !same(current.reference, reference))
-      throw new MultimodalError("denied", "当前身份不可读取原费用范围或当前版本");
-    return current;
-  };
-  const currentCharge = async (store: ReportingStore, access: ReportingAccess, enterpriseId: string, id: string) => {
+  const currentCharge = async (store: Store, access: Access, enterpriseId: string, id: string) => {
     Id.parse(enterpriseId); Id.parse(id);
     const raw = await store.settlements.charge(enterpriseId, id);
     if (!raw) return;
     const value = ChargeSchema.parse(raw);
     if (value.id !== id || value.tenantId !== access.tenantId || value.enterpriseId !== enterpriseId)
       throw new MultimodalError("denied", "费用历史越出当前租户或企业");
-    await authorize(store, access, value); return value;
+    await options.assertChargeIn(store, access, value); return value;
   };
-  const unchanged = async (store: ReportingStore, access: ReportingAccess, value: Charge, native: MultimodalSqlTransaction) => {
+  const unchanged = async (store: Store, access: Access, value: Charge, native: MultimodalSqlTransaction) => {
     if (!Object.is(identity(store, access), native)) throw new MultimodalError("denied", "费用历史读取已切换原Native");
     const current = await currentCharge(store, access, value.enterpriseId, value.id);
     if (!current || !same(current, value)) settlementConflict("原费用已变化，请重新读取历史及抵扣依据");
   };
-  const history = async (store: ReportingStore, access: ReportingAccess, value: Charge, native: MultimodalSqlTransaction) => {
+  const history = async (store: Store, access: Access, value: Charge, native: MultimodalSqlTransaction) => {
     const entries: HistoryEntry[] = [], seen = new Set<string>(); let total: number | undefined;
     for (let offset = 0; ; offset += 100) {
       const rows = await native.$queryRaw<Array<{ operationId: string | null; total: number | bigint }>>(mmSql`
@@ -117,7 +116,8 @@ export function createChargeHistoryReportingSources(options: ChargeHistorySource
   const baseMatches = (left: Charge, right: Charge) => left.sourceFingerprint === right.sourceFingerprint && left.tradeId === right.tradeId
     && same(left.business, right.business) && same(left.source, right.source) && left.counterpartyId === right.counterpartyId && left.direction === right.direction;
 
-  const costTaxBasis: CostTaxBasisReader = async (store, access, charge, adjustments, cutoff) => {
+  const costTaxBasis = async (store: Store, access: Access, charge: Charge,
+    adjustments: readonly ChargeAdjustment[], cutoff: string): Promise<CostTaxBasis> => {
     const native = identity(store, access), value = await currentCharge(store, access, charge.enterpriseId, charge.id);
     if (!value || !same(value, ChargeSchema.parse(charge)) || value.direction !== "payable") return settlementConflict("抵扣依据须引用当前原采购费用");
     const at = Date.parse(cutoff); if (!Number.isFinite(at)) settlementConflict("抵扣依据截止时点不可核");
@@ -132,7 +132,9 @@ export function createChargeHistoryReportingSources(options: ChargeHistorySource
     const confirmations = entries.filter(entry => entry.adjustment === null && entry.value.state === "confirmed" && entry.value.deductibleTax !== null
       && entry.value.taxEvidence === entry.evidence && entry.value.deductibleTax === value.deductibleTax && entry.value.taxEvidence === value.taxEvidence
       && requestMatches(entry, "settlements:confirm", `cost-tax:${value.id}`, SetDeductibleTax.parse({ operationId: entry.receipt.operationId,
-        expectedRevision: entry.value.revision - 1, deductibleTax: entry.value.deductibleTax, evidence: entry.evidence })));
+        expectedRevision: entry.value.revision - 1, deductibleTax: entry.value.deductibleTax, evidence: entry.evidence,
+        ...(entry.receipt.settlement?.kind === "charge" && entry.receipt.settlement.deductionBasis
+          ? { invoiceEvidence: entry.receipt.settlement.deductionBasis.references } : {}) })));
     confirmations.sort((left, right) => right.value.revision - left.value.revision || left.receipt.operationId.localeCompare(right.receipt.operationId));
     const confirmation = confirmations[0], covered: Array<HistoryEntry & { adjustment: ChargeAdjustment }> = [], missing: string[] = [];
     if (!confirmation) missing.push("未取得与当前抵扣金额及依据一致的原确认收据");
@@ -166,6 +168,44 @@ export function createChargeHistoryReportingSources(options: ChargeHistorySource
       : CostTaxBasisSchema.parse({ ...commonValue, status: "incomplete", deductibleTax: null, confirmationOperationId: null, confirmationRevision: null, missing: [...new Set(missing)].slice(0, 50) });
   };
 
+  return { costTaxBasis, identity, currentCharge, history, unchanged };
+}
+
+/** 财务核准与报表复用同一抵扣收据验证，权限分别由原入口核定。 */
+export function readSettlementCostTaxBasisIn(runner: SettlementContextRunner, context: SettlementContext,
+  nativeIn: (context: SettlementContext) => MultimodalSqlTransaction, charge: Charge, adjustments: readonly ChargeAdjustment[], cutoff: string) {
+  const { costTaxBasis } = chargeHistoryReaders<SettlementStore, SettlementAccess>({
+    nativeIn: () => nativeIn(context),
+    assertAccess(access) {
+      if (access !== context.access || access.supervisionRead || access.operationsRead)
+        throw new MultimodalError("denied", "抵扣核对须使用当前本企业财务身份");
+    },
+    async assertChargeIn(store, access, value) {
+      if (store !== context.store || access !== context.access || value.enterpriseId !== context.enterprise.id)
+        throw new MultimodalError("denied", "抵扣核对越出原企业事务");
+      await runner.authorize(context, "settlements:read");
+      await assertSettlementReceiptAuthority(context, runner.sources, { kind: "charge", value, adjustment: null, evidence: value.evidence });
+    },
+    assertReceiptIn: (store, access, receipt) => runner.assertReceipt(store, access, receipt)
+  });
+  return costTaxBasis(context.store, context.access, charge, adjustments, cutoff);
+}
+
+export function createChargeHistoryReportingSources(options: ChargeHistorySourceOptions): Pick<ReportingSources, "reference"> & { costTaxBasis: CostTaxBasisReader } {
+  const { costTaxBasis, identity, currentCharge, history, unchanged } = chargeHistoryReaders<ReportingStore, ReportingAccess>({
+    nativeIn: options.nativeIn,
+    assertAccess(access) {
+      if (!access.operationsRead && !access.reportingPermissions?.includes("reporting:read"))
+        throw new MultimodalError("denied", "费用历史须沿当前获权报表主体读取");
+    },
+    async assertChargeIn(store, access, value) {
+      const reference = ReportReference.parse({ enterpriseId: value.enterpriseId, kind: "charge", id: value.id, version: String(value.revision) });
+      const current = await options.referenceIn(store, access, reference);
+      if (!current || current.tenantId !== access.tenantId || current.enterpriseId !== value.enterpriseId || !same(current.reference, reference))
+        throw new MultimodalError("denied", "当前身份不可读取原费用范围或当前版本");
+    },
+    assertReceiptIn: options.assertReceiptIn
+  });
   return { costTaxBasis, async reference(store, access, reference: Reference) {
     if (reference.kind !== "charge") return options.referenceIn(store, access, reference);
     const native = identity(store, access), current = await currentCharge(store, access, reference.enterpriseId, reference.id);

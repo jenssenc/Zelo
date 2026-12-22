@@ -34,7 +34,8 @@ export function customerPrepaidRecord(input: Carryover): CustomerPrepaidRecord {
 }
 export function customerPrepaidAssessment(input: Assessment): CustomerPrepaidAssessment {
   const { finalBasis, ...value } = PrepaidAssessment.parse(input);
-  return CustomerPrepaidAssessment.parse({ ...value, finalGross: finalBasis?.finalGross ?? null, refundReady: value.status === "ready" && Boolean(finalBasis?.refundSourceId) });
+  return CustomerPrepaidAssessment.parse({ ...value, finalGross: finalBasis?.complete ? finalBasis.finalGross : null,
+    refundReady: value.status === "ready" && !!finalBasis?.complete && Boolean(finalBasis.refundSourceId) });
 }
 export function customerPrepaidReceipt(input: Receipt): CustomerPrepaidReceipt {
   const value = PrepaidReceipt.parse(input);

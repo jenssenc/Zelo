@@ -7,7 +7,8 @@ import { BusinessReference, MoneyMovementSchema, SettlementId } from "../contrac
 const Fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
 export const RefundApprovalReference = z.string().trim().min(1).max(160);
 export const ConfirmRefundChangeApproval = z.object({ operationId: SettlementId, allocationId: SettlementId, decisionReference: RefundApprovalReference,
-  maximumAmount: BillingMoney, sourceFingerprint: Fingerprint, reason: z.string().trim().min(1).max(300), evidence: BillingEvidence }).strict();
+  maximumAmount: BillingMoney, sourceFingerprint: Fingerprint, reason: z.string().trim().min(1).max(300), evidence: BillingEvidence,
+  creditAdjustmentId: SettlementId.optional() }).strict();
 const approval = ConfirmRefundChangeApproval.extend({ id: SettlementId, tenantId: PlatformId, enterpriseId: SettlementId,
   movementId: SettlementId, movementRevision: Revision, account: MoneyMovementSchema.shape.accountSnapshot,
   business: BusinessReference, chargeId: SettlementId, chargeRevision: Revision, approvedBy: PlatformId, approvedAt: z.string().datetime() }).strict();
@@ -16,10 +17,14 @@ export const RefundChangeApproval = z.union([approval.extend({ customerId: Settl
   approval.extend({ movementKind: z.literal("payment"), supplierId: SettlementId }).strict()]);
 export type RefundChangeApproval = z.infer<typeof RefundChangeApproval>;
 
+export const FeeCreditRefundOption = z.object({ adjustmentId: SettlementId, confirmedGross: BillingMoney,
+  occurredAt: z.string().datetime(), reason: z.string().min(1).max(300), maximumAmount: BillingMoney, sourceFingerprint: Fingerprint }).strict();
+
 const approvalView = z.object({ tenantId: PlatformId, enterpriseId: SettlementId, movementId: SettlementId,
   movementRevision: Revision, account: MoneyMovementSchema.shape.accountSnapshot,
   choices: z.array(z.object({ allocationId: SettlementId, chargeId: SettlementId, chargeRevision: Revision, business: BusinessReference,
-    chargeName: z.string().min(1).max(160), allocatedAmount: BillingMoney, maximumAmount: BillingMoney, sourceFingerprint: Fingerprint }).strict()),
+    chargeName: z.string().min(1).max(160), allocatedAmount: BillingMoney, maximumAmount: BillingMoney, sourceFingerprint: Fingerprint,
+    creditOptions: z.array(FeeCreditRefundOption).optional() }).strict()),
   approvals: z.array(RefundChangeApproval) }).strict();
 export const RefundChangeApprovalView = z.union([approvalView.extend({ customerId: SettlementId }).strict(),
   approvalView.extend({ movementKind: z.literal("payment"), supplierId: SettlementId }).strict()]);

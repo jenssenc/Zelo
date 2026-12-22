@@ -9,10 +9,12 @@ import type { Booking, BookingQuery } from "./booking-contracts";
 import type { MultimodalProjectPlansService } from "../transport-plans/project-service";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
 import type { HandoversRepository } from "../handovers/ports";
+import type { ContainersRepository } from "../handovers/containers/ports";
 import type { RailwayRequestsDependencies } from "./rail-requests/ports";
 
 export type WaybillsStore = PlansStore & { waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository;
-  handovers?: Pick<HandoversRepository, "records" | "version" | "operation"> };
+  handovers?: Pick<HandoversRepository, "records" | "version" | "operation">;
+  containers?: Pick<ContainersRepository, "bindings" | "get"> };
 export type WaybillsAccess = PlansAccess & { waybillPermissions: readonly WaybillPermission[] };
 export interface WaybillsContext { store: WaybillsStore; access: WaybillsAccess; principal: CorePrincipal }
 export interface WaybillsExecution {

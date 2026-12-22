@@ -6,6 +6,7 @@ import type { BenefitPreview } from "../benefits/contracts";
 import type { PaymentOrderRepository, PaymentOrderSources } from "./payment-orders/ports";
 import type { SettlementReadScope } from "./list-scope/contracts";
 import type { SettlementContext } from "./context";
+import type { StatementRepositoryQuery } from "./contracts";
 import type { BusinessReference, Charge, ChargeAdjustment, Closeout, CloseoutDetails, CostAllocation, FeeSourceReference, LegalPartySnapshot,
   MoneyMovement, ReconciliationDraft, Refund, RevenueRecognition, SettlementAllocation, SettlementPermission, SettlementQuery, SettlementResult, Statement, TradeLink } from "./contracts";
 
@@ -16,6 +17,9 @@ export interface SettlementRepository {
   charge(enterpriseId: string, id: string): Promise<Charge | undefined>;
   chargeBySource(enterpriseId: string, source: FeeSourceReference): Promise<Charge | undefined>;
   saveCharge(value: Charge, expectedRevision: number): Promise<void>;
+  chargeDue(enterpriseId: string, chargeId: string, cutoff?: string): Promise<import("./contracts").ChargeDue | undefined>;
+  chargeDueById(enterpriseId: string, id: string): Promise<import("./contracts").ChargeDue | undefined>;
+  appendChargeDue(value: import("./contracts").ChargeDue): Promise<void>;
   trade(id: string): Promise<TradeLink | undefined>;
   saveTrade(value: TradeLink): Promise<void>;
   adjustments(enterpriseId: string, chargeId: string): Promise<ChargeAdjustment[]>;
@@ -37,7 +41,10 @@ export interface SettlementRepository {
   refund(enterpriseId: string, id: string): Promise<Refund | undefined>;
   refundByResult(enterpriseId: string, accountId: string, resultReference: string): Promise<Refund | undefined>;
   saveRefund(value: Refund, expectedRevision: number): Promise<void>;
-  statements(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: Statement[]; total: number }>;
+  statements(enterpriseId: string, query: StatementRepositoryQuery, scope?: SettlementReadScope): Promise<{ rows: Statement[]; total: number }>;
+  /** 付款状态须在原资金读取后才能确定；候选必须在相同授权范围内按原登记时间和编号续读。 */
+  statementPaymentCandidates(enterpriseId: string, query: StatementRepositoryQuery, scope: SettlementReadScope,
+    after?: Pick<Statement, "createdAt" | "id">): Promise<Statement[]>;
   statement(enterpriseId: string, id: string): Promise<Statement | undefined>;
   statementsForCharge(enterpriseId: string, chargeId: string): Promise<Statement[]>;
   saveStatement(value: Statement, expectedRevision: number): Promise<void>;
@@ -47,6 +54,8 @@ export interface SettlementRepository {
   costBySource(enterpriseId: string, sourceId: string): Promise<CostAllocation | undefined>;
   appendCost(value: CostAllocation): Promise<void>;
   businessCharges(enterpriseId: string, business: BusinessReference): Promise<Charge[]>;
+  /** 内部候选定位，不是客户可读范围；调用方须逐原业务复权后才能投影。 */
+  scanCustomerReceivableIds(enterpriseId: string, customerId: string, after: string | undefined, limit: number): Promise<string[]>;
   businessMovements(enterpriseId: string, business: BusinessReference): Promise<MoneyMovement[]>;
   businessCosts(enterpriseId: string, business: BusinessReference): Promise<CostAllocation[]>;
   closeouts(enterpriseId: string, business: BusinessReference): Promise<Closeout[]>;
@@ -71,11 +80,10 @@ export interface SettlementFeeFact {
   direction: Charge["direction"]; counterpartyId: string; seller: LegalPartySnapshot; buyer: LegalPartySnapshot;
   segmentId: string | null; waybillId: string | null; jobId: string | null; billing: BillingCalculatedLine; benefits: BenefitPreview | null;
   amounts: BillingTotals; amountAuthority: "core_calculation" | "verified_external"; amountEvidence: string;
-  occurredAt: string; dueAt: string; evidence: string; contractEffective: boolean;
+  occurredAt: string; dueAt: string | null; evidence: string; contractEffective: boolean;
   /** 已取消委托只按另行核准的单笔历史费用入账，不恢复原委托生效或后续执行。 */
   cancelledCommissionFee?: { basisId: string; approvalId: string;
     cancellation: import("./additional-charge-bases/contracts").AdditionalCommissionCancellation };
-
   /** 仅由原成交合同与计量参加者供给；历史及其他费用没有此依据时不补写。 */
   contractPricing?: import("../billing/contract-line-pricing").ContractChargePricing;
   /** 原Order.projectScope的窄快照；缺失不得用当前项目配置补写历史费用。 */
@@ -95,14 +103,20 @@ export interface SettlementPerformanceFact {
 }
 export interface SettlementRefundFact {
   tenantId: string; enterpriseId: string; movementId: string; sourceId: string; maximumRefundAmountForMovement: string; evidence: string; state: "confirmed";
+  /** 合同余款本次可新增占用的原账范围；总额上界另含同来源已有占用。 */
+  surplusScope?: { accountId: string; unallocatedAmount: string;
+    corrections: ReadonlyArray<{ allocationId: string; amount: string }> };
 }
 /** 普通变更的原财务核准，限一笔原款项的一个核销范围；重复读取保持原编号及核准总额。 */
 export interface SettlementChangeRefundBasis extends SettlementRefundFact {
   customerId: string; business: BusinessReference; accountId: string; allocationId: string | null; confirmedAt: string;
+  /** 费用调减退款的当前全费用余额；与历史核准总额分开，只用于新的正式占额。 */
+  feeCreditAvailableAmount?: string;
 }
 /** 本企业核准的原采购付款退回，限定供应商及原正向核销，不进入客户本人退款来源。 */
 export interface SettlementSupplierRefundBasis extends SettlementRefundFact {
   supplierId: string; business: BusinessReference; accountId: string; allocationId: string; confirmedAt: string;
+  feeCreditAvailableAmount?: string;
 }
 export interface SettlementCloseoutFact {
   /** 实际来源返回的待办；从原账重新形成，不作为历史报告的第二套结论。 */
@@ -110,9 +124,9 @@ export interface SettlementCloseoutFact {
   tenantId: string; enterpriseId: string; business: BusinessReference; fulfillmentComplete: boolean | null;
   documentsComplete: boolean | null; invoicesComplete: boolean | null; financialSourceComplete: boolean;
   reasons: string[]; sourceVersion: string;
+  details?: CloseoutDetails;
   contractFees?: import("./contracts").CloseoutContractFees;
   additionalFees?: Closeout["additionalFees"];
-  details?: CloseoutDetails;
 }
 /** 同一原银行款项的用途投影；消费者保留银行余额，只按已执行结转限制本合同可用资金。 */
 export interface SettlementPrepaidSources {
@@ -134,7 +148,13 @@ export interface SettlementPrepaidSources {
 }
 /** 准确原往来关系只用于选择同合同下的债权债务；调用方仍须复核返回事实，不能由此授予业务权限。 */
 export type SettlementBusinessRelation = Pick<Charge, "counterpartyId" | "direction">;
+export type SettlementDeductibleInvoiceSource = (context: SettlementContext, charge: Charge,
+  references: readonly import("./contracts").DeductibleInvoiceReference[]) => Promise<{
+    tenantId: string; enterpriseId: string; chargeId: string; chargeRevision: number; matchedTaxLimit: string;
+  }>;
 export interface SettlementSources {
+  /** 同事务核已选原来票税务事实与有效分配；返回票据上限，实际抵扣仍沿原费用核准。 */
+  deductibleInvoice?: SettlementDeductibleInvoiceSource;
   /** 新原动作已落业务及唯一收据后、原事务提交前执行；重放原收据不重复调用。 */
   changedIn?(context: SettlementContext, change: { permission: SettlementPermission; action: string; receipt: SettlementStoredReceipt }): Promise<void>;
   /** 原完整来源存在后只追加票据阻断与来源版本，不补造履约、采购或资金完整性。 */
@@ -168,12 +188,14 @@ export interface SettlementSources {
   directCost(store: SettlementStore, access: SettlementAccess, enterpriseId: string, sourceId: string): Promise<{ tenantId: string; enterpriseId: string; sourceId: string;
     replacesSourceId?: string | null; amount: string; items: CostAllocation["items"]; remainderBusinessId: string; basis: CostAllocation["basis"]; category: CostAllocation["category"]; occurredAt: string; taxStatus: CostAllocation["taxStatus"]; evidence: string } | undefined>;
   /** 原报告、导出及收据按当前各域读权放行，不重算历史数量或票额。 */
+  closeoutDetailsRead?(context: SettlementContext, business: BusinessReference, details: CloseoutDetails): Promise<void>;
+  closeout(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<SettlementCloseoutFact | undefined>;
+  /** 原保存报告和收据也须核当前采购委托读权；不以当前应付金额改写历史。 */
+  closeoutContractFeesRead?(context: SettlementContext, value: NonNullable<Closeout["contractFees"]>): Promise<void>;
   projectCloseoutScopeIn?(context: SettlementContext, projectId: string): Promise<{
     tenantId: string; enterpriseId: string; projectId: string; projectRevision: number; mode: "SINGLE_LEAD" | "MULTI_DIRECT";
     contracts: Array<{ orderId: string; orderRevision: number }>;
   }>;
-  closeoutContractFeesRead?(context: SettlementContext, value: NonNullable<Closeout["contractFees"]>): Promise<void>;
+  /** 原结单附加费明细按核准历史和当前原合同权限复核，不从当前核准替换旧版。 */
   closeoutAdditionalFeesRead?(context: SettlementContext, business: BusinessReference, rows: NonNullable<Closeout["additionalFees"]>): Promise<void>;
-  closeoutDetailsRead?(context: SettlementContext, business: BusinessReference, details: CloseoutDetails): Promise<void>;
-  closeout(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<SettlementCloseoutFact | undefined>;
 }

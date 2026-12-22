@@ -2,18 +2,30 @@
 import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult, type ClientPageData,
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
-import { AcceptQuote, ConfirmServiceDelivery, CONTRACT_DELIVERY_LABELS, DemandCargo, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, RequestedService, SaveDemand, SubmitDemand, WithdrawDemand } from "./contracts";
+import { AcceptQuote, ConfirmServiceDelivery, CONTRACT_DELIVERY_LABELS, DemandAllocation, DemandCargo, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, RequestedService, SaveDemand, SaveRepeatedOrderDemand, SplitDemandShare, SubmitDemand, WithdrawDemand, type Demand, type DemandShare } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
-import { effectiveOrderAllocations } from "./contract-obligations";
 import { customerBenefitReturnDestination } from "../benefits/customer-returns/client";
 import { createOrdersProjectClient, projectCargoUnit, PROJECT_CLIENT_ROUTES, type OrdersClientBuild } from "./project-client";
+import { ProjectLookup } from "./project-contracts";
 import { ADDRESS_CLIENT_ROUTES, addressSnapshotItems, createOrdersAddressClient, draftAddressInput } from "./address-client";
+import { effectiveOrderAllocations } from "./contract-obligations";
+import { add, compare, decimal, exact, fixed, subtract } from "../billing/decimal";
+import { validateDemandSplit } from "./rules";
+import { createRecurringOrdersClient, ORDER_RECURRING, recurringClientReceipt } from "./recurring-client";
+export { ORDER_RECURRING, RecurringFormBasis } from "./recurring-client";
 export interface OrdersClientRequest {
   request(path: string, input: { method: "get" | "post"; query?: Record<string, unknown>; body?: unknown; retryAuthentication?: false }, lifetime: ClientLifetime): Promise<unknown>;
 }
+export const ORDER_REPEAT_ROUTE = "transport-repeat-order";
+export const ORDER_REPEAT_ACTIONS = { transport: "save-repeat-transport", service: "save-repeat-service" } as const;
 export const DEMAND_DRAFT_LINES = { route: "transport-demand-lines", action: "save-demand-lines", field: "draftLines", maxRows: 100, maxLength: 600000 } as const;
-const routes = { demands: "transport-demands", demand: "transport-demand", transportDraft: "transport-draft", serviceDraft: "service-draft", demandLines: DEMAND_DRAFT_LINES.route, quotes: "transport-quotes",
-  quote: "transport-quote", orders: "transport-orders", order: "transport-order", delivery: "service-delivery", recurring: "transport-recurring", ...PROJECT_CLIENT_ROUTES, ...ADDRESS_CLIENT_ROUTES } as const;
+export const DEMAND_SHARE_SPLIT = { route: "transport-demand-share", action: "split-demand-share", field: "shareSplit", maxParts: 100, maxLength: 1200000 } as const;
+const repeatKind = (actionId: string) => actionId === ORDER_REPEAT_ACTIONS.transport ? "transport" : actionId === ORDER_REPEAT_ACTIONS.service ? "service" : undefined;
+const routes = { demands: "transport-demands", demand: "transport-demand", transportDraft: "transport-draft", serviceDraft: "service-draft", demandLines: DEMAND_DRAFT_LINES.route,
+  demandShare: DEMAND_SHARE_SPLIT.route, repeatOrder: ORDER_REPEAT_ROUTE, quotes: "transport-quotes",
+  quote: "transport-quote", orders: "transport-orders", order: "transport-order", delivery: "service-delivery", recurring: ORDER_RECURRING.route, ...PROJECT_CLIENT_ROUTES, ...ADDRESS_CLIENT_ROUTES } as const;
+const coordinationActions = new Set(["authorize-project-coordinator", "revoke-project-coordinator"]);
+const coordination = (reference: Pick<ClientOperationReference, "routeId" | "actionId">) => reference.routeId === routes.projectCoordinator && coordinationActions.has(reference.actionId);
 const Basis = z.object({ id: z.string().uuid(), revision: z.number().int().min(1), shareRevision: z.number().int().min(1).optional() }).strict();
 const DraftLineSource = Basis.omit({ shareRevision: true });
 const DraftCargoLine = DemandCargo.omit({ evidence: true }).partial({ lineId: true });
@@ -24,6 +36,35 @@ export const DemandDraftLinesBasis = z.discriminatedUnion("kind", [
   DraftLineSource.extend({ kind: z.literal("service"), rows: lineList(DraftServiceLine.required({ lineId: true })) })
 ]);
 const DraftLineValue = z.object({ source: DraftLineSource.nullable(), rows: lineList(z.unknown()) }).strict();
+export const DemandShareSplitBasis = DraftLineSource.extend({ demandId: z.string().uuid(),
+  lines: z.array(DemandAllocation.extend({ title: z.string().trim().min(1).max(160) })).min(1).max(100) });
+export type DemandShareSplitBasis = z.infer<typeof DemandShareSplitBasis>;
+const ShareSplitValues = DraftLineSource.extend({ parts: z.array(z.array(DemandAllocation.pick({ lineId: true, quantity: true })).min(1).max(100)).min(2).max(DEMAND_SHARE_SPLIT.maxParts) });
+const splittable = (demand: Demand, share: DemandShare) => ["submitted", "assigned", "partially_accepted"].includes(demand.state)
+  && share.state === "open" && !share.orderId && !share.acceptedQuoteId;
+const shareStates = { open: "待成交", split: "已拆分", accepted: "已成交", withdrawn: "已撤回" } as const;
+function shareLines(demand: Demand, share: DemandShare) {
+  const lines = new Map((demand.payload.kind === "transport" ? demand.payload.cargo : demand.payload.services).map(line => [line.lineId, line]));
+  return share.allocations.map(allocation => {
+    const line = lines.get(allocation.lineId);
+    if (!line || line.unit !== allocation.unit) throw new ClientError("unavailable");
+    return { ...allocation, title: line.title };
+  });
+}
+export function demandShareRemainder(line: Pick<DemandShareSplitBasis["lines"][number], "quantity" | "unit">, amounts: readonly string[]) {
+  let assigned = exact(0n);
+  for (const input of amounts) {
+    if (!input) continue;
+    if (!DemandAllocation.shape.quantity.safeParse(input).success) return { status: "invalid" as const };
+    const value = decimal(input);
+    if (value.numerator <= 0n || ["piece", "container", "vehicle"].includes(line.unit) && value.numerator % value.denominator)
+      return { status: "invalid" as const };
+    assigned = add(assigned, value);
+  }
+  const remaining = subtract(decimal(line.quantity), assigned), direction = compare(remaining, exact(0n));
+  const magnitude = fixed(exact(direction < 0 ? -remaining.numerator : remaining.numerator, remaining.denominator), 6, "down").replace(/\.?0+$/, "");
+  return { status: direction < 0 ? "over" as const : direction > 0 ? "remaining" as const : "complete" as const, quantity: magnitude };
+}
 function draftRows(value: string, source: z.infer<typeof DraftLineSource> | null) {
   if (value.length > DEMAND_DRAFT_LINES.maxLength) throw new ClientError("unavailable");
   const result = DraftLineValue.parse(JSON.parse(value));
@@ -44,7 +85,12 @@ function editableDraftRows(payload: Extract<z.infer<typeof CustomerOrderDocument
 const visibleState: Record<string, string> = { draft: "草稿", submitted: "待受理", assigned: "已分派询价", partially_accepted: "部分成交", accepted: "已确认", approved: "待您确认", superseded: "已替代",
   expired: "已过期", received: "受理中", customer_confirmed: "客户已接受", withdrawn: "已撤回", disputed: "存在争议", cancelled: "已取消", active: "已启用", paused: "已暂停", ended: "已结束" };
 function current(scope: ClientScope, lifetime: ClientLifetime) { lifetime.assertCurrent(); if (scope.principal.audience !== "client") throw new ClientError("denied"); }
-function referenceTarget(request: ClientPageRequest) { return request.params.id ? z.string().uuid().parse(request.params.id) : "new-demand"; }
+function canRepeat(order: Extract<z.infer<typeof CustomerOrderDocument>, { kind: "order" }>["value"]) {
+  return order.state !== "received" && order.kind === order.payload.kind && Boolean(order.acceptedAt && order.acceptedQuote?.state === "accepted");
+}
+function referenceTarget(request: ClientPageRequest, routeId: string) {
+  return request.params.id ? z.string().uuid().parse(request.params.id) : routeId === ORDER_RECURRING.route ? "new-template" : "new-demand";
+}
 function observedBasis(request: ClientPageRequest) {
   if (!request.actionBasis) throw new ClientError("unavailable");
   const basis = Basis.parse(JSON.parse(request.actionBasis)); if (basis.id !== request.params.id) throw new ClientError("unavailable"); return basis;
@@ -69,28 +115,69 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
     const id = z.string().uuid().parse(request.params.id), result = CustomerOrderDocument.parse(await read(`/my/transport/records/${kind}/${id}`, scope, lifetime));
     if (result.kind !== kind || result.value.id !== id || result.value.tenantId !== scope.principal.tenantId) throw new ClientError("unavailable"); return result;
   };
-  const receiptResult = (input: unknown, reference: ClientOperationReference, scope: ClientScope): ClientOperationResult => {
+  const repeatSource = async (request: ClientPageRequest, scope: ClientScope, lifetime: ClientLifetime) => {
+    const original = await document("order", request, scope, lifetime);
+    if (original.kind !== "order" || original.value.customerUserId !== scope.principal.subjectId || !canRepeat(original.value)) throw new ClientError("unavailable");
+    return original.value;
+  };
+  const repeatedDraftReceipt = async (receipt: z.infer<typeof OrdersReceiptSchema>, reference: ClientOperationReference,
+    scope: ClientScope, lifetime: ClientLifetime): Promise<ClientOperationResult> => {
+    const kind = repeatKind(reference.actionId), sourceId = z.string().uuid().parse(reference.targetId), saved = receipt.records[0];
+    if (!kind || receipt.action !== "save_demand" || receipt.enterpriseId !== null || receipt.records.length !== 1
+      || saved.kind !== "demand" || saved.state !== "draft" || saved.revision !== 1) throw new ClientError("unavailable");
+    const result = await document("demand", { params: { id: saved.id }, search: "" }, scope, lifetime);
+    if (result.kind !== "demand" || result.value.requesterUserId !== scope.principal.subjectId || result.value.createdBy !== scope.principal.subjectId
+      || result.value.sourceOrder?.id !== sourceId || !result.value.sourceDemandId || result.value.payload.kind !== kind
+      || result.value.revision < saved.revision || result.value.revision === saved.revision && result.value.state !== saved.state) throw new ClientError("unavailable");
+    return { status: "recorded", reference, message: `已保存新需求 ${saved.id}；请核对后再提交询价。` };
+  };
+  const receiptResult = async (input: unknown, reference: ClientOperationReference, scope: ClientScope, lifetime: ClientLifetime): Promise<ClientOperationResult> => {
     const receipt = OrdersReceiptSchema.parse(input);
     if (receipt.operationId !== reference.operationKey || receipt.tenantId !== scope.principal.tenantId || receipt.requesterUserId !== scope.principal.subjectId)
       throw new ClientError("unavailable");
+    if (reference.routeId === routes.repeatOrder) return repeatedDraftReceipt(receipt, reference, scope, lifetime);
+    if (reference.routeId === routes.recurring) return recurringClientReceipt(receipt, reference);
+    if (reference.routeId === routes.demandShare) {
+      const [parent, ...children] = receipt.records;
+      if (reference.actionId !== DEMAND_SHARE_SPLIT.action || receipt.action !== "split_share" || receipt.enterpriseId !== null
+        || parent.kind !== "share" || parent.id !== reference.targetId || parent.state !== "split"
+        || children.length < 2 || children.length > DEMAND_SHARE_SPLIT.maxParts || children.some(child => child.kind !== "share" || child.state !== "open" || child.revision !== 1)
+        || new Set(receipt.records.map(record => record.id)).size !== receipt.records.length) throw new ClientError("unavailable");
+      return { status: "recorded", reference, message: "拆分已记录，可以查看各子份额。" };
+    }
     if (reference.routeId === routes.demandLines) {
       const saved = receipt.records[0];
       if (reference.actionId !== DEMAND_DRAFT_LINES.action || receipt.action !== "save_demand" || receipt.enterpriseId !== null || receipt.records.length !== 1
         || saved.kind !== "demand" || saved.id !== reference.targetId || saved.state !== "draft") throw new ClientError("unavailable");
       return { status: "recorded", reference, message: "明细已保存。请返回需求核对后提交询价。" };
     }
-    if (reference.targetId !== "new-demand" && !receipt.records.some(value => value.id === reference.targetId)) throw new ClientError("unavailable");
+    if (coordination(reference)) {
+      if (receipt.action !== "authorize_project_coordinator" || receipt.enterpriseId !== null || receipt.projects?.length !== 1
+        || receipt.records.length !== 1 || receipt.records[0].kind !== "share") throw new ClientError("unavailable");
+      const target = z.string().uuid().parse(reference.targetId), projectId = receipt.projects[0].id;
+      if (target !== projectId && receipt.records[0].id !== target) {
+        // 旧客户端可能从重订子份额进入。只读原本人份额的项目关系核同一原号，不改定位或重发动作。
+        const lookup = ProjectLookup.parse(await read(`/my/transport/shares/${target}/project`, scope, lifetime));
+        if (lookup.status !== "configured" || lookup.project.id !== projectId || lookup.project.requesterUserId !== scope.principal.subjectId)
+          throw new ClientError("unavailable");
+      }
+      return { status: "recorded", reference, message: "原项目协调授权结果已记录；请重新读取项目查看当前授权。" };
+    }
+    if (reference.routeId === routes.projectCoordinator || reference.targetId !== "new-demand" && !receipt.records.some(value => value.id === reference.targetId))
+      throw new ClientError("unavailable");
     return { status: "recorded", reference, message: "原办理结果已记录；请重新读取需求或合同查看当前状态。" };
   };
   const readReceipt: ClientAction["readReceipt"] = async (reference, scope, lifetime) => {
     current(scope, lifetime); if (reference.coreId !== "multimodal" || !Object.values(routes).includes(reference.routeId as typeof routes[keyof typeof routes])) throw new ClientError("denied");
     const operationId = z.string().uuid().parse(reference.operationKey), lookup = OrdersReceiptLookup.parse(await read(`/my/transport/operations/${operationId}`, scope, lifetime));
-    return lookup.status === "recorded" ? receiptResult(lookup.receipt, reference, scope) : { status: "unknown", reference };
+    return lookup.status === "recorded" ? receiptResult(lookup.receipt, reference, scope, lifetime) : { status: "unknown", reference };
   };
   const prepare = (routeId: string, actionId: string, build: OrdersClientBuild): ClientAction["prepare"] =>
     async (request, values, scope, lifetime) => {
       current(scope, lifetime); const operationId = crypto.randomUUID(), command = await build(request, values, operationId, scope, lifetime); current(scope, lifetime);
-      const reference: ClientOperationReference = Object.freeze({ coreId: "multimodal", routeId, actionId, operationKey: operationId, targetId: referenceTarget(request) });
+      // 协调动作写的是项目；入口份额只负责导航，重订子份额不一定出现在这次原收据中。
+      const targetId = coordination({ routeId, actionId }) ? z.object({ projectId: z.string().uuid() }).strip().parse(command.body).projectId : referenceTarget(request, routeId);
+      const reference: ClientOperationReference = Object.freeze({ coreId: "multimodal", routeId, actionId, operationKey: operationId, targetId });
       const body = JSON.parse(JSON.stringify(command.body));
       let dispatched = false;
       return { reference, execute: async currentLifetime => {
@@ -98,10 +185,30 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
         // 原准备只允许一次派发；后续调用只读同号结果。
         if (dispatched) return readReceipt(reference, scope, currentLifetime);
         dispatched = true;
-        try { const result = await http.request(command.path, { method: "post", body, retryAuthentication: false }, currentLifetime); current(scope, currentLifetime); return receiptResult(result, reference, scope); }
+        try { const result = await http.request(command.path, { method: "post", body, retryAuthentication: false }, currentLifetime); current(scope, currentLifetime); return await receiptResult(result, reference, scope, currentLifetime); }
         catch (error) { current(scope, currentLifetime); return rejected(error) ? { status: "rejected", reference, message: "原服务拒绝本次办理，请重新读取当前版本、权限与业务条件。" } : { status: "unknown", reference }; }
       } };
     };
+  const repeatOrder: ClientRoute["load"] = async (request, scope, lifetime) => {
+    const order = await repeatSource(request, scope, lifetime), payload = order.payload;
+    const items: ClientItem[] = [{ id: "original-order", title: "来源合同", detail: order.internalNumber,
+      destination: { routeId: routes.order, params: { id: order.id } } }];
+    const lines = payload.kind === "transport" ? payload.cargo : payload.services;
+    for (const allocation of order.allocations) items.push({ id: allocation.lineId, title: lines.find(line => line.lineId === allocation.lineId)?.title ?? "原合同列明数量",
+      detail: `${allocation.quantity} ${allocation.unit}` });
+    const address = payload.kind === "transport" ? [["发货地址", payload.origin], ["收货地址", payload.destination]] as const : [["服务地址", payload.contact]] as const;
+    for (const [label, value] of address) items.push({ id: label, title: label, detail: `${value.region} ${value.address}` });
+    return { title: "复制为新需求", description: "请核对本合同的货物或服务和地址，填写新的时间。保存后可核对或更改草稿地址，再另行提交询价。",
+      items, emptyText: "原合同资料不可用。", actionBasis: JSON.stringify({ id: order.id, revision: order.revision }), availableActionIds: [ORDER_REPEAT_ACTIONS[order.kind]] };
+  };
+  const prepareRepeat = (kind: "transport" | "service") => prepare(routes.repeatOrder, ORDER_REPEAT_ACTIONS[kind], async (request, values, operationId, scope, lifetime) => {
+    const basis = observedBasis(request), order = await repeatSource(request, scope, lifetime);
+    if (order.kind !== kind || order.revision !== basis.revision) throw new ClientError("stale");
+    const window = kind === "transport" ? { kind, readyFrom: timestamp(values.readyFrom), readyUntil: timestamp(values.readyUntil), requestedArrivalAt: timestamp(values.requestedArrivalAt) }
+      : { kind, serviceFrom: timestamp(values.serviceFrom), serviceUntil: timestamp(values.serviceUntil) };
+    return { path: "/my/transport/demands", body: SaveRepeatedOrderDemand.parse({ operationId, expectedRevision: 0, evidence: values.evidence,
+      payload: { kind: "repeat_order", orderId: order.id, expectedOrderRevision: order.revision, window } }) };
+  });
   const demandLinesSource = async (request: ClientPageRequest, scope: ClientScope, lifetime: ClientLifetime) => {
     const result = await document("demand", request, scope, lifetime);
     if (result.kind !== "demand" || result.value.requesterUserId !== scope.principal.subjectId) throw new ClientError("unavailable");
@@ -109,6 +216,62 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
   };
   const demandDestination = (request: ClientPageRequest, id: string) => ({ routeId: routes.demand,
     params: { id, ...(request.params.targetEnterpriseId ? { targetEnterpriseId: z.string().uuid().parse(request.params.targetEnterpriseId) } : {}) } });
+  const demandShares = async (demand: Demand, scope: ClientScope, lifetime: ClientLifetime) => {
+    const rows = z.array(DemandShareSchema).parse(await read(`/my/transport/demands/${demand.id}/shares`, scope, lifetime));
+    if (new Set(rows.map(share => share.id)).size !== rows.length || rows.some(share => share.tenantId !== demand.tenantId || share.demandId !== demand.id))
+      throw new ClientError("unavailable");
+    return rows;
+  };
+  const shareDestination = (share: DemandShare) => ({ routeId: routes.demandShare, params: { id: share.id, demandId: share.demandId } });
+  const shareItem = (demand: Demand, share: DemandShare, title: string): ClientItem => ({ id: `share-${share.id}`, title,
+    detail: shareLines(demand, share).map(line => `${line.title} ${line.quantity} ${projectCargoUnit(line.unit)}`).join("；") + " · 份额 " + share.id.slice(0, 8), status: shareStates[share.state], destination: shareDestination(share) });
+  const shareSource = async (request: ClientPageRequest, scope: ClientScope, lifetime: ClientLifetime) => {
+    const id = z.string().uuid().parse(request.params.id), demandId = z.string().uuid().parse(request.params.demandId);
+    const demand = await demandLinesSource({ params: { id: demandId }, search: "" }, scope, lifetime), shares = await demandShares(demand, scope, lifetime);
+    const share = shares.find(value => value.id === id);
+    if (!share) throw new ClientError("unavailable");
+    let canSplit = splittable(demand, share), singleLead = false, scopeTitle: string | undefined;
+    if (share.projectScope && canSplit) {
+      const reference = share.projectScope, lookup = ProjectLookup.parse(await read(`/my/transport/shares/${share.id}/project`, scope, lifetime));
+      if (lookup.status !== "configured" || lookup.project.id !== reference.projectId || lookup.project.tenantId !== demand.tenantId
+        || lookup.project.requesterUserId !== demand.requesterUserId || lookup.project.demandId !== demand.id
+        || lookup.project.configurationRevision !== reference.configurationRevision) throw new ClientError("unavailable");
+      const projectScope = lookup.project.scopes.find(value => value.id === reference.scopeId && value.revision === reference.scopeRevision && value.rootShareId);
+      if (!projectScope) throw new ClientError("unavailable");
+      scopeTitle = projectScope.title; singleLead = lookup.project.mode === "SINGLE_LEAD"; canSplit = !singleLead;
+    }
+    return { demand, share, shares, canSplit, singleLead, scopeTitle };
+  };
+  const demandShare: ClientRoute["load"] = async (request, scope, lifetime) => {
+    const { demand, share, shares, canSplit, singleLead, scopeTitle } = await shareSource(request, scope, lifetime), lines = shareLines(demand, share);
+    const items: ClientItem[] = [{ id: "share-status", title: "当前份额", status: shareStates[share.state] },
+      ...lines.map(line => ({ id: line.lineId, title: line.title, detail: `${line.quantity} ${line.unit}` }))];
+    if (share.parentShareId) {
+      const parent = shares.find(value => value.id === share.parentShareId);
+      if (parent) items.push(shareItem(demand, parent, "查看来源份额"));
+    }
+    for (const [index, child] of shares.filter(value => value.parentShareId === share.id).entries()) items.push(shareItem(demand, child, `查看子份额 ${index + 1}`));
+    if (share.orderId) items.push({ id: "share-order", title: "查看成交合同", destination: { routeId: routes.order, params: { id: share.orderId } } });
+    if (demand.payload.kind === "transport") items.push({ id: "share-project", title: "查看份额所属项目", destination: { routeId: routes.project, params: { id: share.id } } });
+    items.push({ id: "share-demand", title: "返回原需求", destination: { routeId: routes.demand, params: { id: demand.id } } });
+    return { title: scopeTitle ? `${scopeTitle}的需求份额` : "需求份额", items, emptyText: "原份额不可用。", availableActionIds: canSplit ? [DEMAND_SHARE_SPLIT.action] : [],
+      description: canSplit ? "把本份额的数量完整分给至少两份。拆分后原份额停止报价和成交，子份额需重新分派并报价。"
+        : singleLead ? "单主承运计划可分批履约；此主合同范围不能拆成多个合同。" : "请查看当前份额及其关联记录。",
+      ...(canSplit ? { actionBasis: JSON.stringify(DemandShareSplitBasis.parse({ id: share.id, revision: share.revision, demandId: demand.id, lines })) } : {}) };
+  };
+  const prepareDemandSplit = prepare(routes.demandShare, DEMAND_SHARE_SPLIT.action, async (request, values, operationId, scope, lifetime) => {
+    const basis = DemandShareSplitBasis.parse(JSON.parse(request.actionBasis ?? "null")), raw = values[DEMAND_SHARE_SPLIT.field] ?? "";
+    if (!raw || raw.length > DEMAND_SHARE_SPLIT.maxLength) throw new ClientError("unavailable");
+    const edited = ShareSplitValues.parse(JSON.parse(raw)), { demand, share, canSplit } = await shareSource(request, scope, lifetime);
+    const live = { id: share.id, revision: share.revision, demandId: demand.id, lines: shareLines(demand, share) };
+    if (!canSplit || basis.id !== edited.id || basis.revision !== edited.revision || JSON.stringify(basis) !== JSON.stringify(DemandShareSplitBasis.parse(live)))
+      throw new ClientError("stale");
+    const units = new Map(live.lines.map(line => [line.lineId, line.unit]));
+    const shares = edited.parts.map(allocations => ({ allocations: allocations.map(line => ({ ...line, unit: units.get(line.lineId) })) }));
+    const body = SplitDemandShare.parse({ operationId, expectedRevision: share.revision, shares, evidence: values.evidence });
+    validateDemandSplit(demand, share, body);
+    return { path: `/my/transport/shares/${share.id}/split`, body };
+  });
   const demandLines: ClientRoute["load"] = async (request, scope, lifetime) => {
     const value = await demandLinesSource(request, scope, lifetime), payload = value.payload, draft = value.state === "draft";
     const back = { id: "original-demand", title: "返回原需求", destination: demandDestination(request, value.id) };
@@ -148,6 +311,15 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
       items.push({ id: "edit-demand-lines", title: record.value.payload.kind === "transport" ? "编辑货物明细" : "编辑服务明细", destination: { routeId: routes.demandLines, params } },
         { id: "edit-addresses", title: "修改草稿地址", destination: { routeId: routes.demandAddresses, params: { id: record.value.id, draftKind: record.value.payload.kind } } });
     }
+    if (record.kind === "demand" && record.value.sourceOrder) items.push({ id: "repeated-order-source", title: "查看来源合同",
+      detail: `复制自合同版本 ${record.value.sourceOrder.revision}。`, destination: { routeId: routes.order, params: { id: record.value.sourceOrder.id } } });
+    if (record.kind === "demand") {
+      const demand = record.value, target = demandDestination(request, demand.id).params.targetEnterpriseId ?? demand.recurringTargetEnterpriseId;
+      if (demand.state !== "withdrawn") items.push({ id: "create-recurring-template", title: "从此需求建立周期模板", destination: { routeId: routes.recurring,
+        params: { sourceDemandId: demand.id, ...(target ? { targetEnterpriseId: target } : {}) } } });
+      if (demand.recurringTemplateId) items.push({ id: "recurring-source", title: "查看本批所属周期模板", detail: `第 ${demand.recurringBatch} 批`,
+        destination: { routeId: routes.recurring, params: { id: demand.recurringTemplateId } } });
+    }
     if (payload) {
       if (payload.kind === "transport") items.push({ id: "route", title: "运输范围", detail: `${payload.origin.region} ${payload.origin.address} → ${payload.destination.region} ${payload.destination.address}` });
       for (const line of payload.kind === "transport" ? payload.cargo : payload.services) items.push({ id: line.lineId, title: line.title, detail: `${line.quantity} ${projectCargoUnit(line.unit)}` });
@@ -156,10 +328,12 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
     const hasEstimate = quote?.lines.some(line => line.contractPricing?.kind === "reference_estimate") ?? false;
     const provisionalPrice = hasEstimate || quote?.lines.some(line => line.contractPricing?.kind === "measured");
     const mayAcceptQuote = record.kind === "quote" && record.value.state === "approved" && !hasEstimate;
-    if (record.kind === "demand" && record.value.payload.kind === "transport" && record.value.state !== "draft") {
-      const shares = z.array(DemandShareSchema).parse(await read(`/my/transport/demands/${record.value.id}/shares`, scope, lifetime));
-      for (const share of shares.filter(value => !value.projectScope && value.state !== "withdrawn")) items.push({ id: `project-${share.id}`, title: "查看项目并确认交易模式",
-        detail: share.allocations.map(line => `${line.quantity} ${projectCargoUnit(line.unit)}`).join("；"), destination: { routeId: routes.project, params: { id: share.id } } });
+    if (record.kind === "demand" && record.value.state !== "draft") {
+      const shares = await demandShares(record.value, scope, lifetime);
+      for (const share of shares) items.push(shareItem(record.value, share, share.projectScope ? "查看项目服务范围份额" : "查看需求份额"));
+      if (record.value.payload.kind === "transport")
+        for (const share of shares.filter(value => !value.projectScope && value.state !== "withdrawn")) items.push({ id: `project-${share.id}`, title: "查看项目并确认交易模式",
+          detail: share.allocations.map(line => `${line.quantity} ${projectCargoUnit(line.unit)}`).join("；"), destination: { routeId: routes.project, params: { id: share.id } } });
     }
     if ((record.kind === "quote" || record.kind === "order") && record.value.projectScope) {
       const project = record.value.projectScope;
@@ -216,12 +390,16 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
       }
       for (const milestone of quote.terms.paymentMilestones) items.push({ id: `payment-${milestone.code}`, title: milestone.title,
         detail: `${milestone.amount} 元；${milestone.preDeliveryRequired ? "本项须在交付前核到账；" : ""}${milestone.terms}` });
+      for (const [index, term] of (quote.terms.containerReturnTerms ?? []).entries()) items.push({ id: `use-term-${index}`, title: "用箱与归还约定",
+        detail: `${term.reference}（${term.version}） · ${term.responsibility === "return" ? "还箱责任" : term.responsibility === "expense" ? "约定用箱费用" : "还箱责任与约定用箱费用"}；${term.evidence}` });
       if (quote.terms.measurementTolerances?.length) for (const tolerance of quote.terms.measurementTolerances) items.push({ id: `measurement-tolerance-${tolerance.lineId}`,
         title: `${tolerance.cargoTitle}的复磅约定`, detail: `净重差容差 ${tolerance.maximumDifference}‰，以原发货物净重为基数；${tolerance.evidence}` });
       else if (record.kind === "order" && record.value.kind === "transport") items.push({ id: "measurement-tolerance-unavailable", title: "复磅容差", detail: "原报价未约定结构化容差，需按原合同另行核对。" });
       if (quote.terms.trunkFormation) items.push({ id: "trunk-formation", title: "待干线成团生效", detail: `成团截止 ${quote.terms.trunkFormation.deadline}；${quote.terms.trunkFormation.evidence}。未发运范围按原条件无责解除，预付款须另核原路退款结果。` });
     }
     if (record.kind === "order") {
+      if (canRepeat(record.value)) items.push({ id: "repeat-order", title: "复制为新需求", detail: "重新填写时间，先保存草稿。",
+        destination: { routeId: routes.repeatOrder, params: { id: record.value.id } } });
       if (record.value.benefitReservationId) items.push({ id: "benefit-returns", title: "原优惠与取消返还",
         destination: customerBenefitReturnDestination({ enterpriseId: record.value.enterpriseId, customerId: record.value.customerId, reservationId: record.value.benefitReservationId }) });
       items.push({ id: "contract", title: "合同及付款条件", detail: record.value.gateProjection?.reasons.join("；") || "请按合同办理签署及履行；付款不代表已发运。" });
@@ -252,11 +430,12 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
       actionBasis: JSON.stringify({ id: record.value.id, revision: record.value.revision, ...(record.kind === "quote" && mayAcceptQuote ? { shareRevision: record.value.shareRevision } : {}) }) };
   };
   return {
-    demandLines, prepareDemandLines,
     ...createOrdersProjectClient({ read, prepare }),
     ...createOrdersAddressClient({ read, prepare }),
-    demands: list("demand", "我的需求", routes.demands), quotes: list("quote", "我的报价", routes.quotes), orders: list("order", "我的合同订单", routes.orders), recurring: list("template", "我的周期需求模板", routes.recurring),
+    ...createRecurringOrdersClient({ read, document, prepare }),
+    demands: list("demand", "我的需求", routes.demands), quotes: list("quote", "我的报价", routes.quotes), orders: list("order", "我的合同订单", routes.orders),
     demand: details("demand", "需求与询价"), quote: details("quote", "核对报价与合同"), order: details("order", "合同与履行"), delivery: details("delivery", "独立服务回执"), readReceipt,
+    repeatOrder, prepareRepeatTransport: prepareRepeat("transport"), prepareRepeatService: prepareRepeat("service"), demandLines, prepareDemandLines, demandShare, prepareDemandSplit,
     prepareTransportDraft: prepare(routes.transportDraft, "save-transport-draft", (request, values, operationId) => { const addresses = draftAddressInput(request, values, "transport"); return { path: "/my/transport/demands", body: SaveDemand.parse({ operationId, expectedRevision: 0, evidence: values.evidence,
       addressSelections: addresses.selections,
       payload: { kind: "transport", cargo: values[DEMAND_DRAFT_LINES.field] !== undefined

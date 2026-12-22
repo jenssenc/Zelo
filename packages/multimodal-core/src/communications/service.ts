@@ -350,8 +350,39 @@ export class MultimodalCommunicationService {
   }
   /** 同一原事务的客服动作主体。草稿发送复用此处，操作收据与提交仍由调用者的原执行器负责。 */
   async actSupportIn(context: CommunicationContext, id: string, input: unknown, requesterAction = false): Promise<CommunicationReceipt> {
+    return this.applyActionIn(context, id, input, requesterAction);
+  }
+  /** 在岗交接只转交本人的当前责任。已撤销成员可补办移交，不改变责任企业或原期限。 */
+  async handoffMemberIn(context: CommunicationContext, enterpriseId: string, command: {
+    caseId: string; operationId: string; expectedRevision: number; departedId: string; departedRevision: number;
+    successorId: string; successorRevision: number; preDeparture?: true;
+  }) {
+    const { principal, store, access } = context;
+    this.context(principal, store, access);
+    if (principal.audience !== "operator" || !access.membersRead || access.supervisionRead) denied();
+    const members = await store.members(enterpriseId);
+    const member = (id: string) => members.find(m => m.enterpriseId === enterpriseId && m.userId === id);
+    const admin = member(access.userId), former = member(command.departedId), successor = member(command.successorId);
+    if (!admin?.active || admin.role !== "administrator" || !former || former.active !== (command.preDeparture === true)
+      || former.revision !== command.departedRevision || former.userId === command.successorId
+      || !successor?.active || successor.revision !== command.successorRevision
+      || !["administrator", "business", "operations"].includes(successor.role)) denied("请核对原岗位状态及接手人的当前任职");
+    const current = await store.communications.support(command.caseId);
+    if (!current || current.tenantId !== access.tenantId || current.enterpriseId !== enterpriseId) return denied();
+    expected(current.revision, command.expectedRevision);
+    const before = current.pendingAssignment ?? current;
+    if (command.preDeparture && current.pendingAssignment || before.enterpriseId !== enterpriseId || before.assignedUserId !== command.departedId)
+      return conflict("该工单的责任人或待接手人已有变化，请重新核对");
+    return this.applyActionIn(context, current.id, {
+      action: "assign", operationId: command.operationId, expectedRevision: current.revision,
+      enterpriseId, assignedUserId: command.successorId, dueAt: before.dueAt,
+      text: "责任企业内部转交，待新负责人确认接手", evidence: command.preDeparture ? "原工单及本企业在岗责任交接" : "原工单及本企业成员变更记录"
+    }, false, true);
+  }
+  private async applyActionIn(context: CommunicationContext, id: string, input: unknown, requesterAction: boolean,
+    internalHandoff = false): Promise<CommunicationReceipt> {
     this.context(context.principal, context.store, context.access);
-    const parsed = SupportAction.parse(input), permission = parsed.action === "assign" ? "support:assign" : "support:manage";
+    const parsed = SupportAction.parse(input), permission = parsed.action === "assign" && !internalHandoff ? "support:assign" : "support:manage";
     if (parsed.action !== "reply" && parsed.visibility !== "shared") conflict("责任、处理结果及回访必须可向提交人回读，内部意见请追加内部答复");
     if (parsed.action !== "assign" && [parsed.enterpriseId, parsed.assignedUserId, parsed.dueAt].some(value => value !== undefined)) conflict("仅转交动作可以变更责任及响应期限");
     if (parsed.action !== "follow_up" && (parsed.occurredAt !== undefined || parsed.phoneOutcome !== undefined)) conflict("实际电话时间与接通结果仅用于回访登记");
@@ -362,9 +393,9 @@ export class MultimodalCommunicationService {
     const previous = await context.store.communications.support(id); if (!previous) throw new MultimodalError("not_found", "客服工单不存在或不可见");
     const assigning = parsed.action === "assign";
     const deciding = parsed.action === "accept_assignment" || parsed.action === "reject_assignment";
-    if (assigning && (context.principal.audience !== "operator" || context.access.dataScope !== "all")) denied();
+    if (assigning && (context.principal.audience !== "operator" || !internalHandoff && context.access.dataScope !== "all")) denied();
     if (deciding) await this.assertAssignmentTargetIn(context, previous);
-    const role = deciding ? "handoff" : await this.assertSupport(context, previous, !assigning); expected(previous.revision, parsed.expectedRevision);
+    const role = deciding ? "handoff" : await this.assertSupport(context, previous, !assigning || internalHandoff); expected(previous.revision, parsed.expectedRevision);
     const own = role === "requester";
     if (requesterAction && !own) denied("该入口仅办理本人发起的工单");
     if (own && !["reply", "close", "reopen"].includes(parsed.action) || context.principal.audience === "client" && parsed.visibility !== "shared") denied();
@@ -374,7 +405,7 @@ export class MultimodalCommunicationService {
     let value: SupportCase = { ...previous, revision: previous.revision + 1, updatedAt: now, updatedBy: context.access.userId };
     let type: CommunicationEvent["type"] = "support_replied", kind: SupportEntry["kind"] = "reply";
     if (parsed.action === "assign") {
-      if (context.access.dataScope !== "all" || context.principal.audience !== "operator" || own) denied();
+      if (!internalHandoff && context.access.dataScope !== "all" || context.principal.audience !== "operator" || own) denied();
       if (parsed.enterpriseId === undefined || parsed.assignedUserId === undefined || parsed.dueAt === undefined) conflict("转交须明确责任企业、负责人及响应期限");
       if (parsed.enterpriseId) {
         const target = await context.store.find(parsed.enterpriseId);
@@ -386,7 +417,7 @@ export class MultimodalCommunicationService {
         if (!this.sources.assignee) conflict("原受权客服人员核验接点尚未装配");
         await this.sources.assignee!(context, parsed.enterpriseId!, parsed.assignedUserId);
       }
-      if (parsed.dueAt && Date.parse(parsed.dueAt) <= Date.parse(now)) conflict("转交响应期限须晚于当前时间");
+      if (!internalHandoff && parsed.dueAt && Date.parse(parsed.dueAt) <= Date.parse(now)) conflict("转交响应期限须晚于当前时间");
       if (previous.governance) await this.sources.governance!.assignmentIn(context, previous,
         { enterpriseId: parsed.enterpriseId!, assignedUserId: parsed.assignedUserId! });
       value = { ...value, pendingAssignment: { enterpriseId: parsed.enterpriseId!, assignedUserId: parsed.assignedUserId!, dueAt: parsed.dueAt!,

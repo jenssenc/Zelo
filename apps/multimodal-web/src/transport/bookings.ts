@@ -1,6 +1,7 @@
 /** 本人班期申请贡献；入口由原公开班期携准确版本进入，宿主负责身份、会话与未知操作恢复。 */
 import type { ClientAction, ClientContribution, ClientRoute } from "@rental-os/platform-client-contracts";
 import { action, field, route, text } from "./index";
+import { bookingWithCurrentActions } from "./booking-continuation";
 export interface MultimodalBookingClientPort {
   bookings: ClientRoute["load"]; booking: ClientRoute["load"]; request: ClientRoute["load"];
   prepareRequest: ClientAction["prepare"]; prepareAccept: ClientAction["prepare"]; prepareDecline: ClientAction["prepare"]; prepareCancel: ClientAction["prepare"];
@@ -9,7 +10,7 @@ export interface MultimodalBookingClientPort {
 export function bookingClientRoutes(port: MultimodalBookingClientPort): ClientContribution["routes"] {
   const evidence = field("evidence", "办理依据与说明", "Evidence and explanation", true, true);
   return [route("transport-bookings", text("我的班期申请", "My schedule bookings"), port.bookings, true),
-    route("transport-booking", text("班期申请与确认", "Booking and confirmation"), port.booking, false, [
+    route("transport-booking", text("班期申请与确认", "Booking and confirmation"), bookingWithCurrentActions(port.booking), false, [
       action("transport-booking", "accept-booking", text("接受本版本班次与可供量", "Accept this schedule and quantity"), [evidence], port.prepareAccept, port),
       action("transport-booking", "decline-booking", text("拒绝本次提议", "Decline this offer"), [evidence], port.prepareDecline, port),
       action("transport-booking", "cancel-booking", text("申请取消原预订", "Request booking cancellation"), [evidence], port.prepareCancel, port)]),

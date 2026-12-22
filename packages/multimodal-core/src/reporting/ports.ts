@@ -5,6 +5,8 @@ import type { SettlementRepository } from "../settlements/ports";
 import type { InvoiceRepository } from "../invoices/ports";
 import type { PerformancePolicy, PerformanceReview, PeriodData, ReportQuery, ReportReference, ReportSnapshot, ReportingPermission, ReportingQuery, ReportingResult, SupervisionCase, SupervisionCaseEvent, SupervisionNote } from "./contracts";
 import type { ReportingDataset } from "./sources";
+import type { CostTaxBasisReader } from "../settlements/charge-history";
+import type { CostPeriodReader } from "../settlements/cost-periods/reporting";
 export interface ReportingRepository {
   periods(enterpriseId: string, query: ReportingQuery): Promise<{ rows: PeriodData[]; total: number }>;
   period(enterpriseId: string, id: string): Promise<PeriodData | undefined>;
@@ -16,6 +18,7 @@ export interface ReportingRepository {
   notes(enterpriseId: string, reference: ReportReference): Promise<SupervisionNote[]>;
   appendNote(value: SupervisionNote): Promise<void>;
   supervisionCases(enterpriseId: string, query: ReportingQuery): Promise<{ rows: SupervisionCase[]; total: number }>;
+  supervisionBatch(enterpriseIds: readonly string[], offset: number): Promise<SupervisionCase[]>;
   supervisionCase(enterpriseId: string, id: string): Promise<SupervisionCase | undefined>;
   caseEvents(enterpriseId: string, caseId: string): Promise<SupervisionCaseEvent[]>;
   saveCase(value: SupervisionCase, event: SupervisionCaseEvent, expectedRevision: number): Promise<void>;
@@ -38,6 +41,10 @@ export interface ReportingExecution {
 export type ReportingEnterpriseReader = (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => Promise<Enterprise>;
 export interface ReportingContext { store: ReportingStore; access: ReportingAccess; enterprise: Enterprise }
 export interface ReportingSources {
+  /** 读取原抵扣确认是否覆盖已知税额调整；缺来源不把旧登记额当作当前确定成本。 */
+  costTaxBasis?: CostTaxBasisReader;
+  /** 读取企业已核准的采购期间归属，和费用、调整、原抵扣一起校验。 */
+  costPeriods?: CostPeriodReader;
   attachment(store: ReportingStore, access: ReportingAccess, enterpriseId: string, attachmentId: string): Promise<{
     tenantId: string; enterpriseId: string; attachmentId: string; fileName: string; sha256: string
   } | undefined>;

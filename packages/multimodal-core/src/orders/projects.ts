@@ -1,14 +1,14 @@
 /** 原客户确认项目模式和结构化范围；每个未包含范围沿原需求份额成交，协调企业无跨企业签约权限。 */
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { MultimodalError } from "../contracts";
 import { Id } from "../enterprise-contracts";
 import type { TransportReference } from "../transport-resources/contracts";
 import { DemandSchema, DemandShareSchema, type DemandShare, type Order, type OrderDocument, type Quote } from "./contracts";
-import { MultimodalError } from "../contracts";
 import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRebookings, ProjectRouteChoices, ProjectRouteQuery, TransportProjectSchema, type TransportProject } from "./project-contracts";
-import { activeOrderAllocations } from "./contract-obligations";
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, orderDenied, type OrdersWorkflow } from "./context";
+import { activeOrderAllocations } from "./contract-obligations";
 import { assertTrunkFailureReleaseIn } from "./trunk-failure-receipts";
 import { legacyProject, projectSnapshot, validateProjectDefinition, validateProjectShareTree } from "./project-rules";
 import { retireShareQuotesIn } from "./quote-retirement";

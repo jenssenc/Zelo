@@ -36,8 +36,10 @@ export const DemandPayload = z.discriminatedUnion("kind", [TransportDemandPayloa
 export type DemandPayload = z.infer<typeof DemandPayload>;
 export const DemandDraftInput = z.discriminatedUnion("kind", [TransportDemandPayload.extend({ origin: DemandAddress.optional(), destination: DemandAddress.optional() }).strict(),
   ServiceDemandPayload.extend({ contact: DemandAddress.optional() }).strict()]);
+const DemandOrderSource = z.object({ id: Id, revision: TransportRevision }).strict();
 export const DemandSchema = z.object({ ...stamp, requesterUserId: PlatformId, state: z.enum(["draft", "submitted", "assigned", "partially_accepted", "accepted", "withdrawn"]),
   payload: DemandPayload, addressSnapshots: DemandAddressSnapshots.optional(), sourceDemandId: Id.nullable(), recurringTemplateId: Id.nullable(), recurringBatch: z.number().int().min(1).nullable(),
+  sourceOrder: DemandOrderSource.optional(), recurringTargetEnterpriseId: Id.optional(),
   evidence: TransportEvidence, submittedAt: At.nullable() }).strict();
 export type Demand = z.infer<typeof DemandSchema>;
 export const DemandAllocation = z.object({ lineId: Id, unit: z.string().trim().min(1).max(40), quantity: TransportQuantity }).strict();
@@ -58,6 +60,12 @@ export const InquiryTargetSchema = z.object({ ...stamp, demandId: Id, shareId: I
 export type InquiryTarget = z.infer<typeof InquiryTargetSchema>;
 export const SaveDemand = z.object({ operationId: Id, id: Id.optional(), expectedRevision: z.number().int().min(0), sourceDemandId: Id.optional(), payload: DemandDraftInput,
   addressSelections: DemandAddressSelections.optional(), evidence: TransportEvidence }).strict();
+const RepeatOrderPayload = z.object({ kind: z.literal("repeat_order"), orderId: Id, expectedOrderRevision: TransportRevision,
+  window: z.discriminatedUnion("kind", [TransportDemandPayload.pick({ kind: true, readyFrom: true, readyUntil: true, requestedArrivalAt: true }).strict(),
+    ServiceDemandPayload.pick({ kind: true, serviceFrom: true, serviceUntil: true }).strict()]) }).strict();
+export const SaveRepeatedOrderDemand = SaveDemand.pick({ operationId: true, evidence: true }).extend({ expectedRevision: z.literal(0), payload: RepeatOrderPayload }).strict();
+// 只有普通客户保存入口接受复制命令；普通草稿和 Agent 的 SaveDemand 输入保持原样。
+export const SaveCustomerDemand = SaveDemand.extend({ payload: z.discriminatedUnion("kind", [...DemandDraftInput.options, RepeatOrderPayload]) }).strict();
 export const SubmitDemand = z.object({ operationId: Id, expectedRevision: TransportRevision, targetEnterpriseId: Id.nullable(), evidence: TransportEvidence }).strict();
 export const SplitDemandShare = z.object({ operationId: Id, expectedRevision: TransportRevision,
   shares: z.array(z.object({ allocations: z.array(DemandAllocation).min(1).max(100) }).strict()).min(2).max(100), evidence: TransportEvidence }).strict();
@@ -71,11 +79,16 @@ export const DeliveryPaymentCheck = z.enum(["cleared", "pending_payment", "needs
 export type DeliveryPaymentCheck = z.infer<typeof DeliveryPaymentCheck>;
 export const ContractDeliveryMethod = z.enum(["station_delivery", "customer_pickup", "door_delivery"]);
 export const CONTRACT_DELIVERY_LABELS = { station_delivery: "站点交付", customer_pickup: "客户自提", door_delivery: "门到门送达" } as const;
+/** 成交时明确货主可查哪项原用箱约定，不生成费用或替代实际归还。 */
+export const ContractContainerReturnTerm = z.object({ reference: title, version: title,
+  responsibility: z.enum(["return", "expense", "return_and_expense"]), evidence: TransportEvidence }).strict();
+export type ContractContainerReturnTerm = z.infer<typeof ContractContainerReturnTerm>;
 export const ContractTerms = z.object({ paymentMode: z.enum(["prepaid", "deposit_balance", "monthly"]), paymentMilestones: z.array(PaymentMilestone).min(1).max(20),
   deliveryMethod: ContractDeliveryMethod.optional(),
   invoiceAgreement: TransportEvidence, lossAndCompensation: TransportEvidence, insuranceArrangement: TransportEvidence,
   customerSignatureRequired: z.boolean(), enterpriseSignatureRequired: z.boolean(), completionCondition: TransportEvidence,
-  trunkFormation: TrunkFormationCondition.optional(), measurementTolerances: z.array(ContractMeasurementTolerance).max(100).optional() }).strict();
+  trunkFormation: TrunkFormationCondition.optional(), measurementTolerances: z.array(ContractMeasurementTolerance).max(100).optional(),
+  containerReturnTerms: z.array(ContractContainerReturnTerm).min(1).max(20).optional() }).strict();
 export type ContractTerms = z.infer<typeof ContractTerms>;
 export const QuotedLine = z.object({ lineId: z.string().trim().min(1).max(80), title,
   demandLineIds: z.array(Id).min(1).max(100), routeReferences: z.array(TransportReference).max(30), billingInput: BillingCalculationLine,
@@ -147,6 +160,7 @@ export type OrderRecordKind = OrderDocument["kind"];
 export interface OrderRecordMap { demand: Demand; share: DemandShare; inquiry: InquiryTarget; quote: Quote; order: Order; delivery: ServiceDelivery; template: RecurringDemand }
 export type OrderRecordOf<Kind extends OrderRecordKind> = OrderRecordMap[Kind];
 export const OrdersQuery = z.object({ kind: OrderRecordKind, enterpriseId: Id.optional(), demandId: Id.optional(), shareId: Id.optional(), orderId: Id.optional(),
+  recurringTemplateId: Id.optional(),
   state: z.string().regex(/^[a-z_]+$/).max(32).optional(), offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
 export type OrdersQuery = z.infer<typeof OrdersQuery>;
 // 仅供受邀企业当前页使用。按三项原号绑定，不能作为报价依据或持久化订单正文。

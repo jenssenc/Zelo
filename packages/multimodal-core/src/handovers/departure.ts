@@ -46,6 +46,9 @@ export async function assertHandoverDepartureIn(context: HandoversContext, waybi
     if (!source.reverse && origins.some(value => value.receiverEnterpriseId !== waybill.operatorEnterpriseId)) handoverDenied("原交接接收企业与下一段实际领用企业不一致");
     for (const handover of origins) {
       if (!handover.stationStayId || handover.directTarget) planConflict("场站装载须沿实际存储接收关系");
+      if (handover.wholeBoxTransfer && (handover.wholeBoxTransfer.boxes.some(box => !box.received)
+        || handover.receiverCommissionId && handover.receiverCommissionId !== waybill.commissionId))
+        planConflict("整箱装载须沿原双方实际接收及同一份下段委托，不能由另一委托领用");
       const stay = await context.store.handovers.get("stay", handover.stationStayId);
       if (!stay || stay.state !== "received" || stay.operatorEnterpriseId !== handover.receiverEnterpriseId || (stay.reverseTransfer?.receiver.orderId ?? stay.projectTransfer?.receiver.orderId ?? stay.orderId) !== waybill.orderId || stay.handoverId !== handover.id
         || source.project && (stay.projectTransfer?.receiver.projectId !== source.project.project.id || stay.projectTransfer.receiver.flowId !== source.project.flow.id)

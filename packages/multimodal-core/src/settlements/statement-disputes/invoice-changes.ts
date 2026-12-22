@@ -8,6 +8,19 @@ import type { StatementDisputeInvoiceLimit } from "./exposure";
 
 export type StatementDisputeInvoiceReader = (context: InvoiceContext, chargeId: string,
   excludingRequestId?: string, excludingBookId?: string) => Promise<StatementDisputeInvoiceLimit>;
+
+/** 新开具准备与原提交共用逐费用认可额度，排除本申请已有占用。 */
+export async function assertStatementDisputeInvoiceCapacityIn(context: InvoiceContext, read: StatementDisputeInvoiceReader,
+  selections: readonly Pick<InvoiceRequest["lines"][number], "chargeId" | "amounts">[], excluding?: string) {
+  const requested = new Map<string, bigint>();
+  for (const line of selections) requested.set(line.chargeId, (requested.get(line.chargeId) ?? 0n) + moneyCents(line.amounts.gross));
+  for (const [chargeId, amount] of requested) {
+    const limit = await read(context, chargeId, excluding);
+    if (limit.chargeId !== chargeId || limit.availableGross.startsWith("-") || amount > moneyCents(limit.availableGross))
+      disputeConflict("本次新增蓝票超过该费用无争议金额；请核原逐行异议、已开票和在途占用");
+  }
+}
+
 export function createStatementDisputeInvoiceChanges(read: StatementDisputeInvoiceReader, original?: InvoiceChangeParticipant): InvoiceChangeParticipant {
   return {
     async beforeIn(context, change) {
@@ -26,12 +39,7 @@ export function createStatementDisputeInvoiceChanges(read: StatementDisputeInvoi
           if (request.colour === "blue" && request.purpose === "business") { selections = request.lines; excluding = request.id; }
         }
       }
-      if (selections) for (const chargeId of [...new Set(selections.map(line => line.chargeId))]) {
-        const limit = await read(context, chargeId, excluding), requested = selections.filter(line => line.chargeId === chargeId)
-          .reduce((sum, line) => sum + moneyCents(line.amounts.gross), 0n);
-        if (limit.availableGross.startsWith("-") || requested > moneyCents(limit.availableGross))
-          disputeConflict("本次新增蓝票超过该费用无争议金额；请核原逐行异议、已开票和在途占用");
-      }
+      if (selections) await assertStatementDisputeInvoiceCapacityIn(context, read, selections, excluding);
       return previous;
     },
     async afterIn(context, change) { await original?.afterIn(context, change); }

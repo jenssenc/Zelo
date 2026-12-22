@@ -3,7 +3,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CreditCard, ShieldCheck } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList } from "../../transport-resources/shared";
+import { EnterpriseEntry, EnterprisePickerList } from "../../transport-resources/shared";
 import { Alert, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, type DataTableStatusTone, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -35,13 +35,15 @@ const bindingTone: Record<MerchantBinding["state"], DataTableStatusTone> = {
 function PaymentHomePage() { const { queryKey } = useCoreRequest(); return <Home key={JSON.stringify(queryKey)} />; }
 function Home() {
   const { can, navigate } = usePaymentNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+  return <EnterpriseEntry pageId="payment-merchants" render={id => <Merchants enterpriseId={id} direct />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("payment-merchants", { enterpriseId: row.id })}>查看收款渠道</RowAction>}
     cardActions={(row, afterClose) => <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("payment-merchants", { enterpriseId: row.id }))}>查看收款渠道</NativeButton>}
-  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
 function PaymentMerchantsPage() { const { params } = usePaymentNavigation(), { queryKey } = useCoreRequest(); return <Merchants key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} />; }
-function Merchants({ enterpriseId }: { enterpriseId: string }) {
+function Merchants({ enterpriseId, direct }: { enterpriseId: string; direct?: boolean }) {
   const { request, queryKey } = useCoreRequest(), { navigate } = usePaymentNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const key = [...queryKey, "payment-merchants", enterpriseId, offset, limit], query = useQuery({ queryKey: key, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => MerchantBindingPage.parse(await request(merchantPath(enterpriseId), { signal, params: { offset, limit } })) });
@@ -81,7 +83,7 @@ function Merchants({ enterpriseId }: { enterpriseId: string }) {
     ),
   };
   return <CorePage title="企业商户绑定" actions={[
-    { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("payment-integrations") },
+    ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("payment-integrations") }]),
     { id: "new", kind: "navigate", label: "登记商户草稿", emphasis: "primary", permissions: permit("payment-integrations:manage"), to: destination("payment-merchant-edit", { enterpriseId, bindingId: "new" }) }
   ]}>
     <MultimodalList<MerchantBinding> query={query} queryKey={key} rowKey="id" caption="企业商户绑定" cardView={cardView}

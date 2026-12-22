@@ -14,6 +14,11 @@ export const knownBy = (at: string, cutoff: string) => Date.parse(at) <= Date.pa
 export const businessKey = (enterpriseId: string, business: BusinessReference) => `${enterpriseId}:${business.kind}:${business.id}`;
 export const signedFixed = (value: Exact, scale = 2) => `${value.numerator < 0n ? "-" : ""}${fixed(exact(value.numerator < 0n ? -value.numerator : value.numerator, value.denominator), scale, "half_up")}`;
 export const percent = (numerator: bigint, denominator: bigint) => denominator <= 0n ? null : signedFixed(exact(numerator * 100n, denominator));
+export function transportDurationMs(start: string | null, end: string | null): bigint | null {
+  if (start === null || end === null) return null;
+  const elapsed = Date.parse(end) - Date.parse(start);
+  return Number.isSafeInteger(elapsed) && elapsed >= 0 ? BigInt(elapsed) : null;
+}
 export function validateWindow(window: ReportWindow) {
   if (Date.parse(window.from) >= Date.parse(window.until)) reportingConflict("统计起止时间须为非空半开区间");
   try { new Intl.DateTimeFormat("en-US", { timeZone: window.timeZone }).format(new Date(window.from)); } catch { reportingConflict("业务时区无效"); }
@@ -67,15 +72,20 @@ export function operationalMetrics(dataset: ReportingDataset, query: ReportQuery
     reportReference(value.enterpriseId, "order", value.business.id, value.sourceVersion), at, value.originRegion,
     [{ label: "起点区域", value: value.originRegion }, { label: "终点区域", value: value.destinationRegion }, { label: "实际运输方式", value: value.actualModes.join("、") }, { label: "订单状态", value: value.state }]);
   const created = businesses.filter(value => inside(value.createdAt, query)).map(value => rowFor(value));
-  const completed = businesses.filter(value => inside(value.completedAt, query)).map(value => rowFor(value, "1", value.completedAt));
-  const durations = businesses.filter(value => inside(value.completedAt, query)).map(value => ({ ...rowFor(value, "1", value.completedAt), unit: "小时",
-    value: value.departedAt && value.completedAt && Date.parse(value.completedAt) >= Date.parse(value.departedAt)
-      ? signedFixed(exact(BigInt(Date.parse(value.completedAt) - Date.parse(value.departedAt)), 3600000n)) : null }));
+  const completedBusinesses = businesses.filter(value => inside(value.completedAt, query));
+  const completed = completedBusinesses.map(value => rowFor(value, "1", value.completedAt));
+  const elapsed = completedBusinesses.map(value => transportDurationMs(value.departedAt, value.completedAt));
+  const durations = completedBusinesses.map((value, index) => ({ ...rowFor(value, "1", value.completedAt), unit: "小时",
+    value: elapsed[index] !== null ? signedFixed(exact(elapsed[index]!, 3600000n)) : null,
+    facts: [...rowFor(value).facts, { label: "原出发时间", value: value.departedAt }] }));
   const createdMetric = (id: ReportMetric["id"], label: string, unit: string, rows: ReportRow[], value: string | null, coverage: keyof ReportingDataset["coverage"], timeBasis: string, extra: string[] = []): ReportMetric => {
-    const missing = [...coverageMissing(dataset, coverage), ...(coverage !== "businesses" && Object.keys(query.filter).length ? coverageMissing(dataset, "businesses") : []), ...extra,
+    const requiresBusinesses = coverage !== "businesses" && Object.keys(query.filter).length > 0;
+    const missing = [...coverageMissing(dataset, coverage), ...(requiresBusinesses ? coverageMissing(dataset, "businesses") : []), ...extra,
       ...(rows.some(row => row.value === null) ? ["组成记录含未知值"] : [])];
-    return { id, label, unit, value: dataset.coverage[coverage] === "unavailable" ? null : value, timeBasis,
-      status: dataset.coverage[coverage] === "unavailable" ? "unavailable" : missing.length ? "incomplete" : "ready", missing, rows };
+    // 已知组成行不证明全量；业务筛选本身依赖的订单范围不完整时，也不能报精确总数或零。
+    const total = dataset.coverage[coverage] === "complete" && (!requiresBusinesses || dataset.coverage.businesses === "complete") ? value : null;
+    return { id, label, unit, value: total, timeBasis,
+      status: dataset.coverage[coverage] === "unavailable" ? "unavailable" : missing.length || total === null ? "incomplete" : "ready", missing, rows };
   };
   const accepted = dataset.businesses.filter(value => value.customerMaster && matchesBusiness(value, query) && value.onlineAccepted
     && value.effectiveAt && inside(value.effectiveAt, query) && !["cancelled", "terminated"].includes(value.state));
@@ -91,9 +101,10 @@ export function operationalMetrics(dataset: ReportingDataset, query: ReportQuery
   return [
     createdMetric("orders_created", "期间创建订单", "单", created, count(created), "businesses", "订单创建时间；主订单去重"),
     createdMetric("orders_completed", "期间履约完成订单", "单", completed, count(completed), "businesses", "实际履约完成时间"),
-    createdMetric("orders_in_transit", "截止时在途订单", "单", current("hasInTransit"), count(current("hasInTransit")), "businesses", "数据截止时实际货物在途状态", businesses.some(value => value.hasInTransit === null) ? ["部分订单货物状态待核"] : []),
-    createdMetric("orders_waiting", "截止时待运订单", "单", current("hasWaiting"), count(current("hasWaiting")), "businesses", "数据截止时未开始运输的实际剩余货物", businesses.some(value => value.hasWaiting === null) ? ["部分订单待运数量待核"] : []),
-    createdMetric("duration_trend", "运输时长趋势", "小时", durations, durations.length && !durations.some(row => row.value === null) ? fixed(divide(decimal(sumDecimal(durations)!), exact(BigInt(durations.length))), 2, "half_up") : null, "businesses", "完成时间分组；实际首发至最终完成"),
+    createdMetric("orders_in_transit", "截止时在途订单", "单", current("hasInTransit"), businesses.some(value => value.hasInTransit === null) ? null : count(current("hasInTransit")), "businesses", "数据截止时实际货物在途状态", businesses.some(value => value.hasInTransit === null) ? ["部分订单货物状态待核"] : []),
+    createdMetric("orders_waiting", "截止时待运订单", "单", current("hasWaiting"), businesses.some(value => value.hasWaiting === null) ? null : count(current("hasWaiting")), "businesses", "数据截止时未开始运输的实际剩余货物", businesses.some(value => value.hasWaiting === null) ? ["部分订单待运数量待核"] : []),
+    createdMetric("duration_trend", "运输时长趋势", "小时", durations, elapsed.length && !elapsed.includes(null)
+      ? signedFixed(exact(elapsed.reduce<bigint>((sum, value) => sum + value!, 0n), BigInt(elapsed.length) * 3600000n)) : null, "businesses", "完成时间分组；实际首发至最终完成"),
     createdMetric("region_ranking", "省市订单排行", "单", created, count(created), "businesses", "期间创建；按授权起点区域汇总", created.some(row => row.region === null) ? ["部分起点区域缺失"] : []),
     createdMetric("order_map", "授权订单区域地图", "单", created, count(created), "businesses", "期间创建；原起讫区域，无虚构定位", businesses.some(value => value.originRegion === null || value.destinationRegion === null) ? ["部分起讫区域待核"] : []),
     createdMetric("orders_trend", "近期订单趋势", "单", created, count(created), "businesses", "创建时间按业务时区分组"),
@@ -143,9 +154,15 @@ export function resourceReports(dataset: ReportingDataset, query: ReportQuery, p
     const policy = policies?.get(values[0].reference.enterpriseId), weights = policies ? policy?.weights ?? null : dataset.weights;
     if (!weights) missing.push("企业绩效权重尚未配置");
     else if (compare(Object.values(weights).map(decimal).reduce(add, exact(0n)), exact(1n)) !== 0) reportingConflict("绩效权重合计须为1");
-    const components = { onTime: onTimeRate, completion: completionRate, safety: percent(samples - BigInt(confirmedSafetyEvents), samples),
-      damage: percent(samples - BigInt(confirmedDamageEvents), samples), rating: averageRating === null ? null : fixed(multiply(decimal(averageRating), exact(20n)), 2, "half_up") };
-    const score = !missing.length && weights ? fixed(Object.entries(components).reduce((sum, [key, amount]) => add(sum, multiply(decimal(amount!), decimal(weights[key as keyof typeof weights]))), exact(0n)), 2, "half_up") : null;
+    let score: string | null = null;
+    if (!missing.length && weights) {
+      // 分项百分比只是显示值；加权继续使用原样本比例，避免平均评价和分项各舍入一次改变总分。
+      const components = { onTime: exact(BigInt(knownTime.filter(value => value.onTime).length) * 100n, samples),
+        completion: exact(BigInt(values.filter(value => value.completed).length) * 100n, samples),
+        safety: exact((samples - BigInt(confirmedSafetyEvents)) * 100n, samples), damage: exact((samples - BigInt(confirmedDamageEvents)) * 100n, samples),
+        rating: exact(BigInt(ratings.reduce((sum, value) => sum + value.rating!, 0)) * 20n, samples) };
+      score = fixed(Object.entries(components).reduce((sum, [key, amount]) => add(sum, multiply(amount, decimal(weights[key as keyof typeof weights]))), exact(0n)), 2, "half_up");
+    }
     performance.push(ReportPerformanceSummary.parse({ enterpriseId: values[0].reference.enterpriseId, policyId: policy?.id ?? null, subjectId: values[0].subjectId, subjectKind: values[0].subjectKind, sampleCount: values.length, onTimeRate, completionRate,
       confirmedSafetyEvents, confirmedDamageEvents, averageRating, weightedScore: score, weights, missing, references: values.map(value => value.reference) }));
   }

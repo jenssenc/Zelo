@@ -243,6 +243,26 @@ export function repeatDemandDraft(original: Demand, createLineId: () => string) 
     : { ...payload, services: payload.services.map(line => ({ ...line, lineId: createLineId() })), serviceFrom: null, serviceUntil: null };
   return { payloadDraft, sourceDemandId: original.id, evidence: "根据原需求复制货物、地址及服务偏好；须重新填写时间并核当前报价、资格、合同与运力" };
 }
+/** 批次只确定数量和时间，货类、计量单位、地址与服务偏好由当前模板提供。 */
+export function recurringBatchPayload(template: DemandPayload, batch: DemandPayload): DemandPayload {
+  const rows = sourceLines(template), chosen = sourceLines(batch), byId = new Map(chosen.map(line => [line.lineId, line]));
+  if (template.kind !== batch.kind || chosen.length !== rows.length || byId.size !== rows.length
+    || rows.some(line => byId.get(line.lineId)?.unit !== line.unit))
+    return conflict("周期批次须沿模板货物或服务行；数量和时间由本批明确确认");
+  if (template.kind === "transport" && batch.kind === "transport") {
+    const cargo = template.cargo.map(line => {
+      const quantity = byId.get(line.lineId)!.quantity;
+      if (compare(decimal(quantity), decimal(line.quantity)) === 0) return { ...line, quantity };
+      return { ...line, quantity, weightTonnes: line.unit === "tonne" ? quantity : null, volumeM3: line.unit === "m3" ? quantity : null,
+        cargoSaleValue: null, declaredValue: null };
+    });
+    return validateDemandPayload({ ...template, cargo, readyFrom: batch.readyFrom, readyUntil: batch.readyUntil, requestedArrivalAt: batch.requestedArrivalAt });
+  }
+  if (template.kind === "service" && batch.kind === "service")
+    return validateDemandPayload({ ...template, services: template.services.map(line => ({ ...line, quantity: byId.get(line.lineId)!.quantity })),
+      serviceFrom: batch.serviceFrom, serviceUntil: batch.serviceUntil });
+  return conflict("周期批次不能更换需求类型");
+}
 export function validateServiceDelivery(order: Order, previous: ServiceDelivery[], lines: DemandAllocation[], gate: ContractGateProjection) {
   if (order.kind !== "service" || order.payload.kind !== "service" || order.state !== "customer_confirmed") conflict("独立服务回执须引用已确认的独立服务合同");
   if (gate.contract !== "effective") conflict("须先核本次合同生效条件，不能以已报价代替服务履行依据");

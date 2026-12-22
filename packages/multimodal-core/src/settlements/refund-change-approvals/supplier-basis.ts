@@ -8,7 +8,7 @@ import type { SettlementSources, SettlementSupplierRefundBasis } from "../ports"
 
 const Basis = z.object({ tenantId: z.string().min(1).max(191), enterpriseId: SettlementId, supplierId: SettlementId, business: BusinessReference,
   movementId: SettlementId, accountId: SettlementId, allocationId: SettlementId, sourceId: SettlementId, confirmedAt: z.string().datetime(),
-  maximumRefundAmountForMovement: BillingMoney, evidence: BillingEvidence, state: z.literal("confirmed") }).strict();
+  maximumRefundAmountForMovement: BillingMoney, feeCreditAvailableAmount: BillingMoney.optional(), evidence: BillingEvidence, state: z.literal("confirmed") }).strict();
 
 export async function readSupplierRefundBasesIn(context: SettlementContext, sources: Partial<SettlementSources>, movement: MoneyMovement,
   allocations: readonly SettlementAllocation[], sourceId: string): Promise<SettlementSupplierRefundBasis[]> {

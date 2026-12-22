@@ -32,11 +32,19 @@ export function createReportingSubscriptionSources(service: MultimodalReportingS
     catalogIn: async context => {
       const { store, access } = binding(context);
       if (context.principal.audience !== "operator") return { enterprises: [] };
-      const page = await store.page({ offset: 0, limit: 100 }, access), enterprises = [];
-      for (const enterprise of page.rows) {
-        try { await service.authorizeReportIn(store, access, context.principal, enterprise.id, true); }
-        catch (error) { if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) continue; throw error; }
-        enterprises.push({ enterpriseId: enterprise.id, label: enterprise.legalName, kinds: [...kinds] });
+      const enterprises: ReportSubscriptionCatalog["enterprises"] = [];
+      // 企业可见不等于有报告保存权；目录上限应用于获权结果，不能在过滤前截断第一批企业。
+      for (let offset = 0; enterprises.length < 100;) {
+        const page = await store.page({ offset, limit: 100 }, access);
+        if (!page.rows.length && offset < page.total) throw new MultimodalError("state_conflict", "企业目录分页缺少原范围记录");
+        for (const enterprise of page.rows) {
+          try { await service.authorizeReportIn(store, access, context.principal, enterprise.id, true); }
+          catch (error) { if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) continue; throw error; }
+          enterprises.push({ enterpriseId: enterprise.id, label: enterprise.legalName, kinds: [...kinds] });
+          if (enterprises.length === 100) break;
+        }
+        offset += page.rows.length;
+        if (offset >= page.total) break;
       }
       return ReportSubscriptionCatalog.parse({ enterprises });
     },

@@ -1,12 +1,18 @@
 /** 合并到现有 CustomerWebsite 的客户贡献；原普通消息列表仍由消息域原入口提供。 */
 import { ClientError, type ClientAccessPort, type ClientContribution, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { createPublishingClientPort, publishingClientRoutes, type PublishingClientRequest } from "@rental-os/multimodal-core/client-publishing";
+import { customerInboxBatchRoutes } from "./inbox-batch";
+import { customerInboxDatesRoute } from "./inbox-dates";
+import { withReportPlanDescription } from "./report-plan";
+import { customerMessageAnnouncementRoute } from "./announcement";
+const publishingRoutes = (http: PublishingClientRequest) => [...withReportPlanDescription(publishingClientRoutes(createPublishingClientPort(http))),
+  ...customerInboxBatchRoutes(http), customerInboxDatesRoute(http), customerMessageAnnouncementRoute(http)];
 export function createMessagesPublishingContribution(http: PublishingClientRequest): ClientContribution {
-  return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: publishingClientRoutes(createPublishingClientPort(http)) };
+  return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: publishingRoutes(http) };
 }
 /** 可由原 createMultimodalClientAccess 对这些固定路由委托；准入实际读取本人业务，身份仍取同一SessionPort。 */
 export function createMessagesPublishingAccess(http: PublishingClientRequest, session: ClientSessionPort): ClientAccessPort {
-  const routes = publishingClientRoutes(createPublishingClientPort(http));
+  const routes = publishingRoutes(http);
   return { async authorize(request, lifetime) {
     lifetime.assertCurrent(); const current = session.getSnapshot(), route = routes.find(value => value.id === request.routeId);
     if (!route || request.coreId !== "multimodal" || request.scope.principal.audience !== "client" || current.status !== "authenticated"

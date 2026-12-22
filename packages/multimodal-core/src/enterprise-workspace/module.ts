@@ -1,7 +1,7 @@
 /** 无调用方指定的用户、企业或租户参数。沿现有企业读取权限和登录事务，不创建新权限。 */
 import { Controller, Get, Header, Inject, Param, Query } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { MultimodalExecution } from "../service";
+import type { MultimodalExecution, MultimodalService } from "../service";
 import type { SubdomainModuleContribution } from "../subdomains/contracts";
 import { MULTIMODAL_HTTP_PRINCIPAL, MULTIMODAL_HTTP_SERVICE, invokeMultimodalHttp,
   type MultimodalHttpPrincipalSource } from "../subdomains/http-runtime";
@@ -16,7 +16,19 @@ const SERVICE = Symbol("multimodal.workplaces");
 @Controller("cores/multimodal")
 export class EnterpriseWorkspaceController {
   constructor(@Inject(SERVICE) private readonly service: EnterpriseWorkspaceService,
+    @Inject(MULTIMODAL_HTTP_SERVICE) private readonly root: Pick<MultimodalService,"reporting">,
     @Inject(MULTIMODAL_HTTP_PRINCIPAL) private readonly principal: MultimodalHttpPrincipalSource) {}
+  @Get(WORKSPACE_HTTP.supervisionInbox.path) @Header("Cache-Control","no-store")
+  supervision(@Query() input: unknown) {
+    return invokeMultimodalHttp(this.principal,p=>{
+      const params={...(input as Record<string,unknown>)};
+      for(const name of ["offset","limit"]) {
+        const value=params[name];
+        if(typeof value==="string" && /^(0|[1-9][0-9]*)$/.test(value))params[name]=Number(value);
+      }
+      return this.root.reporting.supervisionInbox(p,WORKSPACE_HTTP.supervisionInbox.query.parse(params));
+    });
+  }
   @Get(WORKSPACE_HTTP.currentWorkplaces.path) @Header("Cache-Control","no-store")
   current(@Query() input: unknown) {
     return invokeMultimodalHttp(this.principal,p=>currentWorkplaces(this.service,p,input));

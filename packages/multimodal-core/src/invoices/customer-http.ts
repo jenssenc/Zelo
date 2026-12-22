@@ -3,7 +3,7 @@ import { z } from "zod";
 import { BusinessReference } from "../settlements/contracts";
 import { CustomerFinanceTarget } from "../settlements/customer-contracts";
 import { InvoiceAttachment, InvoiceId } from "./contracts";
-import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptLookupSchema, CustomerInvoiceReceiptSchema,
+import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsQuery, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptLookupSchema, CustomerInvoiceReceiptSchema,
   CustomerInvoiceRequestSchema, RecordCustomerInvoiceDownload, SubmitCustomerInvoice } from "./customer-contracts";
 const scope = CustomerFinanceTarget, record = scope.extend({ recordId: InvoiceId });
 const business = { purpose: "business", audience: "client", permission: "invoices:self", startsNewBusiness: false } as const;
@@ -13,7 +13,7 @@ export type InvoiceClientRouteId = "customerBusinessInvoices" | "customerInvoice
   | "customerInvoiceDownloadAccess" | "recordCustomerInvoiceDownload" | "customerInvoiceReceipt";
 export const MULTIMODAL_INVOICE_CLIENT_HTTP: Readonly<Record<InvoiceClientRouteId, Route>> = {
   customerBusinessInvoices: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/invoices", summary: "逐业务复权读取本客户票据及申请", params: scope, query: BusinessReference, response: CustomerBusinessInvoicesSchema },
-  customerInvoiceOptions: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/invoices/options", summary: "读取原费用当前开票额度与抬头", params: scope, query: BusinessReference, response: CustomerInvoiceOptionsSchema },
+  customerInvoiceOptions: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/invoices/options", summary: "读取原费用开票额度与可合并的本人费用", params: scope, query: CustomerInvoiceOptionsQuery, response: CustomerInvoiceOptionsSchema },
   customerInvoiceRequest: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/invoices/requests/:recordId", summary: "读取本客户获权业务开票申请", params: record, response: CustomerInvoiceRequestSchema },
   customerInvoiceBook: { ...business, method: "GET", path: "enterprises/:enterpriseId/customers/:customerId/invoices/books/:recordId", summary: "读取本客户真实已匹配原票", params: record, response: CustomerInvoiceBookSchema },
   submitCustomerInvoice: { ...business, method: "POST", path: "enterprises/:enterpriseId/customers/:customerId/invoices/requests", summary: "提交待企业审核的客户蓝票申请", params: scope, body: SubmitCustomerInvoice, response: CustomerInvoiceReceiptSchema },

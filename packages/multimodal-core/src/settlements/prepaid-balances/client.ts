@@ -3,9 +3,10 @@ import { z } from "zod";
 import { ClientError, type ClientAction, type ClientDestination, type ClientItem, type ClientOperationReference,
   type ClientOperationResult, type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import { BusinessReference } from "../contracts";
-import { CustomerMovementSchema, CustomerSettlementReceiptLookupSchema, CustomerSettlementReceiptSchema } from "../customer-contracts";
+import { CustomerBusinessFinanceSchema, CustomerMovementSchema, CustomerSettlementReceiptLookupSchema, CustomerSettlementReceiptSchema } from "../customer-contracts";
 import { ClientRecordId, customerPath, financeScope, financeTarget, observedFinance, prepareFinance, readFinance,
   sameFinanceScope, type FinanceClientRequest } from "../client-shared";
+import { REFUND_APPLICATION_CLIENT_ROUTE } from "../refund-applications/client";
 import { PreparePrepaidCarryover, PreparePrepaidRefund, PrepaidCommand } from "./contracts";
 import { CustomerPrepaidAssessment, CustomerPrepaidHistory, CustomerPrepaidLookup, CustomerPrepaidPage, CustomerPrepaidReceipt, CustomerPrepaidView } from "./customer-contracts";
 
@@ -39,22 +40,36 @@ export function createPrepaidBalancesClientPort(http: FinanceClientRequest) {
       { kind: selection.business.kind, businessId: selection.business.id, movementId: selection.movementId }));
     sameFinanceScope(basis, selection);
     if (!sameBusiness(basis.business, selection.business) || basis.movementId !== selection.movementId) throw new ClientError("unavailable");
-    if (mode !== "view" && (basis.status !== "ready" || basis.maximumAmount === null || mode === "refund" && !basis.refundReady)) throw new ClientError("unavailable");
+    const ready = basis.status === "ready" && basis.maximumAmount !== null, canPrepareRefund = ready && basis.refundReady;
+    if (mode === "carry" && !ready) throw new ClientError("unavailable");
     const items: ClientItem[] = [{ id: "final", title: "已确认最终费用", detail: basis.finalGross === null ? "来源尚待核实" : `${basis.finalGross} 元` },
       { id: "surplus", title: "当前可处置余款", detail: basis.maximumAmount === null ? "范围不完整，金额待核" : `${basis.maximumAmount} 元`, status: { ready: "可准备", blocked: "尚有未完事项", incomplete: "来源不完整" }[basis.status] },
       { id: "source", title: "原来源更新", detail: basis.sourceUpdatedAt ?? "尚未记录" },
       ...basis.reasons.map((reason, index) => ({ id: `reason-${index}`, title: "本笔未完事项", detail: reason })),
       { id: "movement", title: "核对原款项与当前退款", destination: { routeId: "finance-movement", params: { enterpriseId: selection.enterpriseId, customerId: selection.customerId, id: selection.movementId } } },
       { id: "records", title: "读取本合同已有结转方案", destination: prepaidCarryoversDestination(selection, selection.business) }];
-    if (mode === "view" && basis.status === "ready") {
-      if (basis.refundReady) items.push({ id: "refund", title: "按原款项准备退还余款", destination: { routeId: routes.refund, params } });
+    if (mode !== "carry" && !ready) {
+      // 保存草稿会阻止再准备一笔。继续办理应从同一原款项已读到的草稿进入原申请。
+      const finance = CustomerBusinessFinanceSchema.parse(await readFinance(http, `${customerPath(selection)}/finance`, scope, lifetime, selection.business));
+      sameFinanceScope(finance, selection);
+      if (!sameBusiness(finance.business, selection.business)) throw new ClientError("unavailable");
+      if (finance.movements.some(movement => movement.id === selection.movementId && sameBusiness(movement.business, selection.business))) {
+        for (const draft of finance.refunds.filter(refund => refund.movementId === selection.movementId && refund.state === "draft")) {
+          items.push({ id: `draft-${draft.id}`, title: `继续办理退款草稿 · ${draft.amount} 元`, detail: draft.reason,
+            destination: { routeId: REFUND_APPLICATION_CLIENT_ROUTE,
+              params: { enterpriseId: selection.enterpriseId, customerId: selection.customerId, refundId: draft.id } } });
+        }
+      }
+    }
+    if (mode === "view" && ready) {
+      if (canPrepareRefund) items.push({ id: "refund", title: "按原款项准备退还余款", destination: { routeId: routes.refund, params } });
       else items.push({ id: "refund-pending", title: "原路退还依据尚待核实", detail: "可准备双方确认的结转方案；退还须先补齐原退款依据。" });
       items.push({ id: "proposal", title: "准备双签结转方案", destination: { routeId: routes.proposal, params } });
     } else if (mode !== "view") items.push({ id: "back", title: "返回本笔余款核对", destination: { routeId: routes.surplus, params } });
-    return { title: mode === "view" ? "本合同预收余款" : mode === "refund" ? "准备原路退余款" : "准备双签结转方案",
-      description: mode === "refund" ? "只保存原退款草稿，仍须原申请、财务批准和真实退款结果；本页不确认已退还。"
+    return { title: mode === "view" ? "本合同预收余款" : mode === "refund" ? canPrepareRefund ? "准备原路退余款" : "本合同余款退款" : "准备双签结转方案",
+      description: mode === "refund" ? canPrepareRefund ? "保存草稿后仍须提交企业审核，以实际退款结果为准。" : "当前不能新建余款退款草稿。已有草稿可继续核对原申请。"
         : "客户与销售财务须确认同一原方案，随后由财务执行；准备和确认不改变银行收款。",
-      emptyText: "", items, ...(mode === "view" ? {} : { actionBasis: JSON.stringify(basis) }) };
+      emptyText: "", items, ...(mode === "view" ? {} : mode === "refund" && !canPrepareRefund ? { availableActionIds: [] } : { actionBasis: JSON.stringify(basis) }) };
   };
   const loadCarryovers: ClientRoute["load"] = async (request, scope, lifetime) => {
     const target = financeScope(request), business = businessFor(request), params = paramsFor(target, business);

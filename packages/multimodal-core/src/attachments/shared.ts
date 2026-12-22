@@ -10,7 +10,7 @@ export const attachmentSnapshot = (value: unknown) => requestFingerprint(JSON.pa
 export function attachmentTarget(asset: Pick<StoredFileAsset, "businessModule" | "businessType" | "businessId" | "uploadScene">): AttachmentTarget {
   const match = Object.entries(ATTACHMENT_BINDINGS).find(([, value]) => value.businessModule === asset.businessModule && value.businessType === asset.businessType && value.uploadScene === asset.uploadScene);
   if (!match || !asset.businessId) return attachmentDenied("未登记的本Core附件场景");
-  const composite = ["invoice_business", "invoice_request", "invoice_book", "closeout_business"].includes(match[0]);
+  const composite = ["invoice_business", "invoice_request", "invoice_book", "closeout_business", "customer_verification"].includes(match[0]);
   const parts = asset.businessId.split("/");
   const parsed = AttachmentTarget.safeParse(match[0] === "handover_weighing" ? { scene: match[0], recordedEnterpriseId: parts[0], id: parts.length === 4 ? parts[1] : "", positionId: parts[2], stage: parts[3] }
     : match[0] === "delivery_receipt" ? { scene: match[0], recordedEnterpriseId: parts[0], id: parts.length === 2 ? parts[1] : "" }

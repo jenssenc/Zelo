@@ -1,20 +1,23 @@
 /** 按本方合同、历次委托和实际交易逐行复核；不代替收付核销、红冲或外部成本核准。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../contracts";
-import { contractFeeReductions } from "../billing/contract-line-pricing";
+import { contractFeeReductions, fixedTotalQuantityChange } from "../billing/contract-line-pricing";
 import { procurementCommissionsIn } from "../finance-procurement-scope";
-import { assertProcurementCommissionIn, originalProcurementAcceptanceIn, procurementFeeIn } from "../finance-procurement-sources";
+import { acceptedProcurementLineIn, assertProcurementCommissionIn, originalProcurementAcceptanceIn, procurementFeeIn } from "../finance-procurement-sources";
 import { financialProjectSnapshot } from "../finance-payment-sources";
+import { effectiveOrderAllocations } from "../orders/contract-obligations";
 import { projectSnapshot } from "../orders/project-rules";
 import type { financeContext } from "../finance-sources";
 import { OrderSchema, QuoteSchema, type Order } from "../orders/contracts";
 import { CommissionSchema, type Commission } from "../transport-plans/contracts";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
-import { ChargeSchema, type CloseoutAdditionalFee, CloseoutContractFees, type BusinessReference, type Charge, type FeeSourceReference } from "./contracts";
+import { ChargeSchema, TradeLinkSchema, type CloseoutAdditionalFee, CloseoutContractFees, type BusinessReference, type Charge, type CloseoutFinancialBlocker, type FeeSourceReference } from "./contracts";
 import type { SettlementContextRunner } from "./context";
-import { chargeAmounts, settlementConflict } from "./ledger";
+import { assertAppliedChargeQuantityChangeIn } from "./charge-quantity-changes";
+import { tradeFingerprint } from "./charges";
+import { chargeAmounts, moneyCents, settlementConflict } from "./ledger";
 import { confirmedCancellationIn } from "./additional-charge-bases/original";
-import type { SettlementAccess, SettlementSources, SettlementStore } from "./ports";
+import type { SettlementAccess, SettlementFeeFact, SettlementSources, SettlementStore } from "./ports";
 
 type ContractFee = CloseoutContractFees["rows"][number];
 type Scope = { store: SettlementStore; access: SettlementAccess; enterpriseId: string; business: BusinessReference };
@@ -31,6 +34,24 @@ const sourceKey = (source: FeeSourceReference) => JSON.stringify([source.kind, s
 const currentCharge = (charge: Charge | undefined) => charge ? { id: charge.id, revision: charge.revision, state: charge.state } : null;
 const stateOf = (charge: Charge | undefined) => charge?.state ?? "not_posted";
 const same = (left: unknown, right: unknown) => requestFingerprint(left ?? null) === requestFingerprint(right ?? null);
+
+function matchesFee(charge: Charge, fee: Omit<SettlementFeeFact, "contractEffective">) {
+  return fee.tenantId === charge.tenantId && fee.enterpriseId === charge.enterpriseId && fee.tradeId === charge.tradeId
+    && fee.direction === charge.direction && fee.counterpartyId === charge.counterpartyId && same(fee.source, charge.source)
+    && same(fee.business, charge.business) && same(fee.project, charge.project) && fee.segmentId === charge.segmentId
+    && fee.waybillId === charge.waybillId && fee.jobId === charge.jobId && fee.occurredAt === charge.occurredAt && fee.dueAt === charge.dueAt
+    && same(fee.seller, charge.seller) && same(fee.buyer, charge.buyer) && same(fee.billing, charge.billing)
+    && same(fee.benefits, charge.benefits) && same(fee.amounts, charge.amounts) && same(fee.contractPricing, charge.contractPricing)
+    && fee.amountAuthority === charge.amountAuthority && fee.amountEvidence === charge.amountEvidence && !charge.claim;
+}
+
+async function postedTradeIn(store: SettlementStore, charge: Charge) {
+  const raw = await store.settlements.trade(charge.tradeId);
+  if (!raw || !charge.confirmedAt || !charge.confirmedBy) return false;
+  const trade = TradeLinkSchema.parse(raw);
+  if (trade.tenantId !== charge.tenantId || trade.id !== charge.tradeId) return settlementConflict("费用交易越出原租户或原交易号");
+  return trade.fingerprint === tradeFingerprint(charge) && trade.fingerprint === tradeFingerprint({ ...trade, tradeId: trade.id });
+}
 
 /** 撤回尚未成立的邀约和双方解除已成立委托是两件事。只认原版本链，不按现态猜是否曾接受。 */
 async function cancelledCommissionIn(bound: ReturnType<typeof financeContext>, plans: MultimodalTransportPlansService, current: Commission) {
@@ -72,14 +93,21 @@ async function cancelledChargeCleared(store: SettlementStore, charge: Charge | u
   if (charge.state !== "confirmed") return false;
   const changes = await store.settlements.adjustments(charge.enterpriseId, charge.id);
   const totals = chargeAmounts(charge, changes);
-  // 原债权只能被真实调账冲减，已付款、未退、抵扣和红冲仍由各自原账单独拦截。
-  return totals.gross === "0.00" && totals.net === "0.00" && totals.tax === "0.00" && changes.some(change => {
+  // 每笔冲减都要有本交易的双方凭据，不能用取消后的一笔小额补差替前面的冲减背书。
+  if (totals.gross !== "0.00" || totals.net !== "0.00" || totals.tax !== "0.00"
+    || new Set(changes.map(change => change.sourceId)).size !== changes.length) return false;
+  let cancellationCredit = false;
+  for (const change of changes) {
     const proof = change.recordedBasis;
-    return change.kind === "credit" && proof?.tradeId === charge.tradeId && proof.direction === "payable"
-      && proof.business.id === charge.business.id && proof.business.kind === charge.business.kind && proof.counterpartyId === charge.counterpartyId
-      && proof.basis.kind === "counterparty_confirmation" && proof.chargeRevision < charge.revision
-      && Date.parse(proof.basis.confirmedAt) >= Date.parse(cancelledAt) && Date.parse(change.occurredAt) >= Date.parse(cancelledAt);
-  });
+    if (!proof || proof.tradeId !== charge.tradeId || proof.direction !== "payable" || !same(proof.business, charge.business)
+      || proof.counterpartyId !== charge.counterpartyId || proof.quantityChange || proof.chargeRevision >= charge.revision
+      || proof.basis.kind !== "counterparty_confirmation" || moneyCents(change.amounts.gross) <= 0n) return false;
+    if (Date.parse(change.occurredAt) >= Date.parse(cancelledAt)) {
+      if (change.kind !== "credit" || Date.parse(proof.basis.confirmedAt) < Date.parse(cancelledAt)) return false;
+      cancellationCredit = true;
+    }
+  }
+  return cancellationCredit;
 }
 
 /** 项目只用于核验本份额归属。相邻段可以承运相同货物，不能汇入另一份合同的收费行。 */
@@ -93,7 +121,9 @@ export async function assertCloseoutShareIn(orders: ReturnType<typeof financeCon
   const share = await orders.get("share", order.shareId);
   if (!share || share.id !== order.shareId || share.tenantId !== order.tenantId || share.demandId !== order.demandId
     || share.state !== "accepted" || share.orderId !== order.id || share.acceptedQuoteId !== quote.id
-    || !!scope !== !!share.projectScope) return settlementConflict("原成交份额未唯一指向本合同与报价");
+    || share.confirmedBy !== order.acceptedBy || share.confirmationEvidence !== order.acceptanceEvidence
+    || !same(share.allocations, order.allocations) || !!scope !== !!share.projectScope)
+    return settlementConflict("原成交份额未唯一指向本合同与报价");
   if (!scope) return;
   const project = await orders.project(scope.projectId);
   if (order.kind !== "transport" || !project || project.tenantId !== order.tenantId || project.id !== scope.projectId

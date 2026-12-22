@@ -1,13 +1,10 @@
 /** 原账详情及财务结单读取；退款、收入、款项和票据状态分别显示，不合并为单个已完成标记。 */
 import { columnRole, RowAction, RowActions, ShortCode } from "../list-ui";
-import { latestChargePriceReview } from "./charge-source";
 import { ContractFulfillmentItems, exceptionStates } from "../exceptions/shared";
 import { documentTypes, transportUnit, waybillStates } from "../waybills/shared";
 import type { Closeout } from "../../src/settlements/contracts";
 import { ProjectPlansOverview } from "../../src/transport-plans/project-contracts";
 import { FulfillmentStatusSchema } from "../../src/exceptions/contracts";
-import { CloseoutAdditionalFeeReview, CloseoutChecklist, CloseoutContractFeeReview, CloseoutLines, CloseoutSettlementReview } from "./closeout-review";
-import { additionalChargeFromChargeAction } from "./additional-charge-bases";
 import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -15,18 +12,27 @@ import type { z } from "zod";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { BusinessReference, ChargeDetailSchema, CloseoutViewSchema, MovementDetailSchema, ReconciliationDraftView, RefundSchema, SettlementExportSchema, StatementSchema } from "../../src/settlements/contracts";
-import { actionDestination, settlementForms, type SettlementFormKind } from "./form-definition";
+import { chargeCollectionText } from "../../src/settlements/client-shared";
+import { actionDestination, paymentPreparationDestination, settlementForms, settlementSourceDestination, type SettlementFormKind } from "./form-definition";
 import { enterpriseOperationFailure } from "../operations";
 import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-balances";
 import { statementDisputeAction } from "./statement-disputes";
 import { statementReplacementAction } from "./statement-replacement";
 import { statementPaymentAction } from "./statement-payment";
+import { paymentStatementAction } from "./payment-statement";
 import { SettlementMovementFundingPanel } from "./movement-funding";
 import { SettlementChargeBasis } from "./charge-basis";
-import { refundChangeApprovalAction } from "./refund-change-approvals";
+import { latestChargePriceReview } from "./charge-source";
+import { CloseoutAdditionalFeeReview, CloseoutChecklist, CloseoutContractFeeReview, CloseoutLines, CloseoutSettlementReview } from "./closeout-review";
+import { feeCreditRefundDestination, refundChangeApprovalAction } from "./refund-change-approvals";
 import { refundFollowupAction } from "./refund-followups";
 import { invoiceBasisAction } from "../invoices/charge-flow";
+import { costPeriodAction } from "./cost-periods";
+import { invoiceStatementRequestAction } from "../invoices/statement-request";
+import { invoiceStatementRegistrationAction } from "../invoices/statement-registration";
 import { invoicePayableRegistrationAction } from "../invoices/payable-registration";
+import { PayableInvoiceTrace } from "../invoices/payable-trace";
+import { additionalChargeFromChargeAction } from "./additional-charge-bases";
 import { revenueStageApprovalAction } from "./revenue-stage-approvals";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, useSettlementNavigation } from "./shared";
 type Detail = { kind: "charges"; data: z.infer<typeof ChargeDetailSchema> } | { kind: "movements"; data: z.infer<typeof MovementDetailSchema> }
@@ -65,6 +71,26 @@ function SettlementDetail() {
     return detail;
   } });
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching;
+  const collection = value?.kind === "charges" && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle"
+    && session.isCurrent("multimodal") && can("settlements:read") && value.data.charge.tenantId === session.data?.tenantId
+    ? value.data.collection : undefined;
+  const collectionMovementId = collection?.status === "verify_original" ? collection.reviewMovementId : null;
+  const revenueReversalReady = !blocked && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle"
+    && session.isCurrent("multimodal") && can("settlements:read") && can("settlements:revenue") && value?.kind === "charges"
+    && value.data.charge.tenantId === session.data?.tenantId && value.data.charge.enterpriseId === enterpriseId
+    && value.data.charge.id === recordId && value.data.charge.state === "confirmed" && value.data.charge.direction === "receivable";
+  const relationSource = value?.kind === "charges" ? value.data.charge : value?.kind === "movements" ? value.data.movement : undefined;
+  const relationReady = !blocked && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle"
+    && session.isCurrent("multimodal") && can("settlements:read") && relationSource?.tenantId === session.data?.tenantId
+    && relationSource?.enterpriseId === enterpriseId && relationSource.id === recordId;
+  const viewRelated = (target: "charges" | "movements", id: string) => {
+    const linked = target === "movements" && value?.kind === "charges"
+      ? value.data.allocations.some(row => row.tenantId === session.data?.tenantId && row.enterpriseId === enterpriseId && row.chargeId === recordId && row.movementId === id)
+      : target === "charges" && value?.kind === "movements"
+        && value.data.allocations.some(row => row.tenantId === session.data?.tenantId && row.enterpriseId === enterpriseId && row.movementId === recordId && row.chargeId === id);
+    if (!relationReady || !linked || !session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("请先读取当前原账及其核销关联");
+    navigate("settlement-detail", { enterpriseId, kind: target, recordId: id });
+  };
   const back = params.businessId ? destination("settlement-closeout-business", { enterpriseId, businessKind: params.businessKind, businessId: params.businessId })
     : sourceStatementId ? destination("settlement-detail", { enterpriseId, kind: "statements", recordId: sourceStatementId })
     : destination("settlements-enterprise", { enterpriseId });
@@ -73,6 +99,12 @@ function SettlementDetail() {
     { id: "refresh", kind: "command", label: "刷新原账", slot: "tools", intent: "refresh", execute: () => query.refetch({ throwOnError: true }) }];
   const action = (id: SettlementFormKind, target = recordId) => actions.push({ id, kind: "navigate", label: settlementForms[id].title, permissions: permit(settlementForms[id].permission), disabled: blocked, to: actionDestination(enterpriseId, id, target) });
   const go = (id: SettlementFormKind, target: string) => navigate("settlement-form", { enterpriseId, action: id, recordId: target });
+  const closeoutOrigin = value?.kind === "charges" ? value.data.charge : value?.kind === "movements" ? value.data.movement : undefined;
+  if (closeoutOrigin?.business && closeoutOrigin.enterpriseId === enterpriseId && closeoutOrigin.id === recordId
+    && closeoutOrigin.tenantId === session.data?.tenantId && session.isCurrent("multimodal") && can("settlements:read")
+    && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") actions.push({
+    id: "business-closeout", kind: "navigate", label: "查看本业务结单", slot: "tools", permissions: permit("settlements:read"), disabled: blocked,
+    to: destination("settlement-closeout-business", { enterpriseId, businessKind: closeoutOrigin.business.kind, businessId: closeoutOrigin.business.id }) });
   if (value?.kind === "charges") {
     const additional = additionalChargeFromChargeAction(enterpriseId, value.data.charge);
     if (additional) actions.push({ ...additional, disabled: blocked, slot: "tools" });
@@ -81,17 +113,37 @@ function SettlementDetail() {
     if (value.data.charge.state === "draft") action("decide-charge");
     if (value.data.charge.state !== "confirmed") action("refresh-charge");
     if (value.data.charge.state === "confirmed") {
+      if (value.data.charge.dueAt === null && value.data.charge.source.kind !== "claim") action("confirm-charge-due");
       if (value.data.charge.source.kind === "claim" && value.data.charge.claim?.claimId === value.data.charge.source.id
         && value.data.charge.enterpriseId === enterpriseId && value.data.charge.id === recordId && can("settlements:read")
         && session.isCurrent("multimodal") && value.data.charge.tenantId === session.data?.tenantId
         && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") actions.push({
         id: "movement-from-claim", kind: "navigate", label: value.data.charge.direction === "payable" ? "登记本笔客户赔付" : "登记本笔供应商追偿收款",
         permissions: permit("settlements:money"), disabled: blocked,
-        to: destination("settlement-claim-receipt", { enterpriseId, action: "save-movement", recordId: "new", claimChargeId: value.data.charge.id }) });
+        to: settlementSourceDestination(enterpriseId, "movement-from-claim", value.data.charge.id) });
+      if (value.data.charge.source.kind !== "claim" && !value.data.charge.claim && can("settlements:read")
+        && session.isCurrent("multimodal") && value.data.charge.tenantId === session.data?.tenantId
+        && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
+        actions.push({ id: "movement-from-charge", kind: "navigate", label: value.data.charge.direction === "receivable" ? "登记本费用收款" : "登记本费用付款",
+          permissions: permit("settlements:money"), disabled: blocked,
+          to: settlementSourceDestination(enterpriseId, "movement-from-charge", value.data.charge.id) },
+        { id: "statement-from-charge", kind: "navigate", label: "编制本费用账单", permissions: permit("settlements:reconcile"), disabled: blocked,
+          to: settlementSourceDestination(enterpriseId, "statement-from-charge", value.data.charge.id) });
+      }
       action(value.data.charge.source.kind === "claim" ? "adjust-charge" : "post-charge-adjustment");
       if (value.data.charge.contractPricing?.kind === "fixed_total" && latestChargePriceReview(value.data.quantityChanges)
         && can("settlements:read") && session.isCurrent("multimodal") && value.data.charge.tenantId === session.data?.tenantId
         && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") action("retain-charge-total");
+      if (value.data.charge.direction === "receivable" && value.data.charge.source.kind !== "claim" && value.data.charge.source.kind !== "commission"
+        && !value.data.charge.claim && can("settlements:read") && session.isCurrent("multimodal") && value.data.charge.tenantId === session.data?.tenantId
+        && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") actions.push({
+        id: "prepare-payment-from-charge", kind: "navigate", label: "准备本费用付款明细", permissions: permit("settlements:prepare"), disabled: blocked,
+        to: paymentPreparationDestination(value.data.charge.enterpriseId, "charge", value.data.charge.id) });
+      if (value.data.charge.direction === "payable" && value.data.charge.tenantId === session.data?.tenantId
+        && session.isCurrent("multimodal") && can("settlements:read") && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
+        const periods = costPeriodAction(enterpriseId, value.data.charge);
+        if (periods) actions.push({ ...periods, disabled: blocked, slot: "tools" });
+      }
       const basis = invoiceBasisAction(enterpriseId, value.data.charge);
       if (basis) actions.push({ ...basis, disabled: blocked, slot: "tools" });
       const incoming = invoicePayableRegistrationAction(enterpriseId, value.data.charge);
@@ -102,6 +154,9 @@ function SettlementDetail() {
     }
   } else if (value?.kind === "movements") {
     const original = value.data.movement;
+    if (original.state !== "rejected") actions.push({ id: "prepare-reconciliation", kind: "navigate", label: "准备本笔对账建议",
+      permissions: permit("settlements:prepare"), disabled: blocked,
+      to: settlementSourceDestination(enterpriseId, "reconciliation-from-movement", original.id) });
     const refundApproval = refundChangeApprovalAction(enterpriseId, original);
     if (refundApproval) actions.push({ ...refundApproval, disabled: blocked, slot: "tools" });
     if (original.enterpriseId === enterpriseId && original.id === recordId && original.kind === "receipt" && original.business) actions.push(
@@ -121,10 +176,19 @@ function SettlementDetail() {
     if (value.data.state === "pending") { action("confirm-statement"); action("dispute-statement"); }
     if (can("settlements:read") && session.isCurrent("multimodal") && value.data.tenantId === session.data?.tenantId
       && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
+      if (value.data.id === recordId && value.data.enterpriseId === enterpriseId && value.data.replacesId && value.data.state === "confirmed"
+        && value.data.ownerConfirmation && value.data.counterpartyConfirmation) actions.push({ ...statementDisputeAction(enterpriseId, value.data.replacesId),
+        id: "predecessor-statement-line-review", label: "查看被替代账单的对账往返", disabled: blocked, slot: "tools" });
+      const invoice = invoiceStatementRequestAction(enterpriseId, value.data);
+      if (invoice) actions.push({ ...invoice, disabled: blocked });
+      const incoming = invoiceStatementRegistrationAction(enterpriseId, value.data);
+      if (incoming) actions.push({ ...incoming, disabled: blocked });
       const replacement = statementReplacementAction(enterpriseId, value.data);
       if (replacement) actions.push({ ...replacement, disabled: blocked });
       const payment = statementPaymentAction(enterpriseId, value.data);
       if (payment) actions.push({ ...payment, disabled: blocked });
+      const preparation = paymentStatementAction(enterpriseId, value.data);
+      if (preparation) actions.push({ ...preparation, disabled: blocked });
     }
   } else if (value?.kind === "reconciliations") {
     action("save-reconciliation");
@@ -133,9 +197,9 @@ function SettlementDetail() {
       && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" && !sourceChanged && draft.movementState === "confirmed"
       && draft.candidates.some(line => line.proposedAmount !== "0.00")) actions.push({ id: "allocate-money", kind: "navigate", label: "按建议核对并办理核销",
         permissions: permit(settlementForms["allocate-money"].permission), disabled: blocked,
-        to: destination("settlement-suggested-allocation", { enterpriseId, action: "allocate-money", recordId: draft.movementId, reconciliationId: draft.id }) });
+        to: settlementSourceDestination(enterpriseId, "allocate-from-reconciliation", draft.id, draft.movementId) });
   }
-  const state = value?.kind === "charges" ? value.data.charge.state : value?.kind === "movements" ? value.data.movement.state
+  const state = value?.kind === "charges" ? value.data.charge.noReceivable ? "no_receivable" : value.data.charge.state : value?.kind === "movements" ? value.data.movement.state
     : value?.kind === "reconciliations" ? value.data.draft.state : value?.data.state;
   return <RecordDetailLayout title={({ charges: "费用详情", movements: "收付凭证", refunds: "退款详情", statements: "对账单详情", reconciliations: "对账建议" } as Record<string, string>)[kind] ?? "账务记录"} onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={observer ? actions.filter(item => ["back","refresh","source-funds","adjusted-receipt"].includes(item.id)) : actions}>{null}</CorePage>}
     status={state && <SettlementStatus state={state} />} facts={[{ key: "id", label: "原编号", value: recordId }]}>
@@ -148,13 +212,13 @@ function SettlementDetail() {
           { key: "statement", label: "原账单", value: value.data.draft.statementId ? <Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: "statements", recordId: value.data.draft.statementId! })}>{value.data.draft.statementId}</Button> : "未指定账单" },
           { key: "time", label: "准备时间", value: at(value.data.draft.createdAt) }, { key: "direction", label: "费用方向", value: directionLabels[value.data.draft.direction] },
           { key: "state", label: "当时款项状态", value: <SettlementStatus state={value.data.draft.movementState} /> },
-          { key: "available", label: "当时可分配余额", value: money(value.data.draft.availableAmount) }, { key: "remaining", label: "建议后未匹配额", value: money(value.data.draft.unmatchedAmount) },
+          { key: "available", label: "当时可分配余额", value: confirmedMoney(value.data.draft.availableAmount, value.data.draft.movementState) }, { key: "remaining", label: "建议后未匹配额", value: confirmedMoney(value.data.draft.unmatchedAmount, value.data.draft.movementState) },
           { key: "replaces", label: "关联原准备稿", value: value.data.draft.replacesId ?? "首次准备" }, { key: "evidence", label: "准备依据", value: value.data.draft.evidence, wide: true }
         ]} /></ListSection>
         <ListSection title="逐笔核对建议"><Table rowKey="chargeId" pagination={false} dataSource={value.data.draft.candidates} columns={[
           { title: "原费用", dataIndex: "chargeId", render: id => <Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: "charges", recordId: id })}>{id}</Button> },
           { title: "当时费用未清额", dataIndex: "outstandingAmount", render: money }, { title: "原账单行金额", dataIndex: "statementAmount", render: amount => amount === null ? "未指定账单" : money(amount) },
-          { title: "建议核销额", dataIndex: "proposedAmount", render: money }, { title: "核对说明", dataIndex: "reason" }
+          { title: "建议核销额", dataIndex: "proposedAmount", render: amount => confirmedMoney(amount, value.data.draft.movementState) }, { title: "核对说明", dataIndex: "reason" }
         ]} /></ListSection>
       </RecordDetailStack>}
       {value?.kind === "charges" && <RecordDetailStack>
@@ -165,23 +229,54 @@ function SettlementDetail() {
           { key: "net", label: "调整后未税额", value: money(value.data.balance.amounts.net) }, { key: "tax", label: "调整后税额", value: money(value.data.balance.amounts.tax) },
           { key: "gross", label: "调整后含税额", value: money(value.data.balance.amounts.gross) }, { key: "revenue", label: "已确认收入净额", value: money(value.data.balance.recognizedNet) },
           { key: "settled", label: "净核销收付", value: money(value.data.balance.settledGross) }, { key: "balance", label: "待收付／负数应退", value: money(value.data.balance.outstandingGross) },
-          { key: "due", label: "结算期限", value: at(value.data.charge.dueAt) }, { key: "cost-tax", label: "已核可抵扣税额", value: value.data.charge.deductibleTax === null ? "税务依据待齐" : money(value.data.charge.deductibleTax) },
+          { key: "due", label: "结算期限", value: value.data.due ? `${value.data.due.basis.localDueAt} · ${value.data.due.basis.timeZone}`
+            : value.data.charge.dueAt ? at(value.data.charge.dueAt) : "到期日待核实" },
+          ...(value.data.due ? [{ key: "due-basis", label: "已核期限依据", value: `${value.data.due.basis.reference} · ${value.data.due.basis.trigger}`, wide: true }] : []),
+          ...(collection ? [{ key: "collection", label: "到期收款", wide: true, value: <>{chargeCollectionText(collection)}
+            {collectionMovementId && <Button disabled={blocked} onClick={() => {
+              if (!session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("请重新读取本企业原款项");
+              navigate("settlement-detail", { enterpriseId, kind: "movements", recordId: collectionMovementId });
+            }}>核对原凭证</Button>}</> }] : []),
+          { key: "cost-tax", label: "已核可抵扣税额", value: value.data.charge.deductibleTax === null ? "税务依据待齐" : money(value.data.charge.deductibleTax) },
           { key: "amount-source", label: "金额依据", value: value.data.charge.amountEvidence, wide: true }
         ]} /></ListSection>
         <ListSection title="原计费与核准依据"><SettlementChargeBasis charge={value.data.charge} /></ListSection>
+        {value.data.charge.direction === "payable" && value.data.charge.state === "confirmed" && value.data.charge.enterpriseId === enterpriseId
+          && value.data.charge.id === recordId && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle"
+          && <PayableInvoiceTrace charge={value.data.charge} />}
         <ListSection title="追加费用调整"><Table rowKey="id" pagination={false} dataSource={value.data.adjustments} columns={[
           { title: "方向", dataIndex: "kind", render: state => state === "debit" ? "追加" : "冲减" }, { title: "含税额", key: "amount", render: (_, row) => money(row.amounts.gross) },
-          { title: "原变更", dataIndex: "sourceId" }, { title: "原因", dataIndex: "reason" }, { title: "依据", dataIndex: "evidence" }
+          { title: "原变更凭据", key: "source", render: (_, row) => row.recordedBasis?.basis.reference ?? row.sourceId },
+          { title: "原因", dataIndex: "reason" }, { title: "依据", dataIndex: "evidence" }
+        ]} /></ListSection>
+        <ListSection title="本费用原款项核销"><Table rowKey="id" pagination={false} dataSource={value.data.allocations} columns={[
+          { title: "核销编号", dataIndex: "id" }, { title: "原收付款", key: "movement", render: (_, row) =>
+            <Button disabled={!relationReady} onClick={() => viewRelated("movements", row.movementId)}>查看原收付款</Button> },
+          { title: "方向", dataIndex: "kind", render: state => state === "allocate" ? "正向核销" : state === "refund" ? "退款反向" : "错配冲销" },
+          { title: "本行金额", key: "amount", render: (_, row) => money(row.amount) }, { title: "原核销", dataIndex: "originalId" },
+          { title: "依据", dataIndex: "evidence" }, ...(value.data.balance.outstandingGross.startsWith("-") && value.data.adjustments.some(item => item.kind === "credit")
+            && can("settlements:refund") ? [{ title: "操作", key: "action", render: (_: unknown, row: typeof value.data.allocations[number]) => {
+              const target = feeCreditRefundDestination(enterpriseId, value.data.charge, row);
+              return target && <Button disabled={!relationReady} onClick={() => navigate(target.pageId, target.params)}>核准调减退款</Button>;
+            } }] : [])
         ]} /></ListSection>
         <ListSection title="履约收入确认"><Table rowKey="id" pagination={false} dataSource={value.data.revenues} columns={[
           { title: "收入记录", dataIndex: "id" }, { title: "方向", dataIndex: "kind", render: state => state === "recognize" ? "确认" : "冲减" },
           { title: "净额", key: "amount", render: (_, row) => money(row.amountNet) }, { title: "确认日期", dataIndex: "recognizedAt", render: at },
-          { title: "依据", dataIndex: "evidence" }, { title: "操作", key: "action", render: (_, row) => row.kind === "recognize" ? <Button onClick={() => go("reverse-revenue", row.id)}>冲减原确认</Button> : null }
+          { title: "依据", dataIndex: "evidence" }, { title: "操作", key: "action", render: (_, row) => row.kind === "recognize" ? <Button disabled={!revenueReversalReady}
+            onClick={() => {
+              if (!revenueReversalReady || !session.isCurrent("multimodal") || !can("settlements:read") || !can("settlements:revenue") || value.kind !== "charges"
+                || row.chargeId !== value.data.charge.id || row.enterpriseId !== enterpriseId || row.tenantId !== session.data?.tenantId)
+                throw new Error("请先核对当前原费用与收入确认");
+              const target = settlementSourceDestination(enterpriseId, "reverse-revenue-from-charge", value.data.charge.id, row.id);
+              navigate(target.pageId, target.params);
+            }}>冲减原确认</Button> : null }
         ]} /></ListSection>
       </RecordDetailStack>}
       {value?.kind === "movements" && <RecordDetailStack>
         <ListSection title="款项与真实资金状态"><RecordFacts items={[
           { key: "kind", label: "款项方向", value: value.data.movement.kind === "receipt" ? "收款／预收" : "付款／预付" },
+          { key: "recorded", label: "录入款项金额", value: money(value.data.movement.amount) },
           { key: "parties", label: "实际收付人", value: `${value.data.movement.actualPayer} → ${value.data.movement.actualPayee}` },
           { key: "account", label: "原企业账户", value: `${value.data.movement.accountSnapshot.accountName} · 尾号${value.data.movement.accountSnapshot.accountNumber.slice(-4)}` },
           { key: "reference", label: "银行原引用", value: value.data.movement.bankReference ?? "尚未取得核实引用" },
@@ -194,9 +289,24 @@ function SettlementDetail() {
           movementId={value.data.movement.id} movementRevision={value.data.movement.revision} bankFundingFingerprint={value.data.funding.fingerprint}
           disabled={blocked || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle"} /></ListSection>
         <ListSection title="逐笔正反核销"><Table rowKey="id" pagination={false} dataSource={value.data.allocations} columns={[
-          { title: "核销编号", dataIndex: "id" }, { title: "费用编号", dataIndex: "chargeId" }, { title: "方向", dataIndex: "kind", render: state => state === "allocate" ? "正向核销" : state === "refund" ? "退款反向" : "错配冲销" },
+          { title: "核销编号", dataIndex: "id" }, { title: "费用编号", dataIndex: "chargeId", render: (id, row) =>
+            <Button disabled={!relationReady} onClick={() => viewRelated("charges", row.chargeId)}>{id}</Button> },
+          { title: "方向", dataIndex: "kind", render: state => state === "allocate" ? "正向核销" : state === "refund" ? "退款反向" : "错配冲销" },
           { title: "金额", key: "amount", render: (_, row) => money(row.amount) }, { title: "原核销", dataIndex: "originalId" },
-          { title: "操作", key: "action", render: (_, row) => row.kind === "allocate" ? <Button onClick={() => go("reverse-allocation", row.id)}>纠正错配</Button> : null }
+          { title: "原对账建议", key: "reconciliation", render: (_, row) => row.reconciliationId ? <Button disabled={!relationReady} onClick={() => {
+            if (!relationReady || !session.isCurrent("multimodal") || !can("settlements:read") || row.movementId !== recordId || row.enterpriseId !== enterpriseId
+              || row.tenantId !== session.data?.tenantId) return;
+            navigate("settlement-detail", { enterpriseId, kind: "reconciliations", recordId: row.reconciliationId! });
+          }}>查看原建议</Button> : null },
+          { title: "操作", key: "action", render: (_, row) => row.kind === "allocate" ? <Button disabled={blocked || !can("settlements:read") || !can("settlements:allocate")
+            || !session.isCurrent("multimodal") || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle"} onClick={() => {
+            if (value?.kind !== "movements" || !session.isCurrent("multimodal") || !can("settlements:read") || !can("settlements:allocate")
+              || value.data.movement.tenantId !== session.data?.tenantId || value.data.movement.enterpriseId !== enterpriseId
+              || value.data.movement.id !== recordId || row.tenantId !== session.data?.tenantId || row.enterpriseId !== enterpriseId || row.movementId !== recordId)
+              throw new Error("请先读取当前原款项及正向核销");
+            const target = settlementSourceDestination(enterpriseId, "reverse-allocation-from-movement", row.movementId, row.id);
+            navigate(target.pageId, target.params);
+          }}>纠正错配</Button> : null }
         ]} /></ListSection>
         <ListSection title="关联退款"><Table rowKey="id" pagination={false} dataSource={value.data.refunds} columns={[
           { title: "原申请", dataIndex: "id" }, { title: "金额", key: "amount", render: (_, row) => money(row.amount) }, { title: "状态", dataIndex: "state", render: state => <SettlementStatus state={state} /> },
@@ -226,6 +336,10 @@ function SettlementDetail() {
         ]} /></ListSection>
         <ListSection title="原费用逐行归集"><Table rowKey="chargeId" pagination={false} dataSource={value.data.lines} columns={[
           { title: "原费用编号", dataIndex: "chargeId" }, { title: "归集金额", key: "amount", render: (_, row) => money(row.amount) },
+          { title: "费用依据", key: "source", render: (_, row) => {
+            const source = value.data.chargeSnapshots.find(item => item.chargeId === row.chargeId);
+            return source ? `${source.name} · 版本 ${source.revision} · ${at(source.sourceUpdatedAt)}` : "原账单未记录费用版本";
+          } },
           { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("statement-charge-source", { enterpriseId, sourceStatementId: recordId, recordId: row.chargeId })}>查看费用来源</Button> }
         ]} /></ListSection>
       </RecordDetailStack>}

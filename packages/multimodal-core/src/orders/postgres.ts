@@ -73,6 +73,7 @@ export class PostgresOrdersRepository implements OrdersRepository {
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND ${visibility}
         ${query.enterpriseId ? sql`AND c.enterprise_id=${query.enterpriseId}` : empty} ${query.demandId ? sql`AND c.demand_id=${query.demandId}` : empty}
         ${query.shareId ? sql`AND c.share_id=${query.shareId}` : empty} ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty}
+        ${query.recurringTemplateId ? sql`AND c.template_id=${query.recurringTemplateId}` : empty}
         ${query.state ? sql`AND c.state=${query.state}` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*)::int AS total FROM visible) totals LEFT JOIN
         (SELECT * FROM visible ORDER BY "updatedAt" DESC NULLS LAST,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page."updatedAt" DESC NULLS LAST,page.id DESC`);

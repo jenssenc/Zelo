@@ -75,6 +75,11 @@ export class PostgresPaymentOrderRepository implements PaymentOrderRepository {
     if (previous && (previous.dispatchOperationId !== null && previous.dispatchOperationId !== value.dispatchOperationId
       || previous.items.some(item => item.integrationBinding && paymentFingerprint(item.integrationBinding) !== paymentFingerprint(value.items.find(next => next.id === item.id)?.integrationBinding))))
       throw new MultimodalError("state_conflict", "外发后的底座支付配置、企业商户及原子交易号不可替换");
+    if (previous?.items.some(item => {
+      if (!item.adjustedReceipt) return false;
+      const current = value.items.find(next => next.id === item.id);
+      return current?.receiptMovementId !== item.receiptMovementId || paymentFingerprint(current?.adjustedReceipt ?? null) !== paymentFingerprint(item.adjustedReceipt);
+    })) throw new MultimodalError("state_conflict", "已关联的原调减核销及银行收款不可覆盖");
     await this.save("order", value, expected, [[sql`state`, value.state], [sql`project_id`, value.projectId], [sql`payer_key`, value.payerKey]]);
     for (const item of value.items) {
       if (!expected) {

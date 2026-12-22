@@ -8,10 +8,11 @@ import { InvoiceId } from "../contracts";
 import { InvoiceContextRunner, type InvoiceContext } from "../context";
 import { sameInvoiceAmounts } from "../ledger";
 import { readInvoiceChargeIn } from "../read-authority";
-import { assessRedTaskIn } from "./assessment";
+import { assessRedTaskIn, readIncomingCloseoutCorrectionsIn } from "./assessment";
 import { InvoiceFinancialCloseoutAssessment, InvoiceRedCorrectionTask, InvoiceRedCorrectionTaskEvent, RedTaskHistory, RedTaskPage, RedTaskQuery } from "./contracts";
 import type { InvoiceRedTaskOptions } from "./ports";
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
+const incomingCorrectionPending = "本合同供应商红票尚未核对原进项账，不能正式财务结清";
 export class InvoiceRedCorrectionTaskService<Native extends object> {
   private readonly runner: InvoiceContextRunner;
   constructor(private readonly options: InvoiceRedTaskOptions<Native>) {
@@ -131,6 +132,9 @@ export class InvoiceRedCorrectionTaskService<Native extends object> {
     });
   }
   async financialCloseoutIn(context: InvoiceContext, input: unknown) {
+    return (await this.closeoutFactsIn(context, input)).assessment;
+  }
+  private async closeoutFactsIn(context: InvoiceContext, input: unknown) {
     await this.repositories(context);
     const business = BusinessReference.parse(input), authority = await this.options.sources.business?.(context.store, context.access, context.enterprise.id, business);
     if (!authority || authority.tenantId !== context.access.tenantId || authority.enterpriseId !== context.enterprise.id
@@ -139,13 +143,17 @@ export class InvoiceRedCorrectionTaskService<Native extends object> {
     const charges = await context.store.settlements.businessCharges(context.enterprise.id, business), facts = [];
     if (new Set(charges.map(value => value.id)).size !== charges.length || charges.some(value => value.tenantId !== context.access.tenantId
       || value.enterpriseId !== context.enterprise.id || value.business.kind !== business.kind || value.business.id !== business.id)) return conflict("结清原费用范围不一致");
-    // 是否穷尽未记账义务仍由原结单来源判断；这里只补每笔已确认销售费用的票据超额门槛。
+    // 销项核超额，进项只跟踪本方实际更正；未记账义务是否齐备由原结单来源判断。
     for (const charge of charges.filter(value => value.direction === "receivable" && value.state === "confirmed")) facts.push(await this.assessIn(context, charge.id));
+    const incoming = await readIncomingCloseoutCorrectionsIn(this.runner, context, charges);
     const finalAuthority = await this.options.sources.business?.(context.store, context.access, context.enterprise.id, business);
     if (!finalAuthority) throw new MultimodalError("denied", "结清票据检查的当前原销售业务权威已失效");
     if (requestFingerprint(finalAuthority) !== requestFingerprint(authority)) return conflict("结清核对期间原销售业务来源已变化");
-    return InvoiceFinancialCloseoutAssessment.parse({ business, complete: facts.every(value => value.complete), blocked: facts.some(value => value.blocked),
-      charges: facts, reasons: [...new Set(facts.filter(value => value.blocked).flatMap(value => value.missing.map(reason => `${value.chargeId}：${reason}`)))] });
+    const assessment = InvoiceFinancialCloseoutAssessment.parse({ business, complete: facts.every(value => value.complete),
+      blocked: incoming.pending || facts.some(value => value.blocked), charges: facts,
+      reasons: [...new Set([...facts.filter(value => value.blocked).flatMap(value => value.missing.map(reason => `${value.chargeId}：${reason}`)),
+        ...(incoming.pending ? [incomingCorrectionPending] : [])])] });
+    return { assessment, incoming: incoming.revisions };
   }
   async assertFinancialSettlementIn(context: InvoiceContext, business: unknown) {
     const facts = await this.financialCloseoutIn(context, business);
@@ -163,9 +171,10 @@ export class InvoiceRedCorrectionTaskService<Native extends object> {
         || original.tenantId !== access.tenantId || original.enterpriseId !== enterpriseId || original.business.kind !== business.kind || original.business.id !== business.id)
         throw new MultimodalError("denied", "红冲结单来源必须沿原仓储、身份和准确业务");
       if (original.details && original.details.sourceVersion !== original.sourceVersion) return conflict("原结单明细和来源版本不一致");
-      const invoices = await this.financialCloseoutIn(context, business);
+      const { assessment: invoices, incoming } = await this.closeoutFactsIn(context, business);
       const sourceVersion = requestFingerprint({ originalVersion: original.sourceVersion,
-        invoiceSources: [...invoices.charges].sort((a, b) => a.chargeId.localeCompare(b.chargeId)).map(value => [value.chargeId, value.sourceFingerprint]) });
+        invoiceSources: [...invoices.charges].sort((a, b) => a.chargeId.localeCompare(b.chargeId)).map(value => [value.chargeId, value.sourceFingerprint]),
+        ...(incoming.length ? { incomingCorrections: incoming } : {}) });
       return { ...original, sourceVersion, financialSourceComplete: original.financialSourceComplete && invoices.complete && !invoices.blocked,
         reasons: [...new Set([...original.reasons, ...invoices.reasons])],
         ...(original.details ? { details: { ...original.details, sourceVersion } } : {}) };

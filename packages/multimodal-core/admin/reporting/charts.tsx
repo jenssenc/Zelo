@@ -24,11 +24,11 @@ function Distribution({ metric, rows, scale }: { metric: ReportMetric; rows: Agg
   const { navigate, params } = useReportingNavigation(), [active, setActive] = useState<string | null>(null);
   const selected = rows.find(row => row.key === active);
   return <RecordDetailStack>
-    <DonutChart label={metric.label} data={rows.map(row => ({ key: row.key, label: row.label, value: chartValue(row.value, scale)! }))}
+    <DonutChart label={metric.status === "ready" ? metric.label : `${metric.label}（已列组成）`} data={rows.map(row => ({ key: row.key, label: row.label, value: chartValue(row.value, scale)! }))}
       unit={metric.unit} totalLabel="已列组成合计" otherLabel="其他组成" emptyLabel="已列组成均为零"
       formatValue={formatValue(scale)} legendAction="select" activeKey={active} onActiveChange={setActive} />
     {selected && <RecordDetailStack><RecordFacts items={[{ key: "selected", label: "选中组成", value: selected.label },
-      { key: "amount", label: "原汇总值", value: `${selected.value} ${selected.unit}` }]} />
+      { key: "amount", label: "已列组成汇总", value: `${selected.value} ${selected.unit}` }]} />
       {selected.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`}
         onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</Button>)}
     </RecordDetailStack>}
@@ -43,8 +43,8 @@ export function ReportingChart({ metric, aggregates, query }: { metric: ReportMe
   const values = rows.map(row => chartValue(row.value, scale));
   if (values.some(value => value === null)) return <Alert type="info" title="按原值查看组成明细" description="部分组成未知、含负值或超出当前图表精度，已保留下方原值及来源。" />;
   if (values.reduce((total, value) => total + BigInt(value!), 0n) > BigInt(Number.MAX_SAFE_INTEGER)) return <Alert type="info" title="汇总超出图表安全精度" description="请查看下方精确原值与来源。" />;
-  return trend ? <BarChart label={metric.label} period={`${query.from} 至 ${query.until} · ${query.timeZone}`}
+  return trend ? <BarChart label={metric.status === "ready" ? metric.label : `${metric.label}（已列组成）`} period={`${query.from} 至 ${query.until} · ${query.timeZone}`}
     data={rows.map((row, index) => ({ key: row.key, label: row.label, axisLabel: row.label, value: values[index]! }))}
-    unit={metric.unit} averageLabel="已列日期均值" valueLabel="日期原汇总" categoryLabel="业务日期" showAverage={false} formatValue={formatValue(scale)} />
+    unit={metric.unit} averageLabel="已列日期均值" valueLabel="已列日期汇总" categoryLabel="业务日期" showAverage={false} formatValue={formatValue(scale)} />
     : <Distribution key={`${metric.id}:${query.cutoff}:${JSON.stringify(query.filter)}`} metric={metric} rows={rows} scale={scale} />;
 }

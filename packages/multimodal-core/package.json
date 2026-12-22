@@ -104,6 +104,9 @@
       "client-communications": [
         "dist/communications/customer/client.d.ts"
       ],
+      "client-service-evaluations": [
+        "dist/communications/customer/evaluation-client.d.ts"
+      ],
       "sms-delivery": [
         "dist/communications/delivery/index.d.ts"
       ],
@@ -260,6 +263,10 @@
     "./client-communications": {
       "types": "./dist/communications/customer/client.d.ts",
       "default": "./dist/communications/customer/client.js"
+    },
+    "./client-service-evaluations": {
+      "types": "./dist/communications/customer/evaluation-client.d.ts",
+      "default": "./dist/communications/customer/evaluation-client.js"
     },
     "./sms-delivery": {
       "types": "./dist/communications/delivery/index.d.ts",

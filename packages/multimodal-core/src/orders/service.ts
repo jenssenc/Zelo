@@ -110,6 +110,11 @@ export class MultimodalOrdersService {
     const query = OrdersQuery.parse(input), permission = mode === "customer" ? "orders:self" : mode === "pool" ? "inquiries:assign" : "orders:read";
     return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }); this.workflow.require(context, permission);
+      if (query.recurringTemplateId) {
+        if (mode !== "customer" || query.kind !== "demand") orderDenied("只能读取本人模板已经生成的需求");
+        const template = await this.workflow.get(context, "template", query.recurringTemplateId);
+        this.workflow.customer(context, template.requesterUserId);
+      }
       let scope: OrdersReadScope;
       if (mode === "customer") { this.workflow.customer(context, access.userId); scope = { kind: "customer", userId: access.userId }; }
       else if (mode === "pool") { this.workflow.pool(context); if (query.kind !== "demand") orderDenied("待受理池按需求查询"); scope = { kind: "pool" }; }
@@ -118,6 +123,8 @@ export class MultimodalOrdersService {
         await this.workflow.enterprise(context, query.enterpriseId!, "orders:read"); scope = { kind: "enterprise", enterpriseId: query.enterpriseId! };
       }
       const page = await store.orders.page(query, scope);
+      if (query.recurringTemplateId && page.rows.some(row => row.kind !== "demand" || row.value.recurringTemplateId !== query.recurringTemplateId))
+        orderDenied("需求批次不属于当前模板");
       // 同一企业分页只复核一次当前岗位。逐条核对隔离键，避免每行另开详情查询。
       if (scope.kind === "enterprise" && query.kind === "inquiry" && store.orders.inquirySources) {
         const { enterpriseId } = scope, { tenantId } = access;

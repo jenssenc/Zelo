@@ -3,7 +3,7 @@ import { useDispatchAccess } from "./shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection } from "@rental-os/platform-admin/ui";
+import { FormSection, Pagination } from "@rental-os/platform-admin/ui";
 import { decimal, compare, exact, fixed, subtract } from "../../src/billing/decimal";
 import { TransportQuantity } from "../../src/transport-resources/contracts";
 import { transportUnit } from "./shared";
@@ -14,12 +14,36 @@ import { dateField, destination, documentTypes, modeLabels, noteField, numericFi
 
 import { readReceivingWaybillSource } from "./receiving-source";
 import { readRailwayDocumentSource } from "./railway-request-forms";
+import { packedBoxCargoKey, packedWaybillCargoDraft, packedWaybillCargoInput, readPackedWaybillBoxes, type SelectedWaybillBox } from "./packed-box-source";
 
 type Values = Record<string, unknown>;
 type ExecutionTask = ReturnType<typeof WaybillExecutionTaskSchema.parse>;
+type CargoDraft = ReturnType<typeof packedWaybillCargoDraft>;
 function blankWaybillCargo(cargo: ExecutionTask["cargo"]) {
   return cargo.map(line => ({ lineId: line.lineId, title: line.title, unit: line.unit, quantity: null, packaging: "",
-    weightTonnes: null, volumeM3: null, pieces: null, containerIds: [], containerType: null }));
+    weightTonnes: null, volumeM3: null, pieces: null, packedBoxes: [] }));
+}
+function canChoosePackedBoxes(task: ExecutionTask, flow: ExecutionTask["flows"][number] | undefined, railwayService: unknown) {
+  return Boolean(flow && !("reverseExecution" in flow) && !flow.projectExecution && (task.segment.mode !== "rail" || railwayService === "container_train"));
+}
+function PackedBoxChoice({ id, value = [], onChange, rows, disabled }: { id?: string; value?: SelectedWaybillBox[]; onChange?: (value: SelectedWaybillBox[]) => void;
+  rows: readonly SelectedWaybillBox[]; disabled: boolean }) {
+  const selected = new Map(value.map(box => [box.id, box])), known = new Map([...value, ...rows].map(box => [box.id, box])), type = value[0]?.containerType;
+  return <Select<string[]> id={id} aria-label="本行原装箱" mode="multiple" value={value.map(box => box.id)} disabled={disabled} allowClear
+    options={[...known.values()].map(box => ({ value: box.id, label: box.label, disabled: !selected.has(box.id) && value.length > 0 && type !== box.containerType }))}
+    onChange={ids => {
+      const next = ids.map(id => selected.get(id) ?? known.get(id));
+      if (next.length > 100 || next.some(box => !box?.containerType || box.containerType !== next[0]?.containerType)) return;
+      onChange?.(next.filter((box): box is SelectedWaybillBox => Boolean(box)));
+    }} />;
+}
+function BillPackedBoxesField({ index, rows, show, showSelected, disabled }: { index: number; rows: Awaited<ReturnType<typeof readPackedWaybillBoxes>>["rows"];
+  show: boolean; showSelected: boolean; disabled: boolean }) {
+  const line = Form.useWatch(["cargo", index], { form: Form.useFormInstance(), preserve: true }) as CargoDraft | undefined;
+  if (!show && (!showSelected || !line?.packedBoxes?.length)) return null;
+  return <Form.Item name={[index, "packedBoxes"]} label="本行原装箱">
+    <PackedBoxChoice rows={line ? rows.filter(box => box.cargo.has(packedBoxCargoKey(line.lineId, line.unit))) : []} disabled={disabled} />
+  </Form.Item>;
 }
 function TripFields({ enterpriseId, disabled }: { enterpriseId: string; disabled: boolean }) {
   const form = Form.useFormInstance(), mode = Form.useWatch(["assignment", "mode"], form);
@@ -123,11 +147,31 @@ function SplitQuantity({ task, lineIndex, disabled, value, onChange, id }: {
   </>;
 }
 
-function BillFields({ fixedBatch, splitting, disabled, task, onFlowChange }: { fixedBatch?: boolean; splitting: boolean; disabled: boolean; task?: ExecutionTask; onFlowChange?: (flowId: string) => void }) {
+function BillFields({ fixedBatch, splitting, enterpriseId, tenantId, canReadBoxes, disabled, task, onFlowChange }: { enterpriseId: string; tenantId?: string; canReadBoxes(): boolean;
+  fixedBatch?: boolean; splitting: boolean; disabled: boolean; task?: ExecutionTask; onFlowChange?: (flowId: string) => void }) {
+  const form = Form.useFormInstance(), flowId = Form.useWatch("flowId", form), railwayService = Form.useWatch("railwayService", form), { request, queryKey } = useCoreRequest();
+  const [opened, setOpened] = useState(false), [page, setPage] = useState(1), pageSize = 20;
+  const canRead = canReadBoxes(), eligible = Boolean(task && tenantId && canRead && canChoosePackedBoxes(task, task.flows.find(flow => flow.id === flowId), railwayService));
+  const source = useQuery({ queryKey: [...queryKey, "waybill-packed-boxes", tenantId, enterpriseId, task?.orderId, page],
+    enabled: opened && eligible && !disabled, staleTime: 0, refetchOnMount: "always", retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      if (!task || !tenantId || !canReadBoxes()) throw new Error("当前不能读取原装箱记录");
+      const result = await readPackedWaybillBoxes(request, { tenantId, enterpriseId, orderId: task.orderId, offset: (page - 1) * pageSize, limit: pageSize }, signal);
+      if (!canReadBoxes()) throw new Error("原装箱记录的读取权限已变化");
+      return result;
+    } });
+  const data = eligible && opened && source.isSuccess && source.fetchStatus === "idle" && !source.isPlaceholderData ? source.data : undefined;
   return <><FormSection title="本次承运范围">{textField(["number"], "内部运单编号", 160, disabled)}
     {task?.segment.mode === "rail" && <Form.Item name="railwayService" label="本次铁路业务" rules={[{ required: true }]}><Select disabled={disabled} options={options({ bulk_request: "大宗多阶段请车", container_train: "集装箱班列" })} /></Form.Item>}
     <Form.Item name="flowId" label="计划流向" rules={[{ required: true }]}><Select<string> disabled={disabled || fixedBatch} onChange={onFlowChange}
       options={task?.flows.map(value => ({ value: value.id, label: `${value.title} · ${value.cargo.map(line => `${line.quantity} ${transportUnit(line.unit)}`).join("、")}` }))} /></Form.Item>
+    {eligible && !opened && <Button disabled={disabled} onClick={() => setOpened(true)}>查询本合同原装箱</Button>}
+    {eligible && opened && <>
+      <QueryState loading={source.isPending || source.isFetching} error={source.error} onRetry={() => source.refetch({ throwOnError: true })}>{null}</QueryState>
+      {data && !data.rows.length && <Alert type="info" title="本页没有可选的原装箱记录" />}
+      {data && <Pagination hideOnSinglePage current={page} pageSize={pageSize} total={data.total} showSizeChanger={false} disabled={disabled} onChange={setPage} />}
+    </>}
+    {railwayService === "container_train" && <Alert type="info" title="配载前请逐行关联实际装箱"
+      description={canRead ? "同一货物行可选多个同箱型原箱；保存草稿不会占用箱位。" : "当前没有查看原装箱记录的权限，请由获权人员选择。"} />}
     <Form.List name="cargo">{(fields, { remove }) => <>{fields.map(field => <FormSection key={field.key} title={`货物 ${field.name + 1}`}>
       <Form.Item hidden name={[field.name, "lineId"]}><Input /></Form.Item><Form.Item hidden name={[field.name, "unit"]}><Input /></Form.Item>
       <Form.Item name={[field.name, "title"]} label="原货物"><Input disabled /></Form.Item>
@@ -138,6 +182,7 @@ function BillFields({ fixedBatch, splitting, disabled, task, onFlowChange }: { f
         <SplitQuantity key={field.key} task={task} lineIndex={field.name} disabled={disabled} />
       </Form.Item> : quantityField([field.name, "quantity"], "本运单承运量（原单位）", disabled)}{textField([field.name, "packaging"], "包装", 160, disabled)}
       {quantityField([field.name, "weightTonnes"], "本次重量（吨）", disabled)}{quantityField([field.name, "volumeM3"], "本次体积（立方米）", disabled)}{numericField([field.name, "pieces"], "件数", disabled)}
+      <BillPackedBoxesField index={field.name} rows={data?.rows ?? []} show={eligible && opened} showSelected={canRead} disabled={disabled} />
       <Button disabled={disabled || fields.length === 1} onClick={() => remove(field.name)}>本单不承运此行</Button>
     </FormSection>)}</>}</Form.List>
     {task?.segment.mode === "air" && <>{quantityField(["airChargeableWeightKg"], "航空计费重量（千克）", disabled)}{noteField(["chargeableWeightEvidence"], "计费重依据", disabled)}</>}
@@ -186,6 +231,7 @@ function WaybillEditor() {
   const fromReceiving = Boolean(params.receivingKind || params.receivingId), session = useCoreSession(), tenantId = session.data?.tenantId;
   const receivingBaseline = useRef<string | undefined>(undefined), railwayBaseline = useRef<string | undefined>(undefined);
   const canReadRailway = () => !!tenantId && session.isCurrent("multimodal") && session.data?.tenantId === tenantId && can("waybills:read");
+  const canReadBoxes = () => canReadRailway() && can("handovers:read");
   const railway = useQuery({ queryKey: [...queryKey, "railway-document-source", enterpriseId, params.bookingId, params.waybillId],
     enabled: fromRailway && canReadRailway(), staleTime: 0, refetchOnMount: "always", retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       if (!tenantId) throw new Error("当前没有原请车读取主体");
@@ -248,7 +294,15 @@ function WaybillEditor() {
       }
       const flow = currentTask?.flows.find(value => value.id === values.flowId);
       if (!currentTask || !flow) throw new Error("请选择当前执行依据中的原批次");
-      const draft = SaveWaybill.parse({ ...values, ...base, orderId: currentTask.orderId, commissionId: currentTask.commissionId,
+      const originalCargo = original.data?.kind === "waybill" ? original.data.value.cargo : [];
+      const cargo = (values.cargo as CargoDraft[] | undefined)?.map(line => {
+        const previous = originalCargo.find(value => value.lineId === line.lineId && value.unit === line.unit), selected = packedWaybillCargoInput(line, previous);
+        if (selected.containerIds.length && values.railwayService === "bulk_request") throw new Error("大宗请车不使用原装箱关联，请先从本行移除已选箱");
+        if (selected.containerIds.some(id => !previous?.containerIds.includes(id) || previous.containerType !== selected.containerType)
+          && (!canReadBoxes() || !canChoosePackedBoxes(currentTask, flow, values.railwayService))) throw new Error("当前执行依据或权限不支持新增箱货关联");
+        return selected;
+      });
+      const draft = SaveWaybill.parse({ ...values, ...base, cargo, orderId: currentTask.orderId, commissionId: currentTask.commissionId,
         ...("reverseExecution" in flow ? { reverseExecution: flow.reverseExecution } : flow.projectExecution ? { projectExecution: flow.projectExecution } : {}) });
       if (manualFlow && draft.cargo.some(line => !flow.cargo.some(item => item.lineId === line.lineId && item.unit === line.unit)))
         throw new Error("本次货物行须属于所选原批次，请重新核对");
@@ -278,7 +332,7 @@ function WaybillEditor() {
         actualCarrierPartyId: null, carrierAuthorization: "", sourceEvidence: "", assignment: { mode: "road", vehicle: null, trailer: null, drivers: [{ resource: null, policy: null }] }
       });
     }
-    if (kind === "waybill") form.setFieldsValue(previous?.kind === "waybill" ? { flowId: previous.value.flowId, number: previous.value.number, cargo: previous.value.cargo, sender: previous.value.sender,
+    if (kind === "waybill") form.setFieldsValue(previous?.kind === "waybill" ? { flowId: previous.value.flowId, number: previous.value.number, cargo: previous.value.cargo.map(packedWaybillCargoDraft), sender: previous.value.sender,
       receiver: previous.value.receiver, ...(previous.value.railwayService ? { railwayService: previous.value.railwayService } : {}), airChargeableWeightKg: previous.value.airChargeableWeightKg, chargeableWeightEvidence: previous.value.chargeableWeightEvidence, evidence: previous.value.evidence } : {
       number: "", flowId: fromReceiving ? receiving.data?.reference?.flowId : batch?.id, cargo: manualReceivingTask ? [] : blankWaybillCargo(task.data!.cargo.filter(line => !batch || batch.cargo.some(item => item.lineId === line.lineId && item.unit === line.unit))),
       sender: { region: "", address: "", contactName: "", contactPhone: "", node: task.data!.segment.from }, receiver: { region: "", address: "", contactName: "", contactPhone: "", node: task.data!.segment.to },
@@ -332,9 +386,9 @@ function WaybillEditor() {
         description={receiving.data.reference
           ? `合同 ${receiving.data.reference.orderId} · 计划版本 ${receiving.data.reference.planVersion} · 原批次 ${receiving.data.reference.flowId}。保存仅建立草稿，后续仍需配载、原装车实绩和实际装载。`
           : `合同 ${receiving.data.task.orderNumber} · 委托版本 ${receiving.data.task.commissionVersion}。原实收未记录下段批次，请从原委托选择并填写承运量。切换批次会清空本次货物输入，实际可用量仍在配载时核对。`} />}
-      {kind === "trip" && <TripFields enterpriseId={enterpriseId} disabled={disabled} />}{kind === "waybill" && <BillFields splitting={!editing && !reverse} disabled={disabled} task={task.data} fixedBatch={!!params.sourceFlowId} onFlowChange={changeReceivingFlow} />}
+      {kind === "trip" && <TripFields enterpriseId={enterpriseId} disabled={disabled} />}{kind === "waybill" && <BillFields splitting={!editing && !reverse} enterpriseId={enterpriseId} tenantId={tenantId}
+        canReadBoxes={canReadBoxes} disabled={disabled} task={task.data} fixedBatch={!!params.sourceFlowId} onFlowChange={changeReceivingFlow} />}
       {kind === "document" && <DocumentFields enterpriseId={enterpriseId} disabled={disabled} railwayWaybill={fromRailway ? railwaySource?.bill : undefined} />}
-      {kind === "waybill" && <Alert type="info" title="装箱运输须有原箱货记录" description="本入口先准备货物及装卸联系人；箱型容量和装箱记录接通后才能确认箱货装载。" />}
     </CorePage>
   </Form>;
 }

@@ -6,6 +6,7 @@ import type { InvoiceContext, InvoiceContextRunner } from "./context";
 import { assertInvoiceQuota, invoiceConflict, invoiceHeld, invoiceQuota, sameInvoiceAmounts, sumInvoiceAmounts } from "./ledger";
 import { buildInvoiceMatch, matchingHeader } from "./matching";
 import { invoiceBookDocument } from "./documents";
+import { assertInvoiceReissueMatch } from "./reissue";
 export class InvoiceCorrectedMatchService {
   constructor(private readonly runner: InvoiceContextRunner) {}
   private async document(context: InvoiceContext, book: InvoiceBook, colour: "blue" | "red"): Promise<InvoiceDocument> {
@@ -64,6 +65,7 @@ export class InvoiceCorrectedMatchService {
       if (blue.requestId && (!request || request.purpose !== "business" || request.colour !== "blue" || !invoiceHeld(request)
         || request.documentId !== original.id || !matchingHeader(request.header, original.header))) invoiceConflict("原蓝票申请须仍保留同一外发结果的有效占用");
       if (request) {
+        assertInvoiceReissueMatch(request, blueMatch.allocations.map(line => line.chargeId));
         if (request.lines.some(line => line.originalAllocationId !== null || line.rawOriginal !== null)
           || !sameInvoiceAmounts(sumInvoiceAmounts(request.lines.map(line => line.amounts)), request.amounts)) invoiceConflict("原蓝票申请的逐行开具依据不完整");
         const expected = new Map(request.lines.map(line => [line.chargeId, line.amounts]));
@@ -88,7 +90,7 @@ export class InvoiceCorrectedMatchService {
       await repository.saveBook(value, blue.revision);
       for (let index = 0; index < related.length; index++) await repository.saveBook(relatedMatches[index].book, related[index].book.revision);
       if (request) await repository.saveRequest(InvoiceRequestSchema.parse({ ...request, ...this.runner.stamp(context, request), state: "completed",
-        resultEvidence: parsed.discrepancyEvidence ?? parsed.evidence, externalReference: original.identityNumber, documentId: original.id }), request.revision);
+        resultEvidence: parsed.discrepancyEvidence ?? parsed.evidence, externalReference: request.externalReference ?? original.identityNumber, documentId: original.id }), request.revision);
       return { kind: "book", value, document: original, match: blueMatch, relatedMatches };
     });
   }

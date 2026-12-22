@@ -173,6 +173,13 @@ export class MultimodalHandoversService {
     const query = HandoversQuery.parse(input);
     return this.workflow.execution.run({ principal, permission: "handovers:read", purpose: "business" }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }); await this.workflow.enterprise(context, enterpriseId, "handovers:read");
+      if (query.sharedBoxAnchorId) {
+        if (query.kind !== "handover" || query.orderId || query.waybillId || query.receiverCommissionId || query.stationId || query.stayId || query.state)
+          return planConflict("共同整箱只按本方原待确认交接读取");
+        const anchor = await this.workflow.get(context, "handover", query.sharedBoxAnchorId);
+        const rows = await this.handovers.sharedBoxMembersIn(context, enterpriseId, anchor);
+        return { total: rows.length, rows: rows.slice(query.offset, query.offset + query.limit).map(value => ({ kind: "handover" as const, value })) };
+      }
       const commission = query.receiverCommissionId ? await store.transportPlans.get("commission", query.receiverCommissionId) : undefined;
       if (query.receiverCommissionId && (!["handover", "pickup_handover", "stay"].includes(query.kind) || !commission
         || commission.id !== query.receiverCommissionId || commission.tenantId !== access.tenantId || !commission.issuedAt || !commission.respondedAt

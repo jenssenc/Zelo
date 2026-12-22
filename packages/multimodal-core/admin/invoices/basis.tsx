@@ -3,9 +3,10 @@ import { useFinanceObserver, FinanceObserverNotice } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
-import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection, ListSection, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { DataTableMoney, FormSection, ListSection, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { ConfirmInvoiceBasis, InvoiceBasisPreparationSchema, InvoiceBasisHistorySchema, InvoiceId } from "../../src/invoices/contracts";
+import { InvoiceQuotaReadSchema } from "../../src/invoices/quota-read-contracts";
 import { InvoiceReceiptSchema } from "../../src/invoices/receipts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { ConfirmedChargeSelect } from "../settlements/charge-select";
@@ -22,6 +23,42 @@ export function InvoiceBasisPage() {
 }
 function EnterpriseInvoiceBasisPage() {
   const { params } = useInvoiceNavigation(); return <InvoiceBasisEditor key={`${params.enterpriseId}:${params.recordId}`} enterpriseId={params.enterpriseId} recordId={params.recordId} />;
+}
+function InvoiceBasisBalance({ basis, sourceFingerprint }: { basis: z.infer<typeof InvoiceBasisHistorySchema>[number]; sourceFingerprint: string }) {
+  const { request, queryKey } = useCoreRequest();
+  const { enterpriseId, chargeId, tenantId } = basis, incoming = basis.basis.direction === "incoming";
+  const session = useCoreSession(), { can } = useInvoiceNavigation();
+  const [state, setState] = useState<"idle" | "requested" | "checked">("idle");
+  const readable = () => session.isCurrent("multimodal") && session.data?.tenantId === tenantId && can("invoices:read");
+  const query = useQuery({ queryKey: [...queryKey, "invoice-basis-balance", enterpriseId, chargeId, basis.id, sourceFingerprint], enabled: false,
+    queryFn: async ({ signal }) => {
+      if (!readable()) throw new Error("当前身份不能读取原费用票据余额");
+      const value = InvoiceQuotaReadSchema.parse(await request(invoicePath(enterpriseId, `quotas/${chargeId}`), { signal }));
+      if (!readable() || value.chargeId !== chargeId) throw new Error("票据余额与当前身份或原费用不一致");
+      return value;
+    } });
+  const check = async () => {
+    if (!readable()) return;
+    setState("requested");
+    const result = await query.refetch();
+    if (result.isSuccess && readable()) setState("checked");
+  };
+  if (!readable()) return null;
+  const value = state === "checked" && query.isSuccess && !query.error && !query.isPlaceholderData && query.fetchStatus === "idle" ? query.data : undefined;
+  const money = (amount: string) => <DataTableMoney formatted={`CNY ${amount}`} />;
+  return <ListSection title={incoming ? "本费用来票余额" : "本费用开票余额"}>
+    <Button disabled={query.isFetching} onClick={check}>核对当前票据余额</Button>
+    {query.fetchStatus === "paused" && <Alert type="warning" title="当前读取已暂停" description="恢复连接后重新核对原费用。" />}
+    {state !== "idle" && <QueryState loading={query.isFetching} error={query.error} onRetry={check}>{value && <RecordFacts items={[
+      { key: "eligible", label: incoming ? "已核来票依据含税额" : "已核开票依据含税额", value: money(value.eligible.gross) },
+      { key: "blue", label: "已匹配蓝票原额", value: money(value.blue.gross) }, { key: "red", label: "已匹配红票原额", value: money(value.red.gross) },
+      { key: "net", label: "原未税余额", value: money(value.available.net) }, { key: "tax", label: "原税额余额", value: money(value.available.tax) },
+      { key: "gross", label: "含税余额／负值差异", value: money(value.available.gross) },
+      ...(!incoming ? [{ key: "held", label: "在途开票占用", value: money(value.reserved.gross) },
+        { key: "limit", label: "扣除争议后新增蓝票含税上限", value: value.dispute ? money(value.dispute.availableGross) : "尚未核实" }] : []),
+      ...(value.reasons.length ? [{ key: "reasons", label: "待核事项", value: value.reasons.join("；"), wide: true }] : [])
+    ]} />}</QueryState>}
+  </ListSection>;
 }
 function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; recordId: string }) {
   const { request, queryKey } = useCoreRequest(), { can } = useInvoiceNavigation(), [form] = Form.useForm<Values>(), initialized = useRef(false), operation = useEnterpriseOperation(enterpriseId);
@@ -68,6 +105,9 @@ function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; 
         {query.data && <RecordFacts items={[{ key: "charge", label: "原实际费用", value: recordId }, { key: "amount", label: "当前实际价税", value: `未税 ${query.data.amounts.net}；税 ${query.data.amounts.tax}；含税 ${query.data.amounts.gross} 元` },
           { key: "version", label: "上次确认版本", value: query.data.latest?.version ?? "尚未确认" }]} />}
       </QueryState>
+      {!unavailable && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle"
+        && confirmed?.enterpriseId === enterpriseId && confirmed.chargeId === recordId && <InvoiceBasisBalance
+          key={JSON.stringify([queryKey, query.data.sourceFingerprint, confirmed.id])} basis={confirmed} sourceFingerprint={query.data.sourceFingerprint} />}
       {receipt && <Alert type="success" title="人工开票依据已保存" description={`原操作号 ${receipt.operationId}`} />}
       {operation.unknown && <Alert type="warning" title="本次提交结果待核" description={`保留原操作号 ${operation.operationId}，只核对原结果。`} />}
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="尚未确认保存成功" description={enterpriseOperationFailure(editor.error || operation.failure)} />}

@@ -14,12 +14,15 @@ import { decodeSettlementResult, SettlementReceiptSchema } from "./receipts";
 import type { SettlementMoneyService } from "./money";
 import type { SettlementStatementService } from "./statements";
 import { customerFinanceSource } from "./customer-source";
+import { createChargeCollectionReaderIn, readChargeDue } from "./charge-due";
 import { ConfirmCustomerPayment, CustomerPaymentItemSchema, CustomerPaymentOrderSchema, PrepareCustomerPayment } from "./customer-contracts";
 import type { PaymentOrder } from "./payment-orders/contracts";
 import type { SettlementPaymentOrderService } from "./payment-orders/service";
 import { paymentConfirmationFingerprint } from "./payment-orders/rules";
 import { changeRefundRemaining, matchChangeRefundSelection, readChangeRefundBasesIn } from "./refund-applications/change-basis";
-type CustomerReadBusiness = { enterpriseId: string; customerId: string; business: BusinessReference };
+import { readObservedStatementPaymentIn } from "./statement-amounts";
+import type { StatementDisputeRepository } from "./statement-disputes/ports";
+type CustomerReadBusiness = { enterpriseId: string; customerId: string; memberRevision: number; business: BusinessReference };
 type CustomerContext = SettlementContext & { customer: Party; member: CustomerMember; readBusinesses?: Map<string, CustomerReadBusiness> };
 const inaccessible = (): never => { throw new MultimodalError("not_found", "当前客户财务记录不存在或不可见"); };
 export class SettlementCustomerService {
@@ -29,8 +32,12 @@ export class SettlementCustomerService {
     Id.parse(enterpriseId); Id.parse(customerId);
     if (!access.settlementPermissions?.includes("settlements:self")) throw new MultimodalError("denied", "缺少当前客户财务权限");
     const enterprise = await store.find(enterpriseId), customer = await store.directory.party(enterpriseId, customerId);
-    if (!enterprise || enterprise.tenantId !== access.tenantId || !customer || customer.kind !== "customer" || customer.state === "deleted") inaccessible();
-    const member = (await store.directory.customerMembers(enterpriseId, customerId)).find(value => value.userId === access.userId && value.active);
+    if (!enterprise || enterprise.id !== enterpriseId || enterprise.tenantId !== access.tenantId
+      || !customer || customer.id !== customerId || customer.tenantId !== access.tenantId || customer.enterpriseId !== enterpriseId
+      || customer.kind !== "customer" || customer.state === "deleted") inaccessible();
+    const matches = (await store.directory.customerMembers(enterpriseId, customerId)).filter(value => value.userId === access.userId);
+    const member = matches.length === 1 && matches[0].enterpriseId === enterpriseId && matches[0].partyId === customerId
+      && matches[0].active ? matches[0] : undefined;
     if (!member || write && !["administrator", "finance"].includes(member.role)) throw new MultimodalError("denied", "当前客户成员或财务办理岗位未授权");
     if (write && !["active", "suspended"].includes(enterprise!.state)) settlementConflict("企业尚未开通账务办理");
     return { store, access, enterprise: enterprise!, customer: customer!, member };
@@ -43,18 +50,23 @@ export class SettlementCustomerService {
       && fact.userId === context.access.userId && fact.business.kind === business.kind && fact.business.id === business.id);
     if (!visible && !optional) inaccessible();
     if (visible) context.readBusinesses?.set(`${context.enterprise.id}:${context.customer.id}:${business.kind}:${business.id}`,
-      { enterpriseId: context.enterprise.id, customerId: context.customer.id, business: { ...business } });
+      { enterpriseId: context.enterprise.id, customerId: context.customer.id, memberRevision: context.member.revision, business: { ...business } });
     return visible;
   }
   private async finishRead<Result>(context: CustomerContext, result: Result): Promise<Result> {
-    const scopes = new Map([[`${context.enterprise.id}:${context.customer.id}`, { enterpriseId: context.enterprise.id, customerId: context.customer.id }]]);
+    const scopes = new Map([[`${context.enterprise.id}:${context.customer.id}`, { enterpriseId: context.enterprise.id, customerId: context.customer.id, memberRevision: context.member.revision }]]);
     for (const reference of context.readBusinesses?.values() ?? []) {
       const current = await this.context(context.store, context.access, reference.enterpriseId, reference.customerId);
+      const first = scopes.get(`${reference.enterpriseId}:${reference.customerId}`);
+      if (current.member.revision !== reference.memberRevision || first && first.memberRevision !== reference.memberRevision) inaccessible();
       await this.business(current, reference.business);
       scopes.set(`${reference.enterpriseId}:${reference.customerId}`, reference);
     }
     // 空页和每个原支付参与方都复核；末次业务来源读取不能绕过客户成员已撤销的事实。
-    for (const scope of scopes.values()) await this.context(context.store, context.access, scope.enterpriseId, scope.customerId);
+    for (const scope of scopes.values()) {
+      const current = await this.context(context.store, context.access, scope.enterpriseId, scope.customerId);
+      if (current.member.revision !== scope.memberRevision) inaccessible();
+    }
     return result;
   }
   private read<Result>(principal: CorePrincipal, enterpriseId: string, customerId: string, work: (context: CustomerContext) => Promise<Result>) {
@@ -150,20 +162,23 @@ export class SettlementCustomerService {
     return this.read(principal, enterpriseId, customerId, async context => {
       await this.business(context, business);
       const repository = context.store.settlements, charges = [], statements = new Map<string, CustomerStatement>();
+      const cutoff = this.runner.clock().toISOString(), reader = createChargeCollectionReaderIn(context, this.runner.sources, cutoff);
       for (const charge of await repository.businessCharges(enterpriseId, business)) {
         if (charge.counterpartyId !== customerId || charge.direction !== "receivable" || charge.state !== "confirmed") continue;
         const allocations = await repository.allocations(enterpriseId, { chargeId: charge.id });
         const adjustments = await repository.adjustments(enterpriseId, charge.id);
         const balance = chargeBalance(charge, adjustments, await repository.revenues(enterpriseId, charge.id), allocations);
+        const dueAt = (await readChargeDue(repository, charge, cutoff))?.dueAt ?? charge.dueAt;
         charges.push(CustomerChargeSchema.parse({ id: charge.id, revision: charge.revision, sourceUpdatedAt: charge.updatedAt, business, project: charge.project ?? null, name: charge.chargeName, unit: charge.billing.status === "ready" ? charge.billing.unit : null,
           quantity: charge.billing.status === "ready" ? charge.billing.quantity : null, amounts: balance.amounts, settledGross: balance.settledGross,
-          outstandingGross: balance.outstandingGross, balanceSource: customerFinanceSource({ charge: [charge], adjustments, allocations }), dueAt: charge.dueAt }));
+          outstandingGross: balance.outstandingGross, balanceSource: customerFinanceSource({ charge: [charge], adjustments, allocations }),
+          dueAt, collection: await reader.review(charge, balance, dueAt) }));
         for (const candidate of await repository.statementsForCharge(enterpriseId, charge.id)) if (!statements.has(candidate.id)) {
           const view = await this.statement(context, candidate.id, true); if (view) statements.set(candidate.id, view);
         }
       }
       const movements = [], refunds = [];
-      for (const candidate of await repository.businessMovements(enterpriseId, business)) {
+      for (const candidate of await reader.movements(business)) {
         const view = await this.movement(context, candidate.id, true); if (!view) continue;
         movements.push(view);
         for (const refund of await repository.movementRefunds(enterpriseId, view.id)) refunds.push(CustomerRefundSchema.strip().parse({ ...refund, sourceUpdatedAt: refund.updatedAt }));
@@ -180,17 +195,14 @@ export class SettlementCustomerService {
   }
   exportStatement(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string) {
     Id.parse(id); return this.read(principal, enterpriseId, customerId, async context => {
-      const statement = (await this.statement(context, id))!, lines = [];
-      for (const line of statement.lines) {
-        const charge = (await context.store.settlements.charge(enterpriseId, line.chargeId))!, repository = context.store.settlements;
-        const adjustments = await repository.adjustments(enterpriseId, charge.id), allocations = await repository.allocations(enterpriseId, { chargeId: charge.id });
-        const balance = chargeBalance(charge, adjustments, await repository.revenues(enterpriseId, charge.id), allocations);
-        lines.push({ ...line, chargeSettledGross: balance.settledGross, chargeOutstandingGross: balance.outstandingGross,
-          balanceSource: customerFinanceSource({ charge: [charge], adjustments, allocations }), amountsScope: "原费用完整余额；账单行归集金额另列" });
-      }
+      const original = await context.store.settlements.statement(enterpriseId, id);
+      if (!original || original.id !== id) return inaccessible();
+      const statement = (await this.statementView(context, original))!;
+      const disputes = (context.store as SettlementStore & { statementDisputes?: StatementDisputeRepository }).statementDisputes;
+      const payment = await readObservedStatementPaymentIn(context, original, disputes), cutoff = this.runner.clock().toISOString();
       return SettlementExportSchema.parse({ fileName: `customer-statement-${id}.json`, mediaType: "application/json",
-        content: JSON.stringify({ documentType: "客户费用对账单", generatedAt: this.runner.clock().toISOString(), generatedBy: context.enterprise.legalName,
-          statement: { ...statement, lines }, disputeAction: "原客户账单异议入口" }, null, 2) });
+        content: JSON.stringify({ documentType: "客户费用对账单", generatedAt: cutoff, cutoff, generatedBy: context.enterprise.legalName,
+          statement, payment, disputeAction: "原客户账单异议入口" }, null, 2) });
     });
   }
   getMovement(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string) {
@@ -205,6 +217,8 @@ export class SettlementCustomerService {
       business: item!.contract.business, sellerName: item!.contract.sellerName, buyerName: item!.contract.buyerName, amount: item!.amount, currency: order.currency,
       state: item!.state, paymentConfirmedAt: item!.paymentConfirmedAt, settlementRecordedAt: item!.settlementRecordedAt,
       receiptMovementId: item!.receiptMovementId, debtApplied: item!.debtApplied, debts: item!.debts,
+      ...(item!.adjustedReceipt ? { adjustedReceipt: { allocatedAmount: item!.adjustedReceipt.allocatedAmount,
+        unallocatedAtLink: item!.adjustedReceipt.unallocatedAtLink } } : {}),
       account: { ...item!.merchant.account, currency: order.currency, sourceUpdatedAt: null } });
   }
   private async authorizePayment(context: CustomerContext, order: PaymentOrder, write = false) {

@@ -8,17 +8,19 @@ import { PlanEtaObservation, PlanEtaPage } from "../../src/optimization/eta-cont
 import { PlanOrderChoice } from "../transport-plans/shared";
 import { PlanEtaEditor } from "./eta-editor";
 import { EtaFacts, etaStates } from "./eta-shared";
-import { EnterprisePickerList, at, destination, permit, useTransportNavigation as useOptimizationNavigation } from "../transport-resources/shared";
+import { EnterpriseEntry, EnterprisePickerList, at, destination, permit, useTransportNavigation as useOptimizationNavigation } from "../transport-resources/shared";
 function Home() {
   const { can, navigate } = useOptimizationNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("plan-eta-list", { enterpriseId: row.id })}>查看到达观察</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  return <EnterpriseEntry pageId="plan-eta-list" render={id => <Observations direct={id} />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("plan-eta-list", { enterpriseId: row.id })}>查看到达观察</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
 function List() { const { params } = useOptimizationNavigation(); return <Observations key={params.enterpriseId} />; }
-function Observations() {
-  const { params, navigate, can } = useOptimizationNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>();
+function Observations({ direct }: { direct?: string }) {
+  const { params, navigate, can } = useOptimizationNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>();
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), key = [...queryKey, "plan-etas", enterpriseId, orderId, offset, limit];
   const query = useQuery({ queryKey: key, queryFn: async ({ signal }) => PlanEtaPage.parse(await request(`/enterprises/${enterpriseId}/plan-etas`, { signal, params: { orderId, offset, limit } })) });
-  return <CorePage title="企业到达观察" actions={[{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("plan-etas") }]}>
+  return <CorePage title="企业到达观察" actions={direct ? [] : [{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("plan-etas") }]}>
     {can("orders:read") && <ListSection title="原已确认运输合同"><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={value => { setOrderId(value); setOffset(0); }} />
       <Button disabled={!orderId || !can("plans:read")} onClick={() => orderId && navigate("plan-eta-create", { enterpriseId, orderId })}>观察当前到达</Button>
       {orderId && <Button onClick={() => { setOrderId(undefined); setOffset(0); }}>查看全部观察</Button>}

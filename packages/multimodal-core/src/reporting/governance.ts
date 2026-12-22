@@ -10,6 +10,7 @@ import type { ReportingContext, ReportingSources } from "./ports";
 import type { ReportingReceiptSchema } from "./receipts";
 import { reportingConflict } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult } from "./receipts";
+import { visibleReportingPage } from "./list-scope";
 export interface ReportingWorkflow {
   read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: ReportingContext) => Promise<Result>): Promise<Result>;
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: ReportingPermission, action: string, input: Input,
@@ -21,10 +22,10 @@ export interface ReportingWorkflow {
 export class ReportingSupervisionService {
   constructor(private readonly workflow: ReportingWorkflow) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = ReportingQuery.parse(input); return this.workflow.read(principal, enterpriseId, async context => {
-      const page = await context.store.reporting.supervisionCases(enterpriseId, query);
-      for (const value of page.rows) await this.workflow.reference(context, value.reference); return page;
-    });
+    const query = ReportingQuery.parse(input); return this.workflow.read(principal, enterpriseId, context => visibleReportingPage(query,
+      page => context.store.reporting.supervisionCases(enterpriseId, page),
+      value => { decodeReportingResult({ kind: "supervision_case", value }, context.access.tenantId, enterpriseId); },
+      async value => { await this.workflow.reference(context, value.reference); }));
   }
   private async find(context: ReportingContext, id: string) {
     Id.parse(id); const value = await context.store.reporting.supervisionCase(context.enterprise.id, id);
@@ -94,8 +95,9 @@ export class ReportingPerformanceService {
   constructor(private readonly workflow: ReportingWorkflow) {}
   policies(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = ReportingQuery.parse(input); return this.workflow.read(principal, enterpriseId, async context => {
-      const records = (await context.store.reporting.performancePolicies(enterpriseId)).filter(value => (!query.from || value.createdAt >= query.from)
-        && (!query.until || value.createdAt < query.until)).sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
+      const records = (await context.store.reporting.performancePolicies(enterpriseId)).filter(value => (!query.from || Date.parse(value.createdAt) >= Date.parse(query.from))
+        && (!query.until || Date.parse(value.createdAt) < Date.parse(query.until)))
+        .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
       return PerformancePolicyPage.parse({ rows: records.slice(query.offset, query.offset + query.limit), total: records.length });
     });
   }
@@ -117,13 +119,10 @@ export class ReportingPerformanceService {
     });
   }
   reviews(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = ReportingQuery.parse(input); return this.workflow.read(principal, enterpriseId, async context => {
-      const page = await context.store.reporting.performanceReviews(enterpriseId, query);
-      for (const value of page.rows) {
-        decodeReportingResult({ kind: "performance_review", value }, context.access.tenantId, enterpriseId);
-        for (const reference of value.snapshot.references) await this.workflow.reference(context, reference);
-      } return page;
-    });
+    const query = ReportingQuery.parse(input); return this.workflow.read(principal, enterpriseId, context => visibleReportingPage(query,
+      page => context.store.reporting.performanceReviews(enterpriseId, page),
+      value => { decodeReportingResult({ kind: "performance_review", value }, context.access.tenantId, enterpriseId); },
+      async value => { for (const reference of value.snapshot.references) await this.workflow.reference(context, reference); }));
   }
   review(principal: CorePrincipal, enterpriseId: string, id: string) {
     Id.parse(id); return this.workflow.read(principal, enterpriseId, async context => {

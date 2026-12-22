@@ -5,7 +5,8 @@ import { RecordFacts } from "@rental-os/platform-admin/ui";
 import { SettlementId, StatementSchema, type LegalPartySnapshot, type MoneyMovement, type Statement } from "../../src/settlements/contracts";
 import { ordinaryChargeOrigin } from "./charge-origin";
 import type { FinanceSelectionScope } from "./source-selection";
-import { destination, permit, settlementPath, useSettlementNavigation } from "./shared";
+import { settlementSourceDestination } from "./form-definition";
+import { permit, settlementPath, useSettlementNavigation } from "./shared";
 
 const payableStatement = (value: Statement, enterpriseId: string) => value.enterpriseId === enterpriseId && value.direction === "payable"
   && ["pending", "disputed", "confirmed"].includes(value.state) && value.buyer.enterpriseId === enterpriseId
@@ -13,7 +14,7 @@ const payableStatement = (value: Statement, enterpriseId: string) => value.enter
 export function statementPaymentAction(enterpriseId: string, value: Statement): CoreAdminPageAction<unknown> | undefined {
   if (!payableStatement(value, enterpriseId)) return;
   return { id: "statement-payment", kind: "navigate", label: "登记本账单实际付款", permissions: permit("settlements:money"),
-    to: destination("settlement-statement-movement", { enterpriseId: value.enterpriseId, action: "save-movement", recordId: "new", statementId: value.id }) };
+    to: settlementSourceDestination(value.enterpriseId, "movement-from-statement", value.id) };
 }
 export function payableStatementSource(input: unknown, scope: FinanceSelectionScope & { statementId: string }) {
   const value = StatementSchema.parse(input);
@@ -36,7 +37,23 @@ export function statementPaymentSelection(input: unknown, charges: unknown[], sc
   const businesses = new Map(originals.map(value => [JSON.stringify(value.charge.business), value.charge.business]));
   const fields: Pick<MoneyMovement, "kind" | "counterpartyId" | "business" | "currency"> = { kind: "payment", counterpartyId: statement.counterpartyId,
     business: businesses.size === 1 ? originals[0]!.charge.business : null, currency: "CNY" };
-  return { statement, fields, businessCount: businesses.size, partyName: statement.seller.legalName };
+  const sourceVersion = JSON.stringify([statement.revision, originals.map(({ charge }) => [charge.id, charge.revision])]);
+  return { statement, fields, sourceVersion, businessCount: businesses.size, partyName: statement.seller.legalName };
+}
+
+export async function readStatementPaymentSource(request: ReturnType<typeof useCoreRequest>["request"],
+  scope: FinanceSelectionScope & { statementId: string }, assertCurrent: () => void, signal?: AbortSignal) {
+  assertCurrent();
+  const { enterpriseId, statementId } = scope;
+  const statement = payableStatementSource(await request(settlementPath(enterpriseId, `statements/${SettlementId.parse(statementId)}`), { signal }), scope), charges: unknown[] = [];
+  for (let offset = 0; offset < statement.lines.length; offset += 8) {
+    assertCurrent();
+    charges.push(...await Promise.all(statement.lines.slice(offset, offset + 8).map(line =>
+      request(settlementPath(enterpriseId, `charges/${line.chargeId}`), { signal }))));
+  }
+  signal?.throwIfAborted();
+  assertCurrent();
+  return statementPaymentSelection(statement, charges, scope);
 }
 
 interface Props { enterpriseId: string; statementId: string; disabled: boolean; onSelect(value: ReturnType<typeof statementPaymentSelection>): void }
@@ -49,15 +66,10 @@ function OriginalStatementPayment({ enterpriseId, statementId, disabled, onSelec
   const allowed = Boolean(tenantId) && session.isCurrent("multimodal") && can("settlements:read");
   const query = useQuery({ queryKey: [...queryKey, "statement-payment-origin", enterpriseId, statementId], enabled: allowed, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
-      if (!tenantId || !session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("当前原账读取权限尚未就绪");
-      const scope = { tenantId, enterpriseId, statementId: SettlementId.parse(statementId) },
-        statement = payableStatementSource(await request(settlementPath(enterpriseId, `statements/${scope.statementId}`), { signal }), scope), charges: unknown[] = [];
-      for (let offset = 0; offset < statement.lines.length; offset += 8) {
-        charges.push(...await Promise.all(statement.lines.slice(offset, offset + 8).map(line =>
-          request(settlementPath(enterpriseId, `charges/${line.chargeId}`), { signal }))));
-      }
-      if (!session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("当前原账读取权限已变化");
-      return statementPaymentSelection(statement, charges, scope);
+      if (!tenantId) throw new Error("当前原账读取权限尚未就绪");
+      return readStatementPaymentSource(request, { tenantId, enterpriseId, statementId }, () => {
+        if (!session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("当前原账读取权限已变化");
+      }, signal);
     } });
   const ready = allowed && query.isSuccess && !query.isPlaceholderData && !query.isFetching && query.fetchStatus === "idle" && !query.error;
   if (!allowed) return <Alert type="warning" title="请先取得本企业原账读取权限" />;
@@ -66,7 +78,8 @@ function OriginalStatementPayment({ enterpriseId, statementId, disabled, onSelec
       { key: "statement", label: "原采购账单", value: query.data.statement.id },
       { key: "party", label: "原供应商", value: query.data.partyName },
       { key: "business", label: "付款合同范围", value: query.data.fields.business ? query.data.fields.business.id : `同一供应商的 ${query.data.businessCount} 份原合同` }
-    ]} /><Button disabled={disabled || !can("settlements:money")} onClick={() => {
+    ]} /><Button disabled={disabled} onClick={() => query.refetch()}>重新读取原账单及费用</Button>
+      <Button disabled={disabled || !can("settlements:money")} onClick={() => {
       if (!ready || !query.data || !session.isCurrent("multimodal") || !can("settlements:read") || !can("settlements:money"))
         throw new Error("请先核对当前原账单与付款登记权限");
       onSelect(query.data);

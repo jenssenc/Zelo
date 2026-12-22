@@ -151,6 +151,7 @@ export function createClientView(runtime: ClientRuntime, store?: ClientOperation
     refreshSession() { return sessionChange(() => runtime.refresh()); },
     execute(actionId: string, values: Readonly<Record<string, string>>) {
       if (!operations || state.page.status !== "ready" || !state.destination || state.receiptError) return Promise.resolve();
+      if (state.page.data?.availableActionIds?.includes(actionId) === false) return Promise.resolve();
       const { routeId } = state.destination, request = { ...state.request, actionBasis: state.page.data?.actionBasis };
       return action(() => operations.execute(routeId, actionId, request, values));
     },

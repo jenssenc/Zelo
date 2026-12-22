@@ -7,7 +7,7 @@ import { createPaymentOrdersClientPort, PAYMENT_CLIENT_ROUTES, paymentStateLabel
 import { prepaidSurplusDestination } from "./prepaid-balances/client";
 import { CreateCustomerRefundDraft, CustomerBusinessFinanceSchema, CustomerMovementSchema, CustomerRefundChoiceSchema, CustomerSettlementReceiptLookupSchema,
   CustomerSettlementReceiptSchema, CustomerStatementDecision, CustomerStatementSchema, SubmitCustomerTransfer } from "./customer-contracts";
-import { ClientRecordId, customerPath, financeScope, financeSourceLabel, financeTarget, financeTimestamp, observedFinance, prepareFinance, readFinance,
+import { chargeCollectionText, chargePaymentNeedsReview, ClientRecordId, customerPath, financeScope, financeSourceLabel, financeTarget, financeTimestamp, observedFinance, prepareFinance, readFinance,
   sameFinanceScope, type FinanceClientRequest } from "./client-shared";
 export type { FinanceClientRequest } from "./client-shared";
 export const SETTLEMENT_CLIENT_ROUTES = { business: "finance-business", statement: "finance-statement", movement: "finance-movement", transfer: "finance-transfer", refund: "finance-refund-draft" } as const;
@@ -60,7 +60,7 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
     sameFinanceScope(value, target); if (value.id !== id) throw new ClientError("unavailable");
     return { title: "核对账单", description: `${value.sellerName} → ${value.buyerName}；账单金额 ${money(value.amount)}`,
       actionBasis: JSON.stringify({ ...target, recordId: id, revision: value.revision }), emptyText: "账单暂无费用。",
-      items: [{ id: "line-review", title: "逐行认可与异议", destination: { routeId: STATEMENT_DISPUTE_CLIENT_ROUTE, params: { ...target, id } } },
+      items: [{ id: "line-review", title: "核对付款余额与逐行异议", destination: { routeId: STATEMENT_DISPUTE_CLIENT_ROUTE, params: { ...target, id } } },
         { id: "state", title: "当前状态", detail: state[value.state] ?? value.state },
         { id: "source", title: "账单资料", detail: financeSourceLabel(value) },
         { id: "owner", title: "企业确认", detail: value.ownerConfirmation ? `${value.ownerConfirmation.name} · ${value.ownerConfirmation.at}` : "尚未确认" },
@@ -73,8 +73,14 @@ export function createSettlementsClientPort(http: FinanceClientRequest) {
   };
   const business: ClientRoute["load"] = async (request, scope, lifetime) => {
     const value = await finance(request, scope, lifetime), target = financeScope(request), params = { ...target, businessKind: value.business.kind, businessId: value.business.id };
-    const items: ClientItem[] = value.charges.map(line => ({ id: line.id, title: line.name, detail: `含税 ${money(line.amounts.gross)}；已核销 ${money(line.settledGross)}；待收 ${money(line.outstandingGross)}；到期 ${line.dueAt}；费用${financeSourceLabel(line)}；余额来源更新 ${line.balanceSource.sourceUpdatedAt ?? "未记录"}` }));
-    items.push(...value.charges.filter(line => !line.outstandingGross.startsWith("-") && line.outstandingGross !== "0.00").map(line => ({ id: `pay-${line.id}`, title: `准备付款 · ${line.name}`,
+    const items: ClientItem[] = value.charges.map(line => {
+      const movement = line.collection?.status === "verify_original" ? line.collection.reviewMovementId : null;
+      return { id: line.id, title: line.name, detail: `含税 ${money(line.amounts.gross)}；已核销 ${money(line.settledGross)}；待收 ${money(line.outstandingGross)}；${line.dueAt ? `到期 ${line.dueAt}` : "到期日待核实"}；费用${financeSourceLabel(line)}；余额来源更新 ${line.balanceSource.sourceUpdatedAt ?? "未记录"}`,
+        ...(line.collection ? { status: chargeCollectionText(line.collection) } : {}),
+        ...(movement && value.movements.some(current => current.id === movement) ? { destination: { routeId: routes.movement, params: { ...target, id: movement } } } : {}) };
+    });
+    items.push(...value.charges.filter(line => !line.outstandingGross.startsWith("-") && line.outstandingGross !== "0.00"
+      && !chargePaymentNeedsReview(line.collection)).map(line => ({ id: `pay-${line.id}`, title: `准备付款 · ${line.name}`,
       destination: { routeId: PAYMENT_CLIENT_ROUTES.prepare, params: { ...params, chargeId: line.id } } })),
     ...value.paymentItems.map(line => ({ id: `payment-${line.id}`, title: `付款方案 · ${line.sellerName}`, detail: `${money(line.amount)}；${financeSourceLabel(line)}；到账 ${line.settlementRecordedAt ?? "尚未核实"}`, status: paymentStateLabel(line.state),
       ...(line.ownerCustomerId ? { destination: { routeId: PAYMENT_CLIENT_ROUTES.order, params: { enterpriseId: line.ownerEnterpriseId, customerId: line.ownerCustomerId, id: line.orderId } } } : {}) })),

@@ -8,7 +8,7 @@ import type { SettlementChangeRefundBasis, SettlementSources } from "../ports";
 
 const Basis = z.object({ tenantId: z.string().min(1).max(191), enterpriseId: SettlementId, customerId: SettlementId, business: BusinessReference,
   movementId: SettlementId, accountId: SettlementId, allocationId: SettlementId.nullable(), sourceId: SettlementId, confirmedAt: z.string().datetime(),
-  maximumRefundAmountForMovement: BillingMoney, evidence: BillingEvidence, state: z.literal("confirmed") }).strict();
+  maximumRefundAmountForMovement: BillingMoney, feeCreditAvailableAmount: BillingMoney.optional(), evidence: BillingEvidence, state: z.literal("confirmed") }).strict();
 const sameBusiness = (left: BusinessReference, right: BusinessReference | null) => left.kind === right?.kind && left.id === right.id;
 
 export async function readChangeRefundBasesIn(context: SettlementContext, sources: Partial<SettlementSources>, movement: MoneyMovement,
@@ -54,9 +54,11 @@ export function matchChangeRefundSelection(basis: Pick<SettlementChangeRefundBas
     : refund.unallocatedAmount === "0.00" && refund.allocations.length === 1 && refund.allocations[0].allocationId === basis.allocationId;
 }
 
-export function changeRefundRemaining(basis: Pick<SettlementChangeRefundBasis, "sourceId" | "maximumRefundAmountForMovement">, originalRefunds: readonly Refund[]) {
+export function changeRefundRemaining(basis: Pick<SettlementChangeRefundBasis, "sourceId" | "maximumRefundAmountForMovement" | "feeCreditAvailableAmount">, originalRefunds: readonly Refund[]) {
   const used = originalRefunds.filter(value => value.changeSourceId === basis.sourceId && (activeRefund(value) || value.state === "succeeded"))
     .reduce((sum, value) => sum + moneyCents(value.amount), 0n);
   const remaining = moneyCents(basis.maximumRefundAmountForMovement) - used;
-  return positiveMoney(remaining > 0n ? remaining : 0n);
+  const current = basis.feeCreditAvailableAmount === undefined ? remaining : moneyCents(basis.feeCreditAvailableAmount);
+  const available = current < remaining ? current : remaining;
+  return positiveMoney(available > 0n ? available : 0n);
 }

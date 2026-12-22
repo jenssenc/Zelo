@@ -14,10 +14,10 @@ export type SettlementTab = keyof typeof settlementTabs;
 export const directionLabels = { receivable: "应收", payable: "应付" };
 export const closeoutDesks = { scope: "合同财务", sales: "销售应收", procurement: "采购应付", additional: "附加费用", cost: "成本核算",
   claim: "理赔经办", statement: "账单核对", payment: "收付核销", refund: "退款核对", invoice: "票据核验" };
-export const stateLabels: Record<string, string> = { draft: "草稿", confirmed: "已确认", void: "已作废", pending: "待核实／待确认", unknown: "结果待核",
+export const stateLabels: Record<string, string> = { draft: "草稿", confirmed: "已确认", void: "已作废", no_receivable: "已核定无应收", pending: "待核实／待确认", unknown: "结果待核",
   rejected: "已拒绝", reserved: "退款已占额", succeeded: "退款已发生", failed: "已核明失败", cancelled: "已取消草稿", disputed: "有异议", superseded: "已被替代", open: "财务待处理", settled: "财务已结清" };
 export function SettlementStatus({ state }: { state: string }) {
-  return <DataTableStatus variant="soft" tone={["confirmed", "succeeded", "settled"].includes(state) ? "success" : ["unknown", "disputed"].includes(state) ? "error" : ["pending", "reserved", "draft", "open"].includes(state) ? "warning" : "neutral"}>{stateLabels[state] ?? state}</DataTableStatus>;
+  return <DataTableStatus variant="soft" tone={["confirmed", "no_receivable", "succeeded", "settled"].includes(state) ? "success" : ["unknown", "disputed"].includes(state) ? "error" : ["pending", "reserved", "draft", "open"].includes(state) ? "warning" : "neutral"}>{stateLabels[state] ?? state}</DataTableStatus>;
 }
 interface DirectorySelectProps { enterpriseId: string; kind: "customer" | "carrier" | "account";
   value?: string | null; onChange?: (value: string | null) => void; disabled: boolean }

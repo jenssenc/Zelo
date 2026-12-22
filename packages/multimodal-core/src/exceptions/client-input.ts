@@ -3,13 +3,15 @@ import { z } from "zod";
 import { OriginReturnActual } from "./origin-return-contracts";
 import { ClientError, type ClientPageRequest } from "@rental-os/platform-client-contracts";
 import { Id, PlatformId } from "../enterprise-contracts";
-import { DeliveryActualLine, DeliveryPreparationSchema, ExceptionRecordKind, IncidentDraftSchema, IncidentDraftSource } from "./contracts";
+import { DeliveryActualLine, DeliveryBoxTransfer, DeliveryPreparationSchema, ExceptionRecordKind, IncidentDraftSchema, IncidentDraftSource } from "./contracts";
+import { WholeBoxObservations } from "../handovers/whole-box-contracts";
 import { InsuranceOptionsSchema } from "./insurance-contracts";
 import { ClaimPreparationSchema } from "./claim-contracts";
 export const ExceptionClientBasis = z.object({ id: Id, orderId: Id, revision: z.number().int().min(1), kind: z.union([ExceptionRecordKind, z.literal("order")]), state: z.string().min(1),
   customerUserId: PlatformId.optional(), lineIds: z.array(Id).optional(), authorityId: Id.optional(), authorityRevision: z.number().int().min(1).optional(),
   customerPickup: z.literal(true).optional(),
-  lines: DeliveryPreparationSchema.shape.lines.optional(), impactHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), insurance: InsuranceOptionsSchema.optional(), insuranceScope: z.enum(["contract", "project"]).optional(),
+  lines: DeliveryPreparationSchema.shape.lines.optional(), wholeBoxTransfer: DeliveryBoxTransfer.optional(), impactHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  insurance: InsuranceOptionsSchema.optional(), insuranceScope: z.enum(["contract", "project"]).optional(),
   claimPreparation: ClaimPreparationSchema.optional(), incidentDraft: IncidentDraftSchema.optional(), incidentSource: IncidentDraftSource.optional(),
   incidentPreviewHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), proxyPreviewHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   originReturn: z.literal(true).optional(), reverseReturn: z.literal(true).optional(),
@@ -47,6 +49,35 @@ export function clientActualLines(basis: ExceptionClientBasis, fields: Readonly<
       measurement: measured ? { gross: null, tare: null, net, volumeM3, weightUnit: fields.weightUnit,
         measuredAt: exceptionClientTime(fields.measuredAt), source: fields.measurementSource, externalReference: fields.measurementReference, evidence: fields.measurementEvidence } : null });
   });
+}
+
+/** 此表单仅确认本次现场看到的完整原箱，箱内清单量不当作逐件实测。 */
+export function clientSealedDelivery(basis: ExceptionClientBasis, fields: Readonly<Record<string, string>>) {
+  const boxes = basis.wholeBoxTransfer?.boxes;
+  if (!boxes || !basis.lines) throw new ClientError("unavailable");
+  const rows = (fields.actualLines ?? "").trim().split(/\r?\n/).filter(line => line.trim()).map(line => line.split(/[|｜]/).map(value => value.trim()));
+  const byNumber = new Map<number, string[]>();
+  for (const row of rows) {
+    if (row.length !== 5 || !/^[1-9]\d*$/.test(row[0]) || Number(row[0]) > boxes.length || byNumber.has(Number(row[0]))
+      || !["present", "none"].includes(row[1]) || Boolean(row[2]) !== (row[1] === "present")) throw new Error("请逐箱明确核对实际封志、外观和依据");
+    byNumber.set(Number(row[0]), row);
+  }
+  if (byNumber.size !== boxes.length) throw new Error("须填写本批所有完整原箱，不能遗漏或重复");
+  const evidenceByPosition = new Map<string, string>();
+  const sealedBoxes = WholeBoxObservations.parse(boxes.map((box, index) => {
+    const row = byNumber.get(index + 1)!;
+    if (row[3] !== "intact") throw new Error("箱体有外观异议，请先联系责任企业记录实际异常");
+    for (const id of box.positionIds) {
+      if (evidenceByPosition.has(id)) throw new ClientError("unavailable");
+      evidenceByPosition.set(id, row[4]);
+    }
+    return { registry: box.sent.registry, identifier: box.sent.identifier, seal: row[1] === "present" ? row[2] : null,
+      exterior: row[3], evidence: row[4], measurement: null };
+  }));
+  if (evidenceByPosition.size !== basis.lines.length) throw new ClientError("unavailable");
+  const lines = basis.lines.map(line => DeliveryActualLine.parse({ positionId: line.positionId, delivered: line.quantity, refused: "0", shortage: "0", damagedDelivered: "0",
+    measurement: null, evidence: evidenceByPosition.get(line.positionId) }));
+  return { lines, sealedBoxes };
 }
 
 /** 客户显式填写实际收回量；不把方案量或原计量默认当成本次实收。 */

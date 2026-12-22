@@ -1,14 +1,57 @@
 /** 复用原额度算法；费用调减使旧依据失效时，仍能用已确认费用证明最低超额，不补造新的可开依据。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
+import type { Charge } from "../../settlements/contracts";
 import { chargeAmounts, moneyCents, positiveMoney } from "../../settlements/ledger";
 import { InvoiceAllocationSchema, VerifiedInvoiceBasisSchema, type InvoiceBasis } from "../contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "../context";
 import { assertVerifiedInvoiceBasis } from "../basis-scope";
+import { InvoiceBookSourceMissingError, invoiceBookDocument } from "../documents";
 import { amountFields, invoiceHeld, invoiceQuota, sumInvoiceAmounts, withinInvoiceAmounts } from "../ledger";
 import { readInvoiceChargeIn } from "../read-authority";
 import { RedTaskAssessment } from "./contracts";
 const ordered = <T extends { id: string }>(values: T[]) => [...values].sort((left, right) => left.id.localeCompare(right.id));
+
+/** 结单只消费本方已记账费用关联的来票更正状态，不向结单返回原票面或税务资料。 */
+export async function readIncomingCloseoutCorrectionsIn(runner: InvoiceContextRunner, context: InvoiceContext, charges: Charge[]) {
+  const { store, access, enterprise } = context, revisions = [];
+  let pending = false;
+  for (const charge of ordered(charges).filter(value => value.state === "confirmed" && value.direction === "payable")) {
+    const books = ordered(await store.invoices.chargeBooks(enterprise.id, charge.id));
+    if (new Set(books.map(book => book.id)).size !== books.length) throw new MultimodalError("state_conflict", "结单来票账簿重复");
+    const corrections = [];
+    for (const book of books) {
+      if (book.tenantId !== access.tenantId || book.enterpriseId !== enterprise.id || book.direction !== "incoming"
+        || book.counterpartyId !== charge.counterpartyId || !book.affectedChargeIds.includes(charge.id) || book.requestId !== null)
+        throw new MultimodalError("denied", "结单来票须属于本企业准确采购费用及供应商");
+      const voided = await store.invoices.documentVoided(book.documentId);
+      if (book.state === "voided" && !voided) throw new MultimodalError("state_conflict", "原来票缺少已确认的依法作废事件");
+      // 未进入过业务匹配的蓝票作废，没有移出本费用的有效分配。
+      if (voided && !book.activeMatchId) continue;
+      if (!voided) {
+        // 新账簿已保存本方原文，票色不可变；旧账簿只沿原本方原文／更正读取，不借对方首录内容。
+        const own = book.originalDocument ?? await invoiceBookDocument(store.invoices, book).catch(error => {
+          if (error instanceof InvoiceBookSourceMissingError) return undefined;
+          throw error;
+        });
+        if (!own) continue;
+        if (own.id !== book.documentId || own.tenantId !== access.tenantId || own.registeredEnterpriseId !== enterprise.id)
+          throw new MultimodalError("denied", "结单不能使用其他企业来票原文");
+        if (own.colour !== "red") continue;
+      }
+      pending ||= !voided && book.state === "quarantined";
+      corrections.push({ bookId: book.id, documentId: book.documentId, kind: voided ? "legal_void" : "red",
+        state: book.state, matchId: book.activeMatchId, transcriptionId: book.activeTranscriptionId });
+    }
+    if (corrections.length) {
+      if (requestFingerprint(await readInvoiceChargeIn(context, runner.sources, charge.id)) !== requestFingerprint(charge))
+        throw new MultimodalError("revision_conflict", "结单来票原采购费用在读取中变化");
+      revisions.push({ chargeId: charge.id, corrections });
+    }
+  }
+  return { revisions, pending };
+}
+
 export async function assessRedTaskIn(runner: InvoiceContextRunner, context: InvoiceContext, chargeId: string): Promise<RedTaskAssessment> {
   const charge = await readInvoiceChargeIn(context, runner.sources, chargeId);
   if (charge.direction !== "receivable" || charge.state !== "confirmed") throw new MultimodalError("state_conflict", "红冲待办只核本企业已确认销售费用");

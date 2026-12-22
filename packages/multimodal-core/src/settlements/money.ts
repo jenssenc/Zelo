@@ -8,6 +8,7 @@ import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, allocationRefundHeld, allocationRemaining, chargeAmounts, moneyCents, movementBalance, netAllocated, positiveMoney, requirePositiveAmount, settlementConflict } from "./ledger";
 import { paymentFunding } from "./payment-orders/funding";
 import { allocationDebtHeld, paymentDebtHeld } from "./payment-orders/rules";
+import type { PaymentItem } from "./payment-orders/contracts";
 import { assertMovementDetailRead } from "./read-authority";
 import { readSettlementScopeIn } from "./list-scope/service";
 import { assertSettlementReceiptAuthority } from "./receipt-authority";
@@ -15,6 +16,8 @@ import { assertClaimChargeAuthority, assertClaimMovementAuthority } from "./clai
 import { matchChangeRefundSelection, readChangeRefundBasesIn } from "./refund-applications/change-basis";
 import { readSupplierRefundBasesIn } from "./refund-change-approvals/supplier-basis";
 import type { SettlementReconciliationService } from "./reconciliation";
+import { readStatementDisputeCoverageIn } from "./statement-disputes/exposure";
+import type { StatementDisputeRepository } from "./statement-disputes/ports";
 
 export class SettlementMoneyService {
   constructor(private readonly runner: SettlementContextRunner,
@@ -116,7 +119,8 @@ export class SettlementMoneyService {
   }
   private async chargeForAllocation(context: SettlementContext, movement: MoneyMovement, chargeId: string) {
     const charge = await context.store.settlements.charge(context.enterprise.id, chargeId);
-    if (!charge || charge.state !== "confirmed" || charge.counterpartyId !== movement.counterpartyId || charge.currency !== movement.currency
+    if (!charge || charge.id !== chargeId || charge.tenantId !== context.access.tenantId || charge.enterpriseId !== context.enterprise.id
+      || charge.state !== "confirmed" || charge.counterpartyId !== movement.counterpartyId || charge.currency !== movement.currency
       || charge.direction !== (movement.kind === "receipt" ? "receivable" : "payable")) settlementConflict("核销须属于同企业、客户、币种与收付方向");
     if (movement.business && (charge!.business.kind !== movement.business.kind || charge!.business.id !== movement.business.id)) settlementConflict("已指定订单的款项不能核销其他订单费用");
     if (charge!.source.kind === "claim" || movement.claim) {
@@ -131,32 +135,58 @@ export class SettlementMoneyService {
     const parsed = AllocateMoney.parse(input);
     return this.runner.change(principal, enterpriseId, "settlements:allocate", "money-allocate", parsed, context => this.allocateIn(context, parsed));
   }
-  async allocateIn(context: SettlementContext, input: unknown, linked: { paymentOrderId?: string; allocationPlanId?: string } = {}): Promise<Extract<SettlementResult, { kind: "allocation" }>> {
+  async allocateIn(context: SettlementContext, input: unknown, linked: { paymentOrderId?: string; paymentItemId?: string; allocationPlanId?: string } = {}): Promise<Extract<SettlementResult, { kind: "allocation" }>> {
       const parsed = AllocateMoney.parse(input), enterpriseId = context.enterprise.id;
       const original = await this.detailIn(context, parsed.movementId);
       if (original.movement.state !== "confirmed") settlementConflict("凭证待核或unknown时不能核销款项");
       if (new Set(parsed.lines.map(value => value.chargeId)).size !== parsed.lines.length) settlementConflict("同次核销费用行不能重复");
       const total = parsed.lines.reduce((sum, line) => { requirePositiveAmount(line.amount); return sum + moneyCents(line.amount); }, 0n);
+      let statementId: string | null = null, paymentDebts: PaymentItem["debts"] | undefined;
       if (parsed.reconciliation) {
         const assertOriginal = this.assertReconciliationAllocation;
-        if (!assertOriginal || linked.paymentOrderId || linked.allocationPlanId) return settlementConflict("本次办理不能消费原对账建议");
-        await assertOriginal(context, parsed);
+        if (!assertOriginal || linked.paymentOrderId || linked.paymentItemId || linked.allocationPlanId) return settlementConflict("本次办理不能消费原对账建议");
+        statementId = await assertOriginal(context, parsed);
+      }
+      if (linked.paymentOrderId || linked.paymentItemId) {
+        if (!linked.paymentOrderId || !linked.paymentItemId || linked.allocationPlanId) return settlementConflict("原付款核销须绑定准确子单");
+        const order = await context.store.settlements.paymentOrders.itemOrder(enterpriseId, linked.paymentItemId);
+        const item = order?.items.find(value => value.id === linked.paymentItemId && value.enterpriseId === enterpriseId), movement = original.movement;
+        if (!order || order.id !== linked.paymentOrderId || order.tenantId !== context.access.tenantId || !item || item.debtApplied
+          || item.receiptMovementId && item.receiptMovementId !== movement.id || movement.kind !== "receipt" || order.currency !== movement.currency
+          || item.customerId !== movement.counterpartyId || item.amount !== movement.amount || item.merchant.account.id !== movement.accountId
+          || item.contract.business.id !== movement.business?.id || item.contract.business.kind !== movement.business?.kind
+          || parsed.lines.some(line => !item.debts.some(debt => debt.chargeId === line.chargeId && moneyCents(debt.amount) >= moneyCents(line.amount))))
+          return settlementConflict("资金核销与原付款子单及冻结债务不一致");
+        paymentDebts = item.debts;
       }
       if (total > moneyCents(original.balance.availableAmount)) settlementConflict("核销总额超过该款项当前可分配余额");
       const funding = await this.prepaidFundingIn(context, original);
       if (total > moneyCents(funding.availableUnallocatedAmount)) settlementConflict("核销不能占用已结转的通用预收余额，须从原预收用途办理");
+      const direct = !parsed.reconciliation && !linked.paymentOrderId && !linked.allocationPlanId;
+      const disputes = (context.store as typeof context.store & { statementDisputes?: StatementDisputeRepository }).statementDisputes;
       const values: SettlementAllocation[] = [];
       for (const line of parsed.lines) {
         const charge = await this.chargeForAllocation(context, original.movement, line.chargeId), adjustments = await context.store.settlements.adjustments(enterpriseId, charge.id),
           allocations = await context.store.settlements.allocations(enterpriseId, { chargeId: charge.id });
-        const outstanding = moneyCents(chargeAmounts(charge, adjustments).gross) - netAllocated(allocations);
+        const allocated = netAllocated(allocations), outstanding = moneyCents(chargeAmounts(charge, adjustments).gross) - allocated;
         const reserved = charge.direction === "receivable" ? paymentDebtHeld(await context.store.settlements.paymentOrders.debtOrders(enterpriseId, charge.business.id, charge.id),
           enterpriseId, charge.business.id, charge.id, linked.paymentOrderId)
           : allocationDebtHeld(await context.store.settlements.paymentOrders.debtPlans(enterpriseId, charge.id), charge.id, linked.allocationPlanId);
         if (moneyCents(line.amount) > outstanding - reserved) settlementConflict("核销超过原费用未清余额或占用其他待付交易金额");
+        if (direct) {
+          await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "charge", value: charge, adjustment: null, evidence: charge.evidence });
+          if (disputes) {
+            const { exposure } = await readStatementDisputeCoverageIn(context, disputes, charge);
+            if (exposure.resolutionPending && moneyCents(line.amount) > moneyCents(exposure.uncontestedGross) - allocated - reserved)
+              settlementConflict("原账单争议尚未处理，本次核销超过该费用剩余的无争议金额");
+          } else if ((await context.store.settlements.statementsForCharge(enterpriseId, charge.id)).some(row => ["disputed", "superseded"].includes(row.state))) {
+            settlementConflict("尚未取得原逐行认可，请先核对争议或替代账单");
+          }
+        }
+        const billId = statementId ?? paymentDebts?.find(debt => debt.chargeId === charge.id)?.statementId;
         const value = SettlementAllocationSchema.parse({ ...this.runner.stamp(context), movementId: original.movement.id, chargeId: charge.id,
           amount: line.amount, kind: "allocate", originalId: null, refundId: null, evidence: parsed.evidence,
-          ...(parsed.reconciliation ? { reconciliationId: parsed.reconciliation.id } : {}) });
+          ...(parsed.reconciliation ? { reconciliationId: parsed.reconciliation.id } : {}), ...(billId ? { statementId: billId } : {}) });
         await context.store.settlements.appendAllocation(value); values.push(value);
       }
       return { kind: "allocation", values };
@@ -230,11 +260,18 @@ export class SettlementMoneyService {
       const [supplierBasis] = await readSupplierRefundBasesIn(context, this.runner.sources, detail.movement, detail.allocations, previous.changeSourceId);
       const approval = ordinaryBasis ?? supplierBasis;
       if (approval && !matchChangeRefundSelection(approval, previous)) settlementConflict("退款草稿的账户或原核销范围偏离原财务核准");
+      if (approval?.feeCreditAvailableAmount !== undefined && moneyCents(previous.amount) > moneyCents(approval.feeCreditAvailableAmount))
+        settlementConflict("原费用的可退多收款已变化，请核对当前净核销以及其他款项的在途退款");
       const fact = approval ?? await this.runner.sources.refund?.(context.store, context.access, enterpriseId, previous.movementId, previous.changeSourceId);
-      if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== enterpriseId || fact.movementId !== previous.movementId || fact.sourceId !== previous.changeSourceId || fact.state !== "confirmed") settlementConflict("退款缺少原交易已确认的可退依据");
+      if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== enterpriseId || fact.movementId !== previous.movementId || fact.sourceId !== previous.changeSourceId || fact.state !== "confirmed") return settlementConflict("退款缺少原交易已确认的可退依据");
+      const surplus = fact.surplusScope;
+      if (surplus && (surplus.accountId !== previous.accountId || moneyCents(previous.unallocatedAmount) > moneyCents(surplus.unallocatedAmount)
+        || previous.allocations.some(line => !surplus.corrections.some(original => original.allocationId === line.allocationId
+          && moneyCents(line.amount) <= moneyCents(original.amount)))))
+        return settlementConflict("退款须使用本合同当前未核销余款或对应超付核销；请重新核对原草稿明细");
       const used = (await context.store.settlements.refundsBySource(enterpriseId, previous.changeSourceId)).filter(value => value.id !== id && value.movementId === previous.movementId && (activeRefund(value) || value.state === "succeeded"))
         .reduce((sum, value) => sum + moneyCents(value.amount), 0n);
-      if (used + moneyCents(previous.amount) > moneyCents(fact!.maximumRefundAmountForMovement)) settlementConflict("同一变更对该原款项的退款已占用或执行，不能重复申请");
+      if (used + moneyCents(previous.amount) > moneyCents(fact.maximumRefundAmountForMovement)) settlementConflict("同一变更对该原款项的退款已占用或执行，不能重复申请");
       const value = RefundSchema.parse({ ...previous, ...this.runner.stamp(context, previous), state: "reserved", reservedAt: this.runner.clock().toISOString(), evidence: parsed.evidence });
       await context.store.settlements.saveRefund(value, previous.revision); return { kind: "refund", value, reversals: [] };
     });

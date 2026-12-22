@@ -3,8 +3,9 @@ import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientOperationReference, type ClientOperationResult, type ClientRoute } from "@rental-os/platform-client-contracts";
 import { BusinessReference } from "../contracts";
 import { ConfirmCustomerPayment, CustomerBusinessFinanceSchema, CustomerPaymentOrderSchema, CustomerSettlementReceiptLookupSchema, CustomerSettlementReceiptSchema, PrepareCustomerPayment } from "../customer-contracts";
-import { ClientRecordId, customerPath, financeScope, financeSourceLabel, financeTarget, financeTimestamp, observedFinance, prepareFinance, readFinance, sameFinanceScope, type FinanceClientRequest } from "../client-shared";
-import { readCustomerStatementDisputeView } from "../statement-disputes/client";
+import { chargeCollectionText, chargePaymentNeedsReview, ClientRecordId, customerPath, financeScope, financeSourceLabel, financeTarget, financeTimestamp, observedFinance, prepareFinance, readFinance, sameFinanceScope, type FinanceClientRequest } from "../client-shared";
+import { readCustomerStatementDisputeView, statementPaymentText } from "../statement-disputes/client";
+import { prepaidSurplusDestination } from "../prepaid-balances/client";
 export const PAYMENT_CLIENT_ROUTES = { prepare: "finance-payment-prepare", order: "finance-payment-order" } as const;
 const PrepareBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, business: BusinessReference, chargeId: ClientRecordId, accountId: ClientRecordId,
   statementId: ClientRecordId.optional() }).strict();
@@ -37,28 +38,30 @@ export function createPaymentOrdersClientPort(http: FinanceClientRequest) {
     if (view.business.id !== business.id || view.business.kind !== business.kind) throw new ClientError("unavailable");
     const charge = view.charges.find(value => value.id === ClientRecordId.parse(request.params.chargeId));
     const account = request.params.accountId ? view.accounts.find(value => value.id === ClientRecordId.parse(request.params.accountId)) : view.accounts[0];
-    if (!charge || !account || charge.business.id !== business.id || charge.business.kind !== business.kind
-      || charge.outstandingGross.startsWith("-") || charge.outstandingGross === "0.00") throw new ClientError("unavailable");
     const statementId = request.params.statementId ? ClientRecordId.parse(request.params.statementId) : undefined;
+    if (!charge || !account || charge.business.id !== business.id || charge.business.kind !== business.kind
+      || !statementId && (charge.outstandingGross.startsWith("-") || charge.outstandingGross === "0.00")) throw new ClientError("unavailable");
     const statement = statementId ? view.statements.find(value => value.id === statementId) : undefined;
-    let acknowledgedAmount: string | undefined;
+    let payment;
     if (statementId) {
       if (!statement || !["pending", "confirmed", "disputed"].includes(statement.state)) throw new ClientError("unavailable");
       sameFinanceScope(statement, target);
       const lines = statement.lines.filter(line => line.chargeId === charge.id);
       if (lines.length !== 1 || lines[0].business?.id !== business.id || lines[0].business.kind !== business.kind) throw new ClientError("unavailable");
-      if (statement.state === "disputed") {
-        const review = await readCustomerStatementDisputeView(http, target, statementId, scope, lifetime);
-        const original = review.record?.lines.find(line => line.chargeId === charge.id && line.business?.id === business.id && line.business.kind === business.kind);
-        if (review.statement.revision !== statement.revision || review.statement.state !== "disputed" || review.record?.state === "applied"
-          || !original || original.acceptedAmount === "0.00") throw new ClientError("unavailable");
-        acknowledgedAmount = original.acceptedAmount;
-      }
+      const review = await readCustomerStatementDisputeView(http, target, statementId, scope, lifetime, 0, 1);
+      if (review.statement.revision !== statement.revision || review.statement.state !== statement.state) throw new ClientError("unavailable");
+      payment = review.payment?.lines.find(line => line.chargeId === charge.id);
     }
     const params = { ...target, businessKind: business.kind, businessId: business.id, chargeId: charge.id, ...(statementId ? { statementId } : {}) };
-    return { title: statement ? "准备本账单费用付款" : "准备本合同付款", description: "核对实际收款企业、账户与费用后保存方案；确认后按所选企业付款并提交凭证。", emptyText: "",
-      actionBasis: JSON.stringify({ ...target, business, chargeId: charge.id, accountId: account.id, ...(statementId ? { statementId } : {}) }),
-      items: [{ id: charge.id, title: charge.name, detail: `${acknowledgedAmount ? `本方已认可 ${acknowledgedAmount} 元` : `原费用待收 ${charge.outstandingGross} 元`}；${financeSourceLabel(charge)}。实际可付额由原服务核定。` },
+    const needsReview = chargePaymentNeedsReview(charge.collection), canPrepare = !needsReview && (!statementId || Boolean(payment && payment.availableGross !== "0.00"));
+    const movement = charge.collection?.status === "verify_original" ? charge.collection.reviewMovementId : null;
+    return { title: statement ? "准备本账单费用付款" : "准备本合同付款", description: needsReview && charge.collection ? chargeCollectionText(charge.collection)
+      : "核对实际收款企业、账户与费用后保存方案；确认后按所选企业付款并提交凭证。", emptyText: "",
+      ...(canPrepare ? { actionBasis: JSON.stringify({ ...target, business, chargeId: charge.id, accountId: account.id, ...(statementId ? { statementId } : {}) }) }
+        : { availableActionIds: [] }),
+      items: [{ id: charge.id, title: charge.name, detail: `${statementId ? payment ? statementPaymentText(payment) : "本账单当前付款余额待核，暂不能准备付款" : `原费用待收 ${charge.outstandingGross} 元`}；${financeSourceLabel(charge)}。实际可付额由原服务核定。` },
+        ...(movement && view.movements.some(current => current.id === movement) ? [{ id: "review-movement", title: "核对原收款凭证",
+          destination: { routeId: "finance-movement", params: { ...target, id: movement } } }] : []),
         ...(statement ? [{ id: "statement", title: "查看本次费用的原账单", detail: financeSourceLabel(statement),
           destination: { routeId: "finance-statement", params: { ...target, id: statement.id } } }] : []),
         { id: "account", title: `所选收款账户 · ${account.accountName}`, detail: `${account.bankName} · ${account.accountNumber}` },
@@ -74,9 +77,14 @@ export function createPaymentOrdersClientPort(http: FinanceClientRequest) {
       { id: "channel", title: value.channelStatus === "manual" ? "逐企业人工付款" : value.channelStatus === "ready" ? "渠道已核可用" : "渠道未连接", detail: value.unavailableReason ?? "逐销售方清偿原债务，合计展示不改变合同主体。" }];
     for (const item of value.items) {
       const params = { enterpriseId: item.enterpriseId, customerId: item.customerId, businessKind: item.business.kind, businessId: item.business.id };
+      const debtStatus = item.adjustedReceipt
+        ? `已核销 ${item.adjustedReceipt.allocatedAmount} 元；到账关联时，本合同未核销 ${item.adjustedReceipt.unallocatedAtLink} 元`
+        : item.debtApplied ? "原债务已登记清偿" : "原债务尚未登记清偿";
       items.push({ id: item.id, title: `${item.sellerName} · ${item.amount} 元`, status: paymentStateLabel(item.state),
-        detail: `${item.buyerName} → ${item.sellerName}；${item.account.bankName} · ${item.account.accountNumber}；付款 ${item.paymentConfirmedAt ?? "尚未核实"}；到账 ${item.settlementRecordedAt ?? "尚未核实"}；${item.debtApplied ? "原债务已登记清偿" : "原债务尚未登记清偿"}`,
+        detail: `${item.buyerName} → ${item.sellerName}；${item.account.bankName} · ${item.account.accountNumber}；付款 ${item.paymentConfirmedAt ?? "尚未核实"}；到账 ${item.settlementRecordedAt ?? "尚未核实"}；${debtStatus}`,
         destination: { routeId: "finance-business", params } });
+      if (item.adjustedReceipt && item.receiptMovementId) items.push({ id: `surplus-${item.id}`, title: "核对本合同未核销余额",
+        destination: prepaidSurplusDestination(params, item.business, item.receiptMovementId) });
       if (value.channelStatus === "manual" && item.state === "pending") items.push({ id: `transfer-${item.id}`, title: `向 ${item.sellerName} 付款后提交凭证`,
         destination: { routeId: "finance-transfer", params: { ...params, accountId: item.account.id } } });
     }

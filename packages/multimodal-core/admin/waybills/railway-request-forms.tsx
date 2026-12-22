@@ -368,14 +368,14 @@ function LoadingFields({ enterpriseId, view, disabled }: { enterpriseId: string;
       description={`已读取 ${ticketState.incomplete.length} 张铁路货票；逐行数量、单位或货物行与本次实装不完整，不能用于核对。请按真实票据补录或更正后重读。`} />}
     <Form.Item name="documentId" label="原铁路货票" extra={ticketState && ticketRows?.length === 0 ? ticketState.incomplete.length > 0
       ? "当前货票均未完整覆盖本次实装量，不能提交核对。请补录完整铁路货票。"
-      : `本运单尚无已登记货票。沿运单 ${selected?.number} 登记铁路货票，按票据填写分配数量；返回本请车后重读原货票。` : undefined}
+      : `本运单尚无已登记货票。登记时选择铁路货票，并关联运单 ${selected?.number}；返回本请车后重读原货票。` : undefined}
       rules={[{ required: true }, { validator: async (_, value) => {
         if (value && !ticketRows?.some(ticket => ticket.id === value)) throw new Error("请重新读取并选择本运单的原铁路货票");
       } }]}><Select allowClear showSearch={{ optionFilterProp: "label" }} disabled={fieldsDisabled || !ticketRows?.length}
         options={ticketRows?.map(ticket => ({ value: ticket.id, label: `${ticket.number} · ${ticket.issuer}` })) ?? []} /></Form.Item>
     {!fieldsDisabled && can("waybills:read") && <>
       {ticketRows?.length === 0 && can("waybills:execute") && <Button onClick={() => {
-        if (canContinue() && can("waybills:execute")) navigate("railway-document-create", { enterpriseId, bookingId: view.bookingId, waybillId: selected!.id });
+        if (canContinue() && can("waybills:execute")) navigate("waybills-edit", { enterpriseId, kind: "document", recordId: "new", commissionId: "none" });
       }}>登记承运原单</Button>}
       {selectedTicket && <Button onClick={() => { if (canContinue() && form.getFieldValue("documentId") === selectedTicket.id)
         navigate("waybills-detail", { enterpriseId, kind: "document", recordId: selectedTicket.id }); }}>查看所选原货票</Button>}

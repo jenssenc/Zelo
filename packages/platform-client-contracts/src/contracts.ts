@@ -100,6 +100,8 @@ export interface ClientPageData {
   readonly items: readonly ClientItem[];
   readonly emptyText: string;
   readonly actionBasis?: string;
+  /** 已读业务状态可收窄该页的登记动作，实际办理仍由服务端核权。 */
+  readonly availableActionIds?: readonly string[];
 }
 
 /** 只持久化原服务生成的安全定位；不保存密码、令牌或完整业务正文。 */

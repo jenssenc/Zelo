@@ -5,7 +5,7 @@ import { ContentKind, PortalPageQuery, PortalReference, PublicPortalCategory, Pu
 import { parseClientRichText, type ClientRichTextNode } from "@rental-os/multimodal-core/client-portal";
 import "@rental-os/platform-client-web/styles.css";
 export type PortalSection = "news" | "announcement" | "enterprise" | "service" | "opportunity" | "download" | "external_link" | "schedules";
-export interface PortalPublicLocation { section: PortalSection; id?: string; archive?: boolean; offset?: number; search?: string; categoryId?: string; enterpriseId?: string; cooperationType?: string; serviceType?: string; from?: string; until?: string; sort?: "public" | "latest" | "popular"; windowDays?: "7" | "30"; year?: number; month?: number; mode?: string; fromNodeId?: string; toNodeId?: string; fromTime?: string; toTime?: string }
+export interface PortalPublicLocation { section: PortalSection; id?: string; revision?: number; archive?: boolean; offset?: number; search?: string; categoryId?: string; enterpriseId?: string; cooperationType?: string; serviceType?: string; from?: string; until?: string; sort?: "public" | "latest" | "popular"; windowDays?: "7" | "30"; year?: number; month?: number; mode?: string; fromNodeId?: string; toNodeId?: string; fromTime?: string; toTime?: string }
 export interface PortalPublicHttp { get(path: string, query: Record<string, unknown>, signal: AbortSignal): Promise<unknown> }
 export interface PortalPublicHost {
   http: PortalPublicHttp; siteOrigin: string; location: PortalPublicLocation; navigate(location: PortalPublicLocation): void;
@@ -24,7 +24,7 @@ type PublicComments = ReturnType<typeof PublicPortalComments.parse>;
 type PublicCategory = ReturnType<typeof PublicPortalCategory.parse>;
 type PublicSchedule = ReturnType<typeof PublicPortalSchedule.parse>;
 const local = (value: string) => { if (!/^\/(?!\/)/.test(value) || /[\u0000-\u0020\u007f\\]/.test(value)) throw new Error("当前站点路径不可用"); return value; };
-function canonical(origin: string, path: string) { const root = new URL(origin); if (root.protocol !== "https:" || root.username || root.password || root.pathname !== "/" || root.search || root.hash) throw new Error("公开站点地址未登记"); return new URL(local(path), root.origin).toString(); }
+function canonical(origin: string, path: string) { const root = new URL(origin); const loopback = root.protocol === "http:" && (root.hostname === "127.0.0.1" || root.hostname === "localhost" || root.hostname === "[::1]"); if ((root.protocol !== "https:" && !loopback) || root.username || root.password || root.pathname !== "/" || root.search || root.hash) throw new Error("公开站点地址未登记"); return new URL(local(path), root.origin).toString(); }
 function Body({ value }: { value: string }) {
   const nodes = parseClientRichText(value);
   const render = (list: ClientRichTextNode[], prefix: string): ReactNode => list.map((node, index) => node.type === "text" ? node.text : createElement(node.name === "a" ? "span" : node.name, { key: `${prefix}:${index}` }, ["hr", "br"].includes(node.name) ? undefined : render(node.children, `${prefix}:${index}`)));
@@ -56,8 +56,9 @@ function PortalView({ host }: { host: PortalPublicHost }) {
         const data = await host.http.get("/public/portal/schedules", { offset: location.offset ?? 0, limit: 20, mode: location.mode, search: location.search, fromNodeId: location.fromNodeId, toNodeId: location.toNodeId, fromTime: location.fromTime, toTime: location.toTime, sort: "departure_asc" }, controller.signal);
         const parsed = PublicPortalSchedules.parse(data); if (!controller.signal.aborted) setSchedules(parsed);
       } else if (location.id) {
-        const id = PortalReference.shape.id.parse(location.id), data = PublicPortalContent.parse(await host.http.get(`/public/portal/content/${id}`, { archive: location.archive ?? false }, controller.signal));
-        if (data.id !== id || data.contentKind !== location.section) throw new Error("内容范围已变化");
+        const id = PortalReference.shape.id.parse(location.id), data = PublicPortalContent.parse(await host.http.get(`/public/portal/content/${id}`, { archive: location.archive ?? false, revision: location.revision }, controller.signal));
+        // 分享版本由服务器按当前发布指针复核，页面仍核响应，不能把新正文冒充原文。
+        if (data.id !== id || data.contentKind !== location.section || location.revision !== undefined && data.revision !== location.revision) throw new Error("内容范围已变化");
         let values: PublicComments = [];
         if (data.commentsEnabled) values = PublicPortalComments.parse(await host.http.get(`/public/portal/content/${id}/comments`, {}, controller.signal));
         if (!controller.signal.aborted) { setContent(data); setComments(values); }
@@ -75,13 +76,13 @@ function PortalView({ host }: { host: PortalPublicHost }) {
   const retry = () => setGeneration(value => value + 1), total = page?.total ?? schedules?.total ?? 0, offset = location.offset ?? 0;
   return <main className="zc-main"><div className="zc-page-heading"><div><h1>{content?.title ?? labels[location.section]}</h1><p>{content?.summary ?? "多式联运公共信息与客户服务"}</p></div><button onClick={retry}>刷新当前信息</button></div>
     <nav className="zc-controls" aria-label="官网栏目">{Object.entries(labels).map(([key, label]) => <button key={key} type="button" aria-current={location.section === key ? "page" : undefined} onClick={() => host.navigate({ section: key as PortalSection })}>{label}</button>)}</nav>
-    {location.id && <button type="button" onClick={() => host.navigate({ ...location, id: undefined })}>返回原筛选列表</button>}
+    {location.id && <button type="button" onClick={() => host.navigate({ ...location, id: undefined, revision: undefined })}>返回原筛选列表</button>}
     {!location.id && <Filters location={location} categories={categories} navigate={host.navigate} />}
     <Loading loading={loading} error={error} retry={retry} />
     {visible && !loading && !error && <>{content ? <Article content={content} comments={comments} host={host} /> : schedules ? <ScheduleList rows={schedules.rows} enterClient={host.enterClient} /> : page && <>
       {page.window && <p>热门窗口：{page.window.from} 至 {page.window.until}；按已登录读者去重，同一读者计一次。</p>}
       {location.section === "download" && ["android", "ios"].map(os => !page.rows.some(row => row.details.some(d => d.label === "系统" && d.value === os)) && <p key={os}>当前筛选下，{os === "ios" ? "iOS" : "Android"} 暂无可见发布版本。</p>)}
-      <ul className="zc-items">{page.rows.map(row => <li key={row.id}><div><h2><button type="button" onClick={() => host.navigate({ ...location, id: row.id })}>{row.title}</button></h2><p>{row.summary}</p><p>{row.categoryName} · {row.sourceName} · {row.publishedAt} · 版本 {row.revision}</p><p>{row.recommendation}</p></div>{row.priority > 0 && <span className="zc-item-status">置顶</span>}</li>)}</ul>
+      <ul className="zc-items">{page.rows.map(row => <li key={row.id}><div><h2><button type="button" onClick={() => host.navigate({ ...location, id: row.id, revision: row.revision })}>{row.title}</button></h2><p>{row.summary}</p><p>{row.categoryName} · {row.sourceName} · {row.publishedAt} · 版本 {row.revision}</p><p>{row.recommendation}</p></div>{row.priority > 0 && <span className="zc-item-status">置顶</span>}</li>)}</ul>
     </>}
     {!location.id && <><p role="status">共 {total} 条{total === 0 ? "，当前无可见发布资料" : ""}</p><div className="zc-controls"><button disabled={!offset} onClick={() => host.navigate({ ...location, offset: Math.max(0, offset - 20) })}>上一页</button><button disabled={offset + 20 >= total} onClick={() => host.navigate({ ...location, offset: offset + 20 })}>下一页</button></div></>}
     </>}
@@ -89,10 +90,12 @@ function PortalView({ host }: { host: PortalPublicHost }) {
 }
 function Filters({ location, categories, navigate }: { location: PortalPublicLocation; categories: PublicCategory[]; navigate(location: PortalPublicLocation): void }) {
   return <div className="zc-tools"><form onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget), optional = (name: string) => String(values.get(name) ?? "").trim() || undefined;
-    navigate({ section: location.section, search: optional("search"), categoryId: optional("categoryId"), sort: optional("sort") as PortalPublicLocation["sort"], windowDays: optional("windowDays") as "7" | "30",
+    const common = { section: location.section, search: optional("search") };
+    if (location.section === "schedules") navigate({ ...common, mode: optional("mode"), fromNodeId: optional("fromNodeId"), toNodeId: optional("toNodeId"),
+      fromTime: optional("fromTime") ? new Date(optional("fromTime")!).toISOString() : undefined, toTime: optional("toTime") ? new Date(optional("toTime")!).toISOString() : undefined });
+    else navigate({ ...common, categoryId: optional("categoryId"), sort: optional("sort") as PortalPublicLocation["sort"], windowDays: optional("windowDays") as "7" | "30",
       archive: values.get("archive") === "yes", year: optional("year") ? Number(optional("year")) : undefined, month: optional("month") ? Number(optional("month")) : undefined, enterpriseId: location.enterpriseId, cooperationType: optional("cooperationType"), serviceType: optional("serviceType"),
-      from: optional("from") ? new Date(optional("from")!).toISOString() : undefined, until: optional("until") ? new Date(optional("until")!).toISOString() : undefined,
-      mode: optional("mode"), fromNodeId: optional("fromNodeId"), toNodeId: optional("toNodeId"), fromTime: optional("fromTime") ? new Date(optional("fromTime")!).toISOString() : undefined, toTime: optional("toTime") ? new Date(optional("toTime")!).toISOString() : undefined }); }}>
+      from: optional("from") ? new Date(optional("from")!).toISOString() : undefined, until: optional("until") ? new Date(optional("until")!).toISOString() : undefined }); }}>
     <label>关键词<input name="search" defaultValue={location.search} maxLength={160} /></label>
     {location.section === "schedules" ? <><label>运输方式<select name="mode" defaultValue={location.mode ?? ""}><option value="">全部</option><option value="road">公路</option><option value="rail">铁路</option><option value="water">水运</option><option value="air">航空</option></select></label>
       <label>始发节点标识<input name="fromNodeId" defaultValue={location.fromNodeId} /></label><label>到达节点标识<input name="toNodeId" defaultValue={location.toNodeId} /></label>

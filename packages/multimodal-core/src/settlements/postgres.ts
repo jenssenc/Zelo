@@ -5,12 +5,13 @@ import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import { isNewFixedTotalApproval } from "../billing/contract-line-pricing";
 import type { MultimodalSqlTransaction } from "../postgres";
-import { ChargeAdjustmentSchema, ChargeSchema, CloseoutSchema, CostAllocationSchema, MoneyMovementSchema, ReconciliationDraftSchema, RefundSchema,
+import { ChargeAdjustmentSchema, ChargeDueSchema, ChargeSchema, CloseoutSchema, CostAllocationSchema, MoneyMovementSchema, ReconciliationDraftSchema, RefundSchema,
   RevenueRecognitionSchema, SettlementAllocationSchema, StatementSchema, TradeLinkSchema,
-  type BusinessReference, type Charge, type ChargeAdjustment, type Closeout, type CostAllocation, type FeeSourceReference,
-  type MoneyMovement, type ReconciliationDraft, type Refund, type RevenueRecognition, type SettlementAllocation, type SettlementQuery, type Statement, type TradeLink } from "./contracts";
+  type BusinessReference, type Charge, type ChargeAdjustment, type ChargeDue, type Closeout, type CostAllocation, type FeeSourceReference,
+  type MoneyMovement, type ReconciliationDraft, type Refund, type RevenueRecognition, type SettlementAllocation, type SettlementQuery, type Statement, type StatementRepositoryQuery, type TradeLink } from "./contracts";
 import type { SettlementRepository } from "./ports";
 import { isNoReceivableCharge, requireBalancedAmounts, requirePositiveAmount, settlementConflict } from "./ledger";
+import { assertChargeDue } from "./charge-due";
 import { validRetainedFixedTotals } from "./charge-quantity-changes";
 import { PostgresPaymentOrderRepository } from "./payment-orders/postgres";
 import type { SettlementReadScope } from "./list-scope/contracts";
@@ -52,12 +53,15 @@ export class PostgresSettlementRepository implements SettlementRepository {
   private async find<Result extends Value>(kind: Kind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, predicate: Sql) {
     return (await this.list(kind, schema, enterpriseId, predicate, sql`LIMIT 1`))[0];
   }
-  private async page<Result extends Value>(kind: SettlementListKind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, query: SettlementQuery, filter: Sql, scope?: SettlementReadScope) {
-    const rows = await this.tx.$queryRaw<Array<Row & { total: bigint | number }>>(sql`WITH visible AS (
-      SELECT * FROM ${tables[kind]} ledger WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ${filter}
+  private visible(kind: SettlementListKind, enterpriseId: string, query: SettlementQuery, filter: Sql, scope?: SettlementReadScope) {
+    return sql`tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ${filter}
       ${scope ? sql`AND (${settlementListPredicate(kind, this.tenantId, enterpriseId, scope)})` : empty}
       ${query.from ? sql`AND created_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND created_at<${new Date(query.until)}` : empty}
-      ${query.search ? sql`AND strpos(id, ${query.search})>0` : empty})
+      ${query.search ? sql`AND strpos(id, ${query.search})>0` : empty}`;
+  }
+  private async page<Result extends Value>(kind: SettlementListKind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, query: SettlementQuery, filter: Sql, scope?: SettlementReadScope) {
+    const rows = await this.tx.$queryRaw<Array<Row & { total: bigint | number }>>(sql`WITH visible AS (
+      SELECT * FROM ${tables[kind]} ledger WHERE ${this.visible(kind, enterpriseId, query, filter, scope)})
       SELECT page.*,totals.total FROM (SELECT COUNT(*)::int AS total FROM visible) totals
       LEFT JOIN (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE
       ORDER BY page.created_at DESC,page.id DESC`);
@@ -125,7 +129,40 @@ export class PostgresSettlementRepository implements SettlementRepository {
     }
     await this.save("charge", value, expectedRevision, [[sql`trade_id`, value.tradeId], [sql`confirmed_trade_id`, value.state === "confirmed" ? value.tradeId : null], [sql`business_kind`, value.business.kind], [sql`business_id`, value.business.id],
       [sql`source_kind`, value.source.kind], [sql`source_id`, value.source.id], [sql`source_line`, value.source.lineId], [sql`counterparty_id`, value.counterpartyId],
-      [sql`direction`, value.direction], [sql`state`, value.state], [sql`due_at`, new Date(value.dueAt)], [sql`occurred_at`, new Date(value.occurredAt)]]);
+      [sql`direction`, value.direction], [sql`state`, value.state], [sql`due_at`, value.dueAt === null ? null : new Date(value.dueAt)], [sql`occurred_at`, new Date(value.occurredAt)]]);
+  }
+  private async findChargeDue(enterpriseId: string, predicate: Sql) {
+    const rows = await this.tx.$queryRaw<Array<Row & { charge_id: string; previous_id: string | null; source_reference: string; created_at: Date; due_at: Date }>>(sql`
+      SELECT id,charge_id,revision,previous_id,source_reference,created_at,due_at,body FROM "multimodal_charge_due_versions"
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND ${predicate}
+      ORDER BY revision DESC LIMIT 1`);
+    const row = rows[0]; if (!row) return;
+    const value = ChargeDueSchema.parse(row.body);
+    if (value.tenantId !== this.tenantId || value.enterpriseId !== enterpriseId || value.id !== row.id || value.chargeId !== row.charge_id
+      || value.revision !== Number(row.revision) || value.previousId !== row.previous_id || value.basis.reference !== row.source_reference
+      || value.createdAt !== row.created_at.toISOString() || value.dueAt !== row.due_at.toISOString()) return settlementConflict("结算期限核准正文与原索引不一致");
+    return value;
+  }
+  chargeDue(enterpriseId: string, chargeId: string, cutoff?: string) {
+    return this.findChargeDue(enterpriseId, sql`charge_id=${chargeId} ${cutoff ? sql`AND created_at<=${new Date(cutoff)}` : empty}`);
+  }
+  chargeDueById(enterpriseId: string, id: string) { return this.findChargeDue(enterpriseId, sql`id=${id}`); }
+  async appendChargeDue(input: ChargeDue) {
+    const value = ChargeDueSchema.parse(input);
+    this.writableRecord(value);
+    const charge = await this.charge(value.enterpriseId, value.chargeId);
+    if (!charge) return settlementConflict("结算期限核准缺少原费用");
+    assertChargeDue(charge, value);
+    const previous = await this.chargeDue(value.enterpriseId, value.chargeId);
+    if (value.chargeRevision !== charge.revision || value.revision !== (previous?.revision ?? 0) + 1 || value.previousId !== (previous?.id ?? null)
+      || previous && Date.parse(value.createdAt) < Date.parse(previous.createdAt)) return settlementConflict("结算期限或费用修订已变化，请重新读取");
+    if (await this.findChargeDue(value.enterpriseId, sql`charge_id=${value.chargeId} AND source_reference=${value.basis.reference}`))
+      return settlementConflict("同一原期限依据已核准，请读取原记录");
+    const writes = await this.tx.$executeRaw(sql`INSERT INTO "multimodal_charge_due_versions"
+      (tenant_id,enterprise_id,charge_id,id,revision,previous_id,source_reference,due_at,created_at,body)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.chargeId},${value.id},${value.revision},${value.previousId},${value.basis.reference},
+        ${new Date(value.dueAt)},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
+    if (writes !== 1) return settlementConflict("原结算期限核准未完整保存");
   }
   async trade(id: string) {
     const rows = await this.tx.$queryRaw<Array<{ id: string; body: unknown }>>(sql`SELECT id,body FROM "multimodal_trade_links" WHERE tenant_id=${this.tenantId} AND id=${id}`);
@@ -201,11 +238,30 @@ export class PostgresSettlementRepository implements SettlementRepository {
     await this.save("refund", value, expectedRevision, [[sql`movement_id`, value.movementId], [sql`account_id`, value.accountId], [sql`source_id`, value.changeSourceId],
       [sql`state`, value.state], [sql`amount`, value.amount], [sql`result_reference`, value.resultReference]]);
   }
-  statements(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
-    return this.page("statement", StatementSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
-      ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND id IN (SELECT statement_id FROM "multimodal_statement_items" si
+  private statementFilter(enterpriseId: string, query: StatementRepositoryQuery) {
+    return sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
+      ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.statementState ? sql`AND state=${query.statementState}` : empty}
+      ${query.counterpartySearch ? sql`AND strpos(CASE direction WHEN 'receivable'
+        THEN COALESCE((body #>> '{buyer,legalName}'), jsonb_typeof((body #> '{buyer,legalName}')))
+        ELSE COALESCE((body #>> '{seller,legalName}'), jsonb_typeof((body #> '{seller,legalName}'))) END, ${query.counterpartySearch})>0` : empty}
+      ${query.businessId ? sql`AND id IN (SELECT statement_id FROM "multimodal_statement_items" si
         INNER JOIN "multimodal_charges" c ON c.tenant_id=si.tenant_id AND c.enterprise_id=si.enterprise_id AND c.id=si.charge_id
-        WHERE si.tenant_id=${this.tenantId} AND si.enterprise_id=${enterpriseId} AND c.business_id=${query.businessId})` : empty}`, scope);
+        WHERE si.tenant_id=${this.tenantId} AND si.enterprise_id=${enterpriseId} AND c.business_id=${query.businessId})` : empty}`;
+  }
+  statements(enterpriseId: string, query: StatementRepositoryQuery, scope?: SettlementReadScope) {
+    return this.page("statement", StatementSchema, enterpriseId, query, this.statementFilter(enterpriseId, query), scope);
+  }
+  async statementPaymentCandidates(enterpriseId: string, query: StatementRepositoryQuery, scope: SettlementReadScope, after?: Pick<Statement, "createdAt" | "id">) {
+    const rows = await this.tx.$queryRaw<Array<Row & { created_at: Date }>>(sql`SELECT id,revision,body,created_at FROM ${tables.statement} ledger
+      WHERE ${this.visible("statement", enterpriseId, query, this.statementFilter(enterpriseId, query), scope)}
+      AND state IN ('pending','disputed','confirmed')
+      ${after ? sql`AND (created_at<${new Date(after.createdAt)} OR (created_at=${new Date(after.createdAt)} AND id<${after.id}))` : empty}
+      ORDER BY created_at DESC,id DESC LIMIT ${query.limit}`);
+    return rows.map(row => {
+      const value = this.decode(StatementSchema, row, enterpriseId);
+      if (Date.parse(value.createdAt) !== row.created_at.getTime()) throw new MultimodalError("state_conflict", "账单登记时间与原索引不一致");
+      return value;
+    });
   }
   statement(enterpriseId: string, id: string) { return this.find("statement", StatementSchema, enterpriseId, sql`id=${id}`); }
   statementsForCharge(enterpriseId: string, chargeId: string) {
@@ -243,6 +299,12 @@ export class PostgresSettlementRepository implements SettlementRepository {
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.business.kind},${line.business.id},${line.amount})`);
   }
   businessCharges(enterpriseId: string, business: BusinessReference) { return this.list("charge", ChargeSchema, enterpriseId, sql`business_kind=${business.kind} AND business_id=${business.id}`); }
+  async scanCustomerReceivableIds(enterpriseId: string, customerId: string, after: string | undefined, limit: number) {
+    const rows = await this.tx.$queryRaw<{ id: string }[]>(sql`SELECT id FROM "multimodal_charges" WHERE tenant_id=${this.tenantId}
+      AND enterprise_id=${enterpriseId} AND counterparty_id=${customerId} AND direction='receivable' AND state='confirmed'
+      ${after ? sql`AND id>${after}` : empty} ORDER BY id LIMIT ${limit}`);
+    return rows.map(row => row.id);
+  }
   businessMovements(enterpriseId: string, business: BusinessReference) {
     return this.list("movement", MoneyMovementSchema, enterpriseId, sql`(business_kind=${business.kind} AND business_id=${business.id}) OR id IN
       (SELECT a.movement_id FROM "multimodal_settlement_allocations" a INNER JOIN "multimodal_charges" c ON c.tenant_id=a.tenant_id AND c.enterprise_id=a.enterprise_id AND c.id=a.charge_id

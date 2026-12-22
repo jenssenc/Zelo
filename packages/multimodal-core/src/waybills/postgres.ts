@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { empty, join, type Sql } from "@prisma/client/runtime/library";
 import { multimodalSql as sql } from "../postgres-sql";
-import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
+import { EnterpriseSchema, Id, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import { WaybillRecordSchema, WaybillReceiptSchema, type WaybillRecord, type WaybillRecordKind, type WaybillRecordOf, type WaybillsQuery } from "./contracts";
@@ -81,8 +81,11 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
   capacities(filter: { targetIds?: readonly string[]; tripId?: string; waybillId?: string; bookingId?: string }) {
     if (filter.targetIds?.length === 0) return Promise.resolve([]);
     if (!filter.targetIds?.length && !filter.tripId && !filter.waybillId && !filter.bookingId) throw new Error("容量观察须指定原资源或任务");
+    const waybillId = filter.waybillId ? Id.parse(filter.waybillId) : undefined;
     return this.related("capacity", sql`1=1 ${filter.targetIds?.length ? sql`AND c.target_id IN (${join([...filter.targetIds])})` : empty}
-      ${filter.tripId ? sql`AND c.trip_id=${filter.tripId}` : empty} ${filter.waybillId ? sql`AND c.waybill_id=${filter.waybillId}` : empty} ${filter.bookingId ? sql`AND c.booking_id=${filter.bookingId}` : empty}`);
+      ${filter.tripId ? sql`AND c.trip_id=${filter.tripId}` : empty} ${waybillId ? sql`AND (c.waybill_id=${waybillId}
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(v.body #> '{value,boxShares}', '[]'::jsonb)) AS share
+          WHERE (share #> '{waybillIds}') @> jsonb_build_array(CAST(${waybillId} AS TEXT))))` : empty} ${filter.bookingId ? sql`AND c.booking_id=${filter.bookingId}` : empty}`);
   }
   async bookings(userId: string, query: BookingQuery) {
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS "updatedAt"

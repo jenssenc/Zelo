@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { AcceptQuote, AssignInquiry, ConfirmServiceDelivery, DecideRecurringDemand, DemandShareSchema, PoolShareSchema, GenerateRecurringDemands, InquiryView, QuoteCollectionChoices,
   OrderDocumentSchema, OrderRecordKind, OrdersPage, OrdersQuery, OrdersReceiptSchema, ReceiveInquiry, RegisterSignature, RepeatDemandDraft, ReviewQuote,
-  SaveDemand, SaveQuote, SaveRecurringDemand, SplitDemandShare, SubmitDemand, SubmitQuote, SubmitServiceDelivery, WithdrawDemand, type OrderPermission, type OrdersReceipt } from "./contracts";
+  SaveCustomerDemand, SaveQuote, SaveRecurringDemand, SplitDemandShare, SubmitDemand, SubmitQuote, SubmitServiceDelivery, WithdrawDemand, type OrderPermission, type OrdersReceipt } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
 import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectCoordinationView, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRouteChoices, ProjectRouteQuery, RespondProjectCoordinator } from "./project-contracts";
 import { OrdersReceiptLookup } from "./contracts";
@@ -44,7 +44,7 @@ type OrdersHttp = typeof CUSTOMER_TRANSPORT_PROGRESS_HTTP & typeof CUSTOMER_PROJ
   ordersAssign: Write<typeof AssignInquiry> & { params: typeof id };
   customerOrdersPage: Client & Endpoint<typeof CustomerOrdersPage> & { query: typeof OrdersQuery };
   customerOrdersGet: Client & Endpoint<typeof CustomerOrderDocument> & { params: typeof record };
-  customerDemandSave: Client & Write<typeof SaveDemand>;
+  customerDemandSave: Client & Write<typeof SaveCustomerDemand>;
   customerDemandSubmit: Client & Write<typeof SubmitDemand> & { params: typeof id };
   customerDemandWithdraw: Client & Write<typeof WithdrawDemand> & { params: typeof id };
   customerDemandShares: Client & Endpoint<typeof shares> & { params: typeof id };
@@ -90,7 +90,7 @@ export const MULTIMODAL_ORDERS_HTTP: OrdersHttp = {
   ordersAssign: { ...write, startsNewBusiness: true, path: "inquiry-shares/:id/assign", permission: "inquiries:assign", summary: "登记需求份额的询价企业", params: id, body: AssignInquiry },
   customerOrdersPage: { ...clientRead, method: "GET", path: "my/transport/records", permission: "orders:self", summary: "查询本人需求、已发布报价和合同", query: OrdersQuery, response: CustomerOrdersPage },
   customerOrdersGet: { ...clientRead, method: "GET", path: "my/transport/records/:kind/:id", permission: "orders:self", summary: "读取本人合同的允许字段", params: record, response: CustomerOrderDocument },
-  customerDemandSave: { ...clientWrite, startsNewBusiness: true, path: "my/transport/demands", permission: "orders:self", summary: "保存本人的运输或独立服务需求草稿", body: SaveDemand },
+  customerDemandSave: { ...clientWrite, startsNewBusiness: true, path: "my/transport/demands", permission: "orders:self", summary: "保存本人新建或从原合同复制的需求草稿", body: SaveCustomerDemand },
   customerDemandSubmit: { ...clientWrite, startsNewBusiness: true, path: "my/transport/demands/:id/submit", permission: "orders:self", summary: "提交指定企业询价或进入待受理池", params: id, body: SubmitDemand },
   customerDemandWithdraw: { ...clientWrite, path: "my/transport/demands/:id/withdraw", permission: "orders:self", summary: "撤回尚未成交需求，保留原询价历史", params: id, body: WithdrawDemand },
   customerDemandShares: { ...clientRead, method: "GET", path: "my/transport/demands/:id/shares", permission: "orders:self", summary: "读取本人的份额与成交关系", params: id, response: shares },
@@ -173,7 +173,10 @@ export function createOrdersHttpHandlers(service: MultimodalOrdersService): Orde
     ordersAssign: (principal: CorePrincipal, params: unknown, body: unknown) => service.demands.assign(principal, id.parse(params).id, AssignInquiry.parse(body)),
     customerOrdersPage: (principal: CorePrincipal, query: unknown) => service.page(principal, OrdersQuery.parse(paging(query)), "customer"),
     customerOrdersGet: (principal: CorePrincipal, params: unknown) => { const scope = record.parse(params); return service.get(principal, scope.kind, scope.id, "customer"); },
-    customerDemandSave: (principal: CorePrincipal, body: unknown) => service.demands.save(principal, SaveDemand.parse(body)),
+    customerDemandSave: (principal: CorePrincipal, body: unknown) => {
+      const input = SaveCustomerDemand.parse(body);
+      return input.payload.kind === "repeat_order" ? service.demands.saveRepeatedOrder(principal, input) : service.demands.save(principal, input);
+    },
     customerDemandSubmit: (principal: CorePrincipal, params: unknown, body: unknown) => service.demands.submit(principal, id.parse(params).id, SubmitDemand.parse(body)),
     customerDemandWithdraw: (principal: CorePrincipal, params: unknown, body: unknown) => service.demands.withdraw(principal, id.parse(params).id, WithdrawDemand.parse(body)),
     customerDemandShares: (principal: CorePrincipal, params: unknown) => service.shares(principal, id.parse(params).id),

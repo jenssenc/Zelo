@@ -34,7 +34,9 @@ export const WaybillCargoLine = CargoLine.extend({ title, packaging: title, weig
   pieces: z.number().int().min(0).max(1000000000).nullable(), containerIds: z.array(Id).max(100), containerType: z.string().trim().max(80).nullable() }).strict();
 export type WaybillCargoLine = z.infer<typeof WaybillCargoLine>;
 const DirectWaybillLoad = z.object({ operationId: Id, tripRevision: TransportRevision,
-  handovers: z.array(z.object({ id: Id, revision: TransportRevision }).strict()).min(1).max(100) }).strict();
+  handovers: z.array(z.object({ id: Id, revision: TransportRevision }).strict()).min(1).max(100),
+  wholeBoxes: z.array(z.object({ container: TransportReference, carrier: TransportReference, grossKg: TransportQuantity,
+    volumeM3: TransportQuantity.nullable() }).strict()).min(1).max(100).optional() }).strict();
 const WaybillFields = z.object({ ...stamp, operatorEnterpriseId: Id, orderId: Id, orderNumber: title, planId: Id, segmentId: Id, flowId: Id,
   number: title, mode: TransportMode, state: z.enum(["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled", "deleted"]),
   tripId: Id.nullable(), cargo: z.array(WaybillCargoLine).min(1).max(100), sender: DemandAddress, receiver: DemandAddress,
@@ -45,6 +47,7 @@ const WaybillFields = z.object({ ...stamp, operatorEnterpriseId: Id, orderId: Id
   occurrences: z.array(z.object({ action: z.enum(["load", "unload", "depart", "arrive"]), occurredAt: At, recordedAt: At,
     source: z.enum(["direct_record", "external_evidence"]), originalReference: title, evidence: TransportEvidence }).strict()).max(1000),
   railwayService: RailwayService.optional(), railwayBookingId: Id.optional(), directLoad: DirectWaybillLoad.optional(),
+  boxCapacityTargets: z.array(TransportReference).min(1).max(700).optional(),
   evidence: TransportEvidence, externalConnection: z.literal("not_connected") }).strict();
 const projectDirect = ProjectExecutionReference.extend({ basis: ProjectExecutionBasis.options[0] }).strict(),
   projectCommission = ProjectExecutionReference.extend({ basis: ProjectExecutionBasis.options[1] }).strict();
@@ -60,15 +63,20 @@ export const SaveWaybill = z.union([SaveWaybillFields.extend({ commissionId: Id,
   SaveWaybillFields.extend({ commissionId: Id.nullable(), projectExecution: z.never().optional(), reverseExecution: ReverseExecutionReference }).strict()]);
 export const CapacityUse = z.object({ target: TransportReference, unit: TransportCapacity.shape.unit, quantity: TransportQuantity }).strict();
 export type CapacityUse = z.infer<typeof CapacityUse>;
+export const BoxPlacement = z.object({ containerId: Id, carrier: TransportReference }).strict();
+export type BoxPlacement = z.infer<typeof BoxPlacement>;
+const BoxCapacityShare = z.object({ container: TransportReference, carrier: TransportReference, quantity: TransportQuantity,
+  waybillIds: z.array(Id).min(1) }).strict();
+export type BoxCapacityShare = z.infer<typeof BoxCapacityShare>;
 export const CapacityReservationSchema = z.object({ ...stamp, state: z.enum(["reserved", "occupied", "released"]), tripId: Id.nullable(), waybillId: Id.nullable(), bookingId: Id.nullable(), railwayAllocationOperationId: Id.optional(),
   target: TransportReference, unit: z.enum(["exclusive", ...TransportCapacity.shape.unit.options]), quantity: TransportQuantity,
-  from: At, until: At, releasedAt: At.nullable(), evidence: TransportEvidence }).strict();
+  from: At, until: At, releasedAt: At.nullable(), evidence: TransportEvidence, boxShares: z.array(BoxCapacityShare).min(1).optional() }).strict();
 export type CapacityReservation = z.infer<typeof CapacityReservationSchema>;
 export const AssignWaybill = z.object({ operationId: Id, expectedRevision: TransportRevision, tripId: Id, expectedTripRevision: TransportRevision,
   allocations: z.array(z.object({ positionId: Id, expectedRevision: TransportRevision, lineId: Id, quantity: TransportQuantity }).strict()).min(1).max(100),
-  capacities: z.array(CapacityUse).min(1).max(700), bookingId: Id.nullable().default(null), railwayAllocationOperationId: Id.optional(), evidence: TransportEvidence }).strict();
+  capacities: z.array(CapacityUse).min(1).max(700), boxPlacements: z.array(BoxPlacement).min(1).max(10000).optional(), bookingId: Id.nullable().default(null), railwayAllocationOperationId: Id.optional(), evidence: TransportEvidence }).strict();
 export const DirectLoadTargetQuery = AssignWaybill.pick({ expectedRevision: true, tripId: true, expectedTripRevision: true,
-  capacities: true, bookingId: true, railwayAllocationOperationId: true }).extend({ waybillId: Id }).strict();
+  capacities: true, bookingId: true, railwayAllocationOperationId: true, boxPlacements: true }).extend({ waybillId: Id }).strict();
 export type DirectLoadTargetQuery = z.infer<typeof DirectLoadTargetQuery>;
 export const WaybillAction = z.object({ operationId: Id, expectedRevision: TransportRevision, evidence: TransportEvidence }).strict();
 export const LoadWaybill = WaybillAction.extend({ occurrence: ExecutionOccurrence, measurements: z.array(z.object({ lineId: Id, measurement: CargoMeasurement }).strict()).min(1).max(100) }).strict();
@@ -121,7 +129,8 @@ export const WaybillExecutionTaskSchema = z.union([WaybillTaskSchema, DirectCont
 export const WaybillTasksQuery = z.object({ side: z.enum(["owner", "supplier"]), offset: WaybillsQuery.shape.offset, limit: WaybillsQuery.shape.limit }).strict();
 export const WaybillTasksPage = z.object({ rows: z.array(WaybillTaskSchema), total: z.number().int().min(0) }).strict();
 export const WaybillCargoOptions = z.object({ waybillId: Id, revision: TransportRevision, rows: z.array(z.object({ positionId: Id, revision: TransportRevision,
-  batchId: Id, lineId: Id, title, unit: CargoLine.shape.unit, available: TransportQuantity, node: TransportReference }).strict()) }).strict();
+  batchId: Id, lineId: Id, title, unit: CargoLine.shape.unit, available: TransportQuantity, node: TransportReference }).strict()),
+  boxes: z.array(z.object({ container: TransportReference, label: z.string().min(1).max(180), teu: TransportQuantity }).strict()).max(10000).optional() }).strict();
 export const WaybillDocumentsProjection = z.object({ waybillId: Id, rows: z.array(CarrierDocumentSchema) }).strict();
 export const TripCapacityOptions = z.object({ tripId: Id, revision: TransportRevision, rows: z.array(z.object({ target: TransportReference, title,
   dimensions: z.array(z.object({ unit: TransportCapacity.shape.unit, confirmed: TransportQuantity.nullable(), occupied: TransportQuantity }).strict()) }).strict()) }).strict();

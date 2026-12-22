@@ -7,9 +7,9 @@
   "description": "多式联运Core与原公共后台的薄装配",
   "scripts": {
     "predev": "npm run build -w @rental-os/platform-core-host",
-    "dev": "vite --host 127.0.0.1 --strictPort",
+    "dev": "vite --configLoader runner --host 127.0.0.1 --strictPort",
     "prebuild": "npm run build -w @rental-os/platform-core-host",
-    "build": "tsc -p tsconfig.json && vite build",
+    "build": "tsc -p tsconfig.json && vite build --configLoader runner",
     "lint": "tsc -p tsconfig.json",
     "prelint": "npm run build -w @rental-os/platform-core-host"
   },

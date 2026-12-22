@@ -58,6 +58,16 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
       ]} /></ListSection>
       {record.value.lines.map(line => <ListSection key={line.positionId} title={`交出计量 · ${line.positionId}`}><Measurement value={line.measurement} /><p>{line.evidence}</p>{line.containerMarks.length > 0 && <p>原箱封引用：{line.containerMarks.map(mark => `${mark.containerId} / ${mark.seal ?? "无封志"}`).join("；")}</p>}</ListSection>)}
       {record.value.accepted.map(line => <ListSection key={line.positionId} title={`实收计量 · ${line.positionId}`}><Measurement value={line.measurement} /><p>{line.evidence}</p></ListSection>)}
+      {record.value.wholeBoxTransfer && <ListSection title="未开箱的整箱交接">
+        <p>按原装箱清单交接，箱内未逐件核验。</p>
+        {record.value.wholeBoxTransfer.boxes.map(box => <ListSection key={box.container.id} title={`${box.sent.registry} ${box.sent.identifier}`}>
+          <RecordFacts items={factItems({ "原箱型": box.containerType, "原TEU": box.teu, "交出所见封志": box.sent.seal ?? "无封志",
+            "交出外观": conditions[box.sent.exterior], "交出依据": box.sent.evidence,
+            "接收所见封志": box.received ? box.received.seal ?? "无封志" : "待独立核对", "接收外观": box.received ? conditions[box.received.exterior] : "待独立核对",
+            "接收依据": box.received?.evidence })} />
+          {box.received?.measurement && <Measurement value={box.received.measurement} />}
+        </ListSection>)}
+      </ListSection>}
       <RecordedWeighingFacts rows={record.value.weighingComparisons ?? []} />
       {record.value.photos.length > 0 && <ListSection title="原照片依据">{record.value.photos.map((value, i) => <p key={i}>{value}</p>)}</ListSection>}
       {record.value.externalSignature && <ListSection title="原外部签署"><RecordFacts items={factItems({ "签署人": record.value.externalSignature.signedBy, "签署时间": at(record.value.externalSignature.signedAt), "凭证": record.value.externalSignature.evidence })} /></ListSection>}
@@ -81,8 +91,9 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
       <ListSection title="小时处理能力"><Table dataSource={record.value.handling} rowKey={row => `${row.process}:${row.unit}`} pagination={false} columns={[{ title: "工序", render: (_, row) => processes[row.process] }, { title: "单位", render: (_, row) => unitLabels[row.unit] }, { title: "每小时", dataIndex: "perHour" }]} /></ListSection></>}
     {record.kind === "stay" && <><ListSection title="存储关系"><RecordFacts items={factItems({ "场站": record.value.stationId, "场站依据版本": record.value.stationRevision, "节点": refText(record.value.node), "运单": record.value.waybillId,
       "下一段委托": record.value.receiverCommissionId, "货位": record.value.locationCode, "预留开始": at(record.value.from), "预计离库": at(record.value.until), "实收时间": at(record.value.receivedAt), "实际释放": at(record.value.releasedAt),
-      "原交接": record.value.handoverId, "实收位置": record.value.positionIds.join("、") || "尚未实收", "依据": record.value.evidence })} /><Alert type="info" title="预留与实收分别记录" description="预计离库时间到达不会自动释放容量；接收确认与实收占用沿同一次原交接提交。" /></ListSection>
-      <ListSection title="预留维度"><Table dataSource={record.value.reservedCapacity} rowKey="unit" pagination={false} columns={[{ title: "维度", render: (_, row) => unitLabels[row.unit] }, { title: "预留量", dataIndex: "quantity" }, { title: "已实测占用", render: (_, row) => record.value.occupiedCapacity.find(v => v.unit === row.unit)?.quantity ?? "尚未实收" }]} /></ListSection></>}
+      "共同储位原箱": record.value.sharedBox && refText(record.value.sharedBox.container),
+      "原交接": record.value.handoverId, "实收位置": record.value.positionIds.join("、") || "尚未实收", "依据": record.value.evidence })} /><Alert type="info" title="预留与实收分别记录" description={record.value.sharedBox ? "同一到达趟次的实体箱只占用一份容量。每票保留自己的实收位置，所有份额实际离库前仍保留共同容量。" : "预计离库时间到达不会自动释放容量；接收确认与实收占用沿同一次原交接提交。"} /></ListSection>
+      <ListSection title="预留维度"><Table dataSource={record.value.reservedCapacity} rowKey="unit" pagination={false} columns={[{ title: "维度", render: (_, row) => unitLabels[row.unit] }, { title: "预留量", dataIndex: "quantity" }, { title: "已实测占用", render: (_, row) => record.value.occupiedCapacity.find(v => v.unit === row.unit)?.quantity ?? (record.value.sharedBox && record.value.receivedAt ? "随同箱实收记录" : "尚未实收") }]} /></ListSection></>}
     {record.kind === "task" && <><ListSection title="作业与排程"><RecordFacts items={factItems({ "场站": record.value.stationId, "依据版本": record.value.stationRevision, "存储任务": record.value.stayId, "工序": processes[record.value.process], "单位": unitLabels[record.value.unit],
       "装车运单": record.value.outboundWaybillId, "返工检验": record.value.qualityId, "排程开始": at(record.value.from), "排程结束": at(record.value.until), "优先级": record.value.priority,
       "实际指派成员": record.value.assignedUserIds.join("、"), "设备原版本": record.value.equipment.map(refText).join("；"), "培训原版本": record.value.training.map(refText).join("；"), "前序任务": record.value.predecessorIds.join("、") || "无", "依据": record.value.evidence })} />

@@ -5,7 +5,7 @@ import { Alert, CorePage, DataTableText, Form, Input, ListSection, QueryState, T
 import { RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs, type DataTableStatusTone, type RecordFact } from "@rental-os/platform-admin/ui";
 import { DecideSafetyRecord, SafetyPage, SafetyRecordSchema, safetyTarget, type SafetyAction, type SafetyRecord } from "../../src/resource-safety/contracts";
 import type { TransportReference } from "../../src/transport-resources/contracts";
-import { columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
+import { ActionPanel, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 import { confirmationLabels, modeLabels, sourceLabels } from "../transport-resources/shared";
 import { dateField } from "../transport-resources/fields";
 import { SafetyReferenceSelect } from "./fields";
@@ -136,15 +136,21 @@ export function SafetyDetailPage() {
   return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} initialValues={{ evidence: "", occurredAt: null, reviewInspection: null }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={record?.title ?? "安全资料"} onBack={() => record ? navigate("resource-safety-list", { owner: record.enterpriseId ?? "public", kind: record.kind }) : navigate("resource-safety")} status={record && <SafetyStatus state={record.state} />}
+      facts={record ? [
+        { key: "kind", label: "资料类型", value: safetyKindLabels[record.kind] },
+        { key: "owner", label: "归属", value: record.enterpriseId ? <ShortCode value={record.enterpriseId} /> : "公共资料" },
+        { key: "version", label: "当前 / 生效版本", value: <TabularText>{`v${record.revision} / ${record.activeVersion ? `v${record.activeVersion}` : "未生效"}`}</TabularText> },
+        { key: "updated", label: "资料更新时间", value: <TabularText>{shortAt(record.updatedAt)}</TabularText> }
+      ] : undefined}
       header={<CorePage<Decision> title={record?.title ?? "安全资料"} actions={actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "事实与办理" }, { key: "history", label: "原版本历史" }]} />}>{null}</CorePage>}>
       {operation.receipt && <Alert type="success" title="原安全办理已记录" description={`版本 ${operation.receipt.safety.revision} 的结果已保存。`} />}
       {operation.unknown && <Alert type="warning" title="原办理结果待核对" description={`保留操作号 ${operation.operationId}，不换号重做。`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="本次办理未保存" description={safetyOperationFailure(operation.failure || editor.error)} />}
       {tab === "facts" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <RecordDetailStack>
-        {!operation.receipt && permitted.length > 0 && <ListSection title="本次办理依据"><Form.Item name="evidence" label="责任方凭证与本次处理依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={unavailable || editor.busy} maxLength={2000} /></Form.Item>
+        {!operation.receipt && permitted.length > 0 && <ActionPanel title="本次办理依据" description="启用、记录、维修进展与复核前须填写责任方凭证及实际发生时间。"><Form.Item name="evidence" label="责任方凭证与本次处理依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={unavailable || editor.busy} maxLength={2000} /></Form.Item>
           {needsTime && dateField(["occurredAt"], "实际开始、完成或复核时间", unavailable || editor.busy)}
           {permitted.includes("review") && <Form.Item name="reviewInspection" label="维修完成后的通过检查" rules={[{ required: true }]}><SafetyReferenceSelect enterpriseId={record.enterpriseId} kind="inspection" state="recorded" disabled={unavailable || editor.busy} /></Form.Item>}
-        </ListSection>}<SafetyFacts record={record} />
+        </ActionPanel>}<SafetyFacts record={record} />
       </RecordDetailStack>}</QueryState> : <RecordDetailStack>
         <MultimodalList<SafetyRecord> query={history} queryKey={key} rowKey="revision" caption="原版本历史" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
           { title: "版本", dataIndex: "revision", ...columnRole.compact(80), render: value => <TabularText>{`v${value}`}</TabularText> },

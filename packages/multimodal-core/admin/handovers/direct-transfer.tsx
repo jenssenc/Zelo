@@ -6,11 +6,12 @@ import { FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { Id } from "../../src/enterprise-contracts";
 import { HandoverRecordSchema, SaveDirectHandoverSource, type HandoverAcceptedLine } from "../../src/handovers/contracts";
 import { ConfirmProjectDirectTransfer, DirectTransferPending, DirectTransferTargets } from "../../src/handovers/direct-transfer-contracts";
+import { wholeBoxManifestMeasurement } from "../../src/handovers/whole-box-contracts";
 import { MULTIMODAL_DIRECT_TRANSFER_HTTP as HTTP } from "../../src/handovers/direct-transfer-http-contracts";
 import { TripCapacityOptions, WaybillReceiptLookup, WaybillReceiptSchema, WaybillRecordSchema } from "../../src/waybills/contracts";
 import { useMultimodalOriginalOperation } from "../transport-resources/operation";
 import { OccurrenceFields, WaybillFeedback, WaybillRecordChoice } from "../waybills/shared";
-import { blankMeasurement, CargoFields, dateField, MeasurementFields, noteField, quantityField } from "./fields";
+import { blankMeasurement, CargoFields, dateField, MeasurementFields, noteField, quantityField, WholeBoxFields, wholeBoxObservationFields, wholeBoxObservationsInput } from "./fields";
 import { at, destination, HandoverFeedback, permit, recordPath, unitLabels, useHandoverNavigation, useHandoverOperation } from "./shared";
 import { useEnterpriseWorkAccess } from "../directory-shared";
 import { ArrivalWeighingOriginalField, OriginWeighingFields, useWeighingAttachmentActivity } from "./weighing/fields";
@@ -43,14 +44,18 @@ function Source({ enterpriseId, waybillId, handoverId }: { enterpriseId: string;
   const locked = !allowed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), disabled = locked || !basis || Boolean(handoverId && (!previous || record.isFetching));
   const editor = useCoreForm({ form, permissions: permit("handovers:manage"), disabled: disabled || !target || attachments.busy, onSave: async (values: Values) => {
     if (disabled || !basis || !target || attachments.busy) throw new Error("先核当前上段保管和准确下段草稿版本");
+    const sealedBoxes = basis.source.boxes && wholeBoxObservationsInput(values.sealedBoxes);
+    if (sealedBoxes?.some(box => !basis.source.boxes?.some(row => row.registry === box.registry && row.identifier === box.identifier)))
+      throw new Error("现场箱号须对应本运单现有完整在箱位置");
     const command = SaveDirectHandoverSource.parse({ operationId: crypto.randomUUID(), ...(previous ? { id: previous.id } : {}), expectedRevision: previous?.revision ?? 0,
       waybillId, expectedWaybillRevision: basis.source.revision, receiverEnterpriseId: target.enterpriseId, receiverCommissionId: target.commissionId,
-      directTarget: { waybillId: target.waybillId, revision: target.revision }, lines: values.lines,
+      directTarget: { waybillId: target.waybillId, revision: target.revision }, ...(sealedBoxes ? { lines: [], sealedBoxes } : { lines: values.lines }),
       occurredAt: values.occurredAt, evidence: values.evidence, photos: previous?.photos ?? [] });
     return operation.execute(url(HTTP.directTransferSaveSource, enterpriseId), command);
   } });
   useEffect(() => { if (previous && !initialized.current) {
     form.setFieldsValue({ targetId: previous.directTarget?.waybillId, occurredAt: previous.occurredAt, evidence: previous.evidence,
+      ...(previous.wholeBoxTransfer ? { sealedBoxes: previous.wholeBoxTransfer.boxes.map(box => wholeBoxObservationFields(box.sent)) } : {}),
       lines: previous.lines.map(({ originWeighing, ...line }) => ({ ...line,
         ...(originWeighing ? { originWeighing: { receiptFileId: originWeighing.receiptFileId, measurement: originWeighing.measurement } } : {}) })) });
     initialized.current = true; editor.markClean();
@@ -73,10 +78,11 @@ function Source({ enterpriseId, waybillId, handoverId }: { enterpriseId: string;
           {target && <p>下段货量：{target.cargo.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、")}</p>}
           {previous && !target && <Alert type="warning" title="当前页未找到草稿所绑定的下段版本" description="请核对其他页；原下段版本变化时须重新准备交出。" />}
         </FormSection>
-        <CargoFields measured disabled={disabled || editor.busy} positions={basis.source.positions.map(row => ({ id: row.positionId, revision: row.revision, unit: unitLabels[row.unit], available: row.available }))}
+        {basis.source.boxes ? <><RecordFacts items={basis.source.boxes.map(box => ({ key: box.container.id, label: `${box.registry} ${box.identifier}`, value: `${box.containerType} · ${box.teu} TEU` }))} />
+          <WholeBoxFields disabled={disabled || editor.busy} /></> : <CargoFields measured disabled={disabled || editor.busy} positions={basis.source.positions.map(row => ({ id: row.positionId, revision: row.revision, unit: unitLabels[row.unit], available: row.available }))}
           onPosition={(index, revision) => { form.setFieldValue(["lines", index, "expectedRevision"], revision); dirty(); }}
           extra={index => <OriginWeighingFields index={index} handoverId={handoverId} enterpriseId={enterpriseId} disabled={disabled || editor.busy}
-            busy={attachments.busy} onDirty={dirty} activity={attachments.change} />} />
+            busy={attachments.busy} onDirty={dirty} activity={attachments.change} />} />}
         {dateField(["occurredAt"], "实际交出时间", disabled)}{noteField(["evidence"], "交出依据", disabled)}</>}
       </QueryState>}
     </CorePage>
@@ -113,19 +119,42 @@ function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: st
     if (result.tripId !== id) throw new Error("原容量不属于所选趟次"); return result;
   } });
   const source = pending.error || pending.isFetching ? undefined : pending.data, cap = capacity.error || capacity.isFetching ? undefined : capacity.data;
-  const locked = !allowed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), ready = Boolean(bill?.state === "draft" && source?.revision === bill.revision && source.rows.length);
-  const editor = useCoreForm({ form, permissions: loadPermissions, disabled: locked || !ready || !cap || attachments.busy, onSave: async (values: Values) => {
-    if (locked || !ready || !bill || !source || !cap || values.tripId !== cap.tripId || attachments.busy) throw new Error("先核对本下段、原交出和趟次容量");
+  const boxes = source?.rows.flatMap(row => row.wholeBoxTransfer?.boxes ?? []) ?? [], sealed = Boolean(boxes.length), declared = new Set(bill?.cargo.flatMap(line => line.containerIds));
+  const completeBoxes = !sealed || boxes.length === declared.size && new Set(boxes.map(box => box.container.id)).size === declared.size
+    && boxes.every(box => declared.has(box.container.id)) && source?.rows.every(row => row.wholeBoxTransfer);
+  const tripBasis = useQuery({ queryKey: [...inputKey, "box-trip", tripId], enabled: enabled && Boolean(tripId) && sealed, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const id = Id.parse(tripId), row = WaybillRecordSchema.parse(await request(executionRecord(enterpriseId, "trip", id), { signal }));
+    if (row.kind !== "trip" || row.value.id !== id || row.value.enterpriseId !== enterpriseId || row.value.state !== "scheduled") throw new Error("整箱须沿本企业已安排趟次");
+    return row.value;
+  } });
+  const tripRecord = tripBasis.isFetching || tripBasis.error || tripBasis.data?.revision !== cap?.revision ? undefined : tripBasis.data;
+  const assignment = tripRecord?.assignment, carriers = !assignment ? [] : assignment.mode === "road" ? [assignment.trailer ?? assignment.vehicle] : assignment.mode === "rail"
+    ? assignment.wagons : assignment.mode === "water" ? [assignment.vessel] : [assignment.quota];
+  const boxKey = sealed ? JSON.stringify(source!.rows.map(row => [row.id, row.revision])) : undefined, initializedBoxes = useRef<string | undefined>(undefined);
+  useEffect(() => { if (boxKey && initializedBoxes.current !== boxKey) {
+    form.setFieldValue("sealedBoxes", boxes.map(box => ({ registry: box.sent.registry, identifier: box.sent.identifier, measurementChoice: "measured", measurement: blankMeasurement() })));
+    initializedBoxes.current = boxKey;
+  } }, [boxKey, boxes, form]);
+  const locked = !allowed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), ready = Boolean(bill?.state === "draft" && source?.revision === bill.revision && source.rows.length && completeBoxes);
+  const editor = useCoreForm({ form, permissions: loadPermissions, disabled: locked || !ready || !cap || sealed && !tripRecord || attachments.busy, onSave: async (values: Values) => {
+    if (locked || !ready || !bill || !source || !cap || values.tripId !== cap.tripId || sealed && !tripRecord || attachments.busy) throw new Error("先核对本下段、原交出和趟次容量");
     const acceptances = values.acceptances as Record<string, Record<string, Omit<HandoverAcceptedLine, "positionId">>>;
+    const occurrence = values.occurrence as { occurredAt: string };
+    const chose = values.boxCarriers as Record<string, string> | undefined;
+    const placements = sealed && carriers.length > 1 ? boxes.map(box => ({ containerId: box.container.id, carrier: carriers.find(row => row.id === chose?.[box.container.id]) })) : undefined;
     const command = ConfirmProjectDirectTransfer.parse({ operationId: crypto.randomUUID(), evidence: values.evidence,
       occurrence: { ...values.occurrence as object, evidence: values.evidence },
-      measurements: bill.cargo.map(line => ({ lineId: line.lineId, measurement: { ...blankMeasurement(), ...(values.measurements as Record<string, Values>)?.[line.lineId] } })),
+      ...(sealed ? { measurements: [], sealedBoxes: wholeBoxObservationsInput(values.sealedBoxes) }
+        : { measurements: bill.cargo.map(line => ({ lineId: line.lineId, measurement: { ...blankMeasurement(), ...(values.measurements as Record<string, Values>)?.[line.lineId] } })) }),
       target: { waybillId, expectedRevision: bill.revision, tripId: cap.tripId, expectedTripRevision: cap.revision, bookingId: values.bookingId ?? null,
+        ...(placements ? { boxPlacements: placements } : {}),
         capacities: (values.capacities as Array<{ targetId: string; unit: string; quantity: string }> ?? []).map(row => ({
           target: cap.rows.find(resource => resource.target.id === row.targetId && resource.dimensions.some(dimension => dimension.unit === row.unit))?.target,
           unit: row.unit, quantity: row.quantity })) },
       sources: source.rows.map(row => ({ handoverId: row.id, expectedRevision: row.revision,
-        lines: row.lines.map(line => { const value = acceptances?.[row.id]?.[line.positionId];
+        lines: row.lines.map(line => { if (sealed) return { positionId: line.positionId, acceptedQuantity: line.quantity, difference: "none",
+          measurement: wholeBoxManifestMeasurement(occurrence.occurredAt, values.evidence as string), evidence: values.evidence };
+          const value = acceptances?.[row.id]?.[line.positionId];
           return { ...value, measurement: { ...blankMeasurement(), ...value?.measurement }, positionId: line.positionId }; }) })) });
     return operation.execute(url(HTTP.directTransferConfirm, enterpriseId), command);
   } });
@@ -133,7 +162,7 @@ function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: st
   const actions: CoreAdminPageAction<Values>[] = [back(enterpriseId, waybillId)];
   if (operation.unknown) actions.push({ id: "recover", kind: "command", label: "核对原装载收据", execute: async () => { await operation.reconcile(); editor.markClean(); } });
   else if (allowed && !operation.receipt) actions.push({ id: "confirm", kind: "command", label: "确认交接并实装", emphasis: "primary", permissions: loadPermissions,
-    disabled: disabled || !cap || attachments.busy, pending: editor.busy, confirmation: "确认本批已经实际转装到所选趟次？上段退出保管，下段进入已装载待发。",
+    disabled: disabled || !cap || sealed && !tripRecord || attachments.busy, pending: editor.busy, confirmation: "确认本批已经实际转装到所选趟次？上段退出保管，下段进入已装载待发。",
     execute: async () => editor.submit(await form.validateFields()) });
   const trip = operation.receipt?.records.find(row => row.kind === "trip");
   if (trip) actions.push({ id: "trip", kind: "navigate", label: "继续办理原趟次发运", permissions: permit("waybills:read"),
@@ -144,12 +173,12 @@ function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: st
       <WaybillFeedback operation={operation} error={editor.error} />
       {enabled && <QueryState loading={pending.isPending || billQuery.isPending} error={pending.error || billQuery.error}
         onRetry={async () => { await Promise.all([pending.refetch({ throwOnError: true }), billQuery.refetch({ throwOnError: true })]); }}>
-        {!ready ? <Alert type="info" title="暂无可确认的同版本过驳交出" description="请先由实际交出方在上段运单提交交接，再读取本页。" /> : bill && source && <>
+        {!ready ? <Alert type="info" title="暂无完整可确认的同版本过驳交出" description="请先由实际交出方在上段运单提交交接；整箱需等下段运单所列全部原箱的交出到齐。" /> : bill && source && <>
           <FormSection title="下段实际承载" description={`运单 ${bill.number}`}>
             <Form.Item name="tripId" label="已安排资源的趟次" rules={[{ required: true }]}><WaybillRecordChoice enterpriseId={enterpriseId} kind="trip" state="scheduled" mode={bill.mode} disabled={disabled}
               selectable={row => row.kind === "trip" && row.value.from.id === bill.sender.node?.id && row.value.from.version === bill.sender.node?.version
                 && row.value.to.id === bill.receiver.node?.id && row.value.to.version === bill.receiver.node?.version}
-              onChange={() => form.setFieldValue("capacities", [])} /></Form.Item>
+              onChange={() => { form.setFieldValue("capacities", []); form.setFieldValue("boxCarriers", {}); }} /></Form.Item>
             {bill.mode !== "road" && <Form.Item name="bookingId" label="本次原已确认班期预订"><WaybillRecordChoice enterpriseId={enterpriseId} kind="booking" state="confirmed" mode={bill.mode} disabled={disabled} /></Form.Item>}
             {tripId && <QueryState loading={capacity.isPending || capacity.isFetching} error={capacity.error} onRetry={() => capacity.refetch({ throwOnError: true })}>
               {cap && <Form.List name="capacities">{(fields, rows) => <>{fields.map(field => <FormSection key={field.key} title={`容量 ${field.name + 1}`}>
@@ -161,7 +190,16 @@ function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: st
                 {quantityField([field.name, "quantity"], "本次承载量", disabled)}<Button disabled={disabled} onClick={() => rows.remove(field.name)}>移除此容量</Button>
               </FormSection>)}<Button disabled={disabled || fields.length >= 700} onClick={() => rows.add({})}>添加容量</Button></>}</Form.List>}
             </QueryState>}
+            {sealed && tripId && <QueryState loading={tripBasis.isPending || tripBasis.isFetching} error={tripBasis.error} onRetry={() => tripBasis.refetch({ throwOnError: true })}>
+              {carriers.length > 1 && boxes.map(box => <Form.Item key={box.container.id} name={["boxCarriers", box.container.id]} label={`${box.sent.identifier} 的实装车皮`} rules={[{ required: true }]}>
+                <Select disabled={disabled} options={carriers.map(row => ({ value: row.id, label: cap?.rows.find(resource => resource.target.id === row.id)?.title ?? row.id }))} /></Form.Item>)}
+            </QueryState>}
           </FormSection>
+          {sealed ? <><Alert type="info" title="按原封志和清单接收整箱" description="填写每只原箱的实际含箱总重。按体积分配时也要填写整箱外部体积。有封志或外观异议时先记录实际异常。" />
+            <WholeBoxFields expected={boxes.map(box => box.sent)} disabled={disabled} />
+            {source.rows.map(row => <FormSection key={row.id} title={`${row.waybillNumber} · ${row.legalName}`} description={`实际交出 ${at(row.occurredAt)} · ${row.evidence}`}>
+              <p>{row.wholeBoxTransfer?.boxes.map(box => box.sent.identifier).join("、")} · {row.lines.length} 条原清单</p></FormSection>)}
+          </> : <>
           {source.rows.map(row => <FormSection key={row.id} title={`${row.waybillNumber} · ${row.legalName}`} description={`实际交出 ${at(row.occurredAt)} · ${row.evidence}`}>
             {row.lines.map(line => { const name = ["acceptances", row.id, line.positionId]; return <FormSection key={line.positionId} title={`原交出量 ${line.quantity}`}>
               <RecordFacts items={[{ key: "measurement", label: "原计量", value: line.measurement.externalReference }, { key: "condition", label: "原货况", value: line.condition === "intact" ? "完好" : "需处理货况" }]} />
@@ -175,6 +213,7 @@ function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: st
           {bill.cargo.map(line => <FormSection key={line.lineId} title={`实装计量：${line.title} ${line.quantity} ${unitLabels[line.unit]}`}>
             <MeasurementFields name={["measurements", line.lineId]} disabled={disabled} />
           </FormSection>)}
+          </>}
           <OccurrenceFields disabled={disabled} />{dateField(["occurrence", "occurredAt"], "实际接收与装载时间", disabled)}{noteField(["evidence"], "双方交接与本次装载依据", disabled)}
         </>}
       </QueryState>}

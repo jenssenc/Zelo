@@ -41,6 +41,36 @@ const reportingModules = ["granularity", "subscriptions", "aggregates", "contrac
 const operationsModules = ["access", "contracts", "enterprise-directory", "finance", "http", "index", "service"].map(name => `reporting/operations/${name}`);
 const operationsCaseModules = ["contracts", "http", "index", "postgres", "ports", "receipts", "service"].map(name => `reporting/operations-cases/${name}`);
 const governanceModules = ["contracts", "ports", "authority", "participant", "index"].map(name => `communications/governance-intake/${name}`);
+const checkpointExtensionModules = [
+  "communications/customer/evaluation-client", "communications/customer/evaluation-contracts",
+  "customer-profile/closure-impact", "customer-profile/transfer-reference",
+  "customer-verification/client", "customer-verification/contracts", "customer-verification/postgres", "customer-verification/service",
+  "employee-applications/contracts", "employee-handoffs/station-contracts",
+  "handovers/container-usage/contracts", "handovers/container-usage/customer-contracts",
+  "handovers/whole-box-contracts", "handovers/whole-box-transfer",
+  "invoices/reissue", "orders/recurring-client",
+  "portal/account-applications/applicant", "portal/account-applications/contracts",
+  "portal/account-applications/customer-accounts", "portal/account-applications/customer-contracts",
+  "portal/account-applications/http", "portal/account-applications/link-client",
+  "portal/account-applications/link-contracts", "portal/account-applications/link-store",
+  "portal/account-applications/member-links", "portal/account-applications/opening",
+  "portal/account-applications/organization-client", "portal/account-applications/organization-contracts",
+  "portal/account-applications/organization-members", "portal/account-applications/postgres",
+  "portal/account-applications/registration", "portal/account-applications/service", "portal/account-applications/services",
+  "reporting/financial-pages", "reporting/list-scope", "reporting/receipt-contracts",
+  "settlements/charge-due", "settlements/cost-periods/contracts", "settlements/cost-periods/integrity",
+  "settlements/cost-periods/ports", "settlements/cost-periods/postgres", "settlements/cost-periods/reporting",
+  "waybills/box-capacity-source", "waybills/box-capacity"
+];
+const checkpointExtensionAdminAssets = [
+  "admin/customer-applications.tsx", "admin/invoices/payable-trace.tsx", "admin/member-stations.tsx",
+  "admin/reporting/period-import.ts", "admin/settlements/allocation-correction.tsx", "admin/settlements/cost-periods.tsx",
+  "admin/settlements/deductible-evidence.tsx", "admin/settlements/movement-select.tsx", "admin/settlements/movement-verification.tsx",
+  "admin/settlements/payment-charge.tsx", "admin/settlements/payment-movement.tsx", "admin/settlements/payment-receipt.tsx",
+  "admin/settlements/payment-statement.tsx", "admin/settlements/revenue-reversal.tsx", "admin/settlements/statement-review.tsx",
+  "admin/settlements/statement-select.tsx", "admin/settlements/statement-selection.ts", "admin/staff-names.ts",
+  "admin/waybills/packed-box-source.ts"
+];
 const financePermissionNames: Record<string, string> = {
   "settlements:read": "读取获权费用收付与结单", "settlements:prepare": "准备原业务费用", "settlements:confirm": "确认原费用及调整", "settlements:money": "登记并核实真实收付款",
   "settlements:allocate": "按原款项办理核销", "settlements:refund": "办理经核实的原退款", "settlements:reconcile": "办理本企业对账", "settlements:revenue": "按履约依据确认收入",
@@ -141,8 +171,8 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "editor", "detail", "shared", "measurement-tolerances"].map(name => `admin/orders/${name}.tsx`),
       ...["index", "editor", "detail", "commission-editor", "commission-waybills", "commission-receiving", "cargo", "shared", "project-directory", "project-distribution", "project-editor", "project", "project-coordination", "reverse"].map(name => `admin/transport-plans/${name}.tsx`),
       ...["index", "editor", "detail", "shared", "bookings", "handover-results"].map(name => `admin/waybills/${name}.tsx`), "admin/waybills/receiving-source.ts", "admin/waybills/commission-origin.ts",
-      ...["index", "shared", "editor", "detail", "packing"].map(name => `admin/handovers/containers/${name}.tsx`),
-      ...[...carrierModules, "payment-management", "merchant-verification-storage", ...paymentIntegrationModules, "operations-sources", "operations-storage", "operations-http", "governance-sources", "communications/governance-contracts", ...operationsModules, ...operationsCaseModules, ...governanceModules, "support-http", "support-reply", "support-draft-storage", "support-closure", ...supportDraftModules, ...customerCommunicationModules, "payment-http", "finance-payment-sources", "orders/project-contracts", ...paymentModules, "publishing-sources", "publishing-storage", "publishing-http", "portal-sources", "portal-communications", ...portalModules, "profile-sources", "profile-http", ...profileModules, ...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules, ...waybillModules, ...handoverModules, ...containerModules, ...settlementsModules, ...invoicesModules, ...reportingModules, ...publishingParticipantModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
+      ...["index", "shared", "editor", "detail", "packing"].map(name => `admin/handovers/containers/${name}.tsx`), ...checkpointExtensionAdminAssets,
+      ...[...carrierModules, "payment-management", "merchant-verification-storage", ...paymentIntegrationModules, "operations-sources", "operations-storage", "operations-http", "governance-sources", "communications/governance-contracts", ...operationsModules, ...operationsCaseModules, ...governanceModules, "support-http", "support-reply", "support-draft-storage", "support-closure", ...supportDraftModules, ...customerCommunicationModules, "payment-http", "finance-payment-sources", "orders/project-contracts", ...paymentModules, "publishing-sources", "publishing-storage", "publishing-http", "portal-sources", "portal-communications", ...portalModules, "profile-sources", "profile-http", ...profileModules, ...transportModules, ...billingModules, ...safetyModules, ...communicationModules, ...benefitsModules, ...ordersModules, ...planModules, ...waybillModules, ...handoverModules, ...containerModules, ...settlementsModules, ...invoicesModules, ...reportingModules, ...publishingParticipantModules, ...checkpointExtensionModules].flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
       ...["index", "contracts", "enterprise-contracts", "directory-contracts", "directory", "directory-postgres", "directory-http", "service", "business-sources", "finance-http", "finance-sources", "finance-procurement-sources", "finance-procurement-scope", "finance-procurement-receivable-source", "finance-closeout-sources", "finance-read-scope", "finance-reporting-sources", "customer-center", "invoice-split-communications", "exception-communications", "order-communications", "plan-communications", "project-communications", "project-handover-contracts", "project-handover-sources", "waybill-communications", "railway-communications", "handover-communications", "container-communications", "report-jobs-host", "operation-index", "postgres", "postgres-sql", "postgres-errors", "data-contracts", "migrations", "platform-facts", "data", "server", "platform-host", "manifest", "http", "nest", "openapi", "package", "metadata"]
       .flatMap(name => [`src/${name}.ts`, ...(name === "index" ? [] : [`dist/${name}.js`]), `dist/${name}.d.ts`])])]
   });

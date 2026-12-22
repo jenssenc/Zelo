@@ -2,8 +2,9 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
-import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
+import { RepeaterAddButton, RepeaterFooter, RepeaterRemoveButton } from "../list-ui";
 import { BenefitRuleSchema, CouponRuleFields, PointsRuleFields, SaveBenefitRule, type BenefitRule } from "../../src/benefits/contracts";
 import { BenefitsReceiptSchema } from "../../src/benefits/receipts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
@@ -102,10 +103,11 @@ function BenefitsRuleForm() {
       </FormSection></> : <FormSection title="建议奖励及兑换">
         {text("suggestionPoints", "每个审核通过建议的奖励积分", /^(0|[1-9]\d{0,17})$/)}{text("maximumAwardPoints", "同规则累计可发行积分", /^(0|[1-9]\d{0,17})$/)}
         {integer("expiryDays", "积分有效天数（留空为无固定到期）", false, 36500)}
-        <Form.List name="exchanges">{(fields, controls) => <>{fields.map(field => <FormSection key={field.key} title={`兑换项${field.name + 1}`}>
+        <Form.List name="exchanges">{(fields, controls) => <>{fields.map(field => <FormSection key={field.key} title={`兑换项 ${field.name + 1}`}>
           <Form.Item name={[field.name, "couponRuleId"]} label="兑换企业券" rules={[{ required: true }]}><BenefitsReferenceSelect enterpriseId={enterpriseId} kind="coupon" disabled={locked} /></Form.Item>
-          {text([field.name, "requiredPoints"], "所需积分", /^(0|[1-9]\d{0,17})$/)}<Button disabled={locked} onClick={() => controls.remove(field.name)}>移除此项</Button>
-        </FormSection>)}<Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>添加兑换券</Button></>}</Form.List>
+          {text([field.name, "requiredPoints"], "所需积分", /^(0|[1-9]\d{0,17})$/)}
+          <RepeaterFooter><RepeaterRemoveButton disabled={locked} onClick={() => controls.remove(field.name)}>移除此项</RepeaterRemoveButton></RepeaterFooter>
+        </FormSection>)}<RepeaterAddButton disabled={locked || fields.length >= 100} onClick={() => controls.add()}>添加兑换券</RepeaterAddButton></>}</Form.List>
         <Alert type="info" title="积分只用于本企业权益" description="建议须经原业务审核；撤回已消费奖励登记待追回差额，不形成现金钱包或直接扣减运费。" />
       </FormSection>}
       <FormSection title="规则依据"><Form.Item name="evidence" label="发行、预算和变更依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item></FormSection>

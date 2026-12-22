@@ -10,6 +10,7 @@ import { waybillKinds, transportUnit, dateField, destination, documentTypes, not
 import { BookingDetailPage } from "./bookings";
 import { TransportQuantity } from "../../src/transport-resources/contracts";
 import { RailwayRequestView } from "../../src/waybills/rail-requests/contracts";
+import { quantity, sumQuantity } from "../../src/transport-plans/rules";
 import { waybillCommissionOrigin } from "./commission-origin";
 import { WaybillHandoverResults } from "./handover-results";
 
@@ -270,15 +271,24 @@ function WaybillDetail() {
   const railAssignment = selectedTrip?.assignment.mode === "rail" ? selectedTrip.assignment : undefined;
   const railBatches = bulk ? railwayBatchesForTrip(selectedRailwayRequest, selectedTrip) : [];
   const selectedRailBatch = railBatches.find(value => value.operationId === allocationId);
-  const nextCapacityBasis = selectedTrip && selectedCapacity && (!bulk || railAssignment && selectedRailBatch)
+  const chooseBoxWagons = Boolean(!bulk && railAssignment && selectedCapacity?.rows.some(row => row.dimensions.some(value => value.unit === "teu"))),
+    chooseWagons = bulk || chooseBoxWagons, scheduleId = selectedTrip && "schedule" in selectedTrip.assignment ? selectedTrip.assignment.schedule.id : undefined,
+    capacityRows = selectedCapacity?.rows.filter(row => !chooseWagons || row.target.id === scheduleId || selectedWagons?.includes(row.target.id)) ?? [],
+    boxCarriers = capacityRows.filter(row => row.target.id !== scheduleId),
+    needsBoxes = capacityRows.some(row => row.dimensions.some(dimension => dimension.unit === "teu")),
+    declaredBoxIds = new Set(billForAssignment?.cargo.flatMap(line => line.containerIds)),
+    boxes = cargo.data?.boxes, boxSourcesReady = Boolean(boxes && boxes.length && boxes.length === declaredBoxIds.size
+      && new Set(boxes.map(box => box.container.id)).size === boxes.length && boxes.every(box => declaredBoxIds.has(box.container.id)));
+  const nextCapacityBasis = selectedTrip && selectedCapacity && (!bulk || railAssignment && selectedRailBatch) && (!chooseBoxWagons || selectedWagons?.length)
     ? JSON.stringify([selectedTrip.id, selectedCapacity.revision, bulk
-      ? [selectedRailwayRequest?.bookingId, selectedRailwayRequest?.revision, selectedRailBatch?.operationId, selectedWagons ?? []] : "all"]) : undefined;
+      ? [selectedRailwayRequest?.bookingId, selectedRailwayRequest?.revision, selectedRailBatch?.operationId, selectedWagons ?? []] : chooseBoxWagons ? selectedWagons : "all"]) : undefined;
   useEffect(() => {
     if (!selectedCapacity || !nextCapacityBasis || capacityBasis.current === nextCapacityBasis) return;
-    form.setFieldValue("capacities", selectedCapacity.rows.filter(value => !bulk || value.target.id === railAssignment?.schedule.id || selectedWagons?.includes(value.target.id))
+    form.setFieldValue("capacities", selectedCapacity.rows.filter(value => !chooseWagons || value.target.id === scheduleId || selectedWagons?.includes(value.target.id))
       .flatMap(value => value.dimensions.map(dimension => ({ target: value.target, unit: dimension.unit, quantity: null }))));
+    form.setFieldValue("boxCarriers", {});
     capacityBasis.current = nextCapacityBasis;
-  }, [selectedCapacity, nextCapacityBasis, bulk, selectedWagons, railAssignment, form]);
+  }, [selectedCapacity, nextCapacityBasis, chooseWagons, selectedWagons, scheduleId, form]);
   // 只在准备结束趟次时核对原运单。局部页可以证明有未完成项，最终放行仍由服务端逐单核实。
   const finishCheck = useQuery({ queryKey: [...queryKey, "finish-trip-waybills", enterpriseId, recordId, value?.revision],
     enabled: action === "finish" && record?.kind === "trip" && record.value.state === "arrived" && !operation.receipt,
@@ -325,7 +335,25 @@ function WaybillDetail() {
       if (bulk && (!selectedRailwayRequest || values.bookingId !== selectedRailwayRequest.bookingId || !railAssignment || !selectedWagons?.length
         || !selectedRailBatch || values.railwayAllocationOperationId !== selectedRailBatch.operationId))
         throw new Error("请选择匹配本趟次班期和装车时段的原批复及本单实际车皮");
-      return operation.execute(path, AssignWaybill.parse({ ...base, tripId: selectedTrip.id, bookingId: values.bookingId ?? null, ...(bulk ? { railwayAllocationOperationId: values.railwayAllocationOperationId } : {}), expectedTripRevision: selectedTrip.revision, capacities: values.capacities,
+      let capacityValues = values.capacities;
+      const assignmentBoxes = needsBoxes ? (boxes ?? []).map(box => {
+        const choice = (values.boxCarriers as Record<string, string> | undefined)?.[box.container.id],
+          carrier = boxCarriers.length === 1 ? boxCarriers[0] : boxCarriers.find(row => row.target.id === choice);
+        if (!carrier) throw new Error("请为每只原箱选择本次实际承载资源");
+        return { containerId: box.container.id, carrier: carrier.target, teu: box.teu };
+      }) : undefined;
+      if (assignmentBoxes) {
+        if (!boxSourcesReady) throw new Error("本运单缺少完整的原箱TEU来源，请核对选箱和装箱记录");
+        capacityValues = (values.capacities as Array<{ target: { id: string }; unit: string }>).map(use => {
+          if (use.unit !== "teu") return use;
+          const slots = assignmentBoxes.filter(box => use.target.id === scheduleId || box.carrier.id === use.target.id);
+          if (!slots.length) throw new Error("本次占用的每项箱位分配都须对应实际原箱");
+          return { ...use, quantity: quantity(sumQuantity(slots, box => box.teu)) };
+        });
+      }
+      return operation.execute(path, AssignWaybill.parse({ ...base, tripId: selectedTrip.id, bookingId: values.bookingId ?? null, ...(bulk ? { railwayAllocationOperationId: values.railwayAllocationOperationId } : {}),
+        expectedTripRevision: selectedTrip.revision, capacities: capacityValues,
+        ...(assignmentBoxes && { boxPlacements: assignmentBoxes.map(({ teu: _teu, ...placement }) => placement) }),
         allocations: (values.allocations as Array<{ positionId: string; quantity: string }>).map(allocation => { const position = cargo.data!.rows.find(value => value.positionId === allocation.positionId);
           return { ...allocation, expectedRevision: position?.revision, lineId: position?.lineId }; }) }));
     }
@@ -377,11 +405,13 @@ function WaybillDetail() {
     if (allowed && operator && transfer) actions.push({ id: "handover", kind: "navigate", label: "准备中转交接",
       disabled: sourceNavigationDisabled, permissions: [...permit("handovers:read"), ...permit("handovers:manage")],
       to: destination("handovers-prepare", { enterpriseId, kind: "handover", sourceId: record.value.id }) });
-    if (allowed && operator && record.value.projectExecution && transfer)
-      actions.push({ id: "direct-source", kind: "navigate", label: "准备直接过驳", disabled: sourceNavigationDisabled,
+    const legacyBoxSource = !record.value.projectExecution && !record.value.reverseExecution && record.value.cargo.some(line => line.containerIds.length > 0),
+      legacyBoxTarget = legacyBoxSource && record.value.cargo.every(line => line.containerType && line.containerIds.length);
+    if (allowed && operator && (record.value.projectExecution || legacyBoxSource) && transfer)
+      actions.push({ id: "direct-source", kind: "navigate", label: legacyBoxSource ? "准备整箱直接换装" : "准备直接过驳", disabled: sourceNavigationDisabled,
         permissions: [...permit("handovers:read"), ...permit("handovers:manage")], to: destination("direct-transfer-source", { enterpriseId, recordId }) });
-    if (allowed && operator && record.value.projectExecution && record.value.state === "draft" && record.value.railwayService !== "bulk_request")
-      actions.push({ id: "direct-load", kind: "navigate", label: "核对待收过驳", disabled: sourceNavigationDisabled,
+    if (allowed && operator && (record.value.projectExecution || legacyBoxTarget) && record.value.state === "draft" && record.value.railwayService !== "bulk_request")
+      actions.push({ id: "direct-load", kind: "navigate", label: legacyBoxTarget ? "核对待换装原箱" : "核对待收过驳", disabled: sourceNavigationDisabled,
         permissions: [...permit("handovers:read"), ...permit("handovers:confirm"), ...permit("waybills:manage"), ...permit("waybills:execute")],
         to: destination("direct-transfer-load", { enterpriseId, recordId }) });
     if (currentSource && canPlan && !record.value.reverseExecution && record.value.state === "arrived" && record.arrivalRoute === "destination") actions.push({ id: "delivery", kind: "navigate", label: "核对本批交付",
@@ -460,7 +490,7 @@ function WaybillDetail() {
     confirmation: editor.dirty ? "清除尚未提交的办理输入？已记录的原业务不受影响。" : undefined,
     execute: async () => { form.resetFields(); setSelection(undefined); capacityBasis.current = undefined; editor.markClean(); } });
   else if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], permissions: permit(permission),
-    disabled: finishBlocked || disabled || action === "assign" && !nextCapacityBasis, pending: editor.busy, emphasis: "primary",
+    disabled: finishBlocked || disabled || action === "assign" && (!nextCapacityBasis || needsBoxes && !boxSourcesReady), pending: editor.busy, emphasis: "primary",
     confirmation: `确认${available[action]}？请核对实际对象、数量、时间及原凭证。到达不代替交接，已装载占用不会因计划到期自动释放。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={title} status={value ? executionStatus(value.state, record?.kind === "waybill" ? record.arrivalRoute : undefined) : undefined} onBack={() => navigate(back.pageId, back.params)}
@@ -506,7 +536,8 @@ function WaybillDetail() {
           {["load", "unload", "depart", "arrive"].includes(action) && <><OccurrenceFields disabled={disabled} />{dateField(["occurrence", "occurredAt"], "实际发生时间", disabled)}</>}
           {action === "assign" && <><Form.Item name="tripId" label="已预留资源的趟次" rules={[{ required: true }]}><WaybillRecordChoice enterpriseId={enterpriseId} kind="trip" state="scheduled" mode={record?.kind === "waybill" ? record.value.mode : undefined} disabled={disabled}
             onChange={() => { capacityBasis.current = undefined; form.setFieldValue("capacities", []);
-              if (bulk) { form.setFieldValue("railwayAllocationOperationId", undefined); form.setFieldValue("railWagonIds", []); } }} /></Form.Item>
+              form.setFieldValue("railWagonIds", []); form.setFieldValue("boxCarriers", {});
+              if (bulk) form.setFieldValue("railwayAllocationOperationId", undefined); }} /></Form.Item>
             {tripId && <QueryState loading={assignmentTrip.isPending || assignmentTrip.isFetching} error={assignmentTrip.error}
               onRetry={() => assignmentTrip.refetch({ throwOnError: true })}>{null}</QueryState>}
             <Form.Item name="bookingId" label={bulk ? "本次原大宗请车" : "复用本客户已确认班期预订（可选）"} rules={[{ required: bulk }]}
@@ -523,6 +554,10 @@ function WaybillDetail() {
                   onChange={() => form.setFieldValue("railWagonIds", [])} /></Form.Item>
               <Form.Item name="railWagonIds" label="本实际运单使用的车皮" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled || !railAssignment || !selectedRailBatch}
                 options={railAssignment?.wagons.map(value => ({ value: value.id, label: selectedCapacity?.rows.find(row => row.target.id === value.id)?.title ?? "原车皮" })) ?? []} /></Form.Item></>}
+            {chooseBoxWagons && <Form.Item name="railWagonIds" label="本运单实际使用的车皮" rules={[{ required: true }]}>
+              <Select mode="multiple" disabled={disabled} options={railAssignment?.wagons.map(value => ({ value: value.id,
+                label: selectedCapacity?.rows.find(row => row.target.id === value.id)?.title ?? "原车皮" })) ?? []} />
+            </Form.Item>}
             <QueryState loading={cargo.isPending && (!bulk || selectedRailwayRequest?.bookingState === "confirmed")} error={cargo.error}
               onRetry={() => cargo.refetch({ throwOnError: true })}>{null}</QueryState>
             <Form.List name="allocations">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`实际货物领用 ${field.name + 1}`}>
@@ -535,9 +570,17 @@ function WaybillDetail() {
                 if (current.data?.id === selectedTrip.id && current.data.revision === selectedTrip.revision)
                   await client.invalidateQueries({ queryKey: capacityKey, exact: true }, { throwOnError: true });
               }}>{null}</QueryState>}
+            {needsBoxes && !boxSourcesReady && !cargo.isFetching && <Alert type="warning" title="缺少完整的原箱TEU来源" description="请先核对本运单选箱及仍有效的装箱记录。" />}
+            {needsBoxes && boxSourcesReady && <FormSection title="实际箱位">
+              {boxes?.map(box => boxCarriers.length > 1
+                ? <Form.Item key={box.container.id} name={["boxCarriers", box.container.id]} label={`${box.label} · ${box.teu} TEU`} rules={[{ required: true }]}>
+                  <Select disabled={disabled} options={boxCarriers.map(row => ({ value: row.target.id, label: row.title }))} />
+                </Form.Item> : <p key={box.container.id}>{box.label} · {box.teu} TEU · {boxCarriers[0]?.title ?? "未选承载资源"}</p>)}
+            </FormSection>}
             {selectedCapacity && nextCapacityBasis && <Form.List name="capacities">{fields => <>{fields.map(field => { const item = form.getFieldValue(["capacities", field.name]), target = selectedCapacity.rows.find(value => value.target.id === item?.target?.id), dimension = target?.dimensions.find(value => value.unit === item.unit);
               return <FormSection key={field.key} title={`${target?.title ?? "原资源"} · ${unitLabels[item?.unit as keyof typeof unitLabels] ?? "容量"}`}>
-                {dimension && <p>原确认 {dimension.confirmed ?? "未知"}，已有占用 {dimension.occupied}</p>}{quantityField([field.name, "quantity"], "本运单占用量", disabled)}
+                {dimension && <p>原确认 {dimension.confirmed ?? "未知"}，已有占用 {dimension.occupied}</p>}
+                {item?.unit === "teu" ? <p>由所选原箱计算；同趟同箱不重复占用。</p> : quantityField([field.name, "quantity"], "本运单占用量", disabled)}
               </FormSection>; })}</>}</Form.List>}</>}
           {action === "load" && record?.kind === "waybill" && <Form.List name="measurements">{fields => <>{fields.map(field => {
             const lineId = form.getFieldValue(["measurements", field.name, "lineId"]);

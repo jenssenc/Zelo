@@ -86,7 +86,7 @@ function QuoteEditor() {
   const editor = useCoreForm({ form, permissions: permit("orders:manage"), disabled: unavailable || !hasAccountSource || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), onSave: async values => {
     if (!inquiry.data || !hasAccountSource || unavailable || editing && previous?.state !== "draft") throw new Error("原询价或报价版本不可编辑");
     const { hasTrunkFormation: enabled, trunkFormationScopeId, trunkFormationDeadline, trunkFormationEvidence, ...complete } = form.getFieldsValue(true);
-    const { trunkFormation: _originalCondition, ...terms } = complete.terms as Record<string, unknown>;
+    const { trunkFormation: _originalCondition, containerReturnTerms, ...terms } = complete.terms as Record<string, unknown>;
     const measurementTolerances = Array.isArray(terms.measurementTolerances) ? terms.measurementTolerances.map((value: { lineId: string; maximumDifference: string; evidence: string }) => ({
       lineId: value.lineId, cargoTitle: inquiry.data!.payload.kind === "transport" ? inquiry.data!.payload.cargo.find(line => line.lineId === value.lineId)?.title : undefined,
       basis: "goods_net_mass", method: "origin_net_absolute_delta_v1", unit: "permille", maximumDifference: value.maximumDifference, evidence: value.evidence
@@ -97,7 +97,8 @@ function QuoteEditor() {
       failureDisposition: "release_unstarted_without_liability", prepaymentDisposition: "refund_original_payment", evidence: trunkFormationEvidence }) : undefined;
     const lines = (complete.lines as Array<Record<string, unknown>>).map(line => ({ ...line, contractPricing: pricingInput(line.contractPricing),
       routeReferences: line.routeReferences ?? [], billingInput: { ...line.billingInput as object, lineId: line.lineId } }));
-    const body = SaveQuote.parse({ ...complete, terms: { ...terms, ...(measurementTolerances ? { measurementTolerances } : {}), ...(condition ? { trunkFormation: condition } : {}) }, lines, promisedArrivalAt: inquiry.data.payload.kind === "service" ? null : complete.promisedArrivalAt,
+    const body = SaveQuote.parse({ ...complete, terms: { ...terms, ...(measurementTolerances ? { measurementTolerances } : {}), ...(condition ? { trunkFormation: condition } : {}),
+      ...(Array.isArray(containerReturnTerms) && containerReturnTerms.length ? { containerReturnTerms } : {}) }, lines, promisedArrivalAt: inquiry.data.payload.kind === "service" ? null : complete.promisedArrivalAt,
       operationId: crypto.randomUUID(), expectedRevision: editing ? previous!.revision : 0,
       ...(editing ? { id: previous!.id } : {}), baseQuoteId: editing ? previous!.baseQuoteId : previous?.id ?? null,
       inquiryId, customerId: inquiry.data.inquiry.customerPartyId, customerUserId: inquiry.data.requesterUserId });
@@ -150,6 +151,15 @@ function QuoteEditor() {
           options={accounts.map(row => ({ value: row.id, label: row.bankName + " · 尾号" + row.lastFour }))} /></Form.Item>
       </FormSection>
       {inquiry.data?.payload.kind === "transport" && <MeasurementToleranceFields cargo={inquiry.data.payload.cargo} disabled={disabled} />}
+      {inquiry.data?.payload.kind === "transport" && <FormSection title="用箱与归还约定" description="仅在客户有本单还箱责任或约定费用时填写，由客户随原报价确认。实际归还和收费分别核对。">
+        <Form.List name={["terms", "containerReturnTerms"]}>{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`用箱约定 ${field.name + 1}`}>
+          {textField([field.name, "reference"], "原约定编号", 160, disabled)}{textField([field.name, "version"], "原约定版本", 160, disabled)}
+          <Form.Item name={[field.name, "responsibility"]} label="客户约定范围" rules={[{ required: true }]}>
+            <Select disabled={disabled} options={options({ return: "还箱责任", expense: "约定用箱费用", return_and_expense: "还箱责任与约定用箱费用" })} />
+          </Form.Item>{noteField([field.name, "evidence"], "客户可见的约定说明", disabled)}
+          <Button disabled={disabled} onClick={() => remove(field.name)}>移除此项</Button>
+        </FormSection>)}<Button disabled={disabled || fields.length >= 20} onClick={() => add({ reference: "", version: "", evidence: "" })}>添加用箱约定</Button></>}</Form.List>
+      </FormSection>}
       <FormSection title="费用与计量"><Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`费用 ${field.name + 1}`}>
         <Form.Item hidden name={[field.name, "lineId"]}><Input /></Form.Item>{textField([field.name, "title"], "费用名称", 160, disabled)}
         <Form.Item name={[field.name, "demandLineIds"]} label="对应货物或服务" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled} options={demandLines.map(line => ({ value: line.lineId, label: `${line.title} · ${line.quantity} ${demandUnit(line.unit)}` }))} /></Form.Item>

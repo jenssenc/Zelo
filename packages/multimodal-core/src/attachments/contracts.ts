@@ -4,6 +4,7 @@ import type { FileAssetSummary } from "@rental-os/platform-contracts/files";
 import { MERCHANT_VERIFICATION_FILE_BINDING } from "../integrations/merchant-verification/binding";
 export const ATTACHMENT_BINDINGS = {
   merchant: MERCHANT_VERIFICATION_FILE_BINDING,
+  customer_verification: { businessModule: "multimodal", businessType: "customer_verification", uploadScene: "customer_identity" },
   invoice_business: { businessModule: "multimodal", businessType: "invoice_business", uploadScene: "invoice_evidence" },
   invoice_request: { businessModule: "multimodal", businessType: "invoice_request", uploadScene: "invoice_evidence" },
   invoice_book: { businessModule: "multimodal", businessType: "invoice_book", uploadScene: "invoice_evidence" },
@@ -20,6 +21,7 @@ export const AttachmentId = z.string().trim().min(1).max(191) satisfies z.ZodTyp
 const ObjectId = z.string().uuid();
 export const AttachmentTarget = z.discriminatedUnion("scene", [
   z.object({ scene: z.literal("merchant"), id: ObjectId }).strict(),
+  z.object({ scene: z.literal("customer_verification"), id: ObjectId, enterpriseId: ObjectId }).strict(),
   z.object({ scene: z.literal("invoice_business"), id: ObjectId, enterpriseId: ObjectId }).strict(),
   z.object({ scene: z.literal("invoice_request"), id: ObjectId, enterpriseId: ObjectId }).strict(),
   z.object({ scene: z.literal("invoice_book"), id: ObjectId, enterpriseId: ObjectId }).strict(),

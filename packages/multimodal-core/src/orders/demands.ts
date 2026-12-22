@@ -1,13 +1,14 @@
 /** 客户需求、互斥份额与获权询价；平台分派仅建立询价对象，不接受报价或替客户拆单。 */
+import { randomUUID } from "node:crypto";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { AssignInquiry, DemandSchema, DemandShareSchema, InquiryTargetSchema, SaveDemand, SplitDemandShare, SubmitDemand, WithdrawDemand,
+import { AssignInquiry, DemandSchema, DemandShareSchema, InquiryTargetSchema, SaveDemand, SaveRepeatedOrderDemand, SplitDemandShare, SubmitDemand, WithdrawDemand,
   type Demand, type DemandShare, type InquiryTarget, type OrderDocument, type OrdersReceipt } from "./contracts";
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, ordersOperationFingerprint, OrdersWorkflow } from "./context";
 import { MultimodalError } from "../contracts";
 import type { DemandAddressSnapshots } from "./address-selection";
-import { validateDemandPayload, validateDemandSplit } from "./rules";
+import { payloadForShare, validateDemandPayload, validateDemandSplit, validateShareAllocations } from "./rules";
 import { retireShareQuotesIn } from "./quote-retirement";
 import { resolveDemandAddressesIn } from "./addresses";
 
@@ -46,9 +47,40 @@ export class OrdersDemands {
       const value = DemandSchema.parse({ ...workflow.stamp(context, previous), requesterUserId: context.access.userId, state: "draft",
         payload: validateDemandPayload(resolved.payload), ...(resolved.addressSnapshots ? { addressSnapshots: resolved.addressSnapshots } : {}),
         sourceDemandId: previous?.sourceDemandId ?? parsed.sourceDemandId ?? null, recurringTemplateId: previous?.recurringTemplateId ?? null,
+        ...(previous?.sourceOrder ? { sourceOrder: previous.sourceOrder } : {}),
+        ...(previous?.recurringTargetEnterpriseId ? { recurringTargetEnterpriseId: previous.recurringTargetEnterpriseId } : {}),
         recurringBatch: previous?.recurringBatch ?? null, evidence: parsed.evidence, submittedAt: null });
       await context.store.orders.save({ kind: "demand", value }, parsed.expectedRevision);
       return workflow.result(context, parsed.operationId, "save_demand", null, value.requesterUserId, [{ kind: "demand", value }]);
+    });
+  }
+  saveRepeatedOrder(principal: CorePrincipal, input: unknown) {
+    const command = SaveRepeatedOrderDemand.parse(input), { workflow } = this, { orderId, expectedOrderRevision: revision, window } = command.payload;
+    return workflow.change(principal, "orders:self", "save_demand", orderId, command, true, async context => {
+      const order = await workflow.get(context, "order", orderId), quote = order.acceptedQuote;
+      workflow.customer(context, order.customerUserId);
+      await workflow.customerParty(context, order.enterpriseId, order.customerId, order.customerUserId);
+      expectedOrderRevision(order, revision);
+      if (order.state === "received" || !order.acceptedAt || !quote || quote.state !== "accepted" || quote.id !== order.quoteId
+        || quote.demandId !== order.demandId || quote.shareId !== order.shareId || quote.tenantId !== order.tenantId
+        || quote.enterpriseId !== order.enterpriseId || quote.customerId !== order.customerId || quote.customerUserId !== order.customerUserId)
+        return orderConflict("只有原成交合同可复制为新需求草稿");
+      const source = await workflow.get(context, "demand", order.demandId);
+      workflow.customer(context, source.requesterUserId);
+      validateShareAllocations(order.payload, order.allocations);
+      const copy = payloadForShare(order.payload, order.allocations);
+      // 地址文字可沿用；旧节点、发布线路、地址簿快照和服务文件不是这次的选择或证据。
+      const payload = copy.kind === "transport" && window.kind === "transport" && order.kind === copy.kind
+        ? { ...copy, ...window, origin: { ...copy.origin, node: null }, destination: { ...copy.destination, node: null }, serviceRoute: null,
+          cargo: copy.cargo.map(line => ({ ...line, lineId: randomUUID(), evidence: command.evidence })) }
+        : copy.kind === "service" && window.kind === "service" && order.kind === copy.kind
+          ? { ...copy, ...window, contact: { ...copy.contact, node: null }, documents: [], services: copy.services.map(line => ({ ...line, lineId: randomUUID() })) }
+          : orderConflict("新时间窗口须与原合同类别一致");
+      const value = DemandSchema.parse({ ...workflow.stamp(context), requesterUserId: context.access.userId, state: "draft",
+        payload: validateDemandPayload(payload), sourceDemandId: source.id, sourceOrder: { id: order.id, revision: order.revision },
+        recurringTemplateId: null, recurringBatch: null, evidence: command.evidence, submittedAt: null });
+      await context.store.orders.save({ kind: "demand", value }, 0);
+      return workflow.result(context, command.operationId, "save_demand", null, value.requesterUserId, [{ kind: "demand", value }]);
     });
   }
   /** 准备和普通提交共用真实草稿、地址和公开询价对象；只读不建立份额、询价或操作收据。 */

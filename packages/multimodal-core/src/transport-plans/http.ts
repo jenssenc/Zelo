@@ -2,11 +2,12 @@
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { CancelCommission, CargoLedger, ConfirmTransportPlan, EndCargoReservation, FreezeCargo, IssueCommission, PlanRecordKind, PlanRecordSchema, PlansPage,
-  PlansQuery, PlansReceiptSchema, ReceiveCargo, ReleaseCargoHold, ReserveCargo, RespondCommission, RestructureCargo, SaveCommission, SaveTransportDocumentDraft, SaveTransportPlan } from "./contracts";
+  ObserveReverseTransportPlan, PlansQuery, PlansReceiptLookup, PlansReceiptSchema, ReceiveCargo, ReleaseCargoHold, ReserveCargo, RespondCommission, RestructureCargo,
+  ReversePlanPreparation, SaveCommission, SaveReverseTransportPlan, SaveTransportDocumentDraft, SaveTransportPlan } from "./contracts";
 import { SupplierCommission, SupplierCommissionPage } from "./projections";
 import type { MultimodalTransportPlansService } from "./service";
 
-const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() }), business = { purpose: "business", startsNewBusiness: false } as const;
+const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() }).strict(), business = { purpose: "business", startsNewBusiness: false } as const;
 const read = { ...business, method: "GET", permission: "plans:read" } as const, write = { ...business, method: "POST", response: PlansReceiptSchema } as const;
 const semantic = "原事务和当前授权逐对象核验；节点版本、合同余量、货物守恒、双方接受和原事件须同时成立。计划草稿不预留资源，单证草稿不等于签发。";
 export const MULTIMODAL_PLANS_HTTP = {
@@ -15,6 +16,11 @@ export const MULTIMODAL_PLANS_HTTP = {
   plansLedger: { ...read, path: "enterprises/:enterpriseId/transport-orders/:id/cargo", params: owned, response: CargoLedger, summary: "核对原合同数量和互斥货物位置" },
   plansSave: { ...write, permission: "plans:manage", startsNewBusiness: true, path: "enterprises/:enterpriseId/transport-plans", params: enterprise, body: SaveTransportPlan.describe(semantic), summary: "保存计划版本及批次流草稿" },
   plansConfirm: { ...write, permission: "plans:confirm", startsNewBusiness: true, path: "enterprises/:enterpriseId/transport-plans/:id/confirm", params: owned, body: ConfirmTransportPlan, summary: "确认原计划版本，不代替委托或订舱" },
+  reversePlansPrepare: { ...read, write: false, path: "enterprises/:enterpriseId/reverse-transport-plan-sources/:id", params: owned, response: ReversePlanPreparation, summary: "沿实际接回及原客户决定准备逆向计划" },
+  reversePlansSave: { ...write, permission: "plans:manage", startsNewBusiness: true, path: "enterprises/:enterpriseId/reverse-transport-plans", params: enterprise, body: SaveReverseTransportPlan, summary: "保存原同批逆向计划草稿，不预留或移动货物" },
+  reversePlansConfirm: { ...write, permission: "plans:confirm", startsNewBusiness: true, path: "enterprises/:enterpriseId/reverse-transport-plans/:id/confirm", params: owned, body: ConfirmTransportPlan, summary: "按原确认路径及当前可用量确认逆向计划" },
+  reversePlansObserve: { ...read, method: "POST", purpose: "original_receipt", write: false, path: "enterprises/:enterpriseId/reverse-transport-plans/observe", params: enterprise,
+    body: ObserveReverseTransportPlan, response: PlansReceiptLookup, summary: "按完整原命令核对逆向计划唯一收据，不换号重做" },
   plansReceive: { ...write, permission: "plans:manage", path: "enterprises/:enterpriseId/cargo/receive", params: enterprise, body: ReceiveCargo, summary: "登记合同余量内的真实首接" },
   plansRestructure: { ...write, permission: "plans:manage", path: "enterprises/:enterpriseId/cargo/restructure", params: enterprise, body: RestructureCargo, summary: "同节点拆合批次并保留逐来源数量" },
   plansReserve: { ...write, permission: "plans:manage", startsNewBusiness: true, path: "enterprises/:enterpriseId/cargo/reserve", params: enterprise, body: ReserveCargo, summary: "预留实际在库且未冻结货物" },
@@ -42,6 +48,10 @@ export function createTransportPlansHttpHandlers(service: MultimodalTransportPla
     plansLedger: (principal: CorePrincipal, params: unknown) => { const scope = owned.parse(params); return service.ledger(principal, scope.enterpriseId, scope.id); },
     plansSave: (principal: CorePrincipal, params: unknown, body: unknown) => service.plans.save(principal, enterprise.parse(params).enterpriseId, SaveTransportPlan.parse(body)),
     plansConfirm: (principal: CorePrincipal, params: unknown, body: unknown) => { const scope = owned.parse(params); return service.plans.confirm(principal, scope.enterpriseId, scope.id, ConfirmTransportPlan.parse(body)); },
+    reversePlansPrepare: (principal: CorePrincipal, params: unknown) => { const scope = owned.parse(params); return service.reversePlans.prepare(principal, scope.enterpriseId, scope.id); },
+    reversePlansSave: (principal: CorePrincipal, params: unknown, body: unknown) => service.reversePlans.save(principal, enterprise.parse(params).enterpriseId, SaveReverseTransportPlan.parse(body)),
+    reversePlansConfirm: (principal: CorePrincipal, params: unknown, body: unknown) => { const scope = owned.parse(params); return service.reversePlans.confirm(principal, scope.enterpriseId, scope.id, ConfirmTransportPlan.parse(body)); },
+    reversePlansObserve: (principal: CorePrincipal, params: unknown, body: unknown) => service.reversePlans.observe(principal, enterprise.parse(params).enterpriseId, ObserveReverseTransportPlan.parse(body)),
     plansReceive: (principal: CorePrincipal, params: unknown, body: unknown) => service.cargo.receive(principal, enterprise.parse(params).enterpriseId, ReceiveCargo.parse(body)),
     plansRestructure: (principal: CorePrincipal, params: unknown, body: unknown) => service.cargo.restructure(principal, enterprise.parse(params).enterpriseId, RestructureCargo.parse(body)),
     plansReserve: (principal: CorePrincipal, params: unknown, body: unknown) => service.cargo.reserve(principal, enterprise.parse(params).enterpriseId, ReserveCargo.parse(body)),

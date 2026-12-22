@@ -10,7 +10,7 @@ import { BenefitPreviewSchema } from "../benefits/contracts";
 import { assertMeasuredBenefitAllocation } from "../benefits/measured-allocation";
 import { FinancialProjectSnapshot } from "./contracts";
 import { BusinessReference, ChargeAdjustmentCommand, ChargeAdjustmentSchema, ChargeDetailSchema, ChargeSchema, DecideCharge, FeeSourceReference, LegalPartySnapshot, PrepareCharge, RecognizeRevenue, RefreshCharge, ReverseRevenue,
-  RevenueRecognitionSchema, SetDeductibleTax, SettlementQuery, TradeLinkSchema, type Charge } from "./contracts";
+  ChargeDueSchema, RevenueRecognitionSchema, SetDeductibleTax, SettlementQuery, TradeLinkSchema, type Charge } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
 import { chargeAmounts, chargeBalance, isNoReceivableCharge, moneyCents, requireBalancedAmounts, requirePositiveAmount, revenueNet, settlementConflict } from "./ledger";
 import type { SettlementAdjustmentFact, SettlementFeeFact } from "./ports";
@@ -21,12 +21,20 @@ import { readSettlementScopeIn } from "./list-scope/service";
 import { assertClaimChargeAuthority, assertClaimChargeIdentity, claimParties } from "./claim-finance/authority";
 import { statementChargeCapacity } from "./statement-amounts";
 import { assertChargeQuantityChangeIn, assertLatestFixedTotalRetentionIn, readChargeQuantityChangesIn, validRetainedFixedTotals } from "./charge-quantity-changes";
+import { assertChargeDue, chargeDueInstant, createChargeCollectionReaderIn, readChargeDue } from "./charge-due";
 
 function verifiedAdjustmentSourceId(tenantId: string, enterpriseId: string, chargeId: string, reference: string) {
   const digest = createHash("sha256").update(JSON.stringify(["settlement-charge-adjustment-v1", tenantId, enterpriseId, chargeId, reference])).digest("hex");
   return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
 }
 const recordedFixedTotal = (charge: Charge) => charge.contractPricing?.kind === "fixed_total" ? charge.contractPricing.revisedTotal : undefined;
+
+/** 同一交易的两方可以使用各自的目录编号，法律主体、原收费行和成交价税必须相同。 */
+export function tradeFingerprint(source: Pick<SettlementFeeFact, "tradeId" | "seller" | "buyer" | "source" | "amounts">) {
+  const identity = (value: LegalPartySnapshot) => ({ kind: value.kind, legalName: value.legalName, registrationCode: value.registrationCode, enterpriseId: value.enterpriseId });
+  return createHash("sha256").update(JSON.stringify({ id: source.tradeId, seller: identity(source.seller), buyer: identity(source.buyer),
+    source: source.source, amounts: source.amounts, currency: "CNY" })).digest("hex");
+}
 
 export class SettlementChargeService {
   constructor(private readonly runner: SettlementContextRunner) {}
@@ -50,14 +58,27 @@ export class SettlementChargeService {
       allocations = await repository.allocations(context.enterprise.id, { chargeId: id });
     const refunds = (await Promise.all([...new Set(allocations.map(value => value.movementId))].map(movementId => repository.movementRefunds(context.enterprise.id, movementId)))).flat();
     const statementCapacity = statementChargeCapacity(charge, adjustments, await repository.statementsForCharge(context.enterprise.id, id));
-    return ChargeDetailSchema.parse({ charge, adjustments, revenues, allocations, balance: chargeBalance(charge, adjustments, revenues, allocations, refunds), statementCapacity });
+    return ChargeDetailSchema.parse({ charge, due: await readChargeDue(repository, charge), adjustments, revenues, allocations,
+      balance: chargeBalance(charge, adjustments, revenues, allocations, refunds), statementCapacity });
+  }
+  private async observedDetailIn(context: SettlementContext, id: string) {
+    const detail = await this.detailIn(context, id);
+    await assertChargeDetailRead(context, this.runner.sources, detail);
+    const reader = createChargeCollectionReaderIn(context, this.runner.sources, this.runner.clock().toISOString());
+    const collection = await reader.review(detail.charge, detail.balance, detail.due?.dueAt ?? detail.charge.dueAt);
+    return ChargeDetailSchema.parse({ ...detail, collection });
   }
   get(principal: CorePrincipal, enterpriseId: string, id: string) {
     return this.runner.read(principal, enterpriseId, async context => {
-      const detail = await this.detailIn(context, id); await assertChargeDetailRead(context, this.runner.sources, detail);
+      const detail = await this.observedDetailIn(context, id);
       const quantityChanges = await readChargeQuantityChangesIn(context, detail.charge, detail.adjustments);
       return quantityChanges ? ChargeDetailSchema.parse({ ...detail, quantityChanges }) : detail;
     });
+  }
+  /** 原通知参加者只消费经当前原费用复权且依旧到期可收的事实。 */
+  async collectionIn(context: SettlementContext, id: string) {
+    await this.runner.authorize(context, "settlements:read");
+    return (await this.observedDetailIn(context, id)).collection ?? null;
   }
   private async source(context: SettlementContext, source: FeeSourceReference, revisedFixedTotal?: RevisedFixedTotal) {
     if (!this.runner.sources.fee) settlementConflict("尚未接入原订单、服务或索赔的实际费用依据");
@@ -67,10 +88,9 @@ export class SettlementChargeService {
       && Id.safeParse(cancelled.basisId).success && Id.safeParse(cancelled.approvalId).success && fact.amountAuthority === "verified_external" && fact.business.kind === "transport"
       && !fact.contractEffective && !fact.contractPricing && !fact.claim && fact.benefits === null
       && Date.parse(fact.occurredAt) <= Date.parse(cancelled.cancellation.effectiveAt);
-
     if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== context.enterprise.id || fact.source.kind !== source.kind || fact.source.id !== source.id || fact.source.lineId !== source.lineId
       || (cancelled ? !continuingLiability : !fact.contractEffective)) settlementConflict("未取得当前企业真实生效交易及实际计费依据");
-    const parsed = fact!; BillingTotals.parse(parsed.amounts); requireBalancedAmounts(parsed.amounts);
+    const parsed = fact!; requireBalancedAmounts(parsed.amounts);
     const billing = BillingCalculatedLine.parse(parsed.billing);
     const benefits = parsed.benefits === null ? null : BenefitPreviewSchema.parse(parsed.benefits);
     const contractPricing = parsed.contractPricing ? ContractChargePricing.parse(parsed.contractPricing) : undefined;
@@ -144,9 +164,7 @@ export class SettlementChargeService {
       sourceFingerprint: this.fingerprint(source), occurredAt: source.occurredAt, dueAt: source.dueAt };
   }
   private async confirmTrade(context: SettlementContext, source: SettlementFeeFact) {
-    const identity = (value: LegalPartySnapshot) => ({ kind: value.kind, legalName: value.legalName, registrationCode: value.registrationCode, enterpriseId: value.enterpriseId });
-    const fingerprint = createHash("sha256").update(JSON.stringify({ id: source.tradeId, seller: identity(source.seller), buyer: identity(source.buyer),
-      source: source.source, amounts: source.amounts, currency: "CNY" })).digest("hex");
+    const fingerprint = tradeFingerprint(source);
     const previous = await context.store.settlements.trade(source.tradeId);
     if (previous && previous.fingerprint !== fingerprint) settlementConflict("同一交易双方事实或价税不一致，请核原委托确认");
     if (!previous) await context.store.settlements.saveTrade(TradeLinkSchema.parse({ id: source.tradeId, tenantId: context.access.tenantId,
@@ -222,6 +240,21 @@ export class SettlementChargeService {
         if (!validRetainedFixedTotals(value)) return settlementConflict("本次双方核价时间或原财务版本不符");
         await repository.saveCharge(value, previous.revision);
         const result = { kind: "charge" as const, value, adjustment: null, evidence: parsed.evidence };
+        await assertSettlementReceiptAuthority(context, this.runner.sources, result);
+        await this.runner.authorize(await this.runner.context(context.store, context.access, enterpriseId), "settlements:confirm", true);
+        return result;
+      }
+      if (parsed.decision === "confirm_due") {
+        if (previous.state !== "confirmed" || previous.dueAt !== null || previous.source.kind === "claim")
+          return settlementConflict("只可补充原到期待核的已确认普通费用；已约定期限和理赔继续沿原合同或理赔办理");
+        const repository = context.store.settlements, preceding = (await readChargeDue(repository, previous)) ?? undefined;
+        this.runner.expected(preceding, parsed.expectedDueRevision);
+        if (preceding && parsed.basis.kind !== "bilateral_confirmation") return settlementConflict("更正已核期限须有新的双方确认依据");
+        const value = ChargeDueSchema.parse({ ...this.runner.stamp(context), revision: (preceding?.revision ?? 0) + 1, chargeId: previous.id, chargeRevision: previous.revision,
+          tradeId: previous.tradeId, previousId: preceding?.id ?? null, dueAt: chargeDueInstant(parsed.basis), basis: parsed.basis, evidence: parsed.evidence });
+        assertChargeDue(previous, value);
+        await repository.appendChargeDue(value);
+        const result = { kind: "charge_due" as const, value };
         await assertSettlementReceiptAuthority(context, this.runner.sources, result);
         await this.runner.authorize(await this.runner.context(context.store, context.access, enterpriseId), "settlements:confirm", true);
         return result;
@@ -302,6 +335,7 @@ export class SettlementChargeService {
       // 新税额须由原抵扣确认动作重新核定；原收据仍保留调整前的税务依据。
       const value = ChargeSchema.parse({ ...previous, ...this.runner.stamp(context, previous),
         ...(taxBasisChanged ? { deductibleTax: null, taxEvidence: null } : {}) }); await context.store.settlements.saveCharge(value, previous.revision);
+      if (value.direction === "receivable" && adjustment.kind === "credit") context.postedChargeCreditId = adjustment.id;
       return { kind: "charge", value, adjustment, evidence: parsed.evidence };
     });
   }
@@ -312,8 +346,20 @@ export class SettlementChargeService {
       if (previous.state !== "confirmed" || previous.direction !== "payable") settlementConflict("仅采购实际费用需要确认成本抵扣税额");
       const amounts = chargeAmounts(previous, await context.store.settlements.adjustments(enterpriseId, id));
       if (moneyCents(parsed.deductibleTax) > moneyCents(amounts.tax)) settlementConflict("可抵扣税额不能超过原业务税额");
+      let deductionBasis;
+      if (parsed.invoiceEvidence) {
+        const read = this.runner.sources.deductibleInvoice;
+        if (!read) return settlementConflict("原来票抵扣核对尚未接入");
+        const original = await read(context, previous, parsed.invoiceEvidence);
+        if (original.tenantId !== previous.tenantId || original.enterpriseId !== enterpriseId || original.chargeId !== id
+          || original.chargeRevision !== previous.revision) return settlementConflict("所选票据依据与当前原应付费用不一致");
+        const matchedTaxLimit = SetDeductibleTax.shape.deductibleTax.parse(original.matchedTaxLimit);
+        if (moneyCents(parsed.deductibleTax) > moneyCents(matchedTaxLimit)) return settlementConflict("核准抵扣额超过所选来票在本费用的有效匹配税额");
+        deductionBasis = { references: parsed.invoiceEvidence, matchedTaxLimit };
+      }
       const value = ChargeSchema.parse({ ...previous, ...this.runner.stamp(context, previous), deductibleTax: parsed.deductibleTax, taxEvidence: parsed.evidence });
-      await context.store.settlements.saveCharge(value, previous.revision); return { kind: "charge", value, adjustment: null, evidence: parsed.evidence };
+      await context.store.settlements.saveCharge(value, previous.revision);
+      return { kind: "charge", value, adjustment: null, evidence: parsed.evidence, ...(deductionBasis ? { deductionBasis } : {}) };
     });
   }
   recognize(principal: CorePrincipal, enterpriseId: string, input: unknown) {

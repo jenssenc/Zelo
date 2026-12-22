@@ -4,7 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict } from "../transport-plans/rules";
-import { HandoversReceiptSchema, type Handover, type HandoverPermission, type HandoverRecord, type HandoverRecordKind, type HandoverRecordOf, type HandoversReceipt } from "./contracts";
+import { handoverMatchesReceiptOrder, HandoversReceiptSchema, type Handover, type HandoverPermission, type HandoverRecord, type HandoverRecordKind, type HandoverRecordOf, type HandoversReceipt } from "./contracts";
 import type { HandoverEvent, HandoversContext, HandoversDependencies, HandoversExecution } from "./ports";
 import { ProjectTransferSnapshot, type ProjectExecutionReference } from "../transport-plans/project-execution-contracts";
 import { ReverseTransferSnapshot } from "../transport-plans/reverse-execution-contracts";
@@ -15,6 +15,8 @@ import { projectCargoBalances } from "../transport-plans/project-rules";
 import { cargoBalances } from "../transport-plans/rules";
 import { assertPickupHandoverReadIn } from "./pickup-context";
 import { assertProjectPickupReadIn } from "./project-pickup-context";
+import { sameSharedBoxArrival } from "./whole-box-contracts";
+import { legacyDirectBoxFlowIn } from "./direct-box-transfer";
 
 export function handoverDenied(message: string): never { throw new MultimodalError("denied", message); }
 /** 原交接保存与同号读取共用原指纹；不改变已有主体、企业、权限、动作或字段顺序。 */
@@ -197,16 +199,19 @@ export class HandoversWorkflow {
         handoverDenied("原交接的存储或直接过驳依据不完整");
       if (direct) {
         const target = await context.store.waybills.version("waybill", direct.waybillId, direct.revision);
-        if (!transfer || reverse || record.value.receiverPartyId || !target || target.tenantId !== task.waybill.tenantId
+        if (reverse || record.value.receiverPartyId || !target || target.tenantId !== task.waybill.tenantId
           || target.state !== "draft" || target.id === task.waybill.id || target.id !== direct.waybillId || target.revision !== direct.revision
-          || target.orderId !== transfer.receiver.orderId || target.operatorEnterpriseId !== record.value.receiverEnterpriseId
+          || target.operatorEnterpriseId !== record.value.receiverEnterpriseId
           || target.sender.node?.id !== record.value.node.id || target.sender.node?.version !== record.value.node.version
-          || JSON.stringify(target.projectExecution) !== JSON.stringify(transfer.receiver)) handoverDenied("原直接过驳缺少下段运单的准确受权版本");
+          || (transfer ? target.orderId !== transfer.receiver.orderId || JSON.stringify(target.projectExecution) !== JSON.stringify(transfer.receiver)
+            : !record.value.wholeBoxTransfer || target.commissionId !== record.value.receiverCommissionId
+              || !await legacyDirectBoxFlowIn(context, task.waybill, target))) handoverDenied("原直接过驳缺少下段运单的准确受权版本");
         if (directResult) {
           const loaded = await context.store.waybills.version("waybill", direct.waybillId, directResult.waybillRevision);
           if (!loaded || loaded.tenantId !== task.waybill.tenantId || loaded.state !== "loaded" || loaded.orderId !== target!.orderId
             || directResult.waybillRevision !== direct.revision + 1 || loaded.directLoad?.operationId !== directResult.operationId
-            || !loaded.directLoad.handovers.some(value => value.id === record.value.id && value.revision === record.value.revision))
+            || !loaded.directLoad.handovers.some(value => value.id === record.value.id && value.revision === record.value.revision)
+            || !transfer && !loaded.directLoad.wholeBoxes?.length)
             handoverDenied("原过驳确认不可脱离本次已实装运单版本");
         }
       }
@@ -229,11 +234,37 @@ export class HandoversWorkflow {
   }
   async assertReceipt(context: HandoversContext, receipt: HandoversReceipt) {
     if (receipt.tenantId !== context.access.tenantId) handoverDenied("原交接收据范围不符");
+    if (receipt.sharedBox) return this.assertSharedBoxReceipt(context, receipt);
     for (const reference of receipt.records) {
       const record = await this.get(context, reference.kind, reference.id), version = await context.store.handovers.version(reference.kind, reference.id, reference.revision);
       if (!version || version.tenantId !== receipt.tenantId || version.state !== reference.state || version.orderId !== receipt.orderId || record.orderId !== receipt.orderId
         || version.enterpriseId !== record.enterpriseId || version.operatorEnterpriseId !== record.operatorEnterpriseId) handoverDenied("原交接收据的准确版本或订单不符");
       await this.assertReadIn(context, { kind: reference.kind, value: record } as HandoverRecord, receipt.enterpriseId);
+    }
+  }
+  private async assertSharedBoxReceipt(context: HandoversContext, receipt: HandoversReceipt) {
+    const { records } = receipt, ids = new Set(records.map(row => row.id)), waybills = new Set<string>();
+    if (receipt.action !== "confirm_handover" || !receipt.orderId || records.length < 4 || records.length % 2 !== 0 || records.length !== ids.size)
+      return handoverDenied("共同整箱原收据不完整");
+    for (let index = 0; index < records.length; index += 2) {
+      const ref = records[index], stored = records[index + 1];
+      if (ref.kind !== "handover" || ref.state !== "confirmed" || stored.kind !== "stay" || stored.state !== "received")
+        return handoverDenied("共同整箱须保留每票交接和实收原版本");
+      const history = await context.store.handovers.version("handover", ref.id, ref.revision), stay = await context.store.handovers.version("stay", stored.id, stored.revision);
+      const current = await this.get(context, "handover", ref.id), currentStay = await this.get(context, "stay", stored.id);
+      if (!history || !stay || history.id !== ref.id || history.revision !== ref.revision || stay.id !== stored.id || stay.revision !== stored.revision
+        || history.tenantId !== receipt.tenantId || stay.tenantId !== receipt.tenantId || (!index && history.orderId !== receipt.orderId)
+        || !handoverMatchesReceiptOrder(receipt, history) || !sameSharedBoxArrival(receipt.sharedBox, stay.sharedBox)
+        || history.stationStayId !== stay.id || stay.handoverId !== history.id || stay.state !== stored.state
+        || stay.orderId !== history.orderId || stay.waybillId !== history.waybillId || stay.operatorEnterpriseId !== receipt.enterpriseId || waybills.has(history.waybillId)
+        || current.orderId !== history.orderId || current.waybillId !== history.waybillId || current.stationStayId !== stay.id
+        || current.enterpriseId !== history.enterpriseId || current.operatorEnterpriseId !== history.operatorEnterpriseId
+        || current.receiverEnterpriseId !== receipt.enterpriseId || currentStay.orderId !== stay.orderId || currentStay.waybillId !== stay.waybillId
+        || currentStay.enterpriseId !== stay.enterpriseId || currentStay.operatorEnterpriseId !== stay.operatorEnterpriseId)
+        return handoverDenied("共同整箱原收据的准确关系、版本或企业不符");
+      await this.assertReadIn(context, { kind: "handover", value: current }, receipt.enterpriseId);
+      await this.assertReadIn(context, { kind: "stay", value: currentStay }, receipt.enterpriseId);
+      waybills.add(history.waybillId);
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: HandoverPermission, action: HandoversReceipt["action"], target: string | null,

@@ -3,7 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { z } from "zod";
 import { Id, MultimodalError } from "../contracts";
 import { moneyCents, requireBalancedAmounts, signedMoney } from "../settlements/ledger";
-import { InvoiceBookSchema, InvoiceCorrectionSchema, InvoiceRequestSchema, ResolveInvoiceCorrection, SaveInvoiceCorrectionRequest,
+import { InvoiceBookSchema, InvoiceCorrectionSchema, InvoiceRequestSchema, redInformationSettled, ResolveInvoiceCorrection, SaveInvoiceCorrectionRequest,
   type InvoiceBook, type InvoiceDocument, type InvoiceRequest } from "./contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
 import { invoiceBookDocument } from "./documents";
@@ -87,6 +87,7 @@ export class InvoiceCorrectionService {
       const request = red!.requestId ? await repository.request(enterpriseId, red!.requestId) : undefined;
       if (red!.requestId && (!request || request.purpose !== "correction" || request.colour !== "red" || !invoiceHeld(request)
         || request.documentId !== document!.id || !matchingHeader(request.header, document!.header))) invoiceConflict("该红票须核对同一原纠错申请占用、主体和真实结果，不能转接其他申请");
+      if (request && !redInformationSettled(request.redConfirmation)) invoiceConflict("请先核明原纠错申请的红字信息确认，真实红票及原占用继续保留");
       const lines: z.infer<typeof InvoiceCorrectionSchema>["lines"] = [];
       for (const originalLine of original.lines) {
         const actual = document!.lines.filter(line => line.originalDocumentId === original.id && line.originalLineId === originalLine.lineId);

@@ -1,13 +1,16 @@
 /** 货主票据消费MM02成员与原订单范围；申请只进入待审，下载记录必须对应公共文件真实完成收据。 */
 import { createHash } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id, MultimodalError } from "../contracts";
 import type { Party } from "../directory-contracts";
 import { BusinessReference } from "../settlements/contracts";
+import { moneyCents } from "../settlements/ledger";
 import { DecideInvoiceRequest, InvoiceAttachment, InvoiceBasisSchema, InvoiceEventSchema, InvoiceRequestSchema, SaveInvoiceRequest,
   type InvoiceAllocation, type InvoiceBasis, type InvoiceDocument, type InvoiceResult, type InvoiceRequest } from "./contracts";
-import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptSchema, CustomerInvoiceRequestSchema,
-  DecideCustomerInvoiceRequest, RecordCustomerInvoiceDownload, ReviseCustomerInvoiceRequest, SubmitCustomerInvoice,
+import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceMergeOption, CustomerInvoiceOptionsQuery, CustomerInvoiceOptionsSchema,
+  CustomerInvoiceReceiptSchema, CustomerInvoiceRequestSchema, CustomerInvoiceSelectionIds, DecideCustomerInvoiceRequest, RecordCustomerInvoiceDownload,
+  ReviseCustomerInvoiceRequest, SubmitCustomerInvoice, customerInvoiceOptionEligible,
   type CustomerInvoiceBook, type CustomerInvoiceHistoricalBlueSource } from "./customer-contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
 import type { InvoiceAccess, InvoiceStore, InvoiceStoredReceipt } from "./ports";
@@ -18,7 +21,7 @@ import { invoiceBookDocumentSource, invoiceBookMatchAt, invoiceBookMatchChain } 
 import { assertVerifiedInvoiceBasis } from "./basis";
 import { customerFinanceSource } from "../settlements/customer-source";
 import { readInvoiceDisputeQuotaIn, type InvoiceQuotaReadSources } from "./quota-read";
-type CustomerContext = InvoiceContext & { customer: Party };
+type CustomerContext = InvoiceContext & { customer: Party; memberRevision: number };
 const unavailable = (): never => { throw new MultimodalError("not_found", "当前客户票据资料不存在或不可见"); };
 export class InvoiceCustomerService {
   constructor(private readonly runner: InvoiceContextRunner, private readonly requests: InvoiceRequestService,
@@ -27,11 +30,19 @@ export class InvoiceCustomerService {
     Id.parse(enterpriseId); Id.parse(customerId);
     if (!access.invoicePermissions?.includes("invoices:self")) throw new MultimodalError("denied", "缺少当前客户票据权限");
     const enterprise = await store.find(enterpriseId), customer = await store.directory.party(enterpriseId, customerId);
-    if (!enterprise || enterprise.tenantId !== access.tenantId || !customer || customer.kind !== "customer" || customer.state === "deleted") unavailable();
-    const member = (await store.directory.customerMembers(enterpriseId, customerId)).find(value => value.userId === access.userId && value.active);
+    if (!enterprise || enterprise.id !== enterpriseId || enterprise.tenantId !== access.tenantId
+      || !customer || customer.id !== customerId || customer.tenantId !== access.tenantId || customer.enterpriseId !== enterpriseId
+      || customer.kind !== "customer" || customer.state === "deleted") unavailable();
+    const matches = (await store.directory.customerMembers(enterpriseId, customerId)).filter(value => value.userId === access.userId);
+    const member = matches.length === 1 && matches[0].enterpriseId === enterpriseId && matches[0].partyId === customerId
+      && matches[0].active ? matches[0] : undefined;
     if (!member || write && !["administrator", "finance"].includes(member.role)) throw new MultimodalError("denied", "当前客户成员或发票办理岗位未授权");
     if (write && !["active", "suspended"].includes(enterprise!.state)) invoiceConflict("企业尚未开通票据办理");
-    return { store, access, enterprise: enterprise!, customer: customer! };
+    return { store, access, enterprise: enterprise!, customer: customer!, memberRevision: member.revision };
+  }
+  private async assertCurrentMember(context: CustomerContext) {
+    const current = await this.context(context.store, context.access, context.enterprise.id, context.customer.id);
+    if (current.memberRevision !== context.memberRevision) unavailable();
   }
   private async business(context: CustomerContext, business: BusinessReference, optional = false) {
     BusinessReference.parse(business);
@@ -161,7 +172,12 @@ export class InvoiceCustomerService {
   }
   private read<Result>(principal: CorePrincipal, enterpriseId: string, customerId: string, work: (context: CustomerContext) => Promise<Result>) {
     if (principal.audience !== "client") throw new MultimodalError("denied", "此入口仅供原客户身份读取");
-    return this.runner.execution.run({ principal, permission: "invoices:self", purpose: "business" }, async (store, access) => work(await this.context(store, access, enterpriseId, customerId)));
+    return this.runner.execution.run({ principal, permission: "invoices:self", purpose: "business" }, async (store, access) => {
+      const context = await this.context(store, access, enterpriseId, customerId);
+      const result = await work(context);
+      await this.assertCurrentMember(context);
+      return result;
+    });
   }
   businessInvoices(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown) {
     const business = BusinessReference.parse(input);
@@ -180,24 +196,78 @@ export class InvoiceCustomerService {
     });
   }
   getRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string) { return this.read(principal, enterpriseId, customerId, async context => (await this.request(context, id))!); }
+  private async option(context: CustomerContext, chargeId: string) {
+    const enterpriseId = context.enterprise.id;
+    const basis = await this.runner.basis(context, chargeId), facts = await this.runner.facts(context, chargeId);
+    const source = await this.basisSource(context, basis);
+    const matches = (await Promise.all(facts.books.map(book => context.store.invoices.matches(enterpriseId, book.id)))).flat();
+    const quota = await readInvoiceDisputeQuotaIn(context,
+      invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations), this.quotaSources);
+    const row = { chargeId, serviceName: basis.serviceName, header: basis.header, ...source, quota,
+      quotaSource: customerFinanceSource({ basis: [{ id: source.sourceVersion, updatedAt: source.sourceUpdatedAt }],
+        requests: facts.requests, books: facts.books, matches, observations: facts.observations,
+        // 原争议源只有指纹，不能以票据更新时间冒充其发生时间。
+        dispute: quota.dispute ? [{ id: quota.dispute.sourceFingerprint, updatedAt: null }] : [] }) };
+    return { basis, row, selectionFingerprint: requestFingerprint({ basis, quota, source: row.quotaSource }) };
+  }
+  private async mergeOptions(context: CustomerContext, business: BusinessReference, anchorId: string, selectedIds: string[], after?: string) {
+    const enterpriseId = context.enterprise.id, customerId = context.customer.id;
+    const anchor = (await this.charge(context, anchorId))!;
+    if (anchor.business.id !== business.id || anchor.business.kind !== business.kind) return unavailable();
+    const anchorOption = await this.option(context, anchor.id), header = JSON.stringify(anchorOption.basis.header);
+    const anchorRow = CustomerInvoiceMergeOption.parse({ ...anchorOption.row, selectionFingerprint: anchorOption.selectionFingerprint,
+      business: anchor.business, chargeName: anchor.chargeName });
+    const sameHeader = (value: Awaited<ReturnType<InvoiceCustomerService["option"]>>) => JSON.stringify(value.basis.header) === header;
+    const selected = [anchorRow], excluded = new Set(selectedIds);
+    for (const id of selectedIds.slice(1)) {
+      const charge = (await this.charge(context, id))!, value = await this.option(context, id);
+      if (!sameHeader(value)) return invoiceConflict("原选费用的销购主体、票种或渠道条件已变化，请重新选择");
+      selected.push(CustomerInvoiceMergeOption.parse({ ...value.row, selectionFingerprint: value.selectionFingerprint,
+        business: charge.business, chargeName: charge.chargeName }));
+    }
+    const candidates: typeof selected = [];
+    const repository = context.store.settlements;
+    let cursor = after;
+    // 游标来自已显示的获权费用；未授权、无有效开票依据或抬头不合的原行不计入页数。
+    while (candidates.length <= 20) {
+      const ids = await repository.scanCustomerReceivableIds(enterpriseId, customerId, cursor, 100);
+      for (const id of ids) {
+        Id.parse(id);
+        if (cursor && id <= cursor) return invoiceConflict("原费用候选顺序不符");
+        cursor = id;
+        if (excluded.has(id)) continue;
+        try {
+          const charge = await this.charge(context, id, true);
+          if (!charge) continue;
+          const value = await this.option(context, id);
+          if (!sameHeader(value) || !customerInvoiceOptionEligible(value.row)) continue;
+          candidates.push(CustomerInvoiceMergeOption.parse({ ...value.row, selectionFingerprint: value.selectionFingerprint,
+            business: charge.business, chargeName: charge.chargeName }));
+          if (candidates.length > 20) break;
+        } catch (error) {
+          if (!(error instanceof MultimodalError && ["not_found", "denied", "state_conflict", "revision_conflict"].includes(error.code))) throw error;
+        }
+      }
+      if (ids.length < 100) break;
+    }
+    await this.context(context.store, context.access, enterpriseId, customerId);
+    for (const row of [...selected, ...candidates]) await this.business(context, row.business);
+    return { anchorId, selected, nextAfter: candidates.length > 20 ? candidates[19].chargeId : null, candidates: candidates.slice(0, 20) };
+  }
   options(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown) {
-    const business = BusinessReference.parse(input);
+    const query = CustomerInvoiceOptionsQuery.parse(input), business = BusinessReference.parse({ kind: query.kind, id: query.id });
+    const selectedIds = query.selected ? CustomerInvoiceSelectionIds.parse(query.selected.split(",")) : query.mergeAnchorId ? [query.mergeAnchorId] : [];
+    if (query.mergeAnchorId ? selectedIds[0] !== query.mergeAnchorId || new Set(selectedIds).size !== selectedIds.length : query.after || query.selected)
+      return invoiceConflict("合票候选须从本合同的原费用开始，并且不能重复选择");
     return this.read(principal, enterpriseId, customerId, async context => {
-      await this.business(context, business); const charges = [];
+      await this.business(context, business);
+      if (query.mergeAnchorId) return CustomerInvoiceOptionsSchema.parse({ enterpriseId, customerId, business, charges: [],
+        merge: await this.mergeOptions(context, business, query.mergeAnchorId, selectedIds, query.after) });
+      const charges = [];
       for (const candidate of await context.store.settlements.businessCharges(enterpriseId, business)) {
         if (candidate.direction !== "receivable" || candidate.counterpartyId !== customerId || candidate.state !== "confirmed") continue;
         await this.charge(context, candidate.id);
-        const basis = await this.runner.basis(context, candidate.id), facts = await this.runner.facts(context, candidate.id);
-        const source = await this.basisSource(context, basis);
-        const matches = (await Promise.all(facts.books.map(book => context.store.invoices.matches(enterpriseId, book.id)))).flat();
-        const quota = await readInvoiceDisputeQuotaIn(context,
-          invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations), this.quotaSources);
-        charges.push({ chargeId: candidate.id, serviceName: basis.serviceName, header: basis.header, ...source,
-          quota,
-          quotaSource: customerFinanceSource({ basis: [{ id: source.sourceVersion, updatedAt: source.sourceUpdatedAt }],
-            requests: facts.requests, books: facts.books, matches, observations: facts.observations,
-            // 原争议源只有指纹，不能以票据更新时间冒充其发生时间。
-            dispute: quota.dispute ? [{ id: quota.dispute.sourceFingerprint, updatedAt: null }] : [] }) });
+        charges.push((await this.option(context, candidate.id)).row);
       }
       return CustomerInvoiceOptionsSchema.parse({ enterpriseId, customerId, business, charges });
     });
@@ -208,12 +278,14 @@ export class InvoiceCustomerService {
     const result = decodeInvoiceResult(receipt.invoice, context.access.tenantId, context.enterprise.id);
     if (result?.kind === "request") {
       await this.request(context, result.value.id); await this.requestView(context, result.value);
+      await this.assertCurrentMember(context);
       return CustomerInvoiceReceiptSchema.parse({ operationId: receipt.operationId, enterpriseId: context.enterprise.id, customerId: context.customer.id,
         kind: "request", recordId: result.value.id, bookId: null, revision: result.value.revision, sourceUpdatedAt: result.value.updatedAt, state: result.value.state,
         chargeIds: [...new Set(result.value.lines.map(line => line.chargeId))] });
     }
     if (result?.kind === "event" && result.value.kind === "download" && result.value.createdBy === context.access.userId) {
       await this.book(context, result.book.id);
+      await this.assertCurrentMember(context);
       return CustomerInvoiceReceiptSchema.parse({ operationId: receipt.operationId, enterpriseId: context.enterprise.id, customerId: context.customer.id,
         kind: "download", recordId: result.value.id, bookId: result.book.id, revision: result.value.revision, sourceUpdatedAt: result.value.updatedAt, state: result.value.outcome });
     }
@@ -263,8 +335,17 @@ export class InvoiceCustomerService {
   private createRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown, submit: boolean) {
     const parsed = SubmitCustomerInvoice.parse(input);
     return this.change(principal, enterpriseId, customerId, submit ? "customer-invoice-submit" : "customer-invoice-draft", parsed, true, async context => {
-      for (const line of parsed.lines) await this.charge(context, line.chargeId);
-      const command = SaveInvoiceRequest.parse({ ...parsed, expectedRevision: 0, colour: "blue", lines: parsed.lines.map(line => ({ ...line, originalAllocationId: null })) });
+      const reviewSelection = parsed.lines.some(line => line.selectionFingerprint !== undefined);
+      for (const line of parsed.lines) {
+        await this.charge(context, line.chargeId);
+        if (!reviewSelection) continue;
+        const current = await this.option(context, line.chargeId);
+        if (line.selectionFingerprint !== current.selectionFingerprint) return invoiceConflict("开票依据或可用额度已变化，请刷新后重新核对本次选择");
+        if (!customerInvoiceOptionEligible(current.row) || moneyCents(line.amounts.gross) > moneyCents(current.row.quota.dispute!.availableGross))
+          return invoiceConflict("本次申请金额超过原费用无争议可开额度");
+      }
+      const command = SaveInvoiceRequest.parse({ ...parsed, expectedRevision: 0, colour: "blue",
+        lines: parsed.lines.map(({ chargeId, amounts }) => ({ chargeId, amounts, originalAllocationId: null })) });
       // 客户直接参加原申请事务，也须经过与企业入口相同的争议额度门槛。
       await this.runner.sources.changes?.beforeIn?.(context, { permission: "invoices:self", action: "invoice-request-save", input: command });
       const prepared = await this.requests.saveIn(context, command);

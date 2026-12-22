@@ -3,10 +3,11 @@ import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, MapPin, Phone, User } from "lucide-react";
 import { CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { CardBadge, CardFacts, CardSection, DataTableText, FormSection, RecordDetailLayout, RecordFacts, SearchField, type ListCard } from "@rental-os/platform-admin/ui";
+import { CardBadge, CardFacts, CardSection, DataTableText, FormSection, ListSection, RecordDetailLayout, RecordDetailStack, RecordFacts, SearchField, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import type { z } from "zod";
-import { AddressBookCatalog, AddressBookReference, AddressDetail, AddressFields, AddressPage, type AddressPurpose, type AddressSummary } from "../../src/customer-profile/contracts";
+import { BookDirectoryPage, AddressBookReference, AddressDetail, AddressFields, AddressPage, type AddressPurpose, type AddressSummary } from "../../src/customer-profile/contracts";
+import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 import { useMultimodalListState } from "../transport-resources/shared";
 import {
   ShortCode, shortAt, CardMetaList,
@@ -22,27 +23,21 @@ import {
 import { destination, options, permit, ProfileFeedback, purposeLabels, useProfileNavigation, useProfileOperation } from "./shared";
 const organization = (params: Record<string, string>) => AddressBookReference.options[1].parse({ kind: "customer", enterpriseId: params.enterpriseId, customerId: params.customerId });
 const queryFor = (book: { enterpriseId: string; customerId: string }) => ({ kind: "customer", enterpriseId: book.enterpriseId, customerId: book.customerId });
-type DirectoryBook = Omit<z.infer<typeof AddressBookCatalog>["books"][number], "reference"> & {
-  reference: z.infer<typeof AddressBookReference.options[1]>;
-};
-// 服务端目录标签按客户和服务企业组成。名称本身含分隔符时保留原文，不猜测隶属关系。
-function directoryNames(label: string) {
-  const parts = label.split(" · ");
-  return parts.length === 2 && label.length < 191 ? parts : [label, "见完整名称"];
-}
+type DirectoryBook = z.infer<typeof BookDirectoryPage>["rows"][number];
 export function AddressBooksPage() {
+  return <EnterpriseBusinessEntry pageId="customer-address-books" render={id=><Directory enterpriseId={id}/>}>
+    <Directory/>
+  </EnterpriseBusinessEntry>;
+}
+function Directory({enterpriseId}:{enterpriseId?:string}) {
   const { request, queryKey } = useCoreRequest(), { navigate } = useProfileNavigation();
-  const [filters, setFilters] = useMultimodalListState(queryKey, "address-directory", { search: "", access: undefined as string | undefined, offset: 0, limit: 20 });
-  const { search, offset, limit } = filters, key = [...queryKey, "address-books"];
-  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => AddressBookCatalog.parse(await request("/profile/address-books", { signal })),
-    // The catalog is a complete authorized directory (bounded by its contract), not one server page.
-    select: catalog => {
-      const needle = search.trim().toLocaleLowerCase();
-      const rows = catalog.books.filter((book): book is DirectoryBook => book.reference.kind === "customer"
-        && (!filters.access || book.canManage === (filters.access === "edit"))
-        && (!needle || book.label.toLocaleLowerCase().includes(needle)));
-      return { rows: rows.slice(offset, offset + limit), total: rows.length };
-    } });
+  const [filters, setFilters] = useMultimodalListState([...queryKey,enterpriseId??"platform"], "address-directory", { search: "", access: undefined as string | undefined, offset: 0, limit: 20 });
+  const { search, offset, limit } = filters, key = [...queryKey, "address-books",enterpriseId,filters];
+  const query = useQuery({ queryKey: key,gcTime:0,refetchOnMount:"always",meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const data=BookDirectoryPage.parse(await request("/profile/address-directory",{signal,params:{...filters,enterpriseId}}));
+    if(enterpriseId && data.rows.some(r=>r.reference.enterpriseId!==enterpriseId))throw new Error("地址簿与当前任职企业不符");
+    return data;
+  }});
   const bookCardView: ListCard<DirectoryBook> & { defaultView: "list" } = {
     defaultView: "list",
     kind: "location",
@@ -79,9 +74,9 @@ export function AddressBooksPage() {
         <Select aria-label="地址簿权限" allowClear placeholder="全部权限" value={filters.access}
           options={options({ edit: "可维护", read: "只读" })} onChange={access => setFilters({ ...filters, access, offset: 0 })} /></>}
       columns={[
-        { title: "客户名称", key: "customer", ...columnRole.primary(206), render: (_, row) => <DataTableText primary={directoryNames(row.label)[0]} /> },
+        { title: "客户名称", key: "customer", ...columnRole.primary(206), render: (_, row) => <DataTableText primary={row.customerName} /> },
         { title: "客户档案号", key: "customerCode", ...columnRole.code(148), render: (_, row) => <ShortCode value={row.reference.customerId} /> },
-        { title: "服务企业", key: "enterprise", ...columnRole.text(210), render: (_, row) => <DataTableText primary={directoryNames(row.label)[1]} secondary={<ShortCode value={row.reference.enterpriseId} />} /> },
+        { title: "服务企业", key: "enterprise", ...columnRole.text(210), render: (_, row) => <DataTableText primary={row.enterpriseName} secondary={<ShortCode value={row.reference.enterpriseId} />} /> },
         { title: "访问范围", key: "access", ...columnRole.status(108), render: (_, row) => <StatusPill tone={row.canManage ? "success" : "neutral"}>{row.canManage ? "可维护" : "只读"}</StatusPill> },
         { title: "操作", ...columnRole.actions(112), render: (_, row) => <RowActions><RowAction onClick={() => navigate("customer-addresses", {
           enterpriseId: row.reference.enterpriseId, customerId: row.reference.customerId,
@@ -152,13 +147,13 @@ export function OrganizationAddressEditor() {
   const { params } = useProfileNavigation(), book = organization(params), id = params.recordId, { request, queryKey } = useCoreRequest();
   const operation = useProfileOperation(id), [form] = Form.useForm<Values>(), opened = useRef<{ addressRevision: number; bookRevision: number } | undefined>(undefined);
   const country = Form.useWatch("countryCode", form);
-  const catalog = useQuery({ queryKey: [...queryKey, "address-books"], queryFn: async ({ signal }) => AddressBookCatalog.parse(await request("/profile/address-books", { signal })) });
   const page = useQuery({ queryKey: [...queryKey, "address-book", book.enterpriseId, book.customerId], enabled: !id,
     queryFn: async ({ signal }) => AddressPage.parse(await request("/profile/addresses", { params: { ...queryFor(book), offset: 0, limit: 1 }, signal })) });
   const detail = useQuery({ queryKey: [...queryKey, "address", book.enterpriseId, book.customerId, id], enabled: Boolean(id),
     queryFn: async ({ signal }) => AddressDetail.parse(await request(`/profile/addresses/${id}`, { params: queryFor(book), signal })) });
-  const policy = catalog.data?.countries.find(row => row.countryCode === country);
-  const disabled = !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !catalog.data || catalog.isFetching || Boolean(catalog.error)
+  const countries=id?detail.data?.countries:page.data?.countries;
+  const policy = countries?.find(row => row.countryCode === country);
+  const disabled = !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !countries
     || (id ? !detail.data?.canManage || detail.isFetching || Boolean(detail.error) : !page.data?.canManage || page.isFetching || Boolean(page.error));
   const editor = useCoreForm({ form, permissions: permit("addresses:manage"), disabled, onSave: values => {
     if (!opened.current) throw new Error("地址版本尚未读取");
@@ -177,17 +172,23 @@ export function OrganizationAddressEditor() {
   if (operation.unknown) actions.push({ id: "reconcile", label: "核对原提交", kind: "command", execute: operation.reconcile });
   else if (operation.receipt) actions.push({ id: "result", label: "查看地址", kind: "navigate", to: destination("customer-address-detail", { ...route, recordId: operation.receipt.profile.id }) });
   else actions.push({ id: "save", label: "保存地址", kind: "save", emphasis: "primary", form, onSave: editor.submit, disabled });
-  const fields = [{ name: "label", label: "地址备注名", max: 80 }, { name: "contactName", label: "联系人", max: 80, required: true },
-    { name: "contactPhone", label: "电话", max: 40, required: true }, { name: "province", label: "省份", max: 40 }, { name: "city", label: "城市", max: 40 },
-    { name: "district", label: "区县", max: 40 }, { name: "street", label: "街道与门牌", max: 300, required: true }, { name: "postalCode", label: "邮编", max: 20 }, { name: "notes", label: "补充说明", max: 500 }];
+  const contactFields = [{ name: "label", label: "地址备注名", max: 80 }, { name: "contactName", label: "联系人", max: 80, required: true },
+    { name: "contactPhone", label: "联系电话", max: 40, required: true }];
+  const addressFields = [{ name: "province", label: "省份", max: 40 }, { name: "city", label: "城市", max: 40 },
+    { name: "district", label: "区县", max: 40 }, { name: "postalCode", label: "邮编", max: 20 }, { name: "street", label: "街道与门牌", max: 300, required: true, wide: true },
+    { name: "notes", label: "补充说明", max: 500, wide: true }];
   return <Form form={form} layout="vertical" initialValues={{ purpose: "recipient", countryCode: "CN", makeDefault: false, label: "", province: "", city: "", district: "", postalCode: "", notes: "" }} {...editor.formProps}>
     <CorePage actions={actions}><ProfileFeedback operation={operation} /><UnsavedChangesGuard dirty={editor.dirty} busy={editor.busy || operation.busy} />
-      <QueryState loading={catalog.isPending || (id ? detail.isPending : page.isPending)} error={catalog.error ?? (id ? detail.error : page.error)} onRetry={async () => { await catalog.refetch({ throwOnError: true }); await (id ? detail : page).refetch({ throwOnError: true }); }}>
-        <FormSection title="联系与地址"><Form.Item name="purpose" label="用途" rules={[{ required: true }]}><Select disabled={Boolean(id)} options={options(purposeLabels)} /></Form.Item>
-          <Form.Item name="countryCode" label="国家或地区" rules={[{ required: true }]}><Select options={(catalog.data?.countries ?? []).map(row => ({ value: row.countryCode, label: row.label }))} /></Form.Item>
-          {fields.map(field => <Form.Item key={field.name} name={field.name} label={field.label} rules={[{ required: Boolean(field.required || policy?.required.includes(field.name as typeof policy.required[number])), max: field.max }]}>
-            <Input maxLength={field.max} /></Form.Item>)}
+      <QueryState loading={id ? detail.isPending : page.isPending} error={id ? detail.error : page.error} onRetry={async () => { await (id ? detail : page).refetch({ throwOnError: true }); }}>
+        <FormSection title="用途与联系人"><Form.Item name="purpose" label="地址用途" rules={[{ required: true }]}><Select disabled={Boolean(id)} options={options(purposeLabels)} /></Form.Item>
           <Form.Item name="makeDefault" label="默认选择" rules={[{ required: true }]}><Select options={[{ value: false, label: "保留当前默认选择" }, { value: true, label: "设为本用途默认地址" }]} /></Form.Item>
+          {contactFields.map(field => <Form.Item key={field.name} name={field.name} label={field.label} rules={[{ required: Boolean(field.required || policy?.required.includes(field.name as typeof policy.required[number])), max: field.max }]}>
+            <Input maxLength={field.max} /></Form.Item>)}
+        </FormSection>
+        <FormSection title="地区与详细地址">
+          <Form.Item name="countryCode" label="国家或地区" rules={[{ required: true }]}><Select options={(countries ?? []).map(row => ({ value: row.countryCode, label: row.label }))} /></Form.Item>
+          {addressFields.map(field => <Form.Item key={field.name} name={field.name} label={field.label} data-wide={field.wide ? "" : undefined} rules={[{ required: Boolean(field.required || policy?.required.includes(field.name as typeof policy.required[number])), max: field.max }]}>
+            {field.name === "notes" ? <Input.TextArea maxLength={field.max} /> : <Input maxLength={field.max} />}</Form.Item>)}
         </FormSection>
       </QueryState>
     </CorePage>
@@ -208,12 +209,21 @@ export function OrganizationAddressDetail() {
       confirmation: data!.isDefault ? "清除此用途默认地址？不会自动改选其他地址。" : "将本地址设为该用途默认？历史订单仍保留原快照。", execute: () => execute(data!.isDefault ? "clear_default" : "set_default") },
     { id: "delete", label: "删除地址", kind: "command", permissions: permit("addresses:manage"), disabled, confirmTone: "danger",
       confirmation: "删除后编辑中的需求须重新选择。历史订单保留已确认快照；默认选择只清空，不自动改选。", execute: () => execute("delete") });
-  return <RecordDetailLayout title={value?.fields.label || "客户组织地址"} onBack={() => navigate("customer-addresses", route)} header={<CorePage actions={actions}>{null}</CorePage>}>
-    <ProfileFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{value && <RecordFacts items={[
-      { key: "purpose", label: "用途", value: purposeLabels[value.purpose] }, { key: "contact", label: "联系人", value: value.fields.contactName },
-      { key: "phone", label: "电话", value: value.fields.contactPhone }, { key: "address", label: "地址", value: [value.fields.countryCode, value.fields.province, value.fields.city, value.fields.district, value.fields.street].filter(Boolean).join(" ") },
-      { key: "postcode", label: "邮编", value: value.fields.postalCode || "未填写" }, { key: "notes", label: "补充说明", value: value.fields.notes || "无" },
-      { key: "default", label: "默认选择", value: data!.isDefault ? "本用途默认" : "非默认" }, { key: "revision", label: "版本", value: value.revision }
-    ]} />}</QueryState>
+  return <RecordDetailLayout title={value?.fields.label || "客户组织地址"} onBack={() => navigate("customer-addresses", route)} header={<CorePage title={value?.fields.label || "客户组织地址"} actions={actions}>{null}</CorePage>}
+    status={value && <StatusPill tone={data!.isDefault ? "success" : "neutral"}>{data!.isDefault ? "本用途默认地址" : purposeLabels[value.purpose]}</StatusPill>}
+    facts={value ? [
+      { key: "purpose", label: "地址用途", value: purposeLabels[value.purpose] },
+      { key: "contact", label: "联系人", value: value.fields.contactName },
+      { key: "phone", label: "联系电话", value: <TabularText>{value.fields.contactPhone}</TabularText> },
+      { key: "revision", label: "当前修订", value: <TabularText>{`v${value.revision}`}</TabularText> }
+    ] : undefined}>
+    <ProfileFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{value && <RecordDetailStack>
+      <ListSection title="详细地址与备注"><RecordFacts items={[
+        { key: "address", label: "完整地址", value: [value.fields.countryCode, value.fields.province, value.fields.city, value.fields.district, value.fields.street].filter(Boolean).join(" "), wide: true },
+        { key: "postcode", label: "邮政编码", value: value.fields.postalCode || "未填写" },
+        { key: "default", label: "默认状态", value: data!.isDefault ? "本用途默认地址" : "常规地址" },
+        { key: "notes", label: "补充说明", value: value.fields.notes || "无", wide: true }
+      ]} /></ListSection>
+    </RecordDetailStack>}</QueryState>
   </RecordDetailLayout>;
 }

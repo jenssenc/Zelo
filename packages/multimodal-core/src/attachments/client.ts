@@ -50,7 +50,7 @@ export class AttachmentBrowserError extends Error {
 const unavailable = (name: string): never => { throw new AttachmentBrowserError("unavailable", `${name}尚未接入`); };
 const invalid = (message = "原文件引用与当前对象不一致"): never => { throw new AttachmentBrowserError("invalid", message); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const scenes = ["merchant", "invoice_business", "invoice_request", "invoice_book", "closeout_business", "delivery_receipt", "handover_weighing", "portal_content", "portal_cooperation", "portal_application", "support_case"] as const;
+const scenes = ["merchant", "invoice_business", "invoice_request", "invoice_book", "closeout_business", "delivery_receipt", "handover_weighing", "portal_content", "portal_cooperation", "portal_application", "support_case", "customer_verification"] as const;
 export function attachmentTargetKey(raw: AttachmentTarget): string {
   if (!raw || !scenes.includes(raw.scene) || !uuid.test(raw.id)) return invalid("须先保存原业务对象，再办理附件");
   if (raw.scene === "handover_weighing") {
@@ -62,7 +62,7 @@ export function attachmentTargetKey(raw: AttachmentTarget): string {
     if (!uuid.test(raw.recordedEnterpriseId) || "enterpriseId" in raw) return invalid("纸签须明确原录入企业，不能使用合同企业代替");
     return JSON.stringify([raw.scene, raw.id, raw.recordedEnterpriseId]);
   }
-  const enterprise = ["invoice_business", "invoice_request", "invoice_book", "closeout_business"].includes(raw.scene);
+  const enterprise = ["invoice_business", "invoice_request", "invoice_book", "closeout_business", "customer_verification"].includes(raw.scene);
   if (enterprise !== ("enterpriseId" in raw) || enterprise && !("enterpriseId" in raw && uuid.test(raw.enterpriseId))) return invalid();
   return JSON.stringify([raw.scene, raw.id, "enterpriseId" in raw ? raw.enterpriseId : null]);
 }
@@ -151,7 +151,7 @@ export function createAttachmentBrowser(options: AttachmentBrowserOptions) {
           const uploadScene = target.scene === "merchant" ? "merchant_verification_evidence" : target.scene.startsWith("invoice_") ? "invoice_evidence"
             : target.scene === "closeout_business" ? "closeout_evidence" : target.scene === "delivery_receipt" ? "delivery_receipt"
             : target.scene === "handover_weighing" ? "handover_weighing" : target.scene === "support_case" ? "support_evidence"
-            : target.scene === "portal_content" ? "portal_media" : "portal_material";
+            : target.scene === "customer_verification" ? "customer_identity" : target.scene === "portal_content" ? "portal_media" : "portal_material";
           if (ids.has(row.id) || row.businessModule !== "multimodal" || row.businessType !== businessType || row.businessId !== businessId || row.uploadScene !== uploadScene || row.status !== "active"
             || typeof row.fileName !== "string" || !row.fileName || typeof row.mimeType !== "string" || !row.mimeType || !Number.isSafeInteger(row.sizeBytes) || row.sizeBytes < 1) return invalid();
           ids.add(row.id);
@@ -176,8 +176,8 @@ export function createAttachmentBrowser(options: AttachmentBrowserOptions) {
         if (!file || !file.name.trim() || file.name.trim().length > 180 || !file.type || file.type.length > 127
           || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 20 * 1024 * 1024
           || /(?:html|svg|javascript)/i.test(file.type)) return invalid("请选择有效文件（非 HTML、SVG 或脚本，最大20MiB）");
-        if (["delivery_receipt", "handover_weighing"].includes(target.scene) && !["image/jpeg", "image/png", "application/pdf"].includes(file.type))
-          return invalid("回单或磅单仅接受 JPEG、PNG 或 PDF 原文件");
+        if (["delivery_receipt", "handover_weighing", "customer_verification"].includes(target.scene) && !["image/jpeg", "image/png", "application/pdf"].includes(file.type))
+          return invalid("请使用 JPEG、PNG 或 PDF 原文件");
         if (target.scene === "support_case" && !["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(file.type))
           return invalid("客服附件仅接受 JPEG、PNG、WebP 或 PDF 原文件");
         return boundary.run("upload", async life => {

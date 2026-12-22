@@ -5,8 +5,9 @@ import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { InvoiceAllocationSchema, InvoiceBookSchema, InvoiceCorrectionSchema, InvoiceDocumentSchema, InvoiceEventSchema, InvoiceMatchSchema, InvoiceObservationSchema, InvoiceRequestSchema, InvoiceTranscriptionSchema, VerifiedInvoiceBasisSchema,
-  type InvoiceBook, type InvoiceCorrection, type InvoiceDocument, type InvoiceEvent, type InvoiceMatch, type InvoiceObservation, type InvoiceQuery, type InvoiceRequest, type InvoiceTranscription, type VerifiedInvoiceBasis } from "./contracts";
+  type InvoiceBook, type InvoiceBookQuery, type InvoiceCorrection, type InvoiceDocument, type InvoiceEvent, type InvoiceMatch, type InvoiceObservation, type InvoiceQuery, type InvoiceRequest, type InvoiceTranscription, type VerifiedInvoiceBasis } from "./contracts";
 import type { InvoiceRepository } from "./ports";
+import { SettlementResultSchema } from "../settlements/contracts";
 import type { SettlementReadScope } from "../settlements/list-scope/contracts";
 import { invoiceListPredicate } from "./list-scope";
 import { assertInvoiceTranscriptionScope, invoiceBookDocument, originalInvoiceBookDocument } from "./documents";
@@ -22,6 +23,21 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     const values = await this.list("basis", VerifiedInvoiceBasisSchema, enterpriseId, sql`charge_id=${chargeId}`);
     for (const value of values) assertVerifiedInvoiceBasis(value, this.tenantId, enterpriseId, chargeId);
     return values.sort((a, b) => a.version - b.version);
+  }
+  async basisPayableRevision(enterpriseId: string, chargeId: string, revision: number) {
+    const rows = await this.tx.$queryRaw<Array<{ result: unknown }>>(sql`
+      SELECT settlement_result AS result FROM "multimodal_operations"
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND settlement_result IS NOT NULL
+        AND COALESCE((settlement_result #>> '{kind}'), jsonb_typeof((settlement_result #> '{kind}')))='charge'
+        AND COALESCE((settlement_result #>> '{value,id}'), jsonb_typeof((settlement_result #> '{value,id}')))=(${chargeId})
+        AND COALESCE((settlement_result #>> '{value,revision}'), jsonb_typeof((settlement_result #> '{value,revision}')))=(${String(revision)})
+      ORDER BY operation_id LIMIT 1`);
+    if (!rows.length) return;
+    const result = SettlementResultSchema.parse(rows[0].result);
+    if (result.kind !== "charge" || result.value.tenantId !== this.tenantId || result.value.enterpriseId !== enterpriseId
+      || result.value.id !== chargeId || result.value.revision !== revision || result.value.direction !== "payable" || result.value.state !== "confirmed")
+      throw new MultimodalError("state_conflict", "原采购费用修订与确认收据不符");
+    return result.value;
   }
   async appendVerifiedBasis(input: VerifiedInvoiceBasis) {
     const value = VerifiedInvoiceBasisSchema.parse(input); this.assertWrite(value); assertVerifiedInvoiceBasis(value, this.tenantId, value.enterpriseId, value.chargeId);
@@ -85,6 +101,7 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
       if (!previous || previous.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "原申请修订已变化");
       if (["completed", "failed", "withdrawn"].includes(previous.state)) throw new MultimodalError("state_conflict", "原申请已终结，不能覆盖历史");
       updateLines = ["draft", "returned"].includes(previous.state) && value.state === "draft";
+      if (JSON.stringify(previous.reissue) !== JSON.stringify(value.reissue)) throw new MultimodalError("state_conflict", "原蓝票重开的红冲来源不能改写");
       if (!updateLines) this.immutable(previous, value, ["state", "redConfirmation", "externalOperationId", "externalReference", "resultEvidence", "documentId"]);
       if (previous.externalOperationId && previous.externalOperationId !== value.externalOperationId) throw new MultimodalError("state_conflict", "外发操作号不能变更或清除");
     }
@@ -139,8 +156,9 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     for (const line of value.lines) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_document_lines" (tenant_id,document_id,line_id,colour,original_document_id,original_line_id)
       VALUES (${this.tenantId},${value.id},${line.lineId},${value.colour},${line.originalDocumentId},${line.originalLineId})`);
   }
-  books(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope) {
+  books(enterpriseId: string, query: InvoiceBookQuery, scope?: SettlementReadScope) {
     return this.page("book", InvoiceBookSchema, enterpriseId, query, sql`${query.direction ? sql`AND direction=${query.direction}` : empty}
+      ${query.requestId ? sql`AND request_id=${query.requestId}` : empty}
       ${query.chargeId ? sql`AND id IN (SELECT book_id FROM "multimodal_invoice_book_charges" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND charge_id=${query.chargeId})` : empty}`, scope);
   }
   book(enterpriseId: string, id: string) { return this.find("book", InvoiceBookSchema, enterpriseId, sql`id=${id}`); }
@@ -206,8 +224,11 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
   async allocation(enterpriseId: string, id: string) { return (await this.allocations(enterpriseId, sql`a.id=${id}`))[0]; }
   events(enterpriseId: string, bookId: string) { return this.list("event", InvoiceEventSchema, enterpriseId, sql`book_id=${bookId}`); }
   appendEvent(value: InvoiceEvent) {
-    InvoiceEventSchema.parse(value); return this.save("event", value, 0, [[sql`book_id`, value.bookId], [sql`document_id`, value.documentId], [sql`kind`, value.kind],
-      [sql`outcome`, value.outcome], [sql`external_reference`, value.externalReference], [sql`occurred_at`, new Date(value.occurredAt)]]);
+    InvoiceEventSchema.parse(value);
+    const columns: Column[] = [[sql`book_id`, value.bookId], [sql`document_id`, value.documentId], [sql`kind`, value.kind],
+      [sql`outcome`, value.outcome], [sql`external_reference`, value.externalReference], [sql`occurred_at`, new Date(value.occurredAt)]];
+    if (value.resolvesEventId) columns.push([sql`source_revision`, 2]);
+    return this.save("event", value, 0, columns);
   }
   corrections(enterpriseId: string, bookId: string) {
     return this.list("correction", InvoiceCorrectionSchema, enterpriseId, sql`blue_book_id=${bookId} OR red_book_id=${bookId}`);

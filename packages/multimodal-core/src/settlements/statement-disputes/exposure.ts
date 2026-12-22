@@ -46,17 +46,18 @@ export async function readStatementDisputeCoverageIn(context: SettlementContext,
     }
     if (!current) disputeConflict("原对账差额缺少原账单"); return current!.id;
   };
-  type Group = { amount: bigint; accepted: bigint; open: boolean; evidence: unknown[] };
+  type Group = { active?: { id: string; amount: bigint; disputed: boolean };
+    reviews: Map<string, { accepted: bigint; disputed: bigint }> };
   const groups = new Map<string, Group>(); let resolutionPending = false;
   const groupFor = (id: string) => { const root = rootFor(id); let value = groups.get(root);
-    if (!value) { value = { amount: 0n, accepted: 0n, open: false, evidence: [] }; groups.set(root, value); } return value; };
+    if (!value) { value = { reviews: new Map() }; groups.set(root, value); } return value; };
   for (const statement of statements.values()) if (["pending", "disputed", "confirmed"].includes(statement.state)) {
     const line = statement.lines.find(item => item.chargeId === charge.id); if (!line) continue;
-    const group = groupFor(statement.id), amount = moneyCents(line.amount);
+    const group = groupFor(statement.id), disputed = statement.state === "disputed";
     // 一条替代链只有一个当前有效账单；出现并行有效后继时缺少可证明的完整归集，不能相加放大额度。
-    if (group.evidence.length) disputeConflict("同一原费用账单替代链存在多个有效后继");
-    group.amount = amount; group.accepted = statement.state === "disputed" ? 0n : amount;
-    group.open = statement.state === "disputed"; resolutionPending ||= group.open; group.evidence.push(statement);
+    if (group.active) disputeConflict("同一原费用账单替代链存在多个有效后继");
+    group.active = { id: statement.id, amount: moneyCents(line.amount), disputed };
+    resolutionPending ||= disputed;
   }
   for (const raw of records) {
     const record = assertStatementDispute(raw), line = record.lines.find(item => item.chargeId === charge.id);
@@ -65,23 +66,28 @@ export async function readStatementDisputeCoverageIn(context: SettlementContext,
     for (const credit of line!.credits) if (!adjustments.some(item => item.id === credit.id && requestFingerprint(item) === requestFingerprint(credit)))
       disputeConflict("原对账冲减缺少不可变原账记录");
     if (record.state === "applied") continue;
-    const group = groupFor(record.id), current = moneyCents(line!.currentAmount), accepted = moneyCents(line!.acceptedAmount);
-    // 显式逐行认可替换旧整单异议的粗粒度零额；尚未核收的前后继认可取较小值，不能用替代抹掉旧异议。
-    const hasReview = group.evidence.some(value => (value as { review?: boolean }).review === true);
-    group.accepted = hasReview && group.accepted < accepted ? group.accepted : accepted;
-    if (current > group.amount) group.amount = current;
-    group.open = true; resolutionPending = true; group.evidence.push({ review: true, record });
+    groupFor(record.id).reviews.set(record.id, { accepted: moneyCents(line!.acceptedAmount), disputed: moneyCents(line!.disputedAmount) });
+    resolutionPending = true;
   }
-  const gross = moneyCents(amounts.gross), assigned = [...groups.values()].reduce((sum, group) => sum + group.amount, 0n);
-  const agreed = [...groups.values()].reduce((sum, group) => sum + group.accepted, 0n), unbilled = gross > assigned ? gross - assigned : 0n;
-  const uncontested = agreed + unbilled < gross ? agreed + unbilled : gross;
+  const gross = moneyCents(amounts.gross);
+  const unresolved = [...groups.values()].reduce((sum, { active, reviews }) => {
+    // 只有本账单自己的逐行反馈能细分整单异议；同一替代链保留未结差额的上限，避免重复计同一义务。
+    const whole = active?.disputed && !reviews.has(active.id) ? active.amount : 0n;
+    return sum + [...reviews.values()].reduce((pending, line) => line.disputed > pending ? line.disputed : pending, whole);
+  }, 0n);
+  // 费用调减先改变实际费用，不自动归入任何争议。只按原逐行记录剩余争议额冻结当前费用。
+  const uncontested = gross > unresolved ? gross - unresolved : 0n;
   const exposure = StatementDisputeExposure.parse({ chargeId: charge.id, disputedGross: positiveMoney(gross - uncontested),
     uncontestedGross: positiveMoney(uncontested), resolutionPending,
     sourceFingerprint: requestFingerprint({ charge, adjustments, statements: [...statements.values()].sort((a, b) => a.id.localeCompare(b.id)),
       records: [...records].sort((a, b) => a.id.localeCompare(b.id)) }) });
   const statement = statementId ? statements.get(statementId) : undefined, line = statement?.lines.find(value => value.chargeId === charge.id);
-  const accepted = statement && line && ["pending", "confirmed", "disputed"].includes(statement.state) ? groupFor(statement.id).accepted : null;
-  const statementAcceptedGross = accepted === null || !line ? null : positiveMoney(accepted < moneyCents(line.amount) ? accepted : moneyCents(line.amount));
+  let statementAcceptedGross: string | null = null;
+  if (statement && line && ["pending", "confirmed", "disputed"].includes(statement.state)) {
+    const { reviews } = groupFor(statement.id);
+    const available = statement.state === "disputed" && !reviews.has(statement.id) ? 0n : moneyCents(line.amount);
+    statementAcceptedGross = positiveMoney([...reviews.values()].reduce((accepted, review) => review.accepted < accepted ? review.accepted : accepted, available));
+  }
   const sourceUpdatedAt = [...statements.values(), ...records].reduce((latest, value) => Date.parse(value.updatedAt) > Date.parse(latest) ? value.updatedAt : latest, charge.updatedAt);
   return { exposure, statementAcceptedGross, sourceUpdatedAt };
 }

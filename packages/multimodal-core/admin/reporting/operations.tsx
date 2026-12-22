@@ -9,7 +9,8 @@ import { OperationsDataset, OperationsQuery, OperationsResult, OperationsStatist
 import { MetricId, ReportMode } from "../../src/reporting/contracts";
 import { at, permit, useReportingNavigation, ReportQueryFields } from "./shared";
 import { OperationsEnterpriseProfile } from "../../src/enterprise-workspace/contracts";
-const labels: Record<OperationsDataset, string> = { enterprises: "企业", customers: "客户", relationships: "成员与合作关系", projects: "运输项目", contracts: "合同", waybills: "运单",
+import { OperationsRoster } from "../../src/employee-applications/contracts";
+const labels: Record<OperationsDataset, string> = { enterprises: "企业", customers: "客户", relationships: "合作承运关系", projects: "运输项目", contracts: "合同", waybills: "运单",
   cargo: "货物", exceptions: "异常", charges: "实际费用", movements: "款项", refunds: "退款", invoice_requests: "开票申请", invoice_books: "真实票据",
   payment_orders: "付款总单", payment_allocations: "受益分配", support: "客服事项", integrations: "业务接口", automation: "自动经营" };
 const fieldLabels: Record<string, string> = { name: "名称", business_kind: "业务类型", business_id: "原业务", project_id: "项目", transaction_mode: "交易模式", direction: "方向",
@@ -88,7 +89,41 @@ export function OperationsEnterpriseSelect({value,onChange}:{value?:string;onCha
     {query.isError && <Alert type="warning" title="企业目录读取失败" action={<Button onClick={()=>query.refetch()}>重试</Button>}/>}
   </>;
 }
+function OperationsMembers({row}:{row:ResultRow}) {
+  const [filter,setFilter]=useState<{active:"active"|"inactive";offset:number;limit:number}>({active:"active",offset:0,limit:20});
+  const {request,queryKey}=useCoreRequest(),session=useCoreSession();
+  const allowed=()=>session.isCurrent("multimodal") && ["platform-operations:read","enterprise:read","members:read"]
+    .every(code=>session.canAccess("multimodal",permit(code)));
+  const key=[...queryKey,"operations-staff",row.enterpriseId,row.revision,filter];
+  const query=useQuery({queryKey:key,enabled:allowed(),gcTime:0,retry:false,refetchOnMount:"always",
+    refetchOnWindowFocus:"always",refetchOnReconnect:"always",meta:{liveRefresh:false},queryFn:async({signal})=>{
+      const result=OperationsRoster.parse(await request("/enterprise-workspaces/profiles/"+row.enterpriseId+"/members",
+        {signal,params:{...filter,enterpriseRevision:row.revision}}));
+      if(!allowed() || result.tenantId!==session.data?.tenantId || result.enterpriseId!==row.enterpriseId
+        || result.enterpriseRevision!==row.revision || result.active!==filter.active || result.offset!==filter.offset || result.limit!==filter.limit
+        || result.rows.length!==Math.min(filter.limit,Math.max(result.total-filter.offset,0)))throw new Error("企业或成员范围已变化");
+      return result;
+    }});
+  if(!allowed())return null;
+  const names={administrator:"企业管理员",business:"业务",dispatch:"调度",operations:"运输作业",finance:"财务"};
+  const account={active:"账号启用",disabled:"账号已停用",reset_required:"待改密",unavailable:"未取得账号状态"};
+  const active=filter.active==="active";
+  return <MultimodalList<ReturnType<typeof OperationsRoster.parse>["rows"][number]>
+    query={{...query,isPlaceholderData:query.isPlaceholderData || !query.isFetchedAfterMount || query.isFetching, data:query.isError?undefined:query.data}}
+    queryKey={key} rowKey="key" caption={active?"企业在岗成员":"企业已撤销岗位"}
+    controls={<Select aria-label="成员在岗状态" value={filter.active}
+      options={[{label:"在岗成员",value:"active"},{label:"已撤销关系",value:"inactive"}]}
+      onChange={(value:"active"|"inactive")=>setFilter({...filter,active:value,offset:0})}/>}
+    pagination={{offset:filter.offset,limit:filter.limit,onChange:(offset,limit)=>setFilter({...filter,offset,limit:Math.min(100,limit)})}}
+    columns={[
+      {title:active?"在岗人员":"原岗位",key:"person",...columnRole.primary(180),render:(_,v)=>
+        <DataTableText primary={active?v.name??"未取得姓名":names[v.role]} secondary={active?names[v.role]:"关系已撤销"}/>},
+      {title:active?"公共账号":"关系版本",key:"status",...columnRole.text(145),render:(_,v)=>active?account[v.account]:"第 "+v.memberRevision+" 版"},
+      {title:"关系更新时间",key:"time",...columnRole.text(170),render:(_,v)=>v.updatedAt?at(v.updatedAt):"原记录未提供"}
+    ]}/>;
+}
 function Profile({row}:{row:ResultRow}) {
+  const [expanded,setExpanded]=useState(false);
   const {request,queryKey}=useCoreRequest(), session=useCoreSession();
   const allowed=session.canAccess("multimodal",permit("platform-operations:read")) && session.canAccess("multimodal",permit("enterprise:read"));
   const query=useQuery({queryKey:[...queryKey,"operations-enterprise-profile",row.id,row.revision],enabled:allowed,
@@ -104,12 +139,16 @@ function Profile({row}:{row:ResultRow}) {
   if(!query.isSuccess || !query.isFetchedAfterMount || query.isFetching || query.isPlaceholderData)
     return <Alert type="info" title="正在核对企业资料"/>;
   const value=query.data;
-  return <RecordFacts items={[
+  return <><RecordFacts items={[
     {key:"code",label:"统一社会信用代码",value:value.creditCode},
     {key:"name",label:"企业联系人",value:value.contactName},
     {key:"phone",label:"联系电话",value:value.contactPhone},
     {key:"date",label:"登记时间",value:at(value.createdAt)}
-  ]}/>;
+  ]}/>
+  {session.canAccess("multimodal",permit("members:read")) && <>
+    <Button onClick={()=>setExpanded(!expanded)}>{expanded?"收起成员关系":"查看企业成员关系"}</Button>
+    {expanded && <OperationsMembers key={row.id+":"+row.revision} row={row}/>}
+  </>}</>;
 }
 export function ReportingOperationsPage() {
   const {queryKey}=useCoreRequest();

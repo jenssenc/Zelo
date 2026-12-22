@@ -51,9 +51,8 @@ export function financeClientRoutes(port: MultimodalFinanceClientPort): ClientCo
       ], port.prepareTransfer, port.readSettlementReceipt)
     ]),
     route(FINANCE_CLIENT_ROUTES.refund, text("申请退款", "Request a refund"), port.refund, [
-      action(FINANCE_CLIENT_ROUTES.refund, "create-refund-draft", text("保存退款申请", "Save refund request"), [
+      action(FINANCE_CLIENT_ROUTES.refund, "create-refund-draft", text("保存退款草稿", "Save refund draft"), [
         field("amount", "所选原款项退款金额（元）", "Refund from the selected original payment (CNY)", "text", 27),
-        field("changeSourceId", "原变更依据引用", "Original change reference", "text", 36),
         field("reason", "退款原因", "Refund reason", "textarea", 300), evidence
       ], port.prepareRefundDraft, port.readSettlementReceipt)
     ]),

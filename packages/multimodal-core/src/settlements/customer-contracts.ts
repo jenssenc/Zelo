@@ -1,7 +1,7 @@
 /** 客户财务投影及草稿合同；只显示本人或当前获权客户业务，不暴露采购、成本、利润或内部核实依据。 */
 import { z } from "zod";
 import { BillingEvidence, BillingMoney, BillingTotals } from "../billing/contracts";
-import { BusinessReference, FinancialProjectSnapshot, MoneyMovementSchema, RefundSelection, SettlementId, SignedSettlementMoney, StatementSchema } from "./contracts";
+import { BusinessReference, ChargeCollection, FinancialProjectSnapshot, MoneyMovementSchema, RefundSelection, SettlementId, SignedSettlementMoney, StatementSchema } from "./contracts";
 import { PaymentFundingSchema, PaymentMode, PaymentState, PreparePaymentOrder } from "./payment-orders/contracts";
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const source = { revision: Revision, sourceUpdatedAt: z.string().datetime().nullable() };
@@ -9,7 +9,8 @@ export const CustomerFinanceSourceSchema = z.object({ fingerprint: z.string().re
 export const CustomerFinanceTarget = z.object({ enterpriseId: SettlementId, customerId: SettlementId }).strict();
 export const CustomerChargeSchema = z.object({ id: SettlementId, ...source, business: BusinessReference, name: z.string(), unit: z.string().nullable(), quantity: z.string().nullable(),
   project: FinancialProjectSnapshot.nullable().default(null),
-  amounts: BillingTotals, settledGross: BillingMoney, outstandingGross: SignedSettlementMoney, balanceSource: CustomerFinanceSourceSchema, dueAt: z.string().datetime() }).strict();
+  amounts: BillingTotals, settledGross: BillingMoney, outstandingGross: SignedSettlementMoney, balanceSource: CustomerFinanceSourceSchema, dueAt: z.string().datetime().nullable(),
+  collection: ChargeCollection.nullable().optional() }).strict();
 export const CustomerBankAccountSchema = z.object({ id: SettlementId, ...source, accountName: z.string(), bankName: z.string(), accountNumber: z.string(), currency: z.literal("CNY") }).strict();
 const CustomerRefundFundingSchema = PaymentFundingSchema.omit({ distributionHeldAmount: true });
 export const CustomerRefundChoiceSchema = z.object({ sourceId: SettlementId, allocationId: SettlementId.nullable(),
@@ -37,6 +38,7 @@ export const CustomerPaymentItemSchema = CustomerFinanceTarget.extend({ id: Sett
   ownerCustomerId: SettlementId.nullable(), ...source, business: BusinessReference, sellerName: z.string(), buyerName: z.string(),
   amount: BillingMoney, currency: z.literal("CNY"), state: PaymentState, paymentConfirmedAt: z.string().datetime().nullable(),
   settlementRecordedAt: z.string().datetime().nullable(), receiptMovementId: SettlementId.nullable(), debtApplied: z.boolean(),
+  adjustedReceipt: z.object({ allocatedAmount: BillingMoney, unallocatedAtLink: BillingMoney }).strict().optional(),
   account: CustomerBankAccountSchema, debts: z.array(z.object({ chargeId: SettlementId.nullable(), statementId: SettlementId.nullable(), amount: BillingMoney,
     sourceVersion: z.string(), sourceUpdatedAt: source.sourceUpdatedAt }).strict()) }).strict();
 export const CustomerPaymentOrderSchema = CustomerFinanceTarget.extend({ id: SettlementId, ...source, projectId: SettlementId.nullable(), transactionMode: PaymentMode,
