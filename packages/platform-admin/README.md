@@ -262,14 +262,14 @@ SaaS“租户管理”读取公共租户目录；创建还须有 `system:tenant:
 
 ### 一个 Core 一份登记
 
-从 `@rental-os/platform-admin/application` 导入 `PlatformAgentContribution`、`AssistantDefinition` 和 `createPlatformAdminApplication`。宿主在原 `registerCoreAdminPages` 成功后，按同一安装清单传入 `agentContributions`。只有本地受信代码能提供组件和读取器。不要从 API、模型回复或插件配置解析组件地址。
+从 `@rental-os/platform-admin/application` 导入 `PlatformAgentContribution` 和 `createPlatformAdminApplication`。每个 Core 导出与服务端共用的[岗位目录](../core-contracts/README.md#一个-core-的多个岗位与技能)，通过 `presentation(english)` 按岗位 ID 补充图标、原页面和委托示例。宿主在 `registerCoreAdminPages` 成功后，按同一安装清单传入 `agentContributions`。旧版 `assistants(english)` 仍可单独使用。组件和读取器只由本地受信代码提供。
 
 | 需要提供的能力 | 最小登记 | 缺件时的行为 |
 | --- | --- | --- |
-| 岗位和手动办理 | `version: 1`、已登记的 `coreId`、`assistants(english)` | 声明只组织成员可见技能。没有可见技能时不出现空岗位。未归类技能按业务分组。 |
+| 岗位和手动办理 | `version: 1`、已登记的 `coreId`、`agentDirectory` 和可选的 `presentation` | 没有可见技能时隐藏岗位。旧版未归类技能按业务分组。 |
 | 只读原任务 | 同一 Core 的 `taskSources`，登记原记录页面、定位与读取器 | 允许单独接入。没有对话适配时仍可打开有权访问的原记录。 |
 | 对话及原历史 | `conversation.bindings`、`Chat`、可选 `history.useSource` | 已发布目录必须同时匹配 Core、技能 ID、场景代码和场景版本。没有匹配时不会用别的 Core 代答。没有历史读取器时不拼接虚构记录。 |
-| 本地目标演示 | 明确开启 `agentDemo` 和 `agentCapabilitySource: "preview"`，使用 `agentCapabilities`；脚本回放另用 `agentDemoChat` | 静态预设禁止携带配置依据和执行场景，不进真实任务、审批、额度或业务收据。 |
+| 本地目标演示 | 明确开启 `agentDemo` 和 `agentCapabilitySource: "preview"`。`PlatformCoreAdminContribution.agentPreview(pages)` 提供 `previewGoals`，使用各自 `pageId` 的页面权限。原宿主也可传 `agentCapabilities` | 缺页的目标不展示。静态预设禁止携带配置依据和执行场景，不进真实任务、审批、额度或业务收据。 |
 | 原页面选中项 | [CoreAgentReference](#business-agent-v1) | 可核对当前页面公开给侧栏的内容，带入目标须本人确认。没有正式适配时不得发送模型请求。 |
 
 [登记实现](src/features/workbench/agent-contributions.tsx)在装配时检查版本、所属 Core、原任务来源和场景绑定。岗位 ID 在同一宿主唯一，技能以 Core 和技能 ID 确定默认岗位。岗位和技能引用使用稳定的小写标识，不用译名或顺序作键。不同语言的岗位、技能、手动入口和委托类型须一致。手动办理限本业务已登记的静态页面，禁止参数页和原记录纯读页。委托示例要引用岗位内技能并写清目标、范围、触发方式和条件，不得自动激活。岗位可以预先引用尚未发布的技能，只有当前有效目录才能使它出现。

@@ -1,8 +1,8 @@
 /** 显式恢复原 Agent 工作台、导航与 Copilot 面板，页面结构和交互由原组件单源提供。 */
 import type { PlatformAgentContribution } from "@rental-os/platform-admin/application";
 import { RENTAL_CORE_ID } from "@rental-os/rental-core";
-import { RENTAL_STANDARD_AI_SCENES } from "@rental-os/rental-core/ai";
-import { rentalAssistantDefinitions } from "./definitions";
+import { RENTAL_AGENT_DIRECTORY, RENTAL_STANDARD_AI_SCENES } from "@rental-os/rental-core/ai";
+import { rentalAssistantPresentation } from "./definitions";
 import type { ComponentProps, ComponentType } from "react";
 import { createRentalAssistantContext, RentalAssistantHost, type RentalAssistantOptions } from "./host";
 import { AiOperatorPage } from "./ai-operator/AiOperatorPage";
@@ -30,7 +30,7 @@ export function createRentalAssistant(options: RentalAssistantOptions) {
     <RentalAssistantHost value={context} {...props} />;
   const taskSources = createRentalAgentTaskSources(context);
   function agentContribution(installed: boolean): PlatformAgentContribution {
-    return { version: 1, coreId: RENTAL_CORE_ID, assistants: rentalAssistantDefinitions,
+    return { version: 1, coreId: RENTAL_CORE_ID, agentDirectory: RENTAL_AGENT_DIRECTORY, presentation: rentalAssistantPresentation,
       references: [
         { pageId: "orders", kind: "record", resourceType: "order", skills: ["orders"] },
         { pageId: "order-detail", kind: "record", resourceType: "order", skills: ["orders"] },

@@ -6,10 +6,10 @@ declare module "virtual:crm-core-manifest" {
   export const aiRuntime: boolean;
   export const coreOrder: readonly string[];
   export const crm: { manifest: CoreManifest;
-    contribution: import("@rental-os/core-contracts").CoreAdminContribution<import("react").ComponentType>;
+    contribution: import("@rental-os/platform-admin/application").PlatformCoreAdminContribution<import("react").ComponentType>;
     workSources: readonly import("@rental-os/platform-admin/core").CoreWorkSource[] } | null;
   export const multimodal: { manifest: CoreManifest;
-    contribution: import("@rental-os/core-contracts").CoreAdminContribution<import("react").ComponentType> } | null;
+    contribution: import("@rental-os/platform-admin/application").PlatformCoreAdminContribution<import("react").ComponentType> } | null;
   export const rental: CoreManifest | null;
   export default manifest;
 }

@@ -1,6 +1,6 @@
 /** Rental标准工作模板，复用原Runtime工具和原输入/输出合同。只有可信宿主供齐
  * 准确场景、政策、资源及schema后才能装配；不导入Runtime、模型SDK或业务执行器。 */
-import { CORE_AI_CONTRIBUTION_VERSION, CoreAiContributionSchema, CoreAiPresetSchema, parseCoreAiContribution,
+import { CORE_AI_CONTRIBUTION_VERSION, defineCoreAgentDirectory, parseCoreAiContribution,
   type CoreAiCapability, type CoreAiConversationScene, type CoreAiContribution, type CoreAiPreset } from '@rental-os/core-contracts/ai';
 import type { CoreManifest } from '@rental-os/core-contracts';
 import { AI_TOOL_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE } from '@rental-os/platform-contracts/ai-task';
@@ -9,6 +9,16 @@ import { RENTAL_CORE_ID, RENTAL_CORE_VERSION } from './core-identity';
 
 export const RENTAL_AI_SCOPE_POLICIES = ['rental.current-workspace', 'rental.original-order'] as const;
 export const RENTAL_STANDARD_AI_ENTRY = 'dist/ai.js' as const;
+export const RENTAL_AGENT_DIRECTORY = defineCoreAgentDirectory({
+  version: 1, coreId: RENTAL_CORE_ID, assistants: [
+    { id: 'rental-service', name: { default: '租赁助手', translations: { 'en-US': 'Rental assistant' } },
+      description: { default: '从预约准备到订单跟进，协助处理租赁业务。', translations: { 'en-US': 'Prepare reservations and follow up on orders.' } },
+      skills: ['booking', 'quote', 'orders'] },
+    { id: 'rental-operations', name: { default: '经营助手', translations: { 'en-US': 'Operations assistant' } },
+      description: { default: '检查开业准备，找出尚未完成的经营配置。', translations: { 'en-US': 'Check launch readiness and identify missing setup.' } },
+      skills: ['opening'] },
+  ],
+});
 export const RENTAL_STANDARD_AI_PRESET_IDS = ['orders', 'opening', 'quote'] as const;
 export type RentalStandardAiPresetId = typeof RENTAL_STANDARD_AI_PRESET_IDS[number];
 export const RENTAL_STANDARD_AI_SCENES = Object.freeze({
@@ -108,7 +118,7 @@ export function createRentalStandardAiContribution(input: {
       if (!contracts.has(tool)) throw new Error('工作模板所需的原输入和输出合同未提供');
       used.add(tool);
     }
-    return CoreAiPresetSchema.parse({ id: runtime.id, version: RENTAL_CORE_VERSION,
+    return { id: runtime.id, version: RENTAL_CORE_VERSION,
       title: { default: template.title, translations: { 'en-US': template.titleEn } }, description: { default: template.description },
       goal: template.goal, conversationScene: runtime.conversationScene, requiredPages: template.pages,
       permissions: template.permissions, resourceTypes: template.resources,
@@ -117,7 +127,7 @@ export function createRentalStandardAiContribution(input: {
       requiredScopePolicies: template.scopePolicies, optionalScopePolicies: [],
       requireApprovalFor: runtime.id === 'quote' ? [reference('rental.order.commit')] : [],
       configurable: ['capabilities', 'modelPolicies', 'resourceLimits', 'requireApprovalFor'],
-    });
+    };
   });
   const capabilities: CoreAiCapability[] = [...used].map(tool => {
     const definition = toolDeclarations[tool], contract = contracts.get(tool)!;
@@ -135,7 +145,7 @@ export function createRentalStandardAiContribution(input: {
   });
   const checkpoints = originalCheckpoints.filter(checkpoint => checkpoint.tools.some(tool => used.has(tool)))
     .map(checkpoint => ({ id: checkpoint.id, capabilities: checkpoint.tools.filter(tool => used.has(tool)).map(reference) }));
-  return parseCoreAiContribution(input.manifest, CoreAiContributionSchema.parse({ contractVersion: CORE_AI_CONTRIBUTION_VERSION,
+  return parseCoreAiContribution(input.manifest, { contractVersion: CORE_AI_CONTRIBUTION_VERSION, agentDirectory: RENTAL_AGENT_DIRECTORY,
     coreId: RENTAL_CORE_ID, implementationVersion: RENTAL_CORE_VERSION, capabilities, checkpoints, presets,
-    artifactRenderers: [AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER], proposalTargets: [] }));
+    artifactRenderers: [AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER], proposalTargets: [] });
 }

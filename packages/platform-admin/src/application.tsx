@@ -701,7 +701,7 @@ export * as agentChatState from "./features/workbench/chat/chat-state";
 export type { AiChatHistoryItem, AiChatMessage, ChatAttachment, ChatModel, ChatRespond, ChatSource, ChatStreamEvent, ChatTool, ChatConversation, ChatNode } from "./features/workbench/chat/chat-state";
 export { AgentConversationHistory, type AgentHistorySource, type AgentHistoryProps } from "./features/workbench/AgentConversationHistory";
 export { useAgentModels, agentModelMenu, type AgentModelSource } from "./features/workbench/agent-models";
-export type { PlatformAgentContribution } from "./features/workbench/agent-contributions";
+export { coreAssistantDefinitions, type PlatformAgentContribution, type PlatformCoreAdminContribution } from "./features/workbench/agent-contributions";
 export type { PlatformAgentTaskSource } from './features/workbench/agent-task-sources';
 export { agentCapabilityKey, agentCapabilityPath } from './features/workbench/agent-capabilities';
 export { AgentWorkspaceContentPortal, AgentWorkspaceNavigationPortal, useAgentWorkspaceControls } from './features/workbench/AgentResultWorkspace';

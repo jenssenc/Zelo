@@ -3,7 +3,8 @@ import { AppliedListSearch, useMultimodalListState } from "./transport-resources
 import { useEffect, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Phone, User } from "lucide-react";
-import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
+import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
+import type { PlatformCoreAdminContribution } from "@rental-os/platform-admin/application";
 import { Alert, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard,
   useCoreBinding, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Tabs, CardFacts, CardSection, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
@@ -24,6 +25,7 @@ import {
   withMultimodalPageShell,
 } from "./list-ui";
 import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Enterprise } from "@rental-os/multimodal-core/contracts";
+import { createMultimodalAgentPreview } from "./agent-preview";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
 import { groupMultimodalAdminPages } from "./navigation";
@@ -289,11 +291,13 @@ function SetupPage() {
   </QueryState>{setting.original && <Alert type="warning" title="原设置结果待核对" description={setting.original.operationId} />}
     {setting.failure === "rejected" && <Alert type="error" title="设置未获准，请核对当前授权" />}</CorePage>;
 }
-export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles; reporting?: ReportingAdminContext } = {}): CoreAdminContribution<ComponentType> {
+export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles; reporting?: ReportingAdminContext } = {}):
+  PlatformCoreAdminContribution<ComponentType> {
   const reporting: ReportingAdminContext = { timeZone: "Asia/Shanghai", ...input.reporting,
     renderSupervisionSupplement: value => <OriginalEventWorkItems origin={{ kind: "supervision", enterpriseId: value.enterpriseId,
       caseId: value.caseId, revision: value.revision }} disabled={value.disabled} /> };
-  return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION, pages: groupMultimodalAdminPages<ComponentType>([
+  return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION,
+    agentPreview: createMultimodalAgentPreview, pages: groupMultimodalAdminPages<ComponentType>([
     ...carrierPages(),
     ...createMultimodalSubdomainPages(),
     ...directoryPages(EnterprisesPage), ...paymentIntegrationPages(), ...merchantVerificationPages(),

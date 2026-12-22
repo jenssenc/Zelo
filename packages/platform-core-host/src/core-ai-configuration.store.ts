@@ -13,6 +13,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 type Row = { id: string; tenantId: string; module: string; versionNo: number; status: string; content: unknown; operator: string | null };
 type Receipt = { actor: CorePrincipal; fingerprint: string; configuration: CoreAiTenantConfiguration };
 const referenceOf = (value: CoreAiPresetReference) => ({ coreId: value.coreId, presetId: value.presetId, templateVersion: value.templateVersion });
+const referenceKey = (value: CoreAiPresetReference) => JSON.stringify(referenceOf(value));
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const decode = (value: unknown) => typeof value === "string" ? JSON.parse(value) as unknown : value;
 const unavailable = () => new CoreAccessError("core_unavailable", "工作能力配置记录缺失、损坏或归属不符");
@@ -40,7 +41,8 @@ export class CoreAiConfigurationStore {
 
   private configuration(value: unknown): CoreAiTenantConfiguration {
     const parsed = CoreAiTenantConfigurationSchema.parse(value);
-    if (requestFingerprint(referenceOf(parsed)) !== requestFingerprint(referenceOf(this.reference))) throw unavailable();
+    if (parsed.coreId !== this.reference.coreId || parsed.presetId !== this.reference.presetId
+      || parsed.templateVersion !== this.reference.templateVersion) throw unavailable();
     return parsed;
   }
 
@@ -67,10 +69,7 @@ export class CoreAiConfigurationStore {
         result.set(row.module, store.configuration(decode(row.content)));
       } catch { throw unavailable(); }
     }
-    return new Map(references.map(reference => {
-      const store = new CoreAiConfigurationStore(transaction, actor, reference, true);
-      return [JSON.stringify(referenceOf(reference)), result.get(store.module)] as const;
-    }));
+    return new Map([...stores.values()].map(store => [referenceKey(store.reference), result.get(store.module)] as const));
   }
 
   /** 沿原租户/主体读锁分页查当前配置；不要求模板仍在目录，也不读取人员名单到响应。 */

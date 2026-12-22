@@ -1,6 +1,8 @@
 /** One browser registry per selected application. An adapter can present an
  * authorized template, never publish it, grant a tool or start a second Task. */
-import { CoreAiConversationSceneSchema, CoreAiPresetSchema, type CoreAiConversationScene } from "@rental-os/core-contracts/ai";
+import { corePageKey, corePageText, type CoreAdminContribution, type CoreRegisteredPage } from "@rental-os/core-contracts";
+import { CoreAiConversationSceneSchema, CoreAiPresetSchema, defineCoreAgentDirectory,
+  type CoreAgentDirectory, type CoreAiConversationScene } from "@rental-os/core-contracts/ai";
 import type { PlatformAdminApplicationOptions, PlatformAgentChatProps } from "../../application-context";
 import { validateAssistantDefinitions, type AgentCapabilityPreset, type AssistantDefinition } from "./agent-capabilities";
 import type { PlatformAgentTaskSource } from "./agent-task-sources";
@@ -8,9 +10,22 @@ import { Fragment, type ComponentType, type ReactNode } from "react";
 import { AgentConversationHistory, type AgentHistoryProps, type AgentHistorySource } from "./AgentConversationHistory";
 import { referenceRegistry, type AgentReferenceBinding } from "./agent-reference-registry";
 
+type AssistantPresentation = Pick<AssistantDefinition, "icon" | "manualPages" | "delegationExample">;
+type PreviewGoal = Pick<AgentCapabilityPreset, "id" | "title" | "description" | "prompt" | "icon"> & { pageId: string };
+
+/** 组合开发宿主默认只装配页面。可选目标工厂在注册完成后才读取本次实际装配的页面。 */
+export interface PlatformCoreAdminContribution<TComponent> extends CoreAdminContribution<TComponent> {
+  agentPreview?(pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>): PlatformAgentContribution;
+}
+
 export interface PlatformAgentContribution {
   version: 1;
   coreId: string;
+  /** 与服务端共用岗位及技能归属。图标、手动入口和委托示例只由受控界面提供。 */
+  agentDirectory?: CoreAgentDirectory;
+  presentation?: (english: boolean) => Readonly<Record<string, AssistantPresentation>>;
+  previewGoals?: readonly PreviewGoal[];
+  /** 兼容早期只有界面岗位的 Core。 */
   assistants?: (english: boolean) => readonly AssistantDefinition[];
   taskSources?: readonly PlatformAgentTaskSource[];
   /** Only declared sources may contribute a reference. Missing means none. */
@@ -28,6 +43,19 @@ export interface PlatformAgentContribution {
   };
 }
 
+export function coreAssistantDefinitions(directory: CoreAgentDirectory, english: boolean,
+  presentation: Readonly<Record<string, AssistantPresentation>> = {}): AssistantDefinition[] {
+  const locale = english ? "en-US" : "zh-CN";
+  const ids = new Set(directory.assistants.map(role => role.id));
+  if (Object.keys(presentation).some(id => !ids.has(id))) throw new Error("岗位展示必须引用本 Core 已登记的助手");
+  return directory.assistants.map(role => {
+    const view = Object.hasOwn(presentation, role.id) ? presentation[role.id] : undefined;
+    return { id: role.id, name: corePageText(role.name, locale), description: corePageText(role.description, locale),
+      skills: role.skills.map(id => ({ coreId: directory.coreId, id })), icon: view?.icon ?? "ai",
+      manualPages: view?.manualPages, delegationExample: view?.delegationExample };
+  });
+}
+
 export function assembleAgentContributions(input: PlatformAdminApplicationOptions) {
   const pages = input.pages ?? new Map(), owners = new Set<string>();
   const references = referenceRegistry(pages);
@@ -37,6 +65,7 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
     versions: Set<string> | null }>();
   const history: Record<string, NonNullable<PlatformAdminApplicationOptions["assistantHistory"]>[string]> = Object.create(null);
   const sources: PlatformAgentTaskSource[] = [];
+  const goals = [...(input.agentCapabilities ?? [])];
   const roles: [AssistantDefinition[], AssistantDefinition[]] = [[], []];
   if (input.agentWorkspaceChat || input.assistantHistory || input.agentTaskSources || input.agentPage)
     throw new Error("按 Core 登记 Agent 后不能混用全局对话、历史、任务来源或独立工作中心");
@@ -49,10 +78,29 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
       throw new Error("Agent 贡献必须来自唯一已登记的 Core，原任务来源须与其一致");
     owners.add(coreId);
     sources.push(...taskSources);
+    const directory = entry.agentDirectory && defineCoreAgentDirectory(entry.agentDirectory);
+    if (directory && (directory.coreId !== coreId || entry.assistants) || !directory && (entry.presentation || entry.previewGoals))
+      throw new Error("岗位、展示与技能必须沿同一 Core 目录登记");
+    const skills = directory && new Set(directory.assistants.flatMap(role => role.skills));
+    if (skills && (conversation?.bindings.some(binding => !skills.has(binding.presetId))
+      || goals.some(goal => goal.coreId === coreId && !skills.has(goal.id))))
+      throw new Error("会话或预览目标引用了未登记的岗位技能");
+    if (entry.previewGoals) {
+      if (!input.agentDemo || input.agentCapabilitySource !== "preview" || conversation)
+        throw new Error("预览目标只允许在显式开发预览中装配");
+      for (const { id, pageId, title, description, prompt, icon } of entry.previewGoals) {
+        if (!skills?.has(id)) throw new Error("预览目标必须引用本 Core 的岗位技能");
+        const page = pages.get(corePageKey(coreId, pageId));
+        if (page) goals.push({ coreId, id, title, description, prompt, icon, requiredPages: [pageId], permissions: page.definition.permissions });
+      }
+    }
+    let localRoles: readonly AssistantDefinition[] = [];
     for (const index of [0, 1] as const) {
       // Copy before asking for the other locale. A factory may reuse its
       // working array, but must not change a validated role after assembly.
-      const definitions = structuredClone(entry.assistants?.(index === 1) ?? []);
+      const english = index === 1;
+      const definitions = structuredClone(directory ? coreAssistantDefinitions(directory, english, entry.presentation?.(english))
+        : entry.assistants?.(english) ?? []);
       validateAssistantDefinitions(definitions, pages, coreId);
       for (const role of definitions) {
         role.skills.forEach(Object.freeze);
@@ -63,12 +111,13 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
         Object.freeze(role);
       }
       roles[index].push(...definitions);
+      if (!english) localRoles = definitions;
     }
     // Every Core contribution closes its reference namespace explicitly. An
     // omitted list means that this Core currently exposes no page references.
     // Leaving the registry untouched would let a stale or legacy reference
     // survive after a Core has opted into the unified directory.
-    references.register(coreId, entry.references ?? [], roles[0]);
+    references.register(coreId, entry.references ?? [], localRoles);
     if (!conversation) continue;
     conversationOwners.add(coreId);
     const { bindings, Chat, history: reader } = conversation;
@@ -117,6 +166,7 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
     return Chat && props.isCapabilityCurrent?.() ? <Chat {...props} /> : null;
   }
   return {
+    agentCapabilities: goals,
     agentWorkspaceChat: adapters.size ? RegisteredChat : undefined, assistantHistory: history, agentTaskSources: sources,
     registeredAssistants: (english: boolean) => roles[english ? 1 : 0],
     referenceDirectory: references.directory,

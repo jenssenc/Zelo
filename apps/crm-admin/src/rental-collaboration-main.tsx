@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { MotionGlobalConfig } from "motion/react";
-import { corePageKey, registerCoreAdminPages, type CoreRegisteredPage } from "@rental-os/core-contracts";
+import { registerCoreAdminPages, type CoreRegisteredPage } from "@rental-os/core-contracts";
 import { createPlatformAdminApplication, type PlatformAdminApplicationOptions, type PlatformAgentContribution } from "@rental-os/platform-admin/application";
 import { createPublicPlatformModelSettingsPage } from "@rental-os/ai-native-admin/platform-model-settings/public-application";
 import { createPublicTenantModelSettingsPage } from "@rental-os/ai-native-admin/tenant-model-settings/public-application";
@@ -75,33 +75,16 @@ if (!registered.ok) {
   throw new Error(registered.issues.map(issue => `${issue.field} ${issue.message}`).join("\n"));
 }
 for (const [key, page] of registered.pages) pages.set(key, page);
-// Only the ordinary development host offers goal preparation without an AI
-// binding. Use the selected Core's own page permissions. No execution route.
-const previewGoals = createRentalAgentPresets();
-const salesPreviewId = import.meta.env.DEV && !aiRuntime ? crm?.manifest.id : undefined;
-const customerPage = salesPreviewId && pages.get(corePageKey(salesPreviewId, "customers"));
-if (salesPreviewId && customerPage) {
-  for (const item of [
-    { id: "customer-review", title: "回访准备", description: "梳理回访目的、待确认的问题和下一步",
-      prompt: "按客户背景、最近沟通、未确认事项和下一步行动，帮我准备回访提纲。" },
-    { id: "follow-up", title: "跟进计划", description: "明确跟进范围、截止时间和人工确认点",
-      prompt: "为我负责的客户准备跟进计划。请先核对客户与相关业务记录的关联，缺失时列出待确认项，未经批准不创建待办。" },
-    { id: "renewal-review", title: "续租跟进", description: "核对客户与到期订单的关联，准备续租建议和回访安排",
-      prompt: "请整理本月即将到期的租赁客户，按负责人和到期日列出已核订单、续租建议与待确认事项。只使用明确关联的订单，创建跟进待办前先让我审阅。" },
-  ]) previewGoals.push({ ...item, coreId: salesPreviewId, icon: "customers", requiredPages: ["customers"], permissions: customerPage.definition.permissions });
-}
-const freightPreviewId = import.meta.env.DEV && !aiRuntime ? multimodal?.manifest.id : undefined;
-if (freightPreviewId) {
-  const coreId = freightPreviewId;
-  for (const goal of [
-    { id: "freight-inquiry", page: "orders", title: "询价准备", description: "整理货物、起讫地、时效和报价要求",
-      prompt: "帮我整理一份运输询价，列出还需要向货主确认的资料。" },
-    { id: "freight-plan", page: "transport-plans", title: "运输安排", description: "梳理运输区段、交接要求和到达期限",
-      prompt: "帮我梳理这次运输的分段安排、交接要求和时间限制。" },
-  ]) {
-    const page = pages.get(corePageKey(coreId, goal.page));
-    if (page) previewGoals.push({ coreId, id: goal.id, icon: "vehicle", title: goal.title,
-      description: goal.description, prompt: goal.prompt, requiredPages: [goal.page], permissions: page.definition.permissions });
+// 仅在普通开发预览中向已装配的 Core 收集目标。正式会话只沿显式绑定的原运行时。
+const preview = import.meta.env.DEV && !aiRuntime;
+const agentContributions: PlatformAgentContribution[] = [assistant.agentContribution(aiRuntime)];
+if (preview) {
+  for (const selected of [crm, multimodal]) {
+    const entry = selected?.contribution.agentPreview?.(pages);
+    if (!entry || !selected) continue;
+    if (entry.coreId !== selected.manifest.id || entry.conversation || entry.taskSources)
+      throw new Error("预览必须来自所选 Core 且只能准备工作目标");
+    agentContributions.push(entry);
   }
 }
 const navigation = createRentalNavigation(pages, session);
@@ -115,35 +98,6 @@ function useNavigationPresentation() {
         || auth.hasPermission("rental-core:catalog:view") || auth.hasPermission("rental-core:asset:view"))) });
   return useMemo(() => createRentalNavigationPresentation(pages, profile.data?.terminology), [profile.data?.terminology]);
 }
-const agentContributions: PlatformAgentContribution[] = [assistant.agentContribution(aiRuntime)];
-if (salesPreviewId) agentContributions.push({ version: 1, coreId: salesPreviewId, assistants: en => [{ id: "sales-followup", name: en ? "Sales assistant" : "销售助手", icon: "customers" as const,
-      description: en ? "Prepare customer check-ins and follow-up plans." : "准备客户回访提纲，整理跟进目标和行动计划。",
-      skills: ["customer-review", "follow-up", "renewal-review"].map(id => ({ coreId: salesPreviewId, id })),
-      delegationExample: { coreId: salesPreviewId, skillId: "renewal-review", label: en ? "Renewal follow-up" : "到期续租跟进",
-        goal: en ? "Prepare renewal suggestions and a follow-up plan. Flag missing order links and request my approval before creating a CRM task."
-          : "按到期日整理续租建议和回访计划。缺少订单关联时列为待确认，创建 CRM 跟进待办前先让我审阅。",
-        scope: en ? "My customers with linked rental orders ending this month" : "我负责的客户中，本月到期且已明确关联的租赁订单",
-        trigger: "schedule" as const, condition: en ? "Weekdays at 9 AM" : "每个工作日上午 9 点" },
-    }] });
-if (freightPreviewId) agentContributions.push({ version: 1, coreId: freightPreviewId,
-  references: [
-    ...["orders-detail", "transport-plans-enterprise", "transport-waybill-project", "transport-project-plans", "containers-pack"]
-      .map(pageId => ({ pageId, kind: "record" as const, resourceType: "transport-contract", skills: ["freight-plan"] })),
-    ...["orders-detail", "orders-quote-inquiry", "orders-pool-detail"]
-      .map(pageId => ({ pageId, kind: "record" as const, resourceType: "inquiry", skills: ["freight-inquiry"] })),
-    ...["waybills-detail", "waybills-edit", "handovers-edit", "handovers-prepare", "containers-edit"]
-      .map(pageId => ({ pageId, kind: "record" as const, resourceType: "waybill", skills: ["freight-plan"] })),
-  ].filter(item => pages.has(corePageKey(freightPreviewId, item.pageId))),
-  assistants: en => [{
-    id: "freight-preparation", name: en ? "Transport assistant" : "运输助手", icon: "vehicle" as const,
-    description: en ? "Prepare freight enquiries and transport requirements." : "整理运输询价和交接要求，准备一份清晰的工作目标。",
-    skills: ["freight-inquiry", "freight-plan"].map(id => ({ coreId: freightPreviewId, id })),
-    delegationExample: { coreId: freightPreviewId, skillId: "freight-plan", label: en ? "Delivery delays" : "运输延误跟进",
-      goal: en ? "Check the affected legs and prepare alternatives for my review. Do not change the itinerary or contact the customer."
-        : "核对受影响的运输区段，准备备选安排供我审阅。不要直接改班或联系客户。",
-      scope: en ? "Active shipments I manage" : "我负责的在途运单", trigger: "event" as const,
-      condition: en ? "Estimated arrival is later than the agreed delivery time" : "预计到达时间晚于约定交付时间" },
-    }] });
 const Shell = createRentalShell({ session, notifications, resolveHref: navigation.resolveNoticeHref,
   businessLabels: en => ({
     ...(crm && { [crm.manifest.id]: { icon: <AnimatedIcon name="chart" />,
@@ -192,10 +146,10 @@ const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand:
   ...(!aiRuntime ? { tenantAiPage: createPublicTenantModelSettingsPage(session.runtime, { preparationOnly: true, directory: true }) } : {}),
   agentWorkspace: true,
   agentContributions,
-  agentDemoChat: import.meta.env.DEV && !aiRuntime ? assistant.AgentWorkbenchChat : undefined,
-  agentCapabilities: previewGoals,
-  agentCapabilitySource: import.meta.env.DEV && !aiRuntime ? "preview" : "configured",
-  agentDemo: import.meta.env.DEV && !aiRuntime,
+  agentDemoChat: preview ? assistant.AgentWorkbenchChat : undefined,
+  agentCapabilities: preview ? createRentalAgentPresets() : [],
+  agentCapabilitySource: preview ? "preview" : "configured",
+  agentDemo: preview,
   workSources: [...createRentalWorkSources(), ...(crm?.workSources ?? [])],
   ...(sessionOptions.federation ? { federationSettingsPage: FederationSettingsPage, federationLoginPage: FederationLoginPage,
     enterpriseAccountPage: EnterpriseAccountPage } : {}),

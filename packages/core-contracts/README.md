@@ -50,6 +50,24 @@
 
 ## 运行时 AI 标准能力与企业配置
 
+### 一个 Core 的多个岗位与技能
+
+业务 Core 在浏览器和服务端都能加载的模块里，用 `@rental-os/core-contracts/ai` 的 `defineCoreAgentDirectory` 声明一份岗位目录。岗位组织技能，技能 ID 对应 `presets[].id`，每个模板版本再按 `id + version` 引用一项或多项 `capabilities`。多个模板可以复用同一个底层能力。
+
+```ts
+import { defineCoreAgentDirectory } from "@rental-os/core-contracts/ai";
+
+export const agentDirectory = defineCoreAgentDirectory({
+  version: 1, coreId: "support",
+  assistants: [
+    { id: "support-service", name: "客服助手", description: "查工单和准备回复", skills: ["lookup", "reply"] },
+    { id: "support-review", name: "质检助手", description: "汇总待复核事项", skills: ["review"] },
+  ],
+});
+```
+
+把同一 `agentDirectory` 交给服务端 `CoreAiContribution` 和[后台登记](../platform-admin/README.md#agent-contributions-v1)。每个技能在本 Core 只有一个默认岗位，岗位最多 64 个，每岗最多 64 个技能。目录允许预留未发布的技能。登记时会拒绝跨 Core 的目录、重复归属和目录之外的模板或会话绑定。能否使用取决于当前部署、企业配置、成员权限和原业务检查。修改岗位文案可沿用原模板摘要。改变工具、权限、审批等模板内容仍须发布新模板版本。旧版贡献可以省略目录，使用新字段时需先升级配套合同和宿主。
+
 `@rental-os/core-contracts/ai` 的 [CoreAiContribution](src/ai.ts) 描述版本化能力、固定工具引用、业务权限与范围、刚性检查点、工作模板、结构化成果及提案目标。它与开发期源码扫描索引分别使用。Core 在清单声明 `entries.ai` 后，宿主还须将可信代码导出的贡献显式传给 [registerCoreServers](src/server.ts) 的 `ai` 字段。装配检查准确版本、所属命名空间、清单权限、范围和恢复路径；失败不发布部分目录。旧宿主省略 `ai` 时保持原服务注册行为，不自动启用业务执行。
 
 标准模板给出允许工具、模型策略、资源上限、强制范围及审批。企业仅可修改 `configurable` 指定项目，并且只能收紧：工具和模型取子集、资源不超过原上限、强制范围和审批不可移除。保留写入能力时必须保留其原结果读取能力。`resolveCoreAiPreset` 返回的 `executionGranted: false` 明确表示这些只是限制，身份、对象/字段/用途、批准、模型可用性和资源账仍须服务端重新核验。策略名称与资源键由宿主映射到原正式登记，不能拿一段声明替代执行者。
