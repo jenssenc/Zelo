@@ -15,6 +15,8 @@ const offlinePreload = process.env.CRM_PG_OFFLINE_PRELOAD;
 if (offlinePreload && (!path.isAbsolute(offlinePreload) || !offlinePreload.startsWith(root + path.sep))) throw Error('离线守卫必须来自本树固定材料');
 require(offlinePreload || '../../../tests/fixtures/ai-native/prisma-offline-preload.cjs');
 const { createBuild } = require('../../../scripts/check-rental-package-build.cjs');
+const { generatePrismaDeclarations } = require('../../../scripts/verify-rental-distribution.cjs');
+const { compose } = require('../../../scripts/prepare-selected-prisma-schema.cjs');
 const clone = value => structuredClone(value), key = (...parts) => JSON.stringify(parts);
 const fixtureSql = query => (Array.isArray(query) ? query.join('?') : query.sql)
   .replace(/\s+/g, ' ').trim().replace(/\"/g, '').replace(/CAST\(\? AS JSONB\)/gi, '?')
@@ -192,9 +194,19 @@ function fixture(api, manifest) {
 
 async function run() {
   const build = createBuild(deps);
-  const sdkRoot = process.env.CRM_PG_SDK_ROOT || root, client = process.env.CRM_PG_CLIENT_TYPES || path.join(deps, ".prisma/client/index.d.ts");
+  const sdkRoot = process.env.CRM_PG_SDK_ROOT || root, client = process.env.CRM_PG_CLIENT_TYPES || path.join(root, "apps/rental-api/generated/client/index.d.ts");
   if (!sdkRoot || !client || ![sdkRoot, client].every(file => path.isAbsolute(file) && (file === root || file.startsWith(root + path.sep))))
     throw Error("PG 自检须显式提供本树固定 SDK 和官方 Client 声明");
+  const publicSchema = fs.readFileSync(path.join(root, 'apps/platform-api/prisma/schema.prisma'), 'utf8');
+  generatePrismaDeclarations(build, [['public', publicSchema]]);
+  // 官方声明先进入构建器的内存文件集，供完整包配置解析。
+  if (process.env.CRM_PG_CLIENT_TYPES) {
+    for (const file of [client, path.join(path.dirname(client), 'schema.prisma'), path.join(path.dirname(client), 'runtime/library.d.ts')])
+      build.virtual.set(file.split(path.sep).join('/'), fs.readFileSync(file, 'utf8'));
+  } else {
+    generatePrismaDeclarations(build, [['rental-ai-public', compose('rental-ai-public', deps)]]);
+  }
+  build.selectedClients.set(path.join(root, 'packages/crm-core').split(path.sep).join('/'), { client, mode: 'rental-ai' });
   for (const name of ["ai-native-data", "ai-native-server"]) {
     const directory = path.join(root, "packages", name).split(path.sep).join("/"), fixed = path.join(sdkRoot, "packages", name);
     const metadata = JSON.parse(fs.readFileSync(path.join(fixed, "package.json"), "utf8"));
@@ -1016,7 +1028,7 @@ async function run() {
       return [];
     } });
     assert.equal(observation, undefined);
-    assert.equal(queries.length, 5);
+    assert.equal(queries.length, 1, '物理观察须由单条 PostgreSQL 查询读取同一快照');
     for (const tables of queries) {
       assert(tables.includes('crm_customers'));
       assert(tables.includes('crm_contact_relations'));
