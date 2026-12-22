@@ -64,12 +64,14 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
   expected: readonly PostgresTableShape[], version: string): Promise<CorePhysicalDataObservation | undefined> {
   const tableNames = expected.map(table => table.name);
   if (!tableNames.length || new Set(tableNames).size !== tableNames.length) throw new Error("物理平台检查须有唯一的实际表名");
+  // 以文本传输整份快照，避免 Prisma 在跨引擎传递时逐字段反序列化、再编码同一份 JSON。
   const snapshotRows = await database.$queryRaw<Array<{ snapshot: CatalogSnapshot | string }>>(sql`
     WITH target_tables AS (
       SELECT c.oid, c.relname
       FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = current_schema() AND c.relkind = 'r' AND c.relname IN (${join(tableNames)})
+      WHERE n.nspname = current_schema() AND c.relkind = 'r' AND c.relpersistence = 'p'
+        AND c.relname IN (${join(tableNames)})
     )
     SELECT json_build_object(
       'tables', COALESCE((
@@ -94,13 +96,14 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
       'indexes', COALESCE((
         SELECT json_agg(q) FROM (
           SELECT t.relname AS "tableName", ic.relname AS "name",
-            ord.pos::int AS "position", a.attname AS "columnName", i.indisunique AS "isUnique"
+            ord.pos::int AS "position",
+            (SELECT attname FROM pg_catalog.pg_attribute WHERE attrelid = i.indrelid AND attnum = ord.attnum) AS "columnName",
+            i.indisunique AS "isUnique"
           FROM target_tables t
           JOIN pg_catalog.pg_index i ON i.indrelid = t.oid AND i.indisvalid AND i.indpred IS NULL
           JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
           CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS ord(attnum, pos)
-          JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = ord.attnum
-          WHERE ord.pos <= i.indnkeyatts
+          WHERE ord.pos <= i.indnkeyatts AND ord.attnum > 0
           ORDER BY t.relname, ic.relname, ord.pos
         ) q
       ), '[]'::json),
@@ -134,7 +137,9 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
       'foreignKeys', COALESCE((
         SELECT json_agg(q) FROM (
           SELECT t.relname AS "tableName", con.conname AS "name", ord.pos::int AS "position",
-            a.attname AS "columnName", ft.relname AS "targetTable", fa.attname AS "targetColumn",
+            (SELECT attname FROM pg_catalog.pg_attribute WHERE attrelid = con.conrelid AND attnum = ord.attnum) AS "columnName",
+            ft.relname AS "targetTable",
+            (SELECT attname FROM pg_catalog.pg_attribute WHERE attrelid = con.confrelid AND attnum = ord.fattnum) AS "targetColumn",
             (fn.nspname = current_schema()) AS "sameSchema",
             con.confdeltype::text AS "deleteRule", con.confupdtype::text AS "updateRule"
           FROM pg_catalog.pg_constraint con
@@ -142,8 +147,6 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
           JOIN pg_catalog.pg_class ft ON ft.oid = con.confrelid
           JOIN pg_catalog.pg_namespace fn ON fn.oid = ft.relnamespace
           CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS ord(attnum, fattnum, pos)
-          JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = ord.attnum
-          JOIN pg_catalog.pg_attribute fa ON fa.attrelid = ft.oid AND fa.attnum = ord.fattnum
           WHERE con.contype = 'f' AND con.convalidated
           ORDER BY t.relname, con.conname, ord.pos
         ) q
@@ -161,7 +164,7 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
           WHERE i.indisunique AND (NOT i.indisvalid OR i.indnullsnotdistinct OR i.indpred IS NOT NULL
             OR 0 = ANY(i.indkey::int2[])))
       )
-    ) AS "snapshot"`);
+    )::text AS "snapshot"`);
   if (!Array.isArray(snapshotRows) || snapshotRows.length !== 1 || !snapshotRows[0]?.snapshot) return;
   const parsed: CatalogSnapshot = typeof snapshotRows[0].snapshot === "string"
     ? JSON.parse(snapshotRows[0].snapshot) : snapshotRows[0].snapshot;

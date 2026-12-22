@@ -320,7 +320,7 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
       const ddl = `
         CREATE TYPE "review_state" AS ENUM ('open', 'can''t close');
         CREATE TABLE "review_probe" ("id" INTEGER NOT NULL, "code" TEXT, "state" "review_state" NOT NULL DEFAULT 'open',
-          "note" TEXT DEFAULT 'null',
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "note" TEXT DEFAULT 'null',
           CONSTRAINT "review_pk" PRIMARY KEY ("id"), CONSTRAINT "review_positive" CHECK ("id" > 0));
         CREATE UNIQUE INDEX "review_key" ON "review_probe" ("code", "state");`;
       runSql(ddl, dbName);
@@ -328,6 +328,9 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
       const read = () => readPostgresPhysicalData(prisma, expected, "0.2.0");
       const original = await read();
       assert.ok(original);
+      const samePrecision = postgresStructureFromMigrations([ddl.replace("CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP(3)")]);
+      assert.equal((await readPostgresPhysicalData(prisma, samePrecision, "0.2.0")).sha256, original.sha256,
+        "显式毫秒精度与 TIMESTAMP(3) 列自身的舍入规则一致");
       const check = expected[0].checks[0];
       const clause = check.clause;
       check.clause = '"id" > 1';
@@ -342,6 +345,10 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
         });
         assert.equal((await read()).sha256, original.sha256);
       }
+      await rejectsDrift("迁移声明的持久表不能改为崩溃后会被清空的 UNLOGGED 表", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" SET UNLOGGED`);
+      await rejectsDrift("时间默认值不能将毫秒舍入到整秒", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "createdAt" SET DEFAULT CURRENT_TIMESTAMP(0)`);
       await rejectsDrift("文本默认值 'null' 与空值不同", tx =>
         tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "note" DROP DEFAULT`);
       await rejectsDrift("枚举默认值变化", tx =>
