@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/crm-admin",
-  "version": "0.1.25",
+  "version": "0.17.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -25,7 +25,8 @@
     "motion": "14.6.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "react-router-dom": "7.18.2"
+    "react-router-dom": "7.18.2",
+    "@rental-os/crm-core": "0.17.0"
   },
   "peerDependencies": {
     "@rental-os/ai-native-admin": "0.3.0",

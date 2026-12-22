@@ -33,7 +33,7 @@ import { CRM_AGENT_GOAL_PERMISSIONS } from "./agent-goal-contracts";
 export const CRM_MIGRATIONS = [
   { id: "crm.pg17-initial", file: "migrations/001-crm-pg17.sql", sha256: "e603698efb9cd71bf6da0d1f4ca822acee8233827049a67f329eacdb712b42a0" }
 ];
-const modules = ["agent-run-contracts", "agent-run-native", "agent-task-contracts", "agent-task-native", "agent-goal-boundary", "agent-goal-contracts", "agent-goal-platform", "agent-goal-postgres", "agent-goal-service", "agent-goal-http", "contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "postgres", "platform-host", "package", "metadata",
+const modules = ["agent-step-native", "agent-run-contracts", "agent-run-native", "agent-task-contracts", "agent-task-native", "agent-goal-boundary", "agent-goal-contracts", "agent-goal-platform", "agent-goal-postgres", "agent-goal-service", "agent-goal-http", "contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "postgres", "platform-host", "package", "metadata",
   "ai", "ai-research-contracts", "ai-research-input", "ai-research-postgres", "ai-research-native", "ai-research-platform",
   "maintenance-contracts", "maintenance-platform", "maintenance-evaluation", "maintenance-postgres", "maintenance-service", "maintenance-http", "maintenance-automation", "maintenance-definition",
   "maintenance-actions", "maintenance-effect-postgres", "maintenance-action-observation",

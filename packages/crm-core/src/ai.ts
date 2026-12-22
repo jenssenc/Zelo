@@ -8,3 +8,4 @@ export * from "./agent-task-contracts";
 export * from "./agent-task-native";
 export * from "./agent-run-contracts";
 export * from "./agent-run-native";
+export * from "./agent-step-native";

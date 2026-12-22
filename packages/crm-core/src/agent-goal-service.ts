@@ -285,9 +285,9 @@ export class CrmAgentGoalService<Tx extends PlatformCoreTransaction> {
     const source = await this.researchSourceOn(tx, who, raw, purpose, "0.14.0");
     return { ...source.request, inputHash: source.inputHash, expiresAt: source.original.definition.deadline };
   }
-  /** 只交给显式选装的原Run准备参加者；当前来源复权后返回选定输入及限额，不返回客户正文。 */
-  async researchRunSourceOn(tx: Tx, who: CorePrincipal, raw: unknown) {
-    const source = await this.researchSourceOn(tx, who, raw, "business", "0.15.0");
+  /** 原Run参加者只取选定引用及限额；原收据目的不重新读取旧客户正文或授新工作。 */
+  async researchRunSourceOn(tx: Tx, who: CorePrincipal, raw: unknown, purpose: "business" | "original_receipt" = "business") {
+    const source = await this.researchSourceOn(tx, who, raw, purpose, "0.15.0");
     return { ...source.request, inputHash: source.inputHash, expiresAt: source.original.definition.deadline!,
       steps: source.original.plan!.steps, limits: source.original.definition.limits };
   }

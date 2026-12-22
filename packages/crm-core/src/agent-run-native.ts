@@ -1,13 +1,14 @@
-/** 原研究输入/计划发布与Run准备计量；复用公共仓储，不启动Runner、模型、业务写入或外发。 */
+/** 原研究输入/计划与计量；持久只读Runner须再显式选装，不启动Worker、模型或外发。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { HttpException } from "@nestjs/common";
 import type { PlatformCoreBusinessAudit } from "@rental-os/platform-core-host";
 import type { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
-import { withAiTaskHeldPreparationDefinition, type AiTaskRunnerLease, type AiTaskRunnerPlan,
-  type AiTaskPreparationDefinition } from "@rental-os/platform-server/ai-runtime";
+import { withAiTaskHeldPreparationDefinition, createPersistentAiTaskRunner, type AiTaskRunnerLease, type AiTaskRunnerPlan,
+  type AiTaskPreparationDefinition, type AiTaskRunnerClaimInput } from "@rental-os/platform-server/ai-runtime";
 import type { createPublicTenantTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
 import { createPublicAiTaskMeasuredRunnerPorts } from "@rental-os/ai-native-server/task-measured-effects";
 import { createPublicAiTaskTransitions, createPublicAiTaskRunnerOutcomePort } from "@rental-os/ai-native-server/task-transitions";
+import { createPublicAiTaskRunnerStepPorts, type AiTaskRunnerRepositoryCommandFactory } from "@rental-os/ai-native-server/task-steps";
 import { aiTaskRunPlanSchema, type TaskRunPlanAuthority } from "@rental-os/ai-native-server/task-runner-resources";
 import type { AiTaskTransactionBoundary } from "@rental-os/ai-native-server/task-transactions";
 import { AiTaskExecutionBudgetError } from "@rental-os/ai-native-server/task-resource-ledger";
@@ -18,6 +19,7 @@ import type { CrmAiResearchReader } from "./ai-research-postgres";
 import type { CrmAgentResearchTaskRequest } from "./agent-task-contracts";
 import { CRM_AI_RESEARCH_TOOLS } from "./ai-research-contracts";
 import { createCrmAiResearchExecutor } from "./ai-research-native";
+import { createCrmAgentResearchSteps } from "./agent-step-native";
 import { CRM_AGENT_RESEARCH_RUN_POLICY, prepareCrmAgentResearchRun, type CrmAgentResearchRunLimits } from "./agent-run-contracts";
 
 type Tx = Prisma.TransactionClient;
@@ -33,6 +35,7 @@ export function createCrmAgentResearchRunPreparation(input: {
   goals: Pick<CrmAgentGoalService<Tx>, "researchRunSourceOn">; audit: PlatformCoreBusinessAudit<Tx>;
   principals: Pick<PlatformPrincipalAuthority<Tx>, "current">; research: CrmAiResearchReader<Tx>;
   limits: CrmAgentResearchRunLimits; readTaskOn(tx: Tx, context: Context, taskId: string): Promise<Link>; clock?: () => Date;
+  executeResearch?: true;
 }) {
   const { db, authority, transactions, goals, audit, clock = () => new Date() } = input;
   const active = (signal?: AbortSignal) => { authority.assertCurrent(); if (signal?.aborted) throw denied(); };
@@ -43,22 +46,25 @@ export function createCrmAgentResearchRunPreparation(input: {
       || error instanceof Error && "code" in error && error.code === "AI_ACCESS_DENIED") throw denied();
     throw error;
   };
-  const source = async (taskId: string, runId: string, lease?: AiTaskRunnerLease, transaction?: Tx) => {
+  const source = async (taskId: string, runId: string, lease?: AiTaskRunnerLease, transaction?: Tx,
+    purpose: "business" | "original_receipt" = "business") => {
     active();
     const read = async (tx: Tx) => {
-      const context = await authority.actionOn(tx, taskId, "transition_task");
+      const context = await authority.actionOn(tx, taskId, purpose === "business" ? "transition_task" : "read_step_terminal");
       if (context.scope.kind !== "tenant" || context.actor.kind !== "user" || context.audience !== "operator"
-        || !("access" in context) || !context.access.permissions.includes("crm:agent:run")) throw denied();
+        || !("access" in context) || purpose === "business" && !context.access.permissions.includes("crm:agent:run")) throw denied();
       const tenantContext: Context = { ...context, audience: "operator", actor: context.actor, scope: context.scope };
       const link = await input.readTaskOn(tx, tenantContext, taskId);
       if (link.runId !== runId) throw denied();
       const who = { tenantId: context.scope.tenantId, subjectId: context.actor.userId, audience: "operator" as const };
-      const original = await goals.researchRunSourceOn(tx, who, link.request);
+      const original = await goals.researchRunSourceOn(tx, who, link.request, purpose);
       if (original.inputHash !== link.inputHash) throw denied();
       const task = await tx.aiTask.findFirst({ where: { id: taskId, scopeId: link.scopeId, ownerKind: "USER", ownerId: who.subjectId,
-        archivedAt: null, cancelRequestedAt: null, status: { in: ["QUEUED", "RUNNING"] } }, select: { revision: true } });
+        archivedAt: null, ...(purpose === "business" ? { cancelRequestedAt: null, status: { in: ["QUEUED", "RUNNING"] as const } } : {}) },
+        select: { revision: true } });
       const run = await tx.aiRun.findFirst({ where: { id: runId, taskId, scopeId: link.scopeId, actorKind: "USER", actorId: who.subjectId,
-        sequence: 1, status: { in: ["QUEUED", "RUNNING"] }, endedAt: null, inputReceiptId: null, resourceOriginRunId: null,
+        sequence: 1, ...(purpose === "business" ? { status: { in: ["QUEUED", "RUNNING"] as const }, endedAt: null } : {}),
+        inputReceiptId: null, resourceOriginRunId: null,
         gatewayRouteRef: null, promptVersion: null }, select: { revision: true, fencingToken: true, leaseOwnerId: true, leaseExpiresAt: true } });
       if (!task || !run || lease && (lease.taskId !== taskId || lease.runId !== runId || lease.revision !== run.revision
         || lease.fencingToken !== run.fencingToken.toFixed(0) || lease.holderId !== run.leaseOwnerId || !run.leaseExpiresAt
@@ -79,8 +85,9 @@ export function createCrmAgentResearchRunPreparation(input: {
             || requestFingerprint(row.payload) !== requestFingerprint(value.payload);
         })) throw denied();
       }
-      await authority.actionOn(tx, taskId, "transition_task"); active();
-      return { ...prepared, scopeId: link.scopeId, taskRevision: task.revision, who, inputHash: link.inputHash, request: link.request };
+      await authority.actionOn(tx, taskId, purpose === "business" ? "transition_task" : "read_step_terminal"); active();
+      return { ...prepared, context: tenantContext, saved: Boolean(saved), scopeId: link.scopeId,
+        taskRevision: task.revision, who, inputHash: link.inputHash, request: link.request };
     };
     if (transaction) return read(transaction).catch(sourceFailure);
     return once(() => db.$transaction(tx => transactions.withAiTaskTransaction(tx, { kind: "task_control", taskId }, () => read(tx)), transactionOptions))
@@ -103,9 +110,8 @@ export function createCrmAgentResearchRunPreparation(input: {
       ? { modelCall: false } : null; } } });
   const transitions = createPublicAiTaskTransitions({ db, authority, transactions, clock });
   const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, ports.tasks, { observeMetadata: true });
-  return Object.freeze({ ports, taskOutcome, withAuthority: once, planAuthority,
-    /** 原Runner在持有租约并启动Run后调用；构造回调本身不claim、计量或执行。 */
-    async prepare(taskId: string, runId: string) {
+  /** 原Runner在持有租约并启动Run后调用；构造回调本身不claim、计量或执行。 */
+  const prepare = async (taskId: string, runId: string) => {
       const selected = await source(taskId, runId);
       return withAiTaskHeldPreparationDefinition(async held => {
         active(held.signal);
@@ -130,6 +136,33 @@ export function createCrmAgentResearchRunPreparation(input: {
         });
         active(held.signal);
       }, selected.definition);
-    }
-  });
+  };
+  const execution = input.executeResearch ? (() => {
+    const steps = createCrmAgentResearchSteps({ db, authority, transactions, clock,
+      source: (taskId, runId, purpose, tx) => source(taskId, runId, undefined, tx, purpose) });
+    const leaseInput = ({ runId, holderId, revision, fencingToken }: AiTaskRunnerLease) => ({ runId, holderId, revision, fencingToken });
+    const commands: AiTaskRunnerRepositoryCommandFactory = {
+      async register(plan, lease) {
+        if (plan.operation !== "readonly" || !CRM_AI_RESEARCH_TOOLS.some(tool => tool.code === plan.toolCode && tool.version === plan.toolVersion)) throw denied();
+        const metadata = await ports.tasks.readMetadata(lease.taskId);
+        return { taskId: lease.taskId, registrationRef: plan.registrationRef, expectedTaskRevision: metadata.revision, lease: leaseInput(lease) };
+      },
+      transition(kind, ref, lease, resultRef) {
+        if (!["start", "succeed", "fail"].includes(kind) || kind !== "start" && !resultRef) throw denied();
+        return { taskId: lease.taskId, stepId: ref.registered.stepId, expectedTaskRevision: ref.registered.taskRevision,
+          expectedStepRevision: ref.registered.stepRevision, evidenceId: kind === "start" ? "start-" + ref.registered.stepId : resultRef!,
+          reason: kind === "start" ? "start" : "result_observed", lease: leaseInput(lease) };
+      }
+    };
+    const repository = createPublicAiTaskRunnerStepPorts(steps, { tasks: ports.tasks, commands });
+    const runner = createPersistentAiTaskRunner({ ...repository, plan: ports.plans, effects: ports.effects, resources: ports.resources, taskOutcome });
+    return Object.freeze({
+      /** 只消费原Task/Run及CAS输入；unknown不重claim、不重新建Task，不接纳恢复新Run。 */
+      runResearch: (request: AiTaskRunnerClaimInput, signal?: AbortSignal) => once(async () => {
+        if ("recovery" in request) throw denied();
+        return runner.runPrepared(structuredClone(request), await prepare(request.taskId, request.runId), signal);
+      })
+    });
+  })() : undefined;
+  return Object.freeze({ ports, taskOutcome, withAuthority: once, planAuthority, prepare, ...(execution ? { execution } : {}) });
 }
