@@ -12,6 +12,7 @@ import { CoreAccessError, type CoreDeploymentAvailability } from "./access";
 /** 绑定到业务原事务。requireAccepting 须持当前读锁至该事务提交，不能另开观察事务代替。 */
 export interface CoreDeploymentAdmission {
   readCurrent(coreId: string): Promise<CoreDeploymentAdmissionObservation>;
+  readManyCurrent?(coreIds: readonly string[]): Promise<ReadonlyMap<string, CoreDeploymentAdmissionObservation>>;
   requireAccepting(coreId: string): Promise<void>;
 }
 export interface CoreDeploymentAdmissionReceipt {

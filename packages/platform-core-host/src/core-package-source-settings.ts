@@ -37,7 +37,7 @@ export function composeCorePackageSourceSettings<Tx extends PlatformCoreTransact
   database: CoreHostSqlClient<Tx>; users: PlatformCoreUsers<Tx>;
   vault: Pick<SecretBox, "encrypt" | "decrypt">; now?: () => number;
 }): { settings: CorePackageSourceSettingsApplication; access: CorePackagePrivateSourceAccess } {
-  const now = input.now ?? Date.now, principals = new PlatformPrincipalAuthority<Tx>(input.users, now);
+  const now = input.now ?? Date.now, principals = new PlatformPrincipalAuthority<Tx>(input.users, now, input.users.currentIdentity);
   const identity = () => {
     const current = getRequestIdentity();
     return { tenantId: current?.tenantId, userId: current?.userId, audience: current?.audience,

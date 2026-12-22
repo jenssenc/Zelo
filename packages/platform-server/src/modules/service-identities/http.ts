@@ -5,6 +5,7 @@ import { BadRequestException, Body, Controller, Get, Inject, Module, Param, Post
 import { SERVICE_IDENTITY_REQUEST_SCHEMAS, ServiceIdentityIdSchema, ServiceOperationScopeSchema,
   type ServiceIdentityLease, type CoreServiceOperationTarget } from "@rental-os/core-contracts/service-identities";
 import { SERVICE_IDENTITIES_PATH, SERVICE_IDENTITIES_PERMISSION } from "@rental-os/platform-contracts/service-identities";
+import { indexHttpOperations, normalizeHttpReadMethod } from "../../common/http-operation-index";
 import { enterRequestIdentity, getRequestIdentity, runWithRequestIdentity } from "../../common/request-identity";
 import { matchableRequestPath } from "../../common/request-path";
 import { hasEffectivePermission } from "../../permission-match";
@@ -108,11 +109,18 @@ export function withServiceIdentityGuard<Tx extends ServiceIdentityTransaction>(
     return true;
   } };
 }
+const indexedServiceIdentityManagement = indexHttpOperations([
+  { method: "GET", path: "" },
+  { method: "GET", path: "/catalog" },
+  { method: "POST", path: "" },
+  { method: "POST", path: "/release-expired" },
+  { method: "PUT", path: "/:id" },
+  { method: "POST", path: "/:id/rotate" },
+  { method: "POST", path: "/:id/revoke" },
+  { method: "POST", path: "/:id/restore" },
+], SERVICE_IDENTITIES_PATH, { id: "[0-9a-f-]{36}" });
 export function withServiceIdentityHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
-  const matches = (method: string, path: string) => method === "GET" && [SERVICE_IDENTITIES_PATH, `${SERVICE_IDENTITIES_PATH}/catalog`].includes(path as typeof SERVICE_IDENTITIES_PATH)
-    || method === "POST" && [SERVICE_IDENTITIES_PATH, `${SERVICE_IDENTITIES_PATH}/release-expired`].includes(path as typeof SERVICE_IDENTITIES_PATH)
-    || method === "PUT" && new RegExp(`^${SERVICE_IDENTITIES_PATH}/[0-9a-f-]{36}$`, "u").test(path)
-    || method === "POST" && new RegExp(`^${SERVICE_IDENTITIES_PATH}/[0-9a-f-]{36}/(?:rotate|revoke|restore)$`, "u").test(path);
+  const matches = (method: string, path: string) => Boolean(indexedServiceIdentityManagement(normalizeHttpReadMethod(method), path));
   return { registered(method, path, audience) { return audience === "operator" && matches(method, path) || previous.registered(method, path, audience); },
     async authorize(method, path) {
       if (!matches(method, path)) return previous.authorize(method, path);

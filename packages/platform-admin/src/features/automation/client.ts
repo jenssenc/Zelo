@@ -1,6 +1,5 @@
 /** 沿宿主唯一会话请求。写入只发送一次；断线/401不自动刷新重发，原实例按同键读取。 */
-import type { AuthUser } from "@rental-os/platform-contracts";
-import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION, type AutomationRuleSummary, type AutomationRuleDisabled,
+import { PLATFORM_AUTOMATION_PATH, type AutomationRuleSummary, type AutomationRuleDisabled,
   type AutomationRuleListItem, type AutomationExecutionSummary, type AutomationSchedulePreview, type AutomationWorkerResult } from "@rental-os/platform-contracts/automation";
 import type { PlatformEventSummary } from "@rental-os/platform-contracts/events";
 import type { RegisteredAutomationEvent } from "@rental-os/core-contracts/platform-events";
@@ -9,8 +8,9 @@ import { AutomationRuleDisabledSchema } from "@rental-os/core-contracts/automati
 import { AutomationRuleSuggestionSchema, type AutomationRuleSuggestion } from "@rental-os/core-contracts/automation";
 import { useMemo } from "react";
 import { useAdminRuntime, type AdminRuntime } from "../../runtime";
+import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./access";
 
-export const AUTOMATION_PAGE_PATH = "/settings/automation";
+export { AUTOMATION_PAGE_PATH, canManageAutomation };
 export type Rule = AutomationRuleSummary<AutomationRuleDefinition>;
 export type RuleRow = AutomationRuleListItem;
 export type ExecutionRow = Pick<AutomationExecutionSummary, "id" | "ruleId" | "ruleVersion" | "state" | "reason" | "attempt" | "maxAttempts" | "createdAt">;
@@ -21,10 +21,6 @@ export interface AutomationState { worker: AutomationCatalog["worker"]; paused: 
   policy: { tenantRules: number; tenantBacklog: number; tenantConcurrency: number; eventReplayDays: number; retentionDays: number } }
 export interface Page<T> { rows: T[]; nextCursor: string | null }
 export interface InboxRow { id: string; executionId: string; title: string; text: string; sentAt: string }
-export function canManageAutomation(user?: AuthUser): boolean {
-  const permissions = user?.tenantMembership?.permissions ?? user?.permissions ?? [];
-  return Boolean(user && !user.isSaasAdmin && (permissions.includes("*") || permissions.includes(PLATFORM_AUTOMATION_PERMISSION)));
-}
 export function createAutomationApi(request: AdminRuntime["request"]) {
   const read = <T>(path: string, params?: unknown, signal?: AbortSignal) => request<T>(PLATFORM_AUTOMATION_PATH + path, { params, signal });
   const write = <T>(path: string, data: unknown, method: "post" | "put" = "post") =>

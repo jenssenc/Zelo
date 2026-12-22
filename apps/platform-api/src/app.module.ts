@@ -1,5 +1,5 @@
 /** 默认无Core的受控宿主装配，仅包含公共源码、公共数据库与公开设置。 */
-import { Module, type DynamicModule, type ExecutionContext } from "@nestjs/common";
+import { Module, type CanActivate, type DynamicModule, type ExecutionContext } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { APP_INTERCEPTOR, ModuleRef } from "@nestjs/core";
 import { isObservable, lastValueFrom } from "rxjs";
@@ -42,7 +42,20 @@ import { PlatformClientAuthModule, PlatformClientAuthService, createPlatformClie
 }], exports: [PlatformApplicationLifecycle] })
 class PlatformLifecycleModule {}
 
-export const createOpenApi = () => createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi({ commerce: true }))))));
+type BaseOpenApiDocument = ReturnType<typeof createPlatformCollaborationOpenApi>;
+let cachedBaseOpenApi: BaseOpenApiDocument | undefined;
+export const createOpenApi = (): BaseOpenApiDocument => {
+  cachedBaseOpenApi ??= createPlatformCollaborationOpenApi(
+    createPlatformAutomationOpenApi(
+      createPlatformDiagnosticsOpenApi(
+        createPlatformCorePackageOpenApi(
+          createPlatformCoreOpenApi(createPlatformOpenApi({ commerce: true }))
+        )
+      )
+    )
+  );
+  return structuredClone(cachedBaseOpenApi);
+};
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
 export interface PlatformHostContribution {
@@ -95,13 +108,19 @@ function platformServer(contribution?: PlatformHostContribution, federationSessi
       useFactory: (guard: PlatformAuthGuard, lifecycle: PlatformApplicationLifecycle, modules: ModuleRef) => {
         const federated = contribution?.federation ? withFederationGuard(guard) : guard;
         const access = contribution?.webhooks ? withWebhookGuard(federated) : federated;
+        let resolvedGuard: CanActivate | undefined;
+        const currentGuard = (): CanActivate => {
+          if (!resolvedGuard) {
+            const selected = contribution?.clientIdentity ? withPlatformClientGuard(access,
+              modules.get(PlatformClientAuthService, { strict: false }), contribution.clientIdentity.coreHttp) : access;
+            // 同一应用图中的唯一静态模块；首次请求解析后复用实例，避免装配循环，不从请求注册运行代码。
+            resolvedGuard = contribution?.serviceIdentities ? withServiceIdentityGuard(selected,
+              modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false })) : selected;
+          }
+          return resolvedGuard;
+        };
         return { canActivate: (context: ExecutionContext) => lifecycle.runRequest(async () => {
-          const selected = contribution?.clientIdentity ? withPlatformClientGuard(access,
-            modules.get(PlatformClientAuthService, { strict: false }), contribution.clientIdentity.coreHttp) : access;
-          // 同一应用图中的唯一静态模块；只在请求阶段取实例，避免装配循环，不从请求注册运行代码。
-          const guarded = contribution?.serviceIdentities ? withServiceIdentityGuard(selected,
-            modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false })) : selected;
-          const result = guarded.canActivate(context);
+          const result = currentGuard().canActivate(context);
           return isObservable(result) ? lastValueFrom(result) : result;
         }) };
       } },

@@ -55,7 +55,7 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
   permissionProjection?: PlatformCoreSessionPermissionProjection<Tx>;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const access = new PlatformCoreAccess<Tx>(input.term, input.catalogue.availability, input.deploymentForTransaction);
   // 部署目录已校验并冻结AI声明；这里只固定元数据，不缓存任何企业配置或成员权利。
   const contributions = new Map([...input.catalogue.registrations].flatMap(([id, registration]) =>

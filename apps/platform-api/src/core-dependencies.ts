@@ -15,7 +15,17 @@ export type PublicCoreTransaction = PlatformCoreTransaction & PublicSubscription
 /** 组合宿主保留自己的事务类型；公共策略只依赖实际读取/审计端口，不约束其完整生成模型。 */
 export function createPublicCoreDependencies<Tx extends PublicCoreTransaction = Prisma.TransactionClient>(
   database: PlatformAuthDataStore & CoreHostSqlClient<Tx> & Pick<Tx, "$queryRaw">) {
-  return { database, users: new PlatformIdentityRepository(database), audit: createPlatformCoreAudit<Tx>(),
+  const identity = new PlatformIdentityRepository(database);
+  const hasPostgresRaw = typeof (database as { $queryRawUnsafe?: unknown })?.$queryRawUnsafe === "function";
+  const users = hasPostgresRaw
+    ? Object.assign(identity, {
+        currentIdentity: {
+          read: (tx: Tx, input: Parameters<PlatformIdentityRepository["readCurrentIdentityInPostgresTransaction"]>[1]) =>
+            identity.readCurrentIdentityInPostgresTransaction(tx, input),
+        },
+      })
+    : identity;
+  return { database, users, audit: createPlatformCoreAudit<Tx>(),
     term: { async requireNewBusiness(transaction: Tx, tenantId: string) {
       const term = await readPublicSubscriptionTerm(transaction, tenantId);
       if (!term.newBusinessAllowed) throw new ForbiddenException("租户订阅已到期，暂停新增Core业务");

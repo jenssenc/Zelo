@@ -6,24 +6,9 @@ import { useLocale } from "../../app/locale";
 import { Button } from "../../components/ui";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { LoadingState, QueryState } from "../../shell";
+import { isPermanentHistoryDenial, type PlatformAgentLandingReaders } from "./history-denial";
 
-export type PlatformAgentLandingReaders = Readonly<{
-  history(signal: AbortSignal): Promise<boolean>;
-  preparation(signal: AbortSignal): Promise<boolean>;
-}>;
-
-// An installed reader can fail temporarily. Only definitive denial or an
-// absent original route can fall through to ordinary business management.
-export function isPermanentHistoryDenial(error: unknown): boolean {
-  const response = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)?.response;
-  const status = response?.status;
-  if (typeof status === "number" && (status >= 500 || status === 429)) return false;
-  if (status === 401 || status === 403 || status === 404 || status === 410) return true;
-  const code = typeof response?.data?.code === "string"
-    ? response.data.code
-    : error instanceof Error ? error.message : "";
-  return ["AI_ACCESS_DENIED", "core_unavailable"].includes(code);
-}
+export { isPermanentHistoryDenial, type PlatformAgentLandingReaders };
 
 export function PublicAgentLanding({ readers, fallback }: { readers: PlatformAgentLandingReaders; fallback: string }) {
   const runtime = useAdminRuntime(), auth = useAdminSession(), location = useLocation();

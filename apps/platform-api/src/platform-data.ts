@@ -11,6 +11,16 @@ export const PUBLIC_PLATFORM_DATA_VERSION = "0.2.0";
 const migrations = [
   { id: "platform.foundation", name: "20261219000000_pg_public_foundation", sha256: "9fb8987c2ffaae6898b09ea70a3cb2a54b8413cfecfd781683327601e61c5c93" }
 ] as const;
+const baseDataContract = CoreDataContractSchema.parse({
+  version: PUBLIC_PLATFORM_DATA_VERSION,
+  readable: { minInclusive: "0.2.0", maxExclusive: "0.3.0" },
+  migrations: migrations.map(migration => ({
+    id: migration.id,
+    file: `prisma/migrations/${migration.name}/migration.sql`,
+    sha256: migration.sha256,
+  })),
+});
+const baseMigrationNames = migrations.map(migration => migration.name);
 
 export function createPublicPlatformDataPlan(coreForeignKeys: readonly PostgresForeignKeyExtension[] = []): CorePostgresDataPlan {
   const texts = migrations.map(migration => {
@@ -21,9 +31,7 @@ export function createPublicPlatformDataPlan(coreForeignKeys: readonly PostgresF
     return content.toString("utf8");
   });
   const expected = extendPostgresPublicForeignKeys(postgresStructureFromMigrations(texts), coreForeignKeys);
-  const data = CoreDataContractSchema.parse({ version: PUBLIC_PLATFORM_DATA_VERSION,
-    readable: { minInclusive: "0.2.0", maxExclusive: "0.3.0" }, migrations: migrations.map(migration => ({ id: migration.id,
-      file: `prisma/migrations/${migration.name}/migration.sql`, sha256: migration.sha256 })) });
-  return { data, migrationNames: migrations.map(migration => migration.name),
+  const data = structuredClone(baseDataContract);
+  return { data, migrationNames: [...baseMigrationNames],
     readPhysical: database => readPostgresPhysicalData(database, expected, data.version) };
 }

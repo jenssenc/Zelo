@@ -23,7 +23,7 @@ export function composePlatformCoreSessionReader<Tx extends PlatformCoreTransact
   catalogue: CoreDeployedCatalogue;
   permissionProjection?: PlatformCoreSessionPermissionProjection<Tx>;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const projection = input.permissionProjection;
   if (projection && (!input.catalogue.registrations.has(projection.coreId) || typeof projection.project !== "function"))
     throw new Error("Core 会话权限投影必须属于已登记的 Core 并提供真实读取器");
@@ -56,6 +56,16 @@ export function composePlatformCoreSessionReader<Tx extends PlatformCoreTransact
         SELECT core_id AS "coreId", state, revision, operation_id AS "operationId" FROM platform_member_core_assignments
         WHERE tenant_id = ${actor.tenantId} AND user_id = ${actor.subjectId} ORDER BY core_id FOR SHARE`;
       const byCore = new Map(assignments.map(row => [row.coreId, row]));
+      const assignedIds: string[] = [];
+      for (const row of grants) {
+        if (registered.has(row.coreId) && byCore.get(row.coreId)?.state === "assigned") {
+          assignedIds.push(row.coreId);
+        }
+      }
+      const admissionReader = createPostgresCoreDeploymentAdmission(transaction);
+      const admissionsByCore = assignedIds.length > 0 && admissionReader.readManyCurrent
+        ? await admissionReader.readManyCurrent(assignedIds)
+        : undefined;
       for (const row of grants) {
         const registration = registered.get(row.coreId);
         if (!registration) continue;
@@ -66,7 +76,7 @@ export function composePlatformCoreSessionReader<Tx extends PlatformCoreTransact
         const assigned = byCore.get(id);
         if (assigned?.state !== "assigned") continue;
         context.cores.push({ core,
-          admission: await createPostgresCoreDeploymentAdmission(transaction).readCurrent(id),
+          admission: admissionsByCore?.get(id) ?? await admissionReader.readCurrent(id),
           grant: TenantCoreGrantSchema.parse({ ...row, revision: Number(row.revision), tenantId: actor.tenantId }),
           assignment: MemberCoreAssignmentSchema.parse({ ...assigned, revision: Number(assigned.revision), tenantId: actor.tenantId, userId: actor.subjectId }),
           permissions: registration.manifest.permissions.map(permission => corePermissionCode(id, permission))

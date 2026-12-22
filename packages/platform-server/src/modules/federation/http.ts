@@ -4,6 +4,7 @@ import { BadRequestException, Body, Controller, Get, Inject, Module, Param, Post
   type CanActivate, type DynamicModule, type ExecutionContext, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import { FEDERATION_REQUEST_SCHEMAS, FederationIdSchema, FederationTenantCodeSchema } from "@rental-os/core-contracts/federation";
 import { FEDERATION_MANAGEMENT_PATH, FEDERATION_PATH, FEDERATION_PERMISSION } from "@rental-os/platform-contracts/federation";
+import { indexHttpOperations, normalizeHttpReadMethod } from "../../common/http-operation-index";
 import { getRequestIdentity } from "../../common/request-identity";
 import { matchableRequestPath } from "../../common/request-path";
 import { hasEffectivePermission } from "../../permission-match";
@@ -209,14 +210,17 @@ export const FEDERATION_HTTP_OPERATIONS: readonly { id: string; method: "GET" | 
   { id: "exchange", method: "POST", path: `${FEDERATION_PATH}/exchange`, access: "anonymous", raw: "exchange" },
   { id: "recovery", method: "POST", path: `${FEDERATION_PATH}/recovery`, access: "anonymous", request: "Recovery" }
 ];
-const policy = (method: string, path: string) => FEDERATION_HTTP_OPERATIONS.find(operation => operation.method === method
-  && new RegExp(`^${operation.path.replace(":id", "[0-9a-f-]{36}").replace(":tenantCode", "[a-zA-Z0-9_-]{1,100}")}$`, "u").test(path));
+const indexedFederationOperations = indexHttpOperations(FEDERATION_HTTP_OPERATIONS, "", {
+  id: "[0-9a-f-]{36}",
+  tenantCode: "[a-zA-Z0-9_-]{1,100}",
+});
+const policy = (method: string, path: string) => indexedFederationOperations(normalizeHttpReadMethod(method), path);
 /** 宿主请求生命周期与Guard共用精确登记；不识别任意前缀或员工分面。 */
-export const federationHttpRoute = (method: string, path: string) => Boolean(policy(method.toUpperCase(), path));
+export const federationHttpRoute = (method: string, path: string) => Boolean(policy(method, path));
 export function withFederationGuard(previous: CanActivate): { canActivate(context: ExecutionContext): Promise<boolean> } {
   return { async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<{ method: string; url: string }>();
-    if (policy(request.method.toUpperCase(), matchableRequestPath(request.url))?.access === "anonymous") return true;
+    if (policy(request.method, matchableRequestPath(request.url))?.access === "anonymous") return true;
     const result = previous.canActivate(context);
     return isObservable(result) ? firstValueFrom(result) : result;
   } };

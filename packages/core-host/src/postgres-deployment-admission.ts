@@ -79,7 +79,45 @@ export function createPostgresCoreDeploymentAdmission(tx: Reader): CoreDeploymen
       return { coreId, state: "unknown", reason: "部署准入当前记录不可核定" };
     }
   };
-  return { readCurrent, async requireAccepting(coreId) {
+  const readManyCurrent = async (values: readonly string[]): Promise<ReadonlyMap<string, CoreDeploymentAdmissionObservation>> => {
+    const ids = [...new Set(values.map(value => CoreIdSchema.parse(value)))].sort();
+    const result = new Map<string, CoreDeploymentAdmissionObservation>();
+    if (!ids.length) return result;
+    if (ids.length === 1 || typeof (tx as { $queryRawUnsafe?: unknown }).$queryRawUnsafe !== "function") {
+      for (const coreId of ids) result.set(coreId, await readCurrent(coreId));
+      return result;
+    }
+    try {
+      const modules = ids.map(moduleName);
+      const parts = [
+        'SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet" WHERE "tenantId" = ',
+        ' AND "module" IN (',
+        ...Array.from({ length: modules.length - 1 }, () => ", "),
+        ') AND "versionNo" = 1 ORDER BY "module" FOR SHARE',
+      ];
+      const found = rows(await tx.$queryRaw(Object.assign(parts, { raw: [...parts] }), tenantId, ...modules));
+      const byModule = new Map<string, Row[]>();
+      for (const row of found) {
+        const key = typeof row.module === "string" ? row.module : "";
+        const group = byModule.get(key);
+        if (group) group.push(row);
+        else byModule.set(key, [row]);
+      }
+      for (const coreId of ids) {
+        const group = byModule.get(moduleName(coreId)) ?? [];
+        if (!group.length) result.set(coreId, { coreId, state: "unknown", reason: "尚未登记部署准入" });
+        else if (group.length !== 1) result.set(coreId, { coreId, state: "unknown", reason: "部署准入当前记录不唯一" });
+        else {
+          try { result.set(coreId, canonical(group[0], coreId)); }
+          catch { result.set(coreId, { coreId, state: "unknown", reason: "部署准入当前记录不可核定" }); }
+        }
+      }
+    } catch {
+      for (const coreId of ids) result.set(coreId, { coreId, state: "unknown", reason: "部署准入当前记录不可核定" });
+    }
+    return result;
+  };
+  return { readCurrent, readManyCurrent, async requireAccepting(coreId) {
     if ((await readCurrent(coreId)).state !== "accepting")
       throw new CoreAccessError("core_unavailable", "该 Core 的部署当前未开放新准入");
   } };

@@ -9,6 +9,7 @@ import { AgentCapabilityScope } from "../features/workbench/AgentCapabilityScope
 import { ActionButton, AnimatedIcon, Button, Input, Select, Tooltip } from "../components/ui";
 import { useAgentCapabilityDirectory } from "../features/workbench/useAgentCapabilities";
 import { agentCapabilityKey, agentCapabilityLabel, type AgentCapabilityPreset, type AssistantProfile } from "../features/workbench/agent-capabilities";
+import { BusinessAgentPage, BusinessAgentPageContext, type BusinessAgentPageScope } from "./business-agent-context";
 import "./BusinessAgent.css";
 
 export type CoreAgentReferenceProps = {
@@ -25,19 +26,19 @@ export type CoreAgentReferenceProps = {
   /** Local skill ids in this Core only. Omitting them uses the registered page binding. */
   skills?: readonly string[];
 };
-type Page = { coreId: string; pageId: string; lifetime: string; current(): boolean };
+type Page = BusinessAgentPageScope;
 type Selection = { key: object; locator: string; coreId?: string; resourceType?: string; label: string; kind: CoreAgentReferenceProps["kind"]; skills?: readonly string[];
   facts: readonly { label: string; value: string }[]; current(): boolean };
 type Captured = Selection & { at: number };
 type Bridge = { coreId?: string; controls: Map<HTMLButtonElement, Selection>;
   choose(values: Selection[], ask: boolean): void; canAdd(values: Selection[]): boolean; retire(key: object): void };
-const Panel = createContext<Bridge | null>(null), PageScope = createContext<Page | null>(null);
+const Panel = createContext<Bridge | null>(null), PageScope = BusinessAgentPageContext;
 export function BusinessAgentProvider({ value, children }: { value: Bridge | null; children: ReactNode }) {
   return <Panel.Provider value={value}>{children}
     {value && <AgentReferenceMenu controls={value.controls} choose={value.choose} canAdd={value.canAdd} />}
   </Panel.Provider>;
 }
-export const BusinessAgentPage = PageScope.Provider;
+export { BusinessAgentPage };
 
 const clean = (s: string, max: number) => typeof s === "string" && s.trim().length > 0 && s.length <= max
   && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(s);

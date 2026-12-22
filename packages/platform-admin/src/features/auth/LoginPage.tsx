@@ -1,16 +1,14 @@
 import { AppleFilled, GithubOutlined, WechatOutlined } from "@ant-design/icons";
 import { ConfigProvider, Typography } from "antd";
-import { Modal } from "../../components/ui";
 import { Form } from "../../components/ui";
 import { Alert } from "../../components/ui";
 import { Input } from "../../components/ui";
 import { Button, PasswordField, SaveButton, Segmented, useFeedback } from "../../components/ui";
 import loginStyles from "@/registry/blocks/login-centered/login-centered.module.css";
-import { AuthCodePreview } from "./AuthCodePreview";
 import { GoogleBrandIcon } from "./LoginProviderIcons";
 import { LoginShowcaseFrame } from "./login-showcase/LoginShowcaseFrame";
 import { isAxiosError } from "axios";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import type { AdminLoginBranding, LoginRequest, PlatformLoginResponse } from "@rental-os/platform-contracts";
@@ -21,11 +19,14 @@ import { createThemeConfig, useAppearance } from "../../app/theme";
 import { applyArcThemeTokens } from "../../app/arcTokens";
 import { AppearanceSwitcher } from "../../components/AppearanceSwitcher";
 import { LanguageSwitcher } from "../../components/LanguageSwitcher";
+import { lazyAdminPage } from "../../lazyAdminPage";
 import { resolveLoginTenantCode } from "./login-entry";
 import attributionStyles from "./LoginAttribution.module.css";
 
+const AuthCodePreview = lazyAdminPage(() => import("./AuthCodePreview").then(m => m.AuthCodePreview));
+const DemoPasswordModal = lazyAdminPage(() => import("./DemoPasswordModal").then(m => m.DemoPasswordModal));
+
 type LoginValues = { tenantCode: string; account: string; password: string };
-type DemoPasswordValues = { password: string; confirmPassword: string };
 
 /** 展示沿原登录页；租户公开品牌与登录动作由当前宿主供给，不读取业务缓存。 */
 export interface AdminLoginBrand {
@@ -62,7 +63,6 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const SHOW_ACCOUNT_SHORTCUTS = Boolean(development);
   const pendingLogin = useRef<Promise<void> | null>(null);
   const [form] = Form.useForm<LoginValues>();
-  const [demoPasswordForm] = Form.useForm<DemoPasswordValues>();
   const { toast } = useFeedback();
   const { locale, t } = useLocale();
   const { mode, accentGradient } = useAppearance();
@@ -72,7 +72,6 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const lockedTenantCode = resolveLoginTenantCode(urlTenantCode);
   const isTenantLocked = Boolean(lockedTenantCode);
   const [demoPasswordOpen, setDemoPasswordOpen] = useState(false);
-  const [resettingDemoPassword, setResettingDemoPassword] = useState(false);
   const [demoAccountsOpen, setDemoAccountsOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | undefined>(undefined);
   const [loginMode, setLoginMode] = useState<"password" | "code" | "reset">("password");
@@ -166,23 +165,6 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
     toast({ type: "info", title: t("已填入示例群组与账号，请输入本机初始化时配置的密码") });
   };
 
-  const resetLocalDemoPassword = async () => {
-    const values = await demoPasswordForm.validateFields();
-    setResettingDemoPassword(true);
-    try {
-      if (!development) return;
-      await development.resetPassword({ password: values.password });
-      form.setFieldsValue({ password: values.password });
-      demoPasswordForm.resetFields();
-      setDemoPasswordOpen(false);
-      toast({ type: "success", title: t("演示账号密码已设置。选择示例账号后即可登录。") });
-    } catch {
-      toast({ type: "error", title: t("未能设置演示账号密码，请确认本机开发服务和数据库已启动。") });
-    } finally {
-      setResettingDemoPassword(false);
-    }
-  };
-
   const switchLoginMode = (mode: typeof loginMode) => {
     // CSS keeps every login method within the current viewport, including resize.
     form.setFieldValue("password", "");
@@ -274,7 +256,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
                   </div>
                   <SaveButton className="login-submit" label={t("进入工作台")} pendingLabel={t("登录中")} successLabel={t("登录成功")} form={form} onSave={submitPasswordLogin} style={loginButtonStyle} />
                 </Form>
-                {loginMode !== "password" && <AuthCodePreview key={loginMode} mode={loginMode} tenantCode={effectiveTenantCode} tenantLocked={isTenantLocked} onTenantChange={value => form.setFieldValue("tenantCode", value)} onBack={() => switchLoginMode("password")} />}
+                {loginMode !== "password" && <Suspense fallback={null}><AuthCodePreview key={loginMode} mode={loginMode} tenantCode={effectiveTenantCode} tenantLocked={isTenantLocked} onTenantChange={value => form.setFieldValue("tenantCode", value)} onBack={() => switchLoginMode("password")} /></Suspense>}
                 {loginMode !== "reset" && lockedTenantCode && socialLogin && Boolean(socialProviders.data?.items.length) && <div className="login-provider-preview">
                   <div className={loginStyles.divider}>{t("其他登录方式")}</div>
                   <div className={loginStyles.sso}>
@@ -338,46 +320,14 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
           </div>
         </main>
       </div>
-      <Modal
-        title={t("设置本地演示账号密码")}
-        open={demoPasswordOpen}
-        destroyOnHidden
-        okText={t("保存密码")}
-        cancelText={t("取消")}
-        confirmLoading={resettingDemoPassword}
-        onCancel={() => {
-          demoPasswordForm.resetFields();
-          setDemoPasswordOpen(false);
-        }}
-        onOk={() => void resetLocalDemoPassword()}
-      >
-        <Typography.Paragraph type="secondary">
-          {t("这只会修改本机开发数据库中的演示账号；三个示例账号将使用同一个新密码。")}
-        </Typography.Paragraph>
-        <Form form={demoPasswordForm} component={false} layout="vertical" requiredMark={false}>
-          <Form.Item label={t("新密码")} name="password" rules={[
-            { required: true, message: t("请设置密码") },
-            { min: 8, message: t("密码至少 8 位") },
-            { pattern: /[a-z]/i, message: t("密码需包含字母") },
-            { pattern: /\d/, message: t("密码需包含数字") },
-            { pattern: /[^a-z0-9]/i, message: t("密码需包含特殊字符") }
-          ]}>
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-          <Form.Item label={t("确认密码")} name="confirmPassword" dependencies={["password"]} rules={[
-            { required: true, message: t("请再次输入密码") },
-            ({ getFieldValue }) => ({
-              validator(_, value) {
-                return !value || getFieldValue("password") === value
-                  ? Promise.resolve()
-                  : Promise.reject(new Error(t("两次输入的密码不一致")));
-              }
-            })
-          ]}>
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-        </Form>
-      </Modal>
+      {SHOW_ACCOUNT_SHORTCUTS && development && demoPasswordOpen && <Suspense fallback={null}>
+        <DemoPasswordModal
+          open={demoPasswordOpen}
+          onClose={() => setDemoPasswordOpen(false)}
+          onResetPassword={development.resetPassword}
+          onPasswordSet={password => form.setFieldsValue({ password })}
+        />
+      </Suspense>}
     </div>
     </ConfigProvider>
   );

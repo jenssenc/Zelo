@@ -293,16 +293,20 @@ export function createCorePackageOpenApi(): CoreOpenApiContribution {
   return { paths, schemas: definitions };
 }
 
+let cachedCorePackageFragment: ReturnType<typeof createCorePackageOpenApi> | undefined;
+
 /** 宿主装配全部包管理 Controller 后合并同版本片段，重复路径或 schema 立即拒绝。 */
 export function createPlatformCorePackageOpenApi(platform: PlatformOpenApiDocument): PlatformOpenApiDocument {
-  const document = structuredClone(platform), contribution = createCorePackageOpenApi();
+  const document = structuredClone(platform);
+  cachedCorePackageFragment ??= createCorePackageOpenApi();
+  const contribution = cachedCorePackageFragment;
   for (const [path, operations] of Object.entries(contribution.paths)) {
     if (Object.hasOwn(document.paths, path)) throw new Error("Core 包管理接口文档路径与宿主重复");
-    document.paths[path] = operations;
+    document.paths[path] = structuredClone(operations);
   }
   for (const [name, schema] of Object.entries(contribution.schemas)) {
     if (Object.hasOwn(document.components.schemas, name)) throw new Error("Core 包管理接口文档 schema 与宿主重复");
-    document.components.schemas[name] = schema;
+    document.components.schemas[name] = structuredClone(schema);
   }
   return document;
 }

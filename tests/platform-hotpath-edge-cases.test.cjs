@@ -1,0 +1,455 @@
+"use strict";
+/**
+ * 公共底座热路径性能重构与边界条件反回归测试：
+ * 1. 8 个扩展 HTTP 策略/Guard 的 HEAD -> GET 归一化与参数模式约束；
+ * 2. Core 源码归档跨平台（Linux/Windows/macOS）RFC 1952 OS 头兼容与篡改拒绝；
+ * 3. 访问令牌长度上限、非整数 iat 拒绝，以及内存态登录失败计数容量淘汰（保活锁定项）；
+ * 4. 公开请求限流对非法窗口与 NaN 时钟的前置拒绝；
+ * 5. 原生 PostgreSQL 17 单次快照物理结构核验（含 NOT VALID 外键 / 局部唯一索引 / 表达式唯一索引 / 排他约束拦截）
+ *    与认证、主体加锁、限流、登录失败计数的单往返/批处理语义一致性。
+ */
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { test } = require("node:test");
+const { createHash, createHmac, randomUUID } = require("node:crypto");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const root = fs.realpathSync(path.resolve(__dirname, ".."));
+const { platformDiagnosticsHttpPolicy } = require("../packages/platform-server/dist/diagnostics/http.js");
+const { platformAutomationHttpPolicy } = require("../packages/platform-server/dist/modules/automation/http.js");
+const { platformCollaborationHttpPolicy } = require("../packages/platform-server/dist/modules/collaboration/http.js");
+const { federationHttpRoute, withFederationGuard, withFederationHttpAccess } = require("../packages/platform-server/dist/modules/federation/http.js");
+const { withServiceIdentityHttpAccess } = require("../packages/platform-server/dist/modules/service-identities/http.js");
+const { withWebhookGuard, withWebhookHttpAccess } = require("../packages/platform-server/dist/modules/integrations/webhook-http.js");
+const { withConnectorsHttpAccess } = require("../packages/platform-server/dist/modules/integrations/connectors.js");
+const { withPlatformClientGuard } = require("../packages/platform-server/dist/modules/client-auth/guard.js");
+const { createCoreArchive, matchesInstalledCoreArchive } = require("../packages/core-contracts/dist/archive.js");
+const { AuthSessionService } = require("../packages/platform-server/dist/modules/auth/auth-session.service.js");
+const { PlatformAuthService } = require("../packages/platform-server/dist/modules/auth/platform-auth.service.js");
+const { PlatformIdentityRepository } = require("../packages/platform-server/dist/modules/platform/platform-identity.repository.js");
+const { PlatformPrincipalAuthority } = require("../packages/platform-server/dist/modules/platform/platform-principal.authority.js");
+const { runWithRequestIdentity } = require("../packages/platform-server/dist/common/request-identity.js");
+const { consumeRateLimitBucket } = require("../packages/platform-server/dist/modules/public-rate-limit/postgres-rate-limit.js");
+const { PLATFORM_API_RATE_LIMIT_TABLE } = require("../packages/platform-server/dist/modules/public-rate-limit/rate-limit.store.js");
+const { readPostgresHistory } = require("../packages/platform-core-host/dist/postgres-history.js");
+const { createPublicPlatformDataPlan } = require("../apps/platform-api/dist/platform-data.js");
+const { ConflictException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } = require("@nestjs/common");
+
+const sampleUuid = "11111111-2222-4333-8444-555555555555";
+
+function httpContext(method, url, headers = {}) {
+  return {
+    switchToHttp: () => ({
+      getRequest: () => ({ method, url, headers }),
+    }),
+  };
+}
+
+const denyAccess = {
+  registered: () => false,
+  authorize: async () => { throw new Error("unexpected fallback authorize"); },
+};
+
+test("扩展 HTTP 策略与 Guard 对 HEAD 请求与 GET 保持一致，并拒绝非法方法与非法 UUID", async () => {
+  assert.ok(platformDiagnosticsHttpPolicy("HEAD", "/platform/diagnostics"));
+  assert.ok(platformDiagnosticsHttpPolicy("GET", "/platform/diagnostics"));
+  assert.equal(platformDiagnosticsHttpPolicy("DELETE", "/platform/diagnostics"), undefined);
+
+  assert.ok(platformAutomationHttpPolicy("HEAD", "/platform/automation/catalog"));
+  assert.ok(platformAutomationHttpPolicy("HEAD", `/platform/automation/rules/${sampleUuid}`));
+  assert.equal(platformAutomationHttpPolicy("PATCH", "/platform/automation/catalog"), undefined);
+
+  assert.ok(platformCollaborationHttpPolicy("HEAD", "/platform/collaboration/catalog"));
+  assert.ok(platformCollaborationHttpPolicy("HEAD", `/platform/collaboration/runs/${sampleUuid}`));
+  assert.equal(platformCollaborationHttpPolicy("DELETE", "/platform/collaboration/catalog"), undefined);
+
+  // Federation 匿名 SAML metadata / callback 的 HEAD 准入及管理面注册
+  assert.equal(federationHttpRoute("HEAD", `/auth/federation/${sampleUuid}/saml/metadata`), true);
+  assert.equal(federationHttpRoute("HEAD", "/auth/federation/not_a_uuid!/saml/metadata"), false);
+  let fallbackCalled = false;
+  const federationGuard = withFederationGuard({ canActivate: () => { fallbackCalled = true; return false; } });
+  assert.equal(await federationGuard.canActivate(httpContext("HEAD", `/api/auth/federation/${sampleUuid}/saml/metadata`)), true);
+  assert.equal(fallbackCalled, false);
+
+  const federationAccess = withFederationHttpAccess(denyAccess);
+  assert.equal(federationAccess.registered("HEAD", "/platform/federation", "operator"), true);
+  assert.equal(federationAccess.registered("HEAD", "/auth/federation/providers", "operator"), true);
+  assert.equal(federationAccess.registered("DELETE", "/platform/federation", "operator"), false);
+
+  // Service identities、Webhooks、Connectors 的 HEAD 匹配
+  const serviceAccess = withServiceIdentityHttpAccess(denyAccess);
+  assert.equal(serviceAccess.registered("HEAD", "/platform/service-identities", "operator"), true);
+  assert.equal(serviceAccess.registered("HEAD", "/platform/service-identities/catalog", "operator"), true);
+  assert.equal(serviceAccess.registered("DELETE", "/platform/service-identities", "operator"), false);
+
+  let webhookFallback = false;
+  const webhookGuard = withWebhookGuard({ canActivate: () => { webhookFallback = true; return false; } });
+  assert.equal(await webhookGuard.canActivate(httpContext("HEAD", `/api/integrations/webhooks/${sampleUuid}`)), true);
+  assert.equal(webhookFallback, false);
+  assert.equal(await webhookGuard.canActivate(httpContext("HEAD", "/api/integrations/webhooks/bad!id")), false);
+  assert.equal(webhookFallback, true);
+
+  const webhookAccess = withWebhookHttpAccess(denyAccess);
+  assert.equal(webhookAccess.registered("HEAD", "/platform/webhooks/deliveries", "operator"), true);
+  assert.equal(webhookAccess.registered("DELETE", "/platform/webhooks/deliveries", "operator"), false);
+
+  const connectorAccess = withConnectorsHttpAccess(denyAccess);
+  assert.equal(connectorAccess.registered("HEAD", "/platform/connectors", "operator"), true);
+  assert.equal(connectorAccess.registered("POST", "/platform/connectors", "operator"), false);
+
+  // Client auth Guard 对 HEAD /platform/client-auth/session 走客户会话认证，对未登记子路径抛 403
+  const clientGuard = withPlatformClientGuard(
+    { canActivate: () => false },
+    { resolveAccessContext: async () => undefined },
+  );
+  await assert.rejects(
+    async () => clientGuard.canActivate(httpContext("HEAD", "/api/platform/client-auth/session")),
+    UnauthorizedException,
+  );
+  assert.throws(
+    () => clientGuard.canActivate(httpContext("HEAD", "/api/platform/client-auth/unregistered")),
+    ForbiddenException,
+  );
+});
+
+test("Core 归档核验兼容 Linux/Windows/macOS gzip OS 头并拒绝未知头或非零 mtime", () => {
+  const files = new Map([["manifest.json", Buffer.from('{"id":"demo"}\n', "utf8")]]);
+  const archive = createCoreArchive(files);
+  for (const osCode of [3, 10, 19]) {
+    const variant = Buffer.from(archive.bytes);
+    variant[9] = osCode;
+    const expectedHash = createHash("sha256").update(variant).digest("hex");
+    assert.equal(matchesInstalledCoreArchive(files, expectedHash), true, `OS code ${osCode} should verify`);
+  }
+  const unknownOs = Buffer.from(archive.bytes);
+  unknownOs[9] = 255;
+  assert.equal(matchesInstalledCoreArchive(files, createHash("sha256").update(unknownOs).digest("hex")), false);
+
+  const mutatedMtime = Buffer.from(archive.bytes);
+  mutatedMtime[4] = 1;
+  assert.equal(matchesInstalledCoreArchive(files, createHash("sha256").update(mutatedMtime).digest("hex")), false);
+});
+
+test("AuthSessionService 拦截超长令牌、非法 iat，并在内存态限制失败计数容量同时保留有效锁定", async () => {
+  const secret = "unit-test-auth-secret-32-bytes-minimum!!";
+  const configService = { get: key => key === "AUTH_TOKEN_SECRET" ? secret : undefined };
+  const memoryStore = {
+    persistentSessions: false,
+    persistentLoginFailures: false,
+    getSecurityBaseline: async () => ({
+      loginRateLimit: { enabled: true, maxFailures: 2, windowMinutes: 15, lockMinutes: 15 },
+    }),
+  };
+  const service = new AuthSessionService(
+    memoryStore,
+    configService,
+    { read: async () => undefined },
+    { read: async () => undefined },
+  );
+
+  const validToken = service.signAccessToken({ sid: "s1", sub: "u1", tid: "t1", aud: "operator", exp: Math.floor(Date.now() / 1000) + 300 });
+  assert.equal(service.verifyAccessToken(validToken)?.sid, "s1");
+
+  // 超长令牌（> 4096 字节）直接拒绝
+  assert.equal(service.verifyAccessToken("a.".repeat(2100) + "b"), undefined);
+
+  // 非整数 iat 即使签名合法也必须拒绝
+  const headerB64 = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const floatIatBody = Buffer.from(JSON.stringify({
+    sid: "s1", sub: "u1", tid: "t1", aud: "operator", exp: Math.floor(Date.now() / 1000) + 300, iat: 1700000000.5,
+  })).toString("base64url");
+  const floatIatSig = createHmac("sha256", secret).update(`${headerB64}.${floatIatBody}`).digest("base64url");
+  assert.equal(service.verifyAccessToken(`${headerB64}.${floatIatBody}.${floatIatSig}`), undefined);
+
+  // 锁定一个真实被爆破账号后，喷洒 10,200 个随机未锁定账号，验证 Map 容量受控且锁定账号未被驱逐
+  const lockRule = { enabled: true, maxFailures: 2, windowMinutes: 15, lockMinutes: 15 };
+  const sprayRule = { enabled: true, maxFailures: 5, windowMinutes: 15, lockMinutes: 15 };
+  const lockedKey = "tenant-a:locked-admin";
+  await service.recordFailedLogin(lockedKey, lockRule);
+  await service.recordFailedLogin(lockedKey, lockRule);
+  for (let i = 0; i < 10_200; i++) {
+    await service.recordFailedLogin(`spray:${i}`, sprayRule);
+  }
+  assert.ok(service.loginFailures.size <= 10_000, `expected <= 10000 entries, got ${service.loginFailures.size}`);
+  await assert.rejects(
+    () => service.assertNotLocked(lockedKey, lockRule),
+    error => error instanceof UnauthorizedException || error instanceof ForbiddenException,
+  );
+});
+
+test("consumeRateLimitBucket 拒绝非法窗口秒数与 NaN 时间戳", async () => {
+  let called = false;
+  const store = {
+    $transaction: async () => { called = true; },
+  };
+  for (const badArgs of [
+    [{ code: "demo", limit: 5, windowSeconds: 0 }, "k1", 1000],
+    [{ code: "demo", limit: 5, windowSeconds: -10 }, "k1", 1000],
+    [{ code: "demo", limit: 5, windowSeconds: 1.5 }, "k1", 1000],
+    [{ code: "", limit: 5, windowSeconds: 60 }, "k1", 1000],
+    [{ code: "demo", limit: 5, windowSeconds: 60 }, "k1", Number.NaN],
+  ]) {
+    await assert.rejects(
+      () => consumeRateLimitBucket(store, badArgs[0], badArgs[1], badArgs[2], undefined, PLATFORM_API_RATE_LIMIT_TABLE),
+      ServiceUnavailableException,
+    );
+  }
+  assert.equal(called, false);
+});
+
+test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且单查询认证/批处理锁与 ORM 完全一致", { timeout: 120000 }, async t => {
+  const defaultMacPsql = "/Applications/Postgres.app/Contents/Versions/17/bin/psql";
+  const psql = process.env.ZELO_PG_TEST_PSQL ?? (fs.existsSync(defaultMacPsql) ? defaultMacPsql : "psql");
+  const pgUser = process.env.ZELO_PG_TEST_USER ?? process.env.PGUSER ?? process.env.USER ?? "postgres";
+  const pgHost = process.env.ZELO_PG_TEST_HOST ?? "127.0.0.1";
+  const pgPort = process.env.ZELO_PG_TEST_PORT ?? "5432";
+  const pgEnv = {
+    PATH: process.env.PATH,
+    PGPASSWORD: process.env.ZELO_PG_TEST_PASSWORD ?? "",
+    PGCONNECT_TIMEOUT: "5",
+    PGOPTIONS: "-c TimeZone=UTC",
+  };
+  const adminArgs = ["-X", "-q", "-A", "-t", "-h", pgHost, "-p", pgPort, "-U", pgUser, "--set=ON_ERROR_STOP=1"];
+  const runSql = (body, database = "postgres") => execFileSync(psql, [...adminArgs, "-d", database], {
+    cwd: root, env: pgEnv, input: body, encoding: "utf8", timeout: 20000, maxBuffer: 8 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"],
+  }).trim();
+
+  try {
+    assert.equal(runSql("SELECT 1;"), "1");
+  } catch (error) {
+    t.skip(`本地 PostgreSQL 17 未就绪，跳过实库校验: ${error.message}`);
+    return;
+  }
+
+  const dbName = `zelo_hotpath_edge_${process.pid}_${Date.now().toString(36)}`;
+  assert.notEqual(dbName, "rental_os");
+  const marker = `zelo-hotpath-edge:${randomUUID()}`;
+  const secret = "pg17-hotpath-edge-secret-32-bytes-minimum!!";
+  const configService = { get: key => key === "AUTH_TOKEN_SECRET" ? secret : undefined };
+
+  const { PrismaClient } = require("../apps/platform-api/generated/client");
+  let prisma;
+  try {
+    runSql(`CREATE DATABASE "${dbName}"; COMMENT ON DATABASE "${dbName}" IS '${marker}';`);
+    const foundationSql = fs.readFileSync(
+      path.join(root, "apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql"),
+      "utf8",
+    );
+    runSql(foundationSql, dbName);
+    runSql(`
+      CREATE TABLE "_prisma_migrations" (
+        "id" VARCHAR(36) PRIMARY KEY,
+        "checksum" VARCHAR(64) NOT NULL,
+        "finished_at" TIMESTAMPTZ,
+        "migration_name" VARCHAR(255) NOT NULL,
+        "logs" TEXT,
+        "rolled_back_at" TIMESTAMPTZ,
+        "started_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "applied_steps_count" INTEGER NOT NULL DEFAULT 1
+      );
+    `, dbName);
+
+    const encodedUser = encodeURIComponent(pgUser);
+    const authPart = pgEnv.PGPASSWORD ? `${encodedUser}:${encodeURIComponent(pgEnv.PGPASSWORD)}` : encodedUser;
+    const dbUrl = `postgresql://${authPart}@${pgHost}:${pgPort}/${dbName}?schema=public`;
+
+    let queryCount = 0;
+    prisma = new PrismaClient({
+      datasources: { db: { url: dbUrl } },
+      log: [{ emit: "event", level: "query" }],
+    });
+    prisma.$on("query", () => { queryCount += 1; });
+    await prisma.$connect();
+
+    // 1) 单次快照物理结构核验 + 4 类隐藏额外约束拦截
+    const plan = createPublicPlatformDataPlan();
+    queryCount = 0;
+    const cleanObs = await plan.readPhysical(prisma);
+    assert.ok(cleanObs);
+    assert.equal(cleanObs.sha256, "a8e0617a27bda57975cb087a47eee44fd9110b8ea094db3445eb453e1f5d6355");
+    assert.equal(queryCount, 1, "readPostgresPhysicalData 应在单条 MVCC SQL 快照内完成");
+
+    queryCount = 0;
+    const historyObs = await readPostgresHistory(prisma);
+    assert.ok(historyObs.profile && Array.isArray(historyObs.physical));
+    assert.equal(queryCount, 3, "readPostgresHistory 应在 3 次 SQL 往返内完成前后漂移校验与目录读取");
+
+    // 1a: NOT VALID 外键必须被拒绝
+    runSql(`ALTER TABLE "User" ADD CONSTRAINT "fk_edge_unvalidated" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") NOT VALID;`, dbName);
+    const unvalidatedFkObs = await plan.readPhysical(prisma);
+    assert.equal(unvalidatedFkObs, undefined);
+    runSql(`ALTER TABLE "User" DROP CONSTRAINT "fk_edge_unvalidated";`, dbName);
+
+    // 1b: 局部唯一索引必须被拒绝
+    runSql(`CREATE UNIQUE INDEX "idx_edge_partial_uq" ON "Tenant" ("code") WHERE "status" = 'active';`, dbName);
+    const partialUqObs = await plan.readPhysical(prisma);
+    assert.equal(partialUqObs, undefined);
+    runSql(`DROP INDEX "idx_edge_partial_uq";`, dbName);
+
+    // 1c: 表达式唯一索引必须被拒绝
+    runSql(`CREATE UNIQUE INDEX "idx_edge_expr_uq" ON "Tenant" (lower("code"));`, dbName);
+    const exprUqObs = await plan.readPhysical(prisma);
+    assert.equal(exprUqObs, undefined);
+    runSql(`DROP INDEX "idx_edge_expr_uq";`, dbName);
+
+    // 1d: 排他约束（EXCLUDE）必须被拒绝
+    runSql(`ALTER TABLE "Tenant" ADD CONSTRAINT "ex_edge_code" EXCLUDE USING btree ("code" WITH =);`, dbName);
+    const excludeObs = await plan.readPhysical(prisma);
+    assert.equal(excludeObs, undefined);
+    runSql(`ALTER TABLE "Tenant" DROP CONSTRAINT "ex_edge_code";`, dbName);
+
+    // 恢复后 sha256 严格一致
+    const restoredObs = await plan.readPhysical(prisma);
+    assert.ok(restoredObs);
+    assert.equal(restoredObs.sha256, "a8e0617a27bda57975cb087a47eee44fd9110b8ea094db3445eb453e1f5d6355");
+
+    // 2) 写入测试租户、组织、3 个角色、12 个乱序权限及活跃会话，验证 ORM 与 1-SQL 认证路径严格一致
+    await prisma.tenant.create({
+      data: { id: "t_edge", code: "edge", name: "Edge Tenant", status: "ACTIVE" },
+    });
+    await prisma.organizationUnit.create({
+      data: { id: "org_edge", tenantId: "t_edge", code: "hq", name: "HQ", type: "OPERATOR", status: "enabled" },
+    });
+    const permIds = ["perm_z", "perm_a", "perm_m", "perm_b", "perm_k", "perm_c"];
+    for (const pid of permIds) {
+      await prisma.permission.create({
+        data: { id: pid, code: `system:${pid}:manage`, name: pid, module: "system" },
+      });
+    }
+    for (const rid of ["role_c", "role_a", "role_b"]) {
+      await prisma.role.create({
+        data: {
+          id: rid, tenantId: "t_edge", code: rid, name: rid, scope: "OPERATOR",
+          dataScope: "ALL", isActive: true, fixedAllPermissions: false, enabledBusinessScopes: [],
+        },
+      });
+    }
+    // 故意乱序写入关联行，验证 PG 堆表顺序下 ORDER BY roleId / permissionId 依然严格对齐
+    await prisma.rolePermission.createMany({
+      data: [
+        { roleId: "role_c", permissionId: "perm_z" },
+        { roleId: "role_c", permissionId: "perm_a" },
+        { roleId: "role_a", permissionId: "perm_m" },
+        { roleId: "role_a", permissionId: "perm_b" },
+        { roleId: "role_b", permissionId: "perm_k" },
+        { roleId: "role_b", permissionId: "perm_c" },
+      ],
+    });
+    await prisma.user.create({
+      data: {
+        id: "u_edge", tenantId: "t_edge", organizationId: "org_edge",
+        account: "admin", displayName: "Edge Admin", passwordHash: "not-used",
+        isActive: true, isPlatformAdmin: true, isSaasAdmin: false, mustChangePassword: false,
+      },
+    });
+    await prisma.userRole.createMany({
+      data: [
+        { userId: "u_edge", roleId: "role_c" },
+        { userId: "u_edge", roleId: "role_a" },
+        { userId: "u_edge", roleId: "role_b" },
+      ],
+    });
+    await prisma.authSession.create({
+      data: {
+        id: "sess_edge", userId: "u_edge", audience: "operator",
+        currentWorkspaceId: "ws_1", refreshTokenHash: "hash_edge_1",
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+
+    const identityRepo = new PlatformIdentityRepository(prisma);
+    const ormUser = await identityRepo.findUserById("u_edge");
+    const rawTxUser = await prisma.$transaction(tx => identityRepo.findUserByIdInPostgresTransaction("u_edge", tx));
+    assert.equal(isDeepStrictEqual(ormUser, rawTxUser), true, "ORM findUserById 与 PG 事务 SQL 映射须完全一致");
+
+    const platformAuth = new PlatformAuthService(
+      identityRepo,
+      configService,
+      { read: async () => undefined },
+      { read: async () => undefined },
+      prisma,
+    );
+
+    const bearer = `Bearer ${platformAuth.signAccessToken({
+      sid: "sess_edge", sub: "u_edge", tid: "t_edge", wid: "ws_1", aud: "operator",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    })}`;
+    queryCount = 0;
+    const resolved = await platformAuth.resolveAccessContext(bearer);
+    assert.equal(queryCount, 1, "resolveAccessContext 应仅执行 1 次 PostgreSQL 查询");
+    assert.ok(resolved);
+    assert.equal(isDeepStrictEqual(resolved.user, ormUser), true, "单查询认证返回的用户结构须与 ORM findUserById 完全一致");
+
+    // 工作空间切换冲突仍精确抛出 409 ConflictException
+    const staleWsBearer = `Bearer ${platformAuth.signAccessToken({
+      sid: "sess_edge", sub: "u_edge", tid: "t_edge", wid: "ws_stale", aud: "operator",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    })}`;
+    await assert.rejects(() => platformAuth.resolveAccessContext(staleWsBearer), ConflictException);
+
+    // 3) PlatformPrincipalAuthority 批处理加锁：无论角色/权限数量多少，事务内固定为 7 条锁语句 + 2 条单查询复核（共 9 条）
+    const authority = new PlatformPrincipalAuthority(
+      identityRepo,
+      undefined,
+      { read: (tx, input) => identityRepo.readCurrentIdentityInPostgresTransaction(tx, input) },
+    );
+    await runWithRequestIdentity(
+      {
+        userId: "u_edge",
+        tenantId: "t_edge",
+        audience: "operator",
+        accessSession: resolved.accessSession,
+      },
+      () => prisma.$transaction(async tx => {
+        queryCount = 0;
+        const locked = await authority.lock(
+          tx,
+          { tenantId: "t_edge", subjectId: "u_edge", audience: "operator" },
+          "t_edge",
+        );
+        assert.equal(isDeepStrictEqual(locked.user, ormUser), true, "主体锁首次读取用户须与 ORM 完全一致");
+        const revalidated = await locked.revalidate();
+        assert.equal(isDeepStrictEqual(revalidated, ormUser), true, "主体锁复核读取用户须与 ORM 完全一致");
+        assert.equal(queryCount, 9, `批处理主体锁事务内预期固定 9 条 SQL（7 条锁 + 2 次复核），实测 ${queryCount} 条`);
+      }),
+    );
+
+    // 4) consumeRateLimitBucket 与 recordFailedLogin 均为单条原子 SQL 往返
+    queryCount = 0;
+    const c1 = await consumeRateLimitBucket(prisma, { code: "edge_rl", limit: 2, windowSeconds: 60 }, "ip:1", 1_700_000_000_000, undefined, PLATFORM_API_RATE_LIMIT_TABLE);
+    assert.equal(c1, 1);
+    assert.equal(queryCount, 1, "consumeRateLimitBucket 正常递增应仅执行 1 条 RETURNING SQL");
+    queryCount = 0;
+    const c2 = await consumeRateLimitBucket(prisma, { code: "edge_rl", limit: 2, windowSeconds: 60 }, "ip:1", 1_700_000_000_500, undefined, PLATFORM_API_RATE_LIMIT_TABLE);
+    assert.equal(c2, 2);
+    assert.equal(queryCount, 1);
+
+    const failKey = "edge:admin";
+    queryCount = 0;
+    await platformAuth.recordFailedLogin(failKey, { enabled: true, maxFailures: 3, windowMinutes: 15, lockMinutes: 15 });
+    assert.equal(queryCount, 1, "recordFailedLogin PG 原子 UPSERT 应仅执行 1 条 SQL");
+    queryCount = 0;
+    await platformAuth.recordFailedLogin(failKey, { enabled: true, maxFailures: 3, windowMinutes: 15, lockMinutes: 15 });
+    assert.equal(queryCount, 1);
+    await platformAuth.recordFailedLogin(failKey, { enabled: true, maxFailures: 3, windowMinutes: 15, lockMinutes: 15 });
+    await assert.rejects(
+      () => platformAuth.assertNotLocked(failKey, { enabled: true, maxFailures: 3, windowMinutes: 15, lockMinutes: 15 }),
+      UnauthorizedException,
+    );
+  } finally {
+    if (prisma) await prisma.$disconnect().catch(() => undefined);
+    const ownerCheck = runSql(
+      `SELECT COALESCE(shobj_description(oid, 'pg_database'), '') FROM pg_catalog.pg_database WHERE datname = '${dbName}';`,
+    );
+    if (ownerCheck === marker) {
+      runSql(`DROP DATABASE "${dbName}" WITH (FORCE);`);
+    }
+    assert.equal(
+      runSql(`SELECT count(*) FROM pg_catalog.pg_database WHERE datname = '${dbName}';`),
+      "0",
+      "临时测试数据库必须彻底删除",
+    );
+  }
+});

@@ -1,5 +1,7 @@
 /** 从受控不可变迁移构造实际 PostgreSQL 结构预期；只解释本宿主固定迁移使用的结构语法。
  * 未识别 DDL 拒绝形成预期，不能忽略语句后把损坏结构判成就绪。此模块不执行 SQL。 */
+import { createHash } from "node:crypto";
+
 export interface PostgresColumnShape {
   name: string; type: string; nullable: boolean; collation: string | null; defaultValue: string | null;
 }
@@ -131,9 +133,31 @@ export function postgresForeignKeyExtension(statement: string): PostgresForeignK
   return { table: match[1].replace(/""/g, '"'), foreignKey: foreignKey(match[2]) };
 }
 
+const structureCache = new Map<string, PostgresTableShape[]>();
+const MAX_STRUCTURE_CACHE_ENTRIES = 64;
+
+function cloneTableShapes(tables: readonly PostgresTableShape[]): PostgresTableShape[] {
+  return tables.map(table => ({
+    name: table.name,
+    collation: table.collation,
+    columns: table.columns.map(col => ({ ...col })),
+    indexes: table.indexes.map(idx => ({ name: idx.name, columns: [...idx.columns], unique: idx.unique })),
+    checks: table.checks.map(chk => ({ ...chk })),
+    foreignKeys: table.foreignKeys.map(fk => ({
+      name: fk.name,
+      columns: [...fk.columns],
+      targetTable: fk.targetTable,
+      targetColumns: [...fk.targetColumns],
+      deleteRule: fk.deleteRule,
+      updateRule: fk.updateRule,
+    })),
+  }));
+}
+
 export function extendPostgresPublicForeignKeys(tables: readonly PostgresTableShape[],
   extensions: readonly PostgresForeignKeyExtension[]): PostgresTableShape[] {
-  const result = tables.map(table => structuredClone(table));
+  if (!extensions.length) return cloneTableShapes(tables);
+  const result = cloneTableShapes(tables);
   for (const extension of extensions) {
     const table = result.find(candidate => candidate.name === extension.table);
     const key = extension.foreignKey;
@@ -141,7 +165,14 @@ export function extendPostgresPublicForeignKeys(tables: readonly PostgresTableSh
       || key.columns.some(col => !table.columns.some(current => current.name === col))
       || !key.columns.length || key.columns.length !== key.targetColumns.length)
       throw new Error(`公共外键扩展冲突或无效：${extension.table}.${key.name}`);
-    table.foreignKeys.push(structuredClone(key));
+    table.foreignKeys.push({
+      name: key.name,
+      columns: [...key.columns],
+      targetTable: key.targetTable,
+      targetColumns: [...key.targetColumns],
+      deleteRule: key.deleteRule,
+      updateRule: key.updateRule,
+    });
   }
   return result;
 }
@@ -207,6 +238,15 @@ function addDefinition(table: PostgresTableShape, definition: string): void {
 }
 
 export function postgresStructureFromMigrations(migrations: readonly string[]): PostgresTableShape[] {
+  const hash = createHash("sha256");
+  hash.update(String(migrations.length) + ":");
+  for (const text of migrations) {
+    hash.update(String(text.length) + ":");
+    hash.update(text);
+  }
+  const cacheKey = hash.digest("hex");
+  const cached = structureCache.get(cacheKey);
+  if (cached) return cloneTableShapes(cached);
   const tables = new Map<string, PostgresTableShape>();
   const enums = new Set<string>();
   for (const text of migrations) for (const statement of postgresMigrationStatements(text)) {
@@ -275,7 +315,13 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
       } else throw new Error(`未支持的公共ALTER：${action}`);
     }
   }
-  return [...tables.values()];
+  const built = [...tables.values()];
+  if (structureCache.size >= MAX_STRUCTURE_CACHE_ENTRIES) {
+    const oldest = structureCache.keys().next().value;
+    if (oldest !== undefined) structureCache.delete(oldest);
+  }
+  structureCache.set(cacheKey, built);
+  return cloneTableShapes(built);
 }
 
 /** 归一迁移 SQL 与 pg_get_constraintdef() 返回的 PostgreSQL CHECK 表达式。

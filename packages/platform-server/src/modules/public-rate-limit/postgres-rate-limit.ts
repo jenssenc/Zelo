@@ -35,12 +35,46 @@ export async function consumeRateLimitBucket<Tx extends SqlRateLimitTransaction>
 ): Promise<number> {
   // 表名只取本模块的两个静态 SQL 片段，请求内容不参与标识符构造。
   if (typeof table !== "string" || !Object.hasOwn(sqlTables, table)) throw new ServiceUnavailableException("限流数据表配置无效");
+  if (!rule || typeof rule.code !== "string" || !rule.code.trim()
+    || !Number.isSafeInteger(rule.windowSeconds) || rule.windowSeconds <= 0 || !Number.isFinite(now))
+    throw new ServiceUnavailableException("限流规则配置无效");
   const sqlTable = sqlTables[table];
   const windowMs = rule.windowSeconds * 1000;
   const bucketStart = new Date(Math.floor(now / windowMs) * windowMs);
   const scopeKey = hashRateLimitScope(`client-api:${rule.code}:${identity}`);
+  const parseBucketCount = (rows: Array<{ count: number | bigint | string }>) => {
+    const count = Number(rows[0]?.count);
+    // INSERT 后应读到唯一正整数。缺行或坏结果不能降成零额度后继续业务。
+    if (rows.length !== 1 || !["number", "bigint", "string"].includes(typeof rows[0]?.count)
+      || !Number.isSafeInteger(count) || count < 1)
+      throw new ServiceUnavailableException("限流计数读取失败");
+    return count;
+  };
+  const directQuery = !beforeIncrement
+    && typeof (store as { $queryRawUnsafe?: unknown; $queryRaw?: unknown }).$queryRawUnsafe === "function"
+    && typeof (store as { $queryRaw?: unknown }).$queryRaw === "function"
+    ? (store as unknown as Pick<Tx, "$queryRaw">)
+    : undefined;
+  if (directQuery) {
+    const rows = await directQuery.$queryRaw<Array<{ count: number | bigint | string }>>(prismaRuntime.sql`
+      INSERT INTO ${sqlTable.insert} ("id", "scopeKey", "bucketStart", "count", "createdAt", "updatedAt")
+      VALUES (${randomUUID()}, ${scopeKey}, ${bucketStart}, 1, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))
+      ON CONFLICT ("scopeKey", "bucketStart") DO UPDATE SET "count" = ${sqlTable.insert}."count" + 1, "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
+      RETURNING "count"
+    `);
+    return parseBucketCount(rows);
+  }
   return store.$transaction(async tx => {
     if (beforeIncrement) await beforeIncrement(tx);
+    if (typeof (tx as { $queryRawUnsafe?: unknown }).$queryRawUnsafe === "function") {
+      const rows = await tx.$queryRaw<Array<{ count: number | bigint | string }>>(prismaRuntime.sql`
+        INSERT INTO ${sqlTable.insert} ("id", "scopeKey", "bucketStart", "count", "createdAt", "updatedAt")
+        VALUES (${randomUUID()}, ${scopeKey}, ${bucketStart}, 1, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))
+        ON CONFLICT ("scopeKey", "bucketStart") DO UPDATE SET "count" = ${sqlTable.insert}."count" + 1, "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
+        RETURNING "count"
+      `);
+      return parseBucketCount(rows);
+    }
     await tx.$executeRaw(prismaRuntime.sql`
       INSERT INTO ${sqlTable.insert} ("id", "scopeKey", "bucketStart", "count", "createdAt", "updatedAt")
       VALUES (${randomUUID()}, ${scopeKey}, ${bucketStart}, 1, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))
@@ -51,11 +85,6 @@ export async function consumeRateLimitBucket<Tx extends SqlRateLimitTransaction>
       WHERE "scopeKey" = ${scopeKey} AND "bucketStart" = ${bucketStart}
       LIMIT 1
     `);
-    const count = Number(rows[0]?.count);
-    // INSERT 后应读到唯一正整数。缺行或坏结果不能降成零额度后继续业务。
-    if (rows.length !== 1 || !["number", "bigint", "string"].includes(typeof rows[0]?.count)
-      || !Number.isSafeInteger(count) || count < 1)
-      throw new ServiceUnavailableException("限流计数读取失败");
-    return count;
+    return parseBucketCount(rows);
   });
 }

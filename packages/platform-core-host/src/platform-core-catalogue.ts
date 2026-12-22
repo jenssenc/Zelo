@@ -15,7 +15,7 @@ export function createPlatformCoreCatalogueReader<Tx extends PlatformCoreTransac
   users: PlatformCoreUsers<Tx>;
   catalogue: CoreDeployedCatalogue;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   return () => input.database.$transaction(async (transaction: Tx) => {
     const principal = principals.current();
     const lease = await principals.lock(transaction, principal, principal.tenantId);

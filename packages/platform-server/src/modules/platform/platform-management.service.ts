@@ -30,7 +30,12 @@ export class PlatformManagementService {
     @Optional() @Inject(PLATFORM_TENANT_SUMMARY_PROJECTION) private readonly tenantSummaryProjection?: PlatformTenantSummaryProjection,
     @Optional() @Inject(COMMERCE_MEMBER_SEATS) private readonly commerceSeats?: CommerceMemberSeats) {
     this.repository = new PlatformManagementRepository(database, commerceSeats);
-    this.principals = new PlatformPrincipalAuthority(this.repository);
+    const hasPostgresRaw = typeof (database as { $queryRawUnsafe?: unknown })?.$queryRawUnsafe === "function";
+    this.principals = new PlatformPrincipalAuthority(
+      this.repository,
+      Date.now,
+      hasPostgresRaw ? { read: (tx, input) => this.repository.readCurrentIdentityInPostgresTransaction(tx, input) } : undefined,
+    );
   }
 
   private run<T>(permission: string, saas: boolean, target: string | undefined,

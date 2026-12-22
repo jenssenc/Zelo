@@ -90,7 +90,13 @@ function createObservationBySources(input: ObservationPlans & {
     if (names.length !== data.migrations.length || new Set(names).size !== names.length
       || names.some(name => typeof name !== "string" || !name || name.length > 255 || /[\u0000-\u001f\u007f]/.test(name)))
       throw new CoreAccessError("core_unavailable", "模块迁移ID与原Prisma账名称未完整对应");
-    return { data, names, ids: new Map(names.map((name, index) => [name, data.migrations[index].id])), physical: value.readPhysical.bind(value) };
+    return {
+      data,
+      names,
+      ids: new Map(names.map((name, index) => [name, data.migrations[index].id])),
+      checksums: new Map(data.migrations.map(migration => [migration.id, migration.sha256])),
+      physical: value.readPhysical.bind(value),
+    };
   };
   const platform = { ...plan(input.platform), owner: "platform", target: "platform" as const };
   const cores = input.cores.map(value => {
@@ -162,7 +168,7 @@ function createObservationBySources(input: ObservationPlans & {
       seen.add(receipt.migrationName);
       if (typeof receipt.checksum !== "string" || !/^[a-f0-9]{64}$/.test(receipt.checksum))
         return;
-      if (input.strictTargets && receipt.checksum !== module.data.migrations.find(migration => migration.id === id)!.sha256) return;
+      if (input.strictTargets && receipt.checksum !== module.checksums.get(id)) return;
       if (receipt.finishedAt !== null) {
         if (!(receipt.finishedAt instanceof Date) || !Number.isFinite(receipt.finishedAt.getTime())) return;
         // 保留原账的执行顺序和摘要，不能按清单重排成看似匹配的已应用链。

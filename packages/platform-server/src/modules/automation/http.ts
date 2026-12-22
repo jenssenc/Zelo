@@ -7,7 +7,7 @@ import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION } from "@renta
 import { AutomationEventEnvelopeSchema } from "@rental-os/core-contracts/platform-events";
 import { AutomationRuleSuggestionSchema } from "@rental-os/core-contracts/automation";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
-import { indexHttpOperations } from "../../common/http-operation-index";
+import { indexHttpOperations, normalizeHttpReadMethod } from "../../common/http-operation-index";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
 import type { PlatformAutomationRuntime } from "./runtime";
@@ -116,7 +116,7 @@ export const AUTOMATION_HTTP_OPERATIONS: readonly Operation[] = [
 ];
 const indexedAutomationOperations = indexHttpOperations(AUTOMATION_HTTP_OPERATIONS, PLATFORM_AUTOMATION_PATH);
 export function platformAutomationHttpPolicy(method: string, path: string) {
-  const operation = indexedAutomationOperations(method, path);
+  const operation = indexedAutomationOperations(normalizeHttpReadMethod(method), path);
   return operation && { ...operation, access: "tenant" as const, permission: PLATFORM_AUTOMATION_PERMISSION };
 }
 export function withPlatformAutomationHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
@@ -128,29 +128,28 @@ export function withPlatformAutomationHttpAccess(previous: RegisteredCoreHttpAcc
         || !hasEffectivePermission(identity.permissions ?? [], PLATFORM_AUTOMATION_PERMISSION)) throw new ForbiddenException("需要当前租户自动化管理权限");
     } };
 }
-export function createPlatformAutomationOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
-  components: { schemas: Record<string, unknown> } }>(document: T): T {
-  const result = structuredClone(document);
-  if (result.components.schemas["Automation.RuleDisabled"]) throw new Error("automation_openapi_schema_conflict");
-  result.components.schemas["Automation.RuleDisabled"] = automationOpenApiSchema(AutomationRuleDisabledSchema);
-  if (result.components.schemas["Automation.EventEnvelope"]) throw new Error("automation_openapi_schema_conflict");
-  result.components.schemas["Automation.EventEnvelope"] = automationOpenApiSchema(AutomationEventEnvelopeSchema);
-  if (result.components.schemas["Automation.RuleSuggestion"]) throw new Error("automation_openapi_schema_conflict");
-  result.components.schemas["Automation.RuleSuggestion"] = automationOpenApiSchema(AutomationRuleSuggestionSchema);
+let cachedAutomationOpenApi: { schemas: Record<string, unknown>; paths: Record<string, Record<string, unknown>> } | undefined;
+function buildAutomationOpenApi() {
+  if (cachedAutomationOpenApi) return cachedAutomationOpenApi;
+  const schemas: Record<string, unknown> = {
+    "Automation.RuleDisabled": automationOpenApiSchema(AutomationRuleDisabledSchema),
+    "Automation.EventEnvelope": automationOpenApiSchema(AutomationEventEnvelopeSchema),
+    "Automation.RuleSuggestion": automationOpenApiSchema(AutomationRuleSuggestionSchema),
+  };
   for (const [name, schema] of Object.entries(AUTOMATION_REQUEST_SCHEMAS)) {
-    const key = `Automation.${name}`;
-    if (result.components.schemas[key]) throw new Error("automation_openapi_schema_conflict");
-    result.components.schemas[key] = automationOpenApiSchema(schema);
+    schemas[`Automation.${name}`] = automationOpenApiSchema(schema);
   }
+  const ruleIdOpenApi = automationOpenApiSchema(AutomationRuleIdSchema);
+  const executionIdOpenApi = automationOpenApiSchema(AutomationExecutionIdSchema);
+  const paths: Record<string, Record<string, unknown>> = {};
   for (const operation of AUTOMATION_HTTP_OPERATIONS) {
     const path = `/api${PLATFORM_AUTOMATION_PATH}${operation.path.replace(":id", "{id}")}`, method = operation.method.toLowerCase();
-    result.paths[path] ??= {};
-    if (result.paths[path][method]) throw new Error("automation_openapi_path_conflict");
-    const querySchema = operation.query ? automationOpenApiSchema(AUTOMATION_REQUEST_SCHEMAS[operation.query]) : null;
-    result.paths[path][method] = { operationId: `automation_${operation.id}`, summary: operation.summary,
+    paths[path] ??= {};
+    const querySchema = operation.query ? schemas[`Automation.${operation.query}`] as { properties?: Record<string, unknown> } : null;
+    paths[path][method] = { operationId: `automation_${operation.id}`, summary: operation.summary,
       tags: ["Automation"], security: [{ bearerAuth: [] }], "x-permissions": [PLATFORM_AUTOMATION_PERMISSION], "x-requiredPermissions": [PLATFORM_AUTOMATION_PERMISSION],
       parameters: [...(operation.path.includes(":id") ? [{ name: "id", in: "path", required: true,
-        schema: automationOpenApiSchema(operation.path.startsWith("/rules") ? AutomationRuleIdSchema : AutomationExecutionIdSchema) }] : []),
+        schema: operation.path.startsWith("/rules") ? ruleIdOpenApi : executionIdOpenApi }] : []),
         ...Object.entries(querySchema?.properties ?? {}).map(([name, schema]) => ({ name, in: "query", required: false, schema }))],
       ...(operation.request ? { requestBody: { required: true, content: { "application/json": {
         schema: { $ref: `#/components/schemas/Automation.${operation.request}` } } } } } : {}),
@@ -167,6 +166,24 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
           } }, requestId: { type: "string", format: "uuid" } } } } } } : {}) },
         "400": { description: "合同或计划输入无效" }, "401": { description: "原会话无效" },
         "403": { description: "当前权限、Core或对象不可用" }, "409": { description: "修订/摘要冲突或原动作待核" } } };
+  }
+  cachedAutomationOpenApi = { schemas, paths };
+  return cachedAutomationOpenApi;
+}
+export function createPlatformAutomationOpenApi<T extends { paths: Record<string, Record<string, unknown>>;
+  components: { schemas: Record<string, unknown> } }>(document: T): T {
+  const result = structuredClone(document);
+  const fragment = buildAutomationOpenApi();
+  for (const [key, schema] of Object.entries(fragment.schemas)) {
+    if (result.components.schemas[key]) throw new Error("automation_openapi_schema_conflict");
+    result.components.schemas[key] = structuredClone(schema);
+  }
+  for (const [path, methods] of Object.entries(fragment.paths)) {
+    result.paths[path] ??= {};
+    for (const [method, spec] of Object.entries(methods)) {
+      if (result.paths[path][method]) throw new Error("automation_openapi_path_conflict");
+      result.paths[path][method] = structuredClone(spec);
+    }
   }
   return result;
 }

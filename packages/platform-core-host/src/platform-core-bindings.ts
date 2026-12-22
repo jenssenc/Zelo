@@ -32,7 +32,7 @@ export function composePlatformCoreBindings<Tx extends PlatformCoreTransaction>(
   mutationPrecondition?(transaction: Tx, request: CoreBindingRequest): Promise<{ revalidate(): Promise<void> }>;
 }) {
   const precondition = input.mutationPrecondition;
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
   const runtime = createPostgresCoreBindings<Tx>(input.database, {
     async lockPrincipal(transaction, request) {

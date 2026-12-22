@@ -21,6 +21,16 @@ const queries: readonly string[] = [
   "SELECT json_build_array('routine', p.proname, p.prokind::text) AS value FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = current_schema()"
 ];
 
+const combinedBeforeQuery = `SELECT section, value FROM (
+  SELECT 0 AS section, (${queries[0]}) AS value
+  UNION ALL
+  SELECT 1 AS section, json_build_array('receipt', id, migration_name, checksum, to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), to_char(finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), to_char(rolled_back_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), applied_steps_count, CASE WHEN logs IS NULL THEN NULL ELSE encode(sha256(convert_to(logs, 'UTF8')), 'hex') END) AS value FROM _prisma_migrations
+) q ORDER BY section`;
+
+const combinedPhysicalQuery = `SELECT value FROM (
+  ${queries.slice(2).map((query, index) => `SELECT ${index} AS section, value FROM (${query}) s_${index}`).join("\n  UNION ALL\n  ")}
+) q ORDER BY section`;
+
 function value(row: { value: unknown }): PostgresHistoryRow {
   const result: unknown = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
   if (!Array.isArray(result) || !result.every(item => item === null || typeof item === "string"
@@ -31,10 +41,15 @@ function value(row: { value: unknown }): PostgresHistoryRow {
 
 export async function readPostgresHistory(database: Pick<CoreHostSqlTransaction, "$queryRaw">): Promise<PostgresHistoryObservation> {
   const read = async (query: string) => (await database.$queryRaw<Array<{ value: unknown }>>(raw(query))).map(value);
-  const profile = await read(queries[0]);
+  const beforeRows = await database.$queryRaw<Array<{ section: number | bigint; value: unknown }>>(raw(combinedBeforeQuery));
+  const profile: PostgresHistoryRow[] = [];
+  const receipts: PostgresHistoryRow[] = [];
+  for (const row of beforeRows) {
+    if (Number(row.section) === 0) profile.push(value(row));
+    else receipts.push(value(row));
+  }
   if (profile.length !== 1) throw new Error("PostgreSQL历史观察缺少唯一数据库配置");
-  const receipts = await read(queries[1]), physical: PostgresHistoryRow[] = [];
-  for (const query of queries.slice(2)) physical.push(...await read(query));
+  const physical = await read(combinedPhysicalQuery);
   const after = await read(queries[1]);
   const fingerprint = (rows: readonly PostgresHistoryRow[]) => JSON.stringify(rows.map(row => JSON.stringify(row)).sort());
   if (fingerprint(receipts) !== fingerprint(after)) throw new Error("历史观察期间迁移账已变化");

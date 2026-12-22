@@ -1,22 +1,18 @@
 /** 协作管理沿唯一后台会话；修改只提交一次，unknown只核原操作或原步骤。 */
 import { useMemo } from "react";
-import type { AuthUser } from "@rental-os/platform-contracts";
 import type { CollaborationDefinition, CollaborationMapping, CollaborationRun, CollaborationReference,
   SaveCollaborationMapping } from "@rental-os/core-contracts/collaboration";
-import { COLLABORATION_HTTP_PATH, COLLABORATION_PERMISSION, CollaborationMappingRejectionSchema,
+import { COLLABORATION_HTTP_PATH, CollaborationMappingRejectionSchema,
   type CollaborationMappingRejection } from "@rental-os/core-contracts/collaboration/http";
 import { useAdminRuntime, type AdminRuntime } from "../../runtime";
-export const COLLABORATION_PAGE_PATH = "/settings/collaboration";
+import { COLLABORATION_PAGE_PATH, canManageCollaboration } from "./access";
+export { COLLABORATION_PAGE_PATH, canManageCollaboration };
 export type MappingQuery = { definitionId: string; definitionVersion: number; source: CollaborationReference; cursor?: string };
 export type MappingSaveResult = { state: "recorded"; operationId: string; mapping: CollaborationMapping } | CollaborationMappingRejection;
 export interface CollaborationDetail {
   run: CollaborationRun; state: string; steps: Array<{ stepId: string; executionId: string | null; actionKey: string | null;
     state: string; reason: string | null; originalResult: { type: string; id: string } | null;
     recovery: "read_original_result" | "not_dispatched" }>;
-}
-export function canManageCollaboration(user?: AuthUser) {
-  const permissions = user?.tenantMembership?.permissions ?? user?.permissions ?? [];
-  return Boolean(user && !user.isSaasAdmin && (permissions.includes("*") || permissions.includes(COLLABORATION_PERMISSION)));
 }
 export function createCollaborationApi(request: AdminRuntime["request"]) {
   const read = <T>(path: string, params?: unknown, signal?: AbortSignal) => request<T>(COLLABORATION_HTTP_PATH + path, { params, signal });

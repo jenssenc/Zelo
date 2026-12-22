@@ -26,21 +26,33 @@ function principalLockQuery(query: TemplateStringsArray, shared: boolean): Templ
 
 const permissionReadBatchSize = 128;
 
+function taggedInQuery(prefix: string, count: number, suffix: string): TemplateStringsArray {
+  const parts = [prefix, ...Array.from({ length: count - 1 }, () => ", "), suffix];
+  return Object.assign(parts, { raw: [...parts] });
+}
+
+async function lockPlatformPermissionRows(
+  permissionIds: ReadonlySet<string>,
+  queryIn: (query: TemplateStringsArray, ...values: string[]) => PromiseLike<unknown>,
+  shared: boolean,
+): Promise<void> {
+  const ids = [...permissionIds].sort();
+  const lockMode = shared ? "FOR SHARE" : "FOR UPDATE";
+  for (let start = 0; start < ids.length; start += permissionReadBatchSize) {
+    const batch = ids.slice(start, start + permissionReadBatchSize);
+    // Reuse the caller's original transaction query port. Only SQL separator
+    // count varies; permission IDs are always driver parameters.
+    await queryIn(taggedInQuery('SELECT "id" FROM "Permission" WHERE "id" IN (', batch.length, `) ORDER BY "id" ${lockMode}`), ...batch);
+  }
+}
+
 /** The caller already holds the original RolePermission rows. Lock the same
  * Permission primary keys for a read, using bound parameters and bounded batches. */
 export async function lockPlatformPermissionRowsForRead(
   permissionIds: ReadonlySet<string>,
   queryIn: (query: TemplateStringsArray, ...values: string[]) => PromiseLike<unknown>
 ): Promise<void> {
-  const ids = [...permissionIds].sort();
-  for (let start = 0; start < ids.length; start += permissionReadBatchSize) {
-    const batch = ids.slice(start, start + permissionReadBatchSize);
-    const parts = ['SELECT "id" FROM "Permission" WHERE "id" IN (',
-      ...Array.from({ length: batch.length - 1 }, () => ", "), ') ORDER BY "id" FOR SHARE'];
-    // Reuse the caller's original transaction query port. Only SQL separator
-    // count varies; permission IDs are always driver parameters.
-    await queryIn(Object.assign(parts, { raw: [...parts] }), ...batch);
-  }
+  return lockPlatformPermissionRows(permissionIds, queryIn, true);
 }
 
 class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audience extends "operator" | "client"> {
@@ -83,6 +95,7 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
     tenantId: string, memberId: string | undefined, enabling: boolean, shared: boolean): Promise<PlatformPrincipalLease<Audience>> {
     const locked = <T = unknown>(query: TemplateStringsArray, ...values: unknown[]) =>
       transaction.$queryRaw<T>(principalLockQuery(query, shared), ...values);
+    const hasBatchSql = typeof (transaction as { $queryRawUnsafe?: unknown }).$queryRawUnsafe === "function";
     const principal = this.current(), identity = getRequestIdentity()!;
     if (actor.tenantId !== principal.tenantId || actor.subjectId !== principal.subjectId || actor.audience !== principal.audience)
       throw new ForbiddenException("管理请求与原签名主体不一致");
@@ -98,14 +111,29 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
         throw new UnauthorizedException("原管理访问令牌已到期");
     };
     validTime();
-    for (const id of [...new Set([principal.tenantId, tenantId])].sort()) {
-      const rows = await locked<Array<{ id: string; status: string }>>`
-        SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${id} FOR UPDATE`;
-      // raw SQL返回PostgreSQL @map枚举值，不能按Prisma客户端大写枚举判断或默认active。
-      const status = rows.length === 1 ? rows[0].status.toLowerCase() : "";
-      if (rows.length !== 1 || !["active", "frozen", "disabled"].includes(status)
-        || (id === principal.tenantId || enabling) && status !== "active")
+    const tenantIds = [...new Set([principal.tenantId, tenantId])].sort();
+    if (hasBatchSql && tenantIds.length > 1) {
+      const rows = await locked<Array<{ id: string; status: string }>>(
+        taggedInQuery('SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" IN (', tenantIds.length, ') ORDER BY "id" FOR UPDATE'),
+        ...tenantIds,
+      );
+      if (rows.length !== tenantIds.length || rows.some((row, idx) => {
+        const status = row.status.toLowerCase();
+        return row.id !== tenantIds[idx] || !["active", "frozen", "disabled"].includes(status)
+          || (row.id === principal.tenantId || enabling) && status !== "active";
+      })) {
         throw new ForbiddenException("当前管理租户已不可用");
+      }
+    } else {
+      for (const id of tenantIds) {
+        const rows = await locked<Array<{ id: string; status: string }>>`
+          SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${id} FOR UPDATE`;
+        // raw SQL返回PostgreSQL @map枚举值，不能按Prisma客户端大写枚举判断或默认active。
+        const status = rows.length === 1 ? rows[0].status.toLowerCase() : "";
+        if (rows.length !== 1 || !["active", "frozen", "disabled"].includes(status)
+          || (id === principal.tenantId || enabling) && status !== "active")
+          throw new ForbiddenException("当前管理租户已不可用");
+      }
     }
     const targets = [{ tenantId: principal.tenantId, userId: principal.subjectId },
       ...(memberId ? [{ tenantId, userId: memberId }] : [])].sort((a, b) => a.userId.localeCompare(b.userId));
@@ -127,16 +155,33 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
       SELECT "roleId" FROM "UserRole" WHERE "userId" = ${principal.subjectId} ORDER BY "roleId" FOR UPDATE`;
     assignments.forEach(row => roleIds.add(row.roleId));
     const permissionIds = new Set<string>();
-    for (const roleId of [...roleIds].sort()) {
-      const roles = await locked<Array<{ id: string }>>`
-        SELECT "id" FROM "Role" WHERE "id" = ${roleId} AND "tenantId" = ${principal.tenantId} FOR UPDATE`;
-      if (roles.length !== 1) throw new ForbiddenException("管理角色归属已变化");
-      const permissions = await locked<Array<{ permissionId: string }>>`
-        SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ${roleId} ORDER BY "permissionId" FOR UPDATE`;
+    const sortedRoleIds = [...roleIds].sort();
+    if (hasBatchSql && sortedRoleIds.length > 0) {
+      const roleQuery = Object.assign(
+        ['SELECT "id" FROM "Role" WHERE "id" IN (', ...Array.from({ length: sortedRoleIds.length - 1 }, () => ", "), ') AND "tenantId" = ', ' ORDER BY "id" FOR UPDATE'],
+        { raw: ['SELECT "id" FROM "Role" WHERE "id" IN (', ...Array.from({ length: sortedRoleIds.length - 1 }, () => ", "), ') AND "tenantId" = ', ' ORDER BY "id" FOR UPDATE'] },
+      );
+      const roles = await locked<Array<{ id: string }>>(roleQuery, ...sortedRoleIds, principal.tenantId);
+      if (roles.length !== sortedRoleIds.length) throw new ForbiddenException("管理角色归属已变化");
+      const permissions = await locked<Array<{ permissionId: string }>>(
+        taggedInQuery('SELECT "permissionId" FROM "RolePermission" WHERE "roleId" IN (', sortedRoleIds.length, ') ORDER BY "roleId", "permissionId" FOR UPDATE'),
+        ...sortedRoleIds,
+      );
       permissions.forEach(row => permissionIds.add(row.permissionId));
+    } else {
+      for (const roleId of sortedRoleIds) {
+        const roles = await locked<Array<{ id: string }>>`
+          SELECT "id" FROM "Role" WHERE "id" = ${roleId} AND "tenantId" = ${principal.tenantId} FOR UPDATE`;
+        if (roles.length !== 1) throw new ForbiddenException("管理角色归属已变化");
+        const permissions = await locked<Array<{ permissionId: string }>>`
+          SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ${roleId} ORDER BY "permissionId" FOR UPDATE`;
+        permissions.forEach(row => permissionIds.add(row.permissionId));
+      }
     }
     if (shared && this.audience === "operator") await lockPlatformPermissionRowsForRead(permissionIds,
       (query, ...values) => transaction.$queryRaw(query, ...values));
+    else if (hasBatchSql) await lockPlatformPermissionRows(permissionIds,
+      (query, ...values) => transaction.$queryRaw(query, ...values), false);
     else for (const id of [...permissionIds].sort()) await locked`SELECT "id" FROM "Permission" WHERE "id" = ${id} FOR UPDATE`;
     const read = async () => {
       validTime();

@@ -29,7 +29,7 @@ export function composePlatformCoreManagement<Tx extends PlatformCoreTransaction
   mutationPrecondition?(transaction: Tx, request: CoreManagementRequest): Promise<{ revalidate(): Promise<void> }>;
 }) {
   const precondition = input.mutationPrecondition;
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentIdentity);
   const execution = createPostgresCoreManagement<Tx>(input.database, {
     async authorize(transaction, request) {
       const lease = await principals.lock(transaction, request.actor, request.tenantId, request.targetMemberId, request.enabling);

@@ -6,7 +6,7 @@ import { corePageKey, CorePageDescriptorSchema, CoreScopeReferenceSchema, type C
 import { useAdminRuntime, useAdminSession, type AdminRuntime } from '../runtime';
 import { useCoreSession } from './useCoreSession';
 import { PlatformApplicationContext } from '../application-context';
-import { useAgentCapabilityDirectory } from '../features/workbench/useAgentCapabilities';
+import { useAgentCapabilityDirectory } from '../features/workbench/agent-capability-context';
 import {
   agentTaskContainerKeyForCore,
   canReadAgentTaskSource,
