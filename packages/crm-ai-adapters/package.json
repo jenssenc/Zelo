@@ -9,7 +9,7 @@
   "typesVersions": { "*": { "*": ["dist/index.d.ts"] } },
   "dependencies": {
     "@rental-os/ai-native-server": "0.2.1",
-    "@rental-os/crm-core": "0.16.0",
+    "@rental-os/crm-core": "0.17.0",
     "@rental-os/platform-contracts": "0.1.0",
     "zod": "3.25.76"
   },

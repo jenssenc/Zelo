@@ -38,7 +38,7 @@
     "@rental-os/rental-api": "0.1.0",
     "@rental-os/rental-core": "0.2.3",
     "@rental-os/multimodal-core": "0.1.0",
-    "@rental-os/crm-core": "0.16.0"
+    "@rental-os/crm-core": "0.17.0"
   },
   "peerDependenciesMeta": {
     "@rental-os/rental-api": {
