@@ -75,7 +75,7 @@ if (!registered.ok) {
   throw new Error(registered.issues.map(issue => `${issue.field} ${issue.message}`).join("\n"));
 }
 for (const [key, page] of registered.pages) pages.set(key, page);
-// 仅在普通开发预览中向已装配的 Core 收集目标。正式会话只沿显式绑定的原运行时。
+// 正式查询、原会话和开发预览分别登记。旧 Core 缺少核对适配器时沿原业务页办理。
 const preview = import.meta.env.DEV && !aiRuntime;
 const agentContributions: PlatformAgentContribution[] = [assistant.agentContribution(aiRuntime)];
 if (preview) {
@@ -86,6 +86,11 @@ if (preview) {
       throw new Error("预览必须来自所选 Core 且只能准备工作目标");
     agentContributions.push(entry);
   }
+} else if (aiRuntime && crm?.contribution.agentPreparation) {
+  const entry = crm.contribution.agentPreparation(pages);
+  if (entry.coreId !== crm.manifest.id || !entry.preparations?.length || entry.conversation || entry.taskSources || entry.previewGoals)
+    throw new Error("客户资料核对必须绑定已装配的 CRM 只读技能");
+  agentContributions.push(entry);
 }
 const navigation = createRentalNavigation(pages, session);
 const profileApi = createRentalOrderApi(session.request);

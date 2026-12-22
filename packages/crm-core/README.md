@@ -51,6 +51,10 @@ Agent 工具和销售策略由本 Core 提供，宿主通过公开出口组合�
 
 [纯合同](src/ai-research-contracts.ts)由 `/contracts` 和 `/ai` 提供；[输入准备](src/ai-research-input.ts)返回规范化内容、所需权限与原指纹。默认[平台组合](src/platform-host.ts)提供 `aiResearch`，复用当前公共身份、原客户/线索仓储与同事务复权。读取须 Agent 读权和显式 `crm:agent:run`，管理或通配权限不能替代执行权。
 
+在同宿主装配 Rental 时，[续租跟进](admin/renewal-review.tsx) 通过 [原成员读口](src/renewal-reads.ts) 复核客户与最多十条显式映射的订单。选定的到期字段按起点含、终点不含的时间范围核对。关联覆盖不足或缺日期时需人工补查。销售助手入口另需启用并分配 `renewal-review@1.0.0` 和当前成员明确的 Agent 执行权限。销售助手只提供查询，用户在客户待办页手动安排本人行动。
+
+带 `renewal` 的手动创建在[原待办事务](src/customer-task-service.ts) 中按版本复核客户、整个获权窗口及所选订单。原操作号和完整输入绑定，失去应答后按原操作读取 CRM 收据。返回助手后可复读同一笔待办及历史。该收据只证明已创建待办。
+
 宿主选装同一固定公共 AI 数据、`createPublicTenantTaskAuthority.bind` 的真实原主体和严格任务事务边界后，调用 [createCrmAiResearchExecutor](src/ai-research-native.ts)，把它交给公共计量工具执行者。适配核已保存 Task/Run/Step、研究场景版本、原 action/input/policy、期限和 fencing，并在释放前再次核定；未派发或 unknown 的步骤不能借此执行。适配不创建任务、保存批准、调用模型、写业务或恢复 unknown，默认单/双 CRM 宿主尚未装配完整 Agent。
 
 `0.12.0` 研究工具切片仅新增源码模块与清单入口，CRM 数据仍为 `0.11.0`、读范围仍为 `[0.1.0,0.12.0)`，54 份原 SQL 未变，无新增迁移。公共 AI 闭包构建、必要类型及单连接临时表 SQL 冒烟分别留证；明确身份/安装夹具不代替完整 Auth、实际安装、重启、模型/渠道或端到端 Agent 验收。候选未安装。

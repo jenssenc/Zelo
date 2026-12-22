@@ -2,9 +2,9 @@
 import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { CrmError, CrmIdSchema } from "./contracts";
+import { CrmError, CrmIdSchema, type CrmRenewalCheck } from "./contracts";
 import { resolveCrmTaskReminderTime } from "./task-reminder-schedule";
-import { CRM_MAX_PENDING_CUSTOMER_TASKS, ChangeCrmCustomerTaskSchema, CreateCrmCustomerTaskSchema,
+import { CRM_MAX_PENDING_CUSTOMER_TASKS, ChangeCrmCustomerTaskSchema, CreateCrmManualCustomerTaskSchema,
   CrmCustomerTaskSchema, CrmCustomerTaskQuerySchema, CrmCustomerTaskHistoryQuerySchema,
   type CrmCustomerTask, type CrmCustomerTaskQuery, type CrmCustomerTaskVersion,
   type CrmCustomerTaskReceipt } from "./customer-task-contracts";
@@ -13,6 +13,7 @@ export type CrmCustomerTaskRequest = { principal: CorePrincipal; customerId: str
   action: "read" | "create" | "update" | "process"; purpose: "business" | "original_receipt"; includeArchived: boolean };
 export type CrmOriginalCustomerTask = { actorId: string; fingerprint: string; receipt: CrmCustomerTaskReceipt };
 export interface CrmCustomerTaskUnit {
+  verifyRenewal?(check: CrmRenewalCheck): Promise<void>;
   list(query: CrmCustomerTaskQuery, limit: number): Promise<CrmCustomerTask[]>;
   pendingCount(): Promise<number>;
   read(id: string): Promise<CrmCustomerTask | undefined>;
@@ -50,11 +51,15 @@ export class CrmCustomerTaskService {
   }
 
   create(principal: CorePrincipal, customerId: string, input: unknown) {
-    const command = CreateCrmCustomerTaskSchema.parse(input);
+    const command = CreateCrmManualCustomerTaskSchema.parse(input);
     return this.run(principal, customerId, "create", async unit => {
       const fingerprint = this.fingerprint(principal, customerId, "created", command);
       const previous = await this.previous(unit, principal, customerId, command.operationId, fingerprint);
       if (previous) return previous;
+      if (command.renewal) {
+        if (!unit.verifyRenewal) throw new CrmError("denied", "当前宿主未装配续租依据核对");
+        await unit.verifyRenewal(command.renewal);
+      }
       if (await unit.pendingCount() >= CRM_MAX_PENDING_CUSTOMER_TASKS)
         throw new CrmError("state_conflict", "当前客户的未完待办已达到上限");
       const now = this.clock().toISOString(), dueAt = this.instant(command.dueAt);
@@ -101,7 +106,7 @@ export class CrmCustomerTaskService {
 
   /** 核对原创建输入，不要求业务仍启用，也不把未找到收据当成允许重发的证明。 */
   creationReceipt(principal: CorePrincipal, customerId: string, input: unknown) {
-    const command = CreateCrmCustomerTaskSchema.parse(input);
+    const command = CreateCrmManualCustomerTaskSchema.parse(input);
     return this.run(principal, customerId, "read", async unit => {
       const receipt = await this.previous(unit, principal, customerId, command.operationId,
         this.fingerprint(principal, customerId, "created", command));

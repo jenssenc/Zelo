@@ -1,9 +1,9 @@
 /** One browser registry per selected application. An adapter can present an
  * authorized template, never publish it, grant a tool or start a second Task. */
 import { corePageKey, corePageText, type CoreAdminContribution, type CoreRegisteredPage } from "@rental-os/core-contracts";
-import { CoreAiConversationSceneSchema, CoreAiPresetSchema, defineCoreAgentDirectory,
+import { CoreAiCapabilityReferenceSchema, CoreAiConversationSceneSchema, CoreAiPresetSchema, defineCoreAgentDirectory,
   type CoreAgentDirectory, type CoreAiConversationScene } from "@rental-os/core-contracts/ai";
-import type { PlatformAdminApplicationOptions, PlatformAgentChatProps } from "../../application-context";
+import type { PlatformAdminApplicationOptions, PlatformAgentChatProps, PlatformAgentDraftContext } from "../../application-context";
 import { validateAssistantDefinitions, type AgentCapabilityPreset, type AssistantDefinition } from "./agent-capabilities";
 import type { PlatformAgentTaskSource } from "./agent-task-sources";
 import { Fragment, type ComponentType, type ReactNode } from "react";
@@ -16,7 +16,17 @@ type PreviewGoal = Pick<AgentCapabilityPreset, "id" | "title" | "description" | 
 /** 组合开发宿主默认只装配页面。可选目标工厂在注册完成后才读取本次实际装配的页面。 */
 export interface PlatformCoreAdminContribution<TComponent> extends CoreAdminContribution<TComponent> {
   agentPreview?(pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>): PlatformAgentContribution;
+  agentPreparation?(pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>): PlatformAgentContribution;
 }
+
+export type AgentPreparationProps = {
+  configuration: NonNullable<AgentCapabilityPreset["configuration"]>;
+  /** 仅当前技能原草稿。跨页保留定位，业务正文由原读口重取。 */
+  draft?: Pick<PlatformAgentDraftContext, "read" | "update">;
+  returned?: { reference: unknown; operationId?: string };
+  isCurrent(): boolean;
+  openPage(pageId: string, params: Record<string, string>, reference?: unknown): void;
+};
 
 export interface PlatformAgentContribution {
   version: 1;
@@ -30,6 +40,9 @@ export interface PlatformAgentContribution {
   taskSources?: readonly PlatformAgentTaskSource[];
   /** Only declared sources may contribute a reference. Missing means none. */
   references?: readonly AgentReferenceBinding[];
+  /** 无会话的获权查询只在目标编辑页使用，不能接收发送、批准或 Task 回调。 */
+  preparations?: readonly { presetId: string; templateVersion: string; capability: { id: string; version: string };
+    Panel: ComponentType<AgentPreparationProps> }[];
   /** Transitional adapter for the original conversation and its history. */
   conversation?: {
     /** Existing adapters may support every template revision of one exact scene.
@@ -60,7 +73,8 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
   const pages = input.pages ?? new Map(), owners = new Set<string>();
   const references = referenceRegistry(pages);
   const registered = new Set([...pages.values()].map(page => page.coreId));
-  const conversationOwners = new Set<string>();
+  const capabilityOwners = new Set<string>();
+  const preparations = new Map<string, { id: string; version: string; Panel: ComponentType<AgentPreparationProps> }>();
   const adapters = new Map<string, { Chat: NonNullable<PlatformAgentContribution["conversation"]>["Chat"];
     versions: Set<string> | null }>();
   const history: Record<string, NonNullable<PlatformAdminApplicationOptions["assistantHistory"]>[string]> = Object.create(null);
@@ -118,8 +132,19 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
     // Leaving the registry untouched would let a stale or legacy reference
     // survive after a Core has opted into the unified directory.
     references.register(coreId, entry.references ?? [], localRoles);
+    for (const item of entry.preparations ?? []) {
+      const capability = CoreAiCapabilityReferenceSchema.parse(item.capability);
+      const version = CoreAiPresetSchema.shape.version.parse(item.templateVersion);
+      const target = JSON.stringify([coreId, item.presetId, version]);
+      if (!skills?.has(item.presetId) || input.agentDemo || preparations.has(target) || typeof item.Panel !== "function"
+        || !capability.id.startsWith(coreId + ".") || conversation?.bindings.some(binding => binding.presetId === item.presetId
+          && (!binding.templateVersion || binding.templateVersion === version)))
+        throw new Error("资料核对须独立绑定本 Core 的准确技能版本和只读能力");
+      preparations.set(target, { ...capability, Panel: item.Panel });
+      capabilityOwners.add(coreId);
+    }
     if (!conversation) continue;
-    conversationOwners.add(coreId);
+    capabilityOwners.add(coreId);
     const { bindings, Chat, history: reader } = conversation;
     if (!bindings.length || bindings.length > 64 || typeof Chat !== "function"
       || (reader !== undefined && typeof reader?.useSource !== "function"))
@@ -161,6 +186,13 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
     const adapter = adapters.get(key(preset.coreId, preset.id, preset.conversationScene));
     if (adapter && (!adapter.versions || adapter.versions.has(preset.configuration.templateVersion))) return adapter.Chat;
   };
+  const preparationFor = (preset: AgentCapabilityPreset) => {
+    if (!preset.configuration || preset.conversationScene || preset.tools?.length !== 1) return;
+    const panel = preparations.get(JSON.stringify([preset.coreId, preset.id, preset.configuration.templateVersion]));
+    const tool = preset.tools[0];
+    if (panel && tool.id === panel.id && tool.version === panel.version && tool.effectLevel === "read"
+      && tool.approvalPolicy === "none" && !tool.requiresApproval) return panel.Panel;
+  };
   function RegisteredChat(props: PlatformAgentChatProps) {
     const Chat = resolve(props.capability);
     return Chat && props.isCapabilityCurrent?.() ? <Chat {...props} /> : null;
@@ -170,7 +202,8 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
     agentWorkspaceChat: adapters.size ? RegisteredChat : undefined, assistantHistory: history, agentTaskSources: sources,
     registeredAssistants: (english: boolean) => roles[english ? 1 : 0],
     referenceDirectory: references.directory,
-    hasConversationSource: (coreId: string) => conversationOwners.has(coreId),
-    acceptsConversation: (preset: AgentCapabilityPreset) => Boolean(resolve(preset)),
+    preparationFor: preparations.size ? preparationFor : undefined,
+    hasCapabilitySource: (coreId: string) => capabilityOwners.has(coreId),
+    acceptsCapability: (preset: AgentCapabilityPreset) => Boolean(resolve(preset) || preparationFor(preset)),
   };
 }

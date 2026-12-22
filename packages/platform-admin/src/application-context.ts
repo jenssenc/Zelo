@@ -206,7 +206,7 @@ export interface PlatformSaasPage {
   section: { key: string; label: string; icon?: ReactNode };
 }
 type MountedApplication = PlatformAdminApplicationOptions & Partial<Pick<ReturnType<typeof assembleAgentContributions>,
-  "acceptsConversation" | "hasConversationSource" | "registeredAssistants" | "referenceDirectory">>;
+  "acceptsCapability" | "hasCapabilitySource" | "preparationFor" | "registeredAssistants" | "referenceDirectory">>;
 export const PlatformApplicationContext = createContext<MountedApplication | null>(null);
 export function usePlatformApplication() {
   const value = useContext(PlatformApplicationContext);

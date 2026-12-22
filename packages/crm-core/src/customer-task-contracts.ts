@@ -1,6 +1,7 @@
 /** 客户直接安排的下一步行动；与已发生活动、来源服务跟进及商机待办分别存储。 */
 import { z } from "zod";
 import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmTaskReminderTimeSchema, CrmCustomerMergeOriginSchema } from "./contract-values";
+import { CrmRenewalCheckSchema } from "./customer-contracts";
 
 const title = z.string().trim().min(1).max(160);
 const note = z.string().trim().min(1).max(240);
@@ -18,6 +19,8 @@ export const CrmCustomerTaskSchema = z.object({
 export type CrmCustomerTask = z.infer<typeof CrmCustomerTaskSchema>;
 export const CreateCrmCustomerTaskSchema = z.object({ operationId: CrmIdSchema, title, dueAt: instant,
   remindAt: CrmTaskReminderTimeSchema.optional() }).strict();
+// 原表单可带一组待复核的依据。它只收紧本次提交，不进入待办正文或 AI 批准合同。
+export const CreateCrmManualCustomerTaskSchema = CreateCrmCustomerTaskSchema.extend({ renewal: CrmRenewalCheckSchema.optional() });
 const change = z.object({ operationId: CrmIdSchema, expectedRevision: CrmRevisionSchema, reason: note }).strict();
 export const RescheduleCrmCustomerTaskSchema = change.extend({ action: z.literal("reschedule"), title, dueAt: instant,
   remindAt: CrmTaskReminderTimeSchema.optional() });

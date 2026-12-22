@@ -22,6 +22,7 @@ export { QueryState } from "../components/QueryState";
 export { useLocale } from "../app/locale";
 export { UnsavedChangesGuard } from "../components/UnsavedChangesGuard";
 export { useAgentTaskNavigation, usePreservedAgentTaskNavigationState } from './AgentTaskNavigation';
+export { useAgentPreparationReturn } from './AgentPreparationNavigation';
 export { useOriginalTaskReadRecorder, useAgentConversationTaskReadRecorder } from './useOriginalTaskReadRecorder';
 export type { AgentTaskLocator, AgentTaskNavigationState } from './AgentTaskNavigation';
 export { AgentTaskPlan } from './AgentTaskPlan';

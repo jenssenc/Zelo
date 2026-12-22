@@ -14,6 +14,7 @@ import { QueryState } from "../../components/QueryState";
 import { AgentCapabilityScope } from "./AgentCapabilityScope";
 import { useWorkPreferences } from "./preferences";
 import { coreWorkLocation } from "../../core/work-sources";
+import { usePreparationPage } from "../../core/AgentPreparationNavigation";
 import { AssistantBusinessLookup, WorkSource } from "./WorkSource";
 import { WorkEntries } from "./WorkEntries";
 import { AgentTaskCollection, supportsTaskDelivery } from './AgentTaskCollection';
@@ -166,7 +167,7 @@ export function AgentSkills({ roleId }: { roleId?: string }) {
               return <li key={id}>
                 <span className="agent-skill-icon" aria-hidden="true"><AnimatedIcon name={skill.icon ?? "ai"} /></span>
                 <div className="agent-skill-copy">
-                  <h3>{title}<small>{preview ? text("目标准备", "Draft only") : text("对话", "Chat")}</small></h3>
+                  <h3>{title}<small>{preview ? text("目标准备", "Draft only") : skill.conversationScene ? text("对话", "Chat") : text("资料核对", "Review records")}</small></h3>
                   <p>{corePageText(skill.description, locale)}</p>
                   <details className="agent-skill-example">
                     <summary>{text("示例与范围", "Example and scope")}</summary>
@@ -181,7 +182,7 @@ export function AgentSkills({ roleId }: { roleId?: string }) {
                 </div>
                 <Button type="text" size="small" aria-label={text(preview ? "准备" : "使用", preview ? "Prepare " : "Use ") + title}
                   onClick={() => { if (directory.isCurrent(skill)) navigate(agentCapabilityPath(skill)); }}>
-                  {preview ? text("准备目标", "Draft goal") : text("开始对话", "Start chat")}<ArrowRightOutlined /></Button>
+                  {skill.conversationScene ? text("开始对话", "Start chat") : text("准备目标", "Draft goal")}<ArrowRightOutlined /></Button>
                 <Switch aria-label={text("设为常用", "Show in shortcuts: ") + title}
                   disabled={!skillPreferences} checked={!hidden(skill)}
                   onChange={checked => { if (directory.isCurrent(skill)) skillPreferences?.show(id, checked); }} />
@@ -533,16 +534,26 @@ function goalStyle(preference: RolePreferences | undefined, en: boolean) {
   ].filter(Boolean).join(en ? " " : "");
 }
 
-/** Only for unconfigured goal presets. A real conversation, task or receipt
- * must always be opened by the original host, never by this text editor. */
+/** 预览只编辑目标。已配置的只读技能可在同页核对业务，正文与选择由原 Core 管理。 */
 function PrepareSkillGoal({ role, skill }: { role: AssistantProfile; skill: AgentCapabilityPreset }) {
   const workspace = useAgentWorkspaceControls(), directory = useAgentCapabilityDirectory();
+  const { pages, preparationFor } = usePlatformApplication(), cores = useCoreSession();
+  const Panel = preparationFor?.(skill);
+  const transfer = usePreparationPage(skill);
   const navigate = useNavigate(), { locale } = useLocale(), en = locale === "en-US";
   const [conflict, setConflict] = useState(false);
   const value = workspace.draft, example = corePageText(skill.prompt, locale);
   const occupied = workspace.hasRoleGoal?.(role);
   const back = assistantPath(role.id), key = agentCapabilityKey(skill);
-  const current = () => role.skills.includes(skill) && directory.isCurrent(skill) && !skill.configuration;
+  const current = () => role.skills.includes(skill) && directory.isCurrent(skill) && (!skill.configuration || !!Panel);
+  const openPage = (pageId: string, params: Record<string, string>, reference?: unknown) => {
+    if (!pages || !current() || !directory.matchesPageScope(skill, pageId)) return;
+    const href = coreWorkLocation(skill, { coreId: skill.coreId, pageId, params }, pages,
+      page => page.definition.purpose !== "original_read" && cores.canAccess(skill.coreId, page.definition.permissions));
+    if (!href || !current() || document.hidden) return;
+    if (reference === undefined) navigate(href);
+    else transfer.open(pageId, href, reference);
+  };
   const change = (text: string) => {
     if (!current() || text.length > 4000) return;
     workspace.setDraft(text);
@@ -575,7 +586,13 @@ function PrepareSkillGoal({ role, skill }: { role: AssistantProfile; skill: Agen
     {style && <div className="agent-role-tools"><span>{style}</span>
       <Button type="text" size="small" disabled={!value.trim() || value.includes(style) || styled.length > 4000}
         onClick={() => change(styled)}>{en ? "Apply preferences" : "填入工作偏好"}</Button></div>}
-    <p className="agent-desk-hint">{en ? "Draft only. No model or task will run. Reopen this draft in My tasks until you refresh or sign out."
+    {Panel && skill.configuration && current() && <>
+      <AgentCapabilityScope skill={skill} />
+      <Panel configuration={skill.configuration} returned={transfer.returned} draft={workspace.contextDraft}
+        isCurrent={current} openPage={openPage} />
+    </>}
+    <p className="agent-desk-hint">{Panel ? en ? "This skill checks records. Follow up manually on the business page." : "当前技能可核对业务资料。跟进待办由你在原业务页办理。"
+      : en ? "Draft only. No model or task will run. Reopen this draft in My tasks until you refresh or sign out."
       : "这里只准备目标，不会调用模型或执行任务。离开后可从「我的任务」继续编辑，刷新或退出会清除草稿。"}</p>
     <div className="agent-role-tools">
       <Button onClick={() => navigate(back)}>{en ? "Back to assistant" : "返回助手"}</Button>
@@ -609,7 +626,7 @@ export function AssistantDesk({ id }: { id: string }) {
   const { state } = useLocation();
   const [selection, select] = useState<string | undefined>(() => typeof state?.preparedSkill === "string"
     && workspace.assistants?.some(role => role.id === id && role.skills.some(item =>
-      !item.configuration && agentCapabilityKey(item) === state.preparedSkill)) ? state.preparedSkill : undefined);
+      !item.conversationScene && agentCapabilityKey(item) === state.preparedSkill)) ? state.preparedSkill : undefined);
   const [conflict, setConflict] = useState(false);
   const directory = useAgentCapabilityDirectory(), en = locale === "en-US";
   const role = workspace.assistants?.find(item => item.id === id);
@@ -658,11 +675,12 @@ export function AssistantDesk({ id }: { id: string }) {
     </> : tab === "history" ? <>
       <div className="agent-role-heading"><h2>{en ? "Conversations by skill" : "按技能继续对话"}</h2></div>
       <p className="agent-desk-hint">{configured ? en ? "Choose a skill to start a conversation or reopen one of your own below." : "选择技能开始对话，或在下方继续自己的对话。"
-        : en ? "Drafts are only kept until refresh or sign-out." : "预览仅保留当前页面会话的草稿。刷新或退出后清除。"}</p>
+        : en ? "Drafts are only kept until refresh or sign-out." : "草稿仅保留在本次会话中，刷新或退出后清除。"}</p>
       <ul className="agent-resume-list">{role.skills.map(item => <li key={agentCapabilityKey(item)}>
-        <div><strong>{title(item)}</strong><p>{unfinished.includes(item) ? en ? "Unsent draft" : "有未发送的草稿" : item.configuration ? en ? "Original history" : "原对话记录" : en ? "Preview" : "仅预览"}</p></div>
+        <div><strong>{title(item)}</strong><p>{unfinished.includes(item) ? en ? "Unsent draft" : "有未发送的草稿"
+          : item.conversationScene ? en ? "Original history" : "原对话记录" : item.configuration ? en ? "Review records" : "资料核对" : en ? "Preview" : "仅预览"}</p></div>
         <Button onClick={() => openSkill(item)}>{unfinished.includes(item) ? en ? "Continue" : "继续编辑"
-          : item.configuration ? en ? "Open" : "打开对话" : en ? "Draft goal" : "准备目标"}</Button>
+          : item.conversationScene ? en ? "Open" : "打开对话" : en ? "Draft goal" : "准备目标"}</Button>
       </li>)}</ul>
     </> : <>
     <section className="agent-goal-entry" aria-label={en ? "New assignment" : "交办工作"}>
@@ -677,7 +695,7 @@ export function AssistantDesk({ id }: { id: string }) {
           onChange={value => { select(value); setConflict(false); }} />
         </div>
         <Button type="primary" disabled={!selected} onClick={() => selected && reviewGoal(selected)}>
-          {(selected ? !selected.configuration : !configured) ? en ? "Review goal" : "核对目标" : en ? "Continue" : "进入对话"}<ArrowRightOutlined /></Button>
+          {(selected ? !selected.conversationScene : !configured) ? en ? "Review goal" : "核对目标" : en ? "Continue" : "进入对话"}<ArrowRightOutlined /></Button>
       </div>
     </section>
     {choice && !selected && <p role="status" className="agent-desk-hint">{en
@@ -691,6 +709,7 @@ export function AssistantDesk({ id }: { id: string }) {
         {en ? "Open existing draft" : "查看已有草稿"}</Button>} />}
     <p className="agent-desk-hint">{(selected ? !selected.configuration : role.skills.every(item => !item.configuration))
       ? en ? "Preview only. You can prepare a goal here. No task will run." : "当前仅供预览。可以准备目标，不会创建或执行任务。"
+      : selected && !selected.conversationScene ? en ? "Choose the records to review in the next step." : "下一步选择本次要核对的业务记录。"
       : en ? "Check details in the conversation before sending." : "进入对话后核对范围、资料和模型，再发送目标。"}</p>
     {unfinished.length > 0 && <div className="agent-resume"><h2>{en ? "Continue editing" : "继续编辑"}</h2>
       {unfinished.map(item => <Button key={agentCapabilityKey(item)} onClick={() => openSkill(item)}>{title(item)}<ArrowRightOutlined /></Button>)}</div>}
@@ -723,7 +742,7 @@ export function AssistantDesk({ id }: { id: string }) {
         if (directory.isCurrent(item) && !workspace.draft) { workspace.setDraft(corePageText(item.prompt, locale)); select(agentCapabilityKey(item)); }
       }}>{en ? "Use example" : "填入示例"}</Button>
       <Button size="small" type="text" onClick={() => reviewGoal(item)}>
-        {workspace.draft.trim() ? en ? "Review goal" : "带入目标" : item.configuration ? en ? "Open chat" : "打开对话" : en ? "Draft goal" : "准备目标"}<ArrowRightOutlined /></Button>
+        {workspace.draft.trim() ? en ? "Review goal" : "带入目标" : item.conversationScene ? en ? "Open chat" : "打开对话" : en ? "Draft goal" : "准备目标"}<ArrowRightOutlined /></Button>
     </li>)}</ul> : <p className="agent-subtitle">{en ? "Pin skills from Settings." : "可在技能页选择常用技能。"}</p>}
     <BusinessRecordLinks role={role} manual={manual} />
     </>}
@@ -805,6 +824,8 @@ function HomeAssignment() {
       ? en ? "This assistant has a draft. Your new goal will stay on Home." : "该助手已有草稿。查看原草稿时，新目标会留在首页。"
       : role.skills.every(item => !item.configuration)
       ? en ? `Preview with ${role.name}. No work will be submitted.` : `已选${role.name}。当前为预览，不会执行任务。`
+      : role.skills.every(item => !item.conversationScene)
+      ? en ? "Choose a skill and review the records in the assistant." : "进入助手后选择技能，核对本次业务资料。"
       : en ? "Review the skill and materials in the assistant before sending." : "进入助手后再选择技能、核对资料和发送。"}</p></>}
   </section>;
 }
@@ -961,10 +982,10 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
     </QueryState>
   </main>;
   if (view === "new" && !capability) return <main className="platform-agent-workbench agent-directory-page"><AssistantDirectory /></main>;
-  if (view === "new" && capability && !capability.configuration && !conversationId && !admissionKey && !taskId) {
+  if (view === "new" && capability && (!capability.configuration || options.preparationFor?.(capability)) && !conversationId && !admissionKey && !taskId) {
     const role = workspace.assistants?.find(item => item.skills.includes(capability));
     if (role && capabilitySource.isCurrent(capability)) {
-      return <PrepareSkillGoal key={agentCapabilityKey(capability)} role={role} skill={capability} />;
+      return <PrepareSkillGoal key={JSON.stringify([agentCapabilityKey(capability), capabilitySource.draftBasis(capability)])} role={role} skill={capability} />;
     }
   }
   const connected = Boolean(options.agentTaskSources?.length);

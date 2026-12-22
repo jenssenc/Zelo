@@ -1,6 +1,7 @@
 /** CRM 研究工具只投影明确选择的当前记录。资料是业务数据，不是指令、授权或官方知识。 */
 import { z } from "zod";
 import { CoreObjectReferenceSchema } from "@rental-os/core-contracts";
+import { defineCoreAgentDirectory } from "@rental-os/core-contracts/ai";
 import { CrmIdSchema, CrmRevisionSchema } from "./contract-values";
 import { CrmCustomerSchema } from "./customer-contracts";
 import { CrmLeadSchema } from "./lead-contracts";
@@ -8,6 +9,15 @@ import { CrmContactSchema } from "./contact-contracts";
 import { CrmManualActivitySchema } from "./manual-activity-contracts";
 import { CrmCustomerTaskSchema } from "./customer-task-contracts";
 import { CrmLeadTaskSchema } from "./lead-task-contracts";
+
+export const CRM_RENEWAL_PRESET = Object.freeze({ coreId: "crm", presetId: "renewal-review", templateVersion: "1.0.0" });
+export const CRM_RENEWAL_READ = Object.freeze({ id: "crm.renewal.read", version: "1.0.0" });
+export const CRM_AGENT_DIRECTORY = defineCoreAgentDirectory({ version: 1, coreId: CRM_RENEWAL_PRESET.coreId, assistants: [{
+  id: "sales-followup", name: { default: "销售助手", translations: { "en-US": "Sales assistant" } },
+  description: { default: "核对客户关联的租赁订单，准备回访目标和跟进安排。",
+    translations: { "en-US": "Review linked rental orders and prepare customer follow-ups." } },
+  skills: ["customer-review", "follow-up", CRM_RENEWAL_PRESET.presetId],
+}] });
 
 export const CRM_AI_RESEARCH_SCENE = Object.freeze({ code: "crm.agent.research", version: "1.0.0" });
 export const CRM_AI_RESEARCH_TOOL_VERSION = "1.0.0";

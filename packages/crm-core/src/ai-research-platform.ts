@@ -8,22 +8,27 @@ import type { createCrmCustomerAuthority } from "./customer-platform";
 import type { createCrmLeadAuthority } from "./lead-platform";
 import type { CrmCustomerExecutionRequest } from "./customer-ports";
 
+export async function authorizeCrmAgent<Tx extends PlatformCoreTransaction>(
+  principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">, tx: Tx, principal: CorePrincipal
+) {
+  const lease = await principals.lock(tx, principal, principal.tenantId);
+  const revalidate = async () => {
+    const user = await lease.revalidate();
+    if (user.isSaasAdmin || !hasEffectivePermission(user.permissions, "crm:agent:read")
+      || !user.permissions.includes("crm:agent:run"))
+      throw new CrmError("denied", "研究工具须具当前 Agent 读取权与明确执行权");
+  };
+  await revalidate();
+  return { revalidate };
+}
+
 export function createCrmAiResearchAuthority<Tx extends PlatformCoreTransaction>(input: {
   principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">;
   customer: ReturnType<typeof createCrmCustomerAuthority<Tx>>;
   lead: ReturnType<typeof createCrmLeadAuthority<Tx>>;
 }) {
   return {
-    async authorizeAgent(tx: Tx, principal: CorePrincipal) {
-      const lease = await input.principals.lock(tx, principal, principal.tenantId);
-      const revalidate = async () => {
-        const user = await lease.revalidate();
-        if (user.isSaasAdmin || !hasEffectivePermission(user.permissions, "crm:agent:read")
-          || !user.permissions.includes("crm:agent:run"))
-          throw new CrmError("denied", "研究工具须具当前 Agent 读取权与明确执行权");
-      };
-      await revalidate(); return { revalidate };
-    },
+    authorizeAgent: (tx: Tx, principal: CorePrincipal) => authorizeCrmAgent(input.principals, tx, principal),
     authorizeCustomer: (tx: Tx, request: CrmCustomerExecutionRequest, resource: "customer" | "contact" | "activity" | "task") =>
       input.customer.authorize(tx, request, resource),
     authorizeLead: input.lead.authorize

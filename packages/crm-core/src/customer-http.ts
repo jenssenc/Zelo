@@ -1,6 +1,6 @@
 /** 客户HTTP合同与政策同源。列表查询通过POST读取以保持严格数值schema；不创建业务。 */
 import { z } from "zod";
-import { CrmIdSchema } from "./contracts";
+import { CrmIdSchema, CrmRenewalQuerySchema, CrmRenewalReviewSchema } from "./contracts";
 import { CreateCrmCustomerSchema, CrmCustomerOptionsSchema, CrmCustomerPageSchema, CrmCustomerQuerySchema, CrmCustomerReceiptLookupSchema,
   CrmCustomerReceiptSchema, CrmCustomerSchema, UpdateCrmCustomerSchema } from "./customer-contracts";
 export const CRM_CUSTOMER_HTTP = {
@@ -10,6 +10,9 @@ export const CRM_CUSTOMER_HTTP = {
     summary: "读取当前获权的客户列表与总数", body: CrmCustomerQuerySchema, response: CrmCustomerPageSchema },
   customerRead: { method: "GET", path: "customers/:customerId", resource: "customer", permission: "read", purpose: "business", startsNewBusiness: false,
     summary: "读取获权客户", params: z.object({ customerId: CrmIdSchema }).strict(), response: CrmCustomerSchema },
+  customerRenewalReview: { method: "POST", path: "customers/:customerId/renewal-review", resource: "customer", permission: "read",
+    purpose: "business", startsNewBusiness: false, summary: "核对客户显式关联的获权租赁订单和选定时间范围",
+    params: z.object({ customerId: CrmIdSchema }).strict(), body: CrmRenewalQuerySchema, response: CrmRenewalReviewSchema },
   customerCreate: { method: "POST", path: "customers", resource: "customer", permission: "create", purpose: "business", startsNewBusiness: true,
     summary: "创建本人负责的企业或个人客户", body: CreateCrmCustomerSchema, response: CrmCustomerReceiptSchema },
   customerUpdate: { method: "POST", path: "customers/:customerId/update", resource: "customer", permission: "update", purpose: "business", startsNewBusiness: false,

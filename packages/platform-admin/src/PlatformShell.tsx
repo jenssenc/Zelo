@@ -345,7 +345,9 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     const key = currentDraftKey(), previous = draftStore.current, source = previous.drafts[key];
     if (!source?.text.trim()) return true;
     const target = agentDraftKey(agentCapabilityKey(item), null, null, null);
-    if (previous.drafts[target] && hasDraftContent(previous.drafts[target])) return false;
+    const existing = previous.drafts[target];
+    if (existing && hasDraftContent(existing) && (item.conversationScene || !item.configuration || existing.text
+      || existing.note || existing.capability?.configuration !== draftBasis(item))) return false;
     // Only unsent text moves. A changed template, existing attachment or
     // previous submission cannot be overwritten by a new instruction.
     const drafts = { ...previous.drafts };
@@ -1046,7 +1048,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const [focusMode, setFocusMode] = useState(false);
   const workspaceHome = agent && workbenchIntegrated && !agentSubLabel && !preset && !demo;
   const versionInfo = <PlatformVersion core={selectedCore && { name: businessName ?? selectedCore.name, version: selectedCore.version }} />;
-  const showPanel = agent ? !workbenchIntegrated || Boolean(preset?.configuration || demo || agentContentOwner)
+  const showPanel = agent ? !workbenchIntegrated || Boolean(preset?.conversationScene || demo || agentContentOwner)
     : businessAgent || panel != null || !workbenchIntegrated;
   const activeAttention = !agentPanelOpen && agentAttention && agentAttention.owner === agentContentOwner && agentAttention.scope === attentionScope
     ? agentAttention.view : null;
@@ -1079,8 +1081,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     assistants, pinnedAssistants, stageGoal, stageAssistant, reportDecisions,
     resetPreparedGoal: async () => {
       const before = matchingDraft(draftStore.current.drafts[requestedDraftKey]);
-      if (newTaskPending || !before?.text || before.fields || before.presentation || before.note
-        || !activeRole || !preset || preset.configuration || !before.capability
+      if (newTaskPending || !before?.text || before.presentation || before.note
+        || !activeRole || !preset || preset.conversationScene || !before.capability
         || demo || conversationId || taskId || admissionKey || search.get("view") !== "new") return;
       const href = window.location.href;
       const unchanged = () => canUpdateDraft() && roleCurrent(activeRole) && window.location.href === href
@@ -1094,21 +1096,23 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
             : "只清空当前技能的未发送文字。工作台上的目标和其他草稿会保留。",
           okText: english ? "Clear and start" : "清空并新建", cancelText: english ? "Continue editing" : "继续编辑",
         });
-        if (discard && unchanged()) contextDraft.discard();
+        if (discard && unchanged()) setAgentDraft("");
       } finally { setNewTaskPending(false); }
     },
     returnPreparedGoal: (role, skill) => {
       if (!canUpdateDraft() || activeRole !== role || !roleCurrent(role) || skill !== preset
-        || skill.configuration || !role.skills.includes(skill) || demo || conversationId || taskId || admissionKey
+        || skill.conversationScene || !role.skills.includes(skill) || demo || conversationId || taskId || admissionKey
         || search.get("view") !== "new" || currentDraftKey() !== requestedDraftKey) return false;
       const previous = draftStore.current, target = roleKey(role);
       const source = matchingDraft(previous.drafts[requestedDraftKey]);
       // Keep both edits if either side changed while a business page was open.
       if (!source?.text.trim() || source !== draftState.drafts[requestedDraftKey] || !source.capability
-        || source.fields || source.presentation || source.note || previous.drafts[target]) return false;
+        || source.presentation || source.note || previous.drafts[target]) return false;
       const drafts = { ...previous.drafts };
       drafts[target] = { text: source.text, textRevision: Symbol(), roleSkills: role.skills.map(roleSkill) };
-      delete drafts[requestedDraftKey];
+      // 只有目标文字可移回岗位。原技能的业务引用不能跟随文字转入另一技能。
+      if (source.fields) drafts[requestedDraftKey] = { ...source, text: "", textRevision: undefined };
+      else delete drafts[requestedDraftKey];
       updateDraftState({ ...previous, drafts });
       return true;
     },

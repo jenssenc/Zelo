@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, CorePageActions, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard,
+import { Alert, Button, CoreAgentReference, CoreList, CorePage, CorePageActions, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard,
   useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableStatus, FormSection, RecordFacts, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import "./crm-admin.css";
@@ -42,6 +42,17 @@ function useNavigation() {
   };
 }
 
+function CustomerReference({ customer, compact }: { customer: CrmCustomer; compact?: boolean }) {
+  const text = useText();
+  if (customer.archived || customer.mergedIntoId) return null;
+  // 姓名、联系信息、备注和未保存表单均不随草稿带出。客户由本人在原读口重新选择。
+  return <CoreAgentReference kind="record" resourceType="customer" id={customer.id} revision={customer.revision}
+    compact={compact} label={text("客户", "Customer") + " · " + customer.id} facts={[
+      { label: text("类型", "Type"), value: customer.kind === "person" ? text("个人", "Person") : text("企业", "Organization") },
+      { label: text("经营阶段", "Lifecycle"), value: text(lifecycleNames[customer.lifecycle][0], lifecycleNames[customer.lifecycle][1]) },
+    ]} />;
+}
+
 export function CrmCustomersPage() {
   const { request, queryKey } = useCoreRequest(), text = useText(), navigate = useNavigation();
   const canExport = useCrmExportAccess(), [exporting, setExporting] = useState(false);
@@ -79,6 +90,7 @@ export function CrmCustomersPage() {
               {(row.name || "?").slice(0, 1)}
             </span>
             <DataTableText primary={row.name} secondary={row.archived ? text("已归档", "Archived") : row.region || undefined} />
+            {query.isSuccess && !query.isFetching && <CustomerReference customer={row} compact />}
           </div>
         },
         { title: text("类型", "Type"), dataIndex: "kind", render: value => value === "person" ? text("个人", "Person") : text("企业", "Organization") },
@@ -250,7 +262,7 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
         <QueryState loading={Boolean(customerId && query.isPending) || options.isPending} error={query.error || options.error}
           onRetry={async () => { await options.refetch(); if (customerId) await query.refetch(); }}>
           {!redirected && <>
-            {customerId && query.data && <section className="crm-uxd-hero" aria-label={text("客户概览", "Customer summary")}>
+            {customerId && query.data && <section className="crm-uxd-hero" data-agent-reference-scope="" aria-label={text("客户概览", "Customer summary")}>
               <div className="crm-uxd-hero-lead">
                 <span className="uxd-symbol" data-shape="circle" data-tone={query.data.archived ? "neutral" : customerAvatarTone(query.data.name || query.data.id)} aria-hidden="true">
                   {(query.data.name || "?").slice(0, 1)}
@@ -258,6 +270,7 @@ function CustomerEditor({ customerId, tenantId, userId }: { customerId?: string;
                 <div className="crm-uxd-hero-copy">
                   <div className="crm-uxd-hero-title">
                     <h2>{query.data.name}</h2>
+                    {query.isSuccess && !query.isFetching && !editor.busy && !journal.pending && <CustomerReference customer={query.data} />}
                     <DataTableStatus variant="soft" tone={lifecycleTones[query.data.lifecycle]}>
                       {text(lifecycleNames[query.data.lifecycle][0], lifecycleNames[query.data.lifecycle][1])}
                     </DataTableStatus>

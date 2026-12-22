@@ -223,8 +223,8 @@ function ProtectedLayout() {
   </Suspense>;
   return <WorkspaceGoals groups={coreWorkspaces} ready={!!cores.data && cores.isCurrent()}><Suspense fallback={<div className="auth-loader"><LoadingState /></div>}>
     <AgentCapabilityDirectoryProvider key={session.currentSessionEpoch()} enabled={Boolean(options.agentPage || options.agentWorkspace
-    && (options.agentWorkspaceChat || options.agentCapabilitySource || options.agentCapabilities?.length))}
-    acceptsConversation={options.acceptsConversation} hasConversationSource={options.hasConversationSource}
+    && (options.agentWorkspaceChat || options.agentCapabilitySource || options.agentCapabilities?.length || options.preparationFor))}
+    acceptsCapability={options.acceptsCapability} hasCapabilitySource={options.hasCapabilitySource}
     preview={Boolean(options.agentDemo && options.agentCapabilitySource === "preview")} presets={options.agentCapabilities} pages={pages ?? new Map()}>
     <Shell brandName={brandName} brand={brand} pages={pages} onSignOut={async () => {
     try { await session.signOut(); } finally { navigate("/login", { replace: true, state: null }); }
@@ -424,7 +424,7 @@ function TenantLoginAlias() {
 }
 
 function Home() {
-  const { brandName, pages, initialPage, agentInitialPage, agentPage, agentLanding, agentWorkspace, agentWorkspaceChat, agentTaskSources,
+  const { brandName, pages, initialPage, agentInitialPage, agentPage, agentLanding, agentWorkspace, agentWorkspaceChat, agentTaskSources, preparationFor,
     agentDemo, agentCapabilitySource, agentCapabilities, onboardingPage, platformAiPage, saasPages } = usePlatformApplication();
   const location = useLocation();
   const cores = useCoreSession(), { locale } = useLocale(), en = locale === "en-US";
@@ -438,7 +438,7 @@ function Home() {
   const preferredKey = start && corePageKey(start.coreId, start.pageId);
   const registeredAgent = agentInitialPage && pages?.get(corePageKey(agentInitialPage.coreId, agentInitialPage.pageId));
   const agentTarget = registeredAgent && !registeredAgent.path.includes(":") ? registeredAgent : undefined;
-  const usesSharedAgent = Boolean(tenant && user && agentWorkspace && !agentPage && (agentWorkspaceChat || agentTaskSources?.length));
+  const usesSharedAgent = Boolean(tenant && user && agentWorkspace && !agentPage && (agentWorkspaceChat || preparationFor || agentTaskSources?.length));
   const needsCoreDirectory = needsOnboarding || user?.isSaasAdmin;
   // The public Agent readers reauthorize their own tenant session. When no
   // registered landing depends on this directory, start them in parallel.
@@ -456,7 +456,7 @@ function Home() {
     if (tenant && agentPage && agentLanding && canManagePublicResource(user, "tenant", AI_PUBLIC_WORK_CENTER_PERMISSION))
       return <PublicAgentLanding readers={agentLanding} fallback={fallback} />;
     if (tenant && user && agentWorkspace && !agentPage) {
-      if (agentWorkspaceChat || agentTaskSources?.length) return <SharedAgentLanding fallback={fallback} />;
+      if (usesSharedAgent) return <SharedAgentLanding fallback={fallback} />;
       if (agentDemo && agentCapabilitySource === "preview" && agentCapabilities?.length)
         return <Navigate to="/agent" replace />;
     }
@@ -701,7 +701,7 @@ export * as agentChatState from "./features/workbench/chat/chat-state";
 export type { AiChatHistoryItem, AiChatMessage, ChatAttachment, ChatModel, ChatRespond, ChatSource, ChatStreamEvent, ChatTool, ChatConversation, ChatNode } from "./features/workbench/chat/chat-state";
 export { AgentConversationHistory, type AgentHistorySource, type AgentHistoryProps } from "./features/workbench/AgentConversationHistory";
 export { useAgentModels, agentModelMenu, type AgentModelSource } from "./features/workbench/agent-models";
-export { coreAssistantDefinitions, type PlatformAgentContribution, type PlatformCoreAdminContribution } from "./features/workbench/agent-contributions";
+export { coreAssistantDefinitions, type AgentPreparationProps, type PlatformAgentContribution, type PlatformCoreAdminContribution } from "./features/workbench/agent-contributions";
 export type { PlatformAgentTaskSource } from './features/workbench/agent-task-sources';
 export { agentCapabilityKey, agentCapabilityPath } from './features/workbench/agent-capabilities';
 export { AgentWorkspaceContentPortal, AgentWorkspaceNavigationPortal, useAgentWorkspaceControls } from './features/workbench/AgentResultWorkspace';

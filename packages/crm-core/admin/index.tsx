@@ -46,7 +46,7 @@ import { crmOutreachFeedbackPages } from "./outreach-feedback";
 import { crmOutreachPendingPages } from "./outreach-feedback-pending";
 import { crmAcquisitionPages } from "./acquisition";
 import { crmAgentGoalPages } from "./agent-goals";
-import { createCrmAgentPreview } from "./agent-preview";
+import { createCrmAgentPreparation, createCrmAgentPreview } from "./agent-preview";
 import { crmSegmentPages } from "./segments";
 import { crmMaintenancePages } from "./maintenance";
 import { crmMaintenanceDatePages } from "./maintenance-dates";
@@ -271,7 +271,8 @@ function CrmSettingsPage({ tenantId, userId }: { tenantId: string; userId: strin
 }
 
 export function createCrmAdmin(): PlatformCoreAdminContribution<ComponentType> {
-  return { coreId: CRM_CORE_ID, implementationVersion: CRM_CORE_VERSION, agentPreview: createCrmAgentPreview, pages: [
+  return { coreId: CRM_CORE_ID, implementationVersion: CRM_CORE_VERSION,
+    agentPreview: createCrmAgentPreview, agentPreparation: createCrmAgentPreparation, pages: [
     { id: "settings", path: "/settings", title: { default: "CRM 设置", translations: { "en-US": "CRM settings" } },
       purpose: "configuration", menu: { order: 10 }, permissions: [], component: CrmSetupPage },
     { id: "pipeline-settings", path: "/settings/pipeline", title: { default: "销售流程", translations: { "en-US": "Sales pipeline" } },

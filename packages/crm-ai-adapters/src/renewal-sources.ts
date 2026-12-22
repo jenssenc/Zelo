@@ -2,8 +2,8 @@
 import type { Prisma } from '@prisma/client';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { createPublicAiKnowledgeSourceReader } from '@rental-os/ai-native-server/knowledge-persistence';
-import { createCrmRenewalMappingReader } from '@rental-os/crm-core/collaboration';
-import { CrmError, CrmIdSchema } from '@rental-os/crm-core/contracts';
+import { createCrmRenewalMappingReader, selectCrmRenewalOrders } from '@rental-os/crm-core/collaboration';
+import { CrmError, CrmIdSchema, CrmRenewalSelectionSchema, type CrmRenewalSelection } from '@rental-os/crm-core/contracts';
 
 type Tx = Prisma.TransactionClient;
 type Principal = { tenantId: string; subjectId: string; audience: 'operator' };
@@ -12,21 +12,25 @@ export function createCrmRenewalSources(input: {
   knowledge: Parameters<typeof createPublicAiKnowledgeSourceReader>[0];
 }) {
   const mapping = createCrmRenewalMappingReader(input.mapping), knowledge = createPublicAiKnowledgeSourceReader(input.knowledge);
-  const readOn = async (native: Tx, principal: Principal, customerId: string, selection: unknown) => {
+  const readOn = async (native: Tx, principal: Principal, customerId: string, selection: unknown, orders?: CrmRenewalSelection) => {
     principal = structuredClone(principal); customerId = CrmIdSchema.parse(customerId);
-    const objects = await mapping.readOn(native, principal, customerId);
-    const documents = await knowledge.readOn(native, { tenantId: principal.tenantId, actorId: principal.subjectId }, selection);
+    const orderSelection = CrmRenewalSelectionSchema.optional().parse(orders);
+    const knowledgeSelection = structuredClone(selection);
+    const window = await mapping.readOn(native, principal, customerId);
+    const objects = orderSelection ? selectCrmRenewalOrders(window, orderSelection) : window;
+    const documents = await knowledge.readOn(native, { tenantId: principal.tenantId, actorId: principal.subjectId }, knowledgeSelection);
     // 知识读取期间也可能失权，交付前核回原客户及全部映射字段，不拼接不同版本。
-    await mapping.revalidateOn(native, principal, objects);
+    await mapping.revalidateOn(native, principal, window);
+    // 老版本快照按原窗口复验。用户已选范围时，未选订单只参与窗口校验，不能进入后续模型输入。
     const snapshot = { contractVersion: 'crm-renewal-sources-v1' as const, tenantId: principal.tenantId,
-      ownerId: principal.subjectId, customerId, objects, documents,
+      ownerId: principal.subjectId, customerId, objects, documents, ...(orderSelection ? { orderSelection } : {}),
       coverage: { orders: objects.mappingCoverage, knowledge: documents.selection.length ? 'selected_chunks' as const : 'no_selection' as const } };
     if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > 65536) throw new CrmError('state_conflict', '续租来源超过本次有界容量');
     return { ...snapshot, hash: requestFingerprint(snapshot) };
   };
   return Object.freeze({ readOn, async revalidateOn(native: Tx, principal: Principal, original: Awaited<ReturnType<typeof readOn>>) {
     original = structuredClone(original);
-    const current = await readOn(native, principal, original.customerId, original.documents.selection);
+    const current = await readOn(native, principal, original.customerId, original.documents.selection, original.orderSelection);
     if (requestFingerprint(current) !== requestFingerprint(original)) throw new CrmError('revision_conflict', '续租来源或当前权限已变化');
     return current;
   } });
