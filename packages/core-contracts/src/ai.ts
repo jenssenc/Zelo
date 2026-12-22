@@ -25,14 +25,20 @@ export type CoreAiToolReference = z.infer<typeof CoreAiToolReferenceSchema>;
 export const CoreAiConversationSceneSchema = z.object({ code: identifier.max(64), version: identifier.max(64) }).strict();
 export type CoreAiConversationScene = z.infer<typeof CoreAiConversationSceneSchema>;
 
+// 后台按语言装配整份目录，任一翻译为空白都会令对应岗位失去可用名称或说明。
+const agentText = CorePageTextSchema.refine(value => {
+  const labels = typeof value === "string" ? [value] : [value.default, ...Object.values(value.translations ?? {})];
+  return labels.every(label => label.trim().length > 0);
+}, "岗位名称、说明和翻译须包含有效文本");
+
 /** 岗位只组织本 Core 的技能 ID。各个版本共用归属，具体版本、场景与权限由原模板裁定。 */
 export const CoreAgentDirectorySchema = z.object({
   version: z.literal(1),
   coreId: CoreIdSchema,
   assistants: z.array(z.object({
     id: localId,
-    name: CorePageTextSchema,
-    description: CorePageTextSchema,
+    name: agentText,
+    description: agentText,
     skills: unique(localId, 64, 1),
   }).strict()).min(1).max(64),
 }).strict().superRefine(({ assistants }, context) => {

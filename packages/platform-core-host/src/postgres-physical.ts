@@ -73,14 +73,14 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
     )
     SELECT json_build_object(
       'tables', COALESCE((
-        SELECT json_agg(row_to_json(q)) FROM (
+        SELECT json_agg(q) FROM (
           SELECT t.relname AS "tableName"
           FROM target_tables t
           ORDER BY t.relname
         ) q
       ), '[]'::json),
       'columns', COALESCE((
-        SELECT json_agg(row_to_json(q)) FROM (
+        SELECT json_agg(q) FROM (
           SELECT t.relname AS "tableName", a.attname AS "name",
             pg_catalog.format_type(a.atttypid, a.atttypmod) AS "type",
             (NOT a.attnotnull) AS "nullable",
@@ -92,7 +92,7 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
         ) q
       ), '[]'::json),
       'indexes', COALESCE((
-        SELECT json_agg(row_to_json(q)) FROM (
+        SELECT json_agg(q) FROM (
           SELECT t.relname AS "tableName", ic.relname AS "name",
             ord.pos::int AS "position", a.attname AS "columnName", i.indisunique AS "isUnique"
           FROM target_tables t
@@ -122,7 +122,7 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
         ) q
       ), '{}'::json),
       'checks', COALESCE((
-        SELECT json_agg(row_to_json(q)) FROM (
+        SELECT json_agg(q) FROM (
           SELECT t.relname AS "tableName", con.conname AS "name",
             pg_catalog.pg_get_constraintdef(con.oid) AS "clause", con.convalidated AS "validated"
           FROM pg_catalog.pg_constraint con
@@ -132,7 +132,7 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
         ) q
       ), '[]'::json),
       'foreignKeys', COALESCE((
-        SELECT json_agg(row_to_json(q)) FROM (
+        SELECT json_agg(q) FROM (
           SELECT t.relname AS "tableName", con.conname AS "name", ord.pos::int AS "position",
             a.attname AS "columnName", ft.relname AS "targetTable", fa.attname AS "targetColumn",
             (fn.nspname = current_schema()) AS "sameSchema",
@@ -149,6 +149,10 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
         ) q
       ), '[]'::json),
       'extraConstraints', (
+        -- 当前迁移合同只声明普通列。标识列和生成列会改变可写性，即使 pg_attrdef 表达式相同。
+        (SELECT count(*)::int FROM pg_catalog.pg_attribute a JOIN target_tables t ON t.oid = a.attrelid
+          WHERE a.attnum > 0 AND NOT a.attisdropped AND (a.attidentity <> '' OR a.attgenerated <> ''))
+        +
         (SELECT count(*)::int FROM pg_catalog.pg_constraint con JOIN target_tables t ON t.oid = con.conrelid
           WHERE con.contype = 'x' OR con.condeferrable
             OR (con.contype = 'f' AND (NOT con.convalidated OR con.confmatchtype <> 's' OR con.confdelsetcols IS NOT NULL)))
