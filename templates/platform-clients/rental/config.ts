@@ -10,7 +10,7 @@ export interface RentalClientHostConfiguration {
   readonly appId?: string;
 }
 export const RENTAL_CLIENT_SOURCE = "2457a57b26fabe6c5d04bfb58250dabbc9a22195";
-export const RENTAL_CLIENT_VERSION = "0.2.2";
+export const RENTAL_CLIENT_VERSION = "0.2.3";
 
 /** 这些正式 JSON 路由经过公共 RequestIdInterceptor；运输仅解一层，不把信封当业务结果。 */
 export function responseBody<T>(value: unknown): T {

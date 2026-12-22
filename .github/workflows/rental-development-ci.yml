@@ -1,15 +1,24 @@
-name: Rental 双仓开发构建
+name: Rental 同仓开发与固定双仓构建
 
 on:
   push:
-    branches: [main, codex/op-config]
-    paths:
-      - .github/workflows/rental-development-ci.yml
-      - scripts/ops/release-rental-development.cjs
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      independent_sources:
+        description: 使用已核 PG17 独立 Rental 固定来源复建双仓组合
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: rental-development-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   ZELO_COMMIT: ${{ vars.PG17_RENTAL_DEVELOPMENT_PLATFORM_COMMIT }}
@@ -17,8 +26,135 @@ env:
   BUILD_DIR: output/.tmp/rental-development-ci
 
 jobs:
+  workspace-evidence:
+    name: 同仓三 Core PG17 迁移与真实宿主
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        env:
+          POSTGRES_DB: zelo_rental_workspace_ci
+          POSTGRES_USER: zelo_ci
+          POSTGRES_PASSWORD: zelo_workspace_ci_database_only
+          TZ: UTC
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U zelo_ci -d zelo_rental_workspace_ci"
+          --health-interval=5s --health-timeout=3s --health-retries=30
+    env:
+      DATABASE_URL: postgresql://zelo_ci:zelo_workspace_ci_database_only@127.0.0.1:5432/zelo_rental_workspace_ci?schema=public&connection_limit=4
+      WORKSPACE_CI_DIR: output/.tmp/rental-workspace-ci
+    steps:
+      - name: 检出本次固定同仓源码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: 固定 Node 工具链
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.13.0
+      - name: 按原锁准备当前三 Core
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
+          npm run dev:check
+          npm run dev:prepare
+      - name: 在 PG17 独占临时库核 Outbox 原事务与恢复
+        env:
+          ZELO_OUTBOX_PG_SMOKE: '1'
+          ZELO_PG_TEST_USER: zelo_ci
+          ZELO_PG_TEST_PASSWORD: zelo_workspace_ci_database_only
+          ZELO_PG_TEST_HOST: 127.0.0.1
+          ZELO_PG_TEST_PORT: '5432'
+        run: node --test packages/core-host/test/postgres-outbox.test.cjs
+      - name: 在独占 PG17 库核迁移、登录与登记组合
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$GITHUB_WORKSPACE/$WORKSPACE_CI_DIR"
+          mkdir -p "$task"
+          api_pid=''
+          cleanup_workspace() {
+            result=$?
+            if [[ -n "$api_pid" ]]; then kill "$api_pid" 2>/dev/null || true; wait "$api_pid" || result=1; fi
+            if [[ "$result" -ne 0 && -f "$task/api.log" ]]; then
+              node - "$task/api.log" <<'LOG'
+          const fs = require('node:fs');
+          let value = fs.readFileSync(process.argv[2], 'utf8');
+          for (const key of ['DATABASE_URL', 'AUTH_TOKEN_SECRET', 'INTEGRATION_ENCRYPTION_KEY', 'SEED_PLATFORM_PASSWORD'])
+            if (process.env[key]) value = value.replaceAll(process.env[key], '[redacted]');
+          console.error(value.slice(-6000));
+          LOG
+            fi
+            if ! PGPASSWORD=zelo_workspace_ci_database_only psql -X -h 127.0.0.1 -U zelo_ci -d postgres \
+              --set=ON_ERROR_STOP=1 -c 'DROP DATABASE zelo_rental_workspace_ci'; then result=1; fi
+            test "$WORKSPACE_CI_DIR" = output/.tmp/rental-workspace-ci
+            test ! -L "$task"
+            rm -rf -- "$task"
+            test ! -e "$task" || result=1
+            exit "$result"
+          }
+          trap cleanup_workspace EXIT
+          export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" INTEGRATION_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          export SEED_PLATFORM_PASSWORD="WorkspaceCi9-$(openssl rand -hex 12)" API_PORT=3092 DATABASE_CONNECT_ON_START=true
+          node node_modules/prisma/build/index.js migrate deploy --schema apps/rental-api/prisma-development/schema.prisma
+          node apps/platform-api/dist/initialize.js
+          node scripts/dev-workspace.cjs api --startup-timeout-ms 180000 > "$task/api.log" 2>&1 &
+          api_pid=$!
+          node <<'SMOKE'
+          const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+          const { createHash } = require('node:crypto'), { setTimeout: delay } = require('node:timers/promises');
+          const { PrismaClient } = require('./apps/rental-api/generated/client');
+          const origin = 'http://127.0.0.1:3092';
+          async function request(route, method = 'GET', value, token, status = 200) {
+            const response = await fetch(origin + route, { method, signal: AbortSignal.timeout(20000),
+              headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+              ...(value ? { body: JSON.stringify(value) } : {}) });
+            assert.equal(response.status, status, route);
+            const body = await response.json(); return body.data ?? body;
+          }
+          (async () => {
+            let healthy = false;
+            for (let attempt = 0; attempt < 240; attempt++) {
+              try { const response = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(1000) }); healthy = response.ok; }
+              catch {}
+              if (healthy) break;
+              await delay(1000);
+            }
+            assert(healthy, '当前三 Core 宿主须真实监听');
+            const session = await request('/api/auth/login', 'POST', { tenantCode: 'platform', account: 'admin',
+              password: process.env.SEED_PLATFORM_PASSWORD }, undefined, 201);
+            assert(session.accessToken);
+            const changed = await request('/api/auth/change-password', 'POST', { currentPassword: process.env.SEED_PLATFORM_PASSWORD,
+              newPassword: process.env.SEED_PLATFORM_PASSWORD + '-Changed8!' }, session.accessToken, 201);
+            assert(changed.accessToken);
+            await request('/api/auth/me', 'GET', undefined, changed.accessToken);
+            const lock = JSON.parse(fs.readFileSync('apps/rental-api/prisma-development/core.deployment.lock.json'));
+            assert.deepEqual(lock.cores.map(pin => pin.manifest.id).sort(), ['crm', 'multimodal', 'rental']);
+            const registered = await request('/api/platform/core-host/registered', 'GET', undefined, changed.accessToken);
+            assert.deepEqual(registered.map(core => core.id).sort(), lock.cores.map(pin => pin.manifest.id).sort());
+            const database = new PrismaClient();
+            try {
+              const rows = await database.$queryRawUnsafe('SELECT migration_name AS "name", checksum, finished_at AS "finishedAt", rolled_back_at AS "rolledBackAt" FROM _prisma_migrations ORDER BY started_at, id');
+              const directory = 'apps/rental-api/prisma-development/migrations';
+              const names = fs.readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+              assert.deepEqual(rows.map(row => row.name).sort(), names);
+              for (const row of rows) {
+                assert(row.finishedAt instanceof Date); assert.equal(row.rolledBackAt, null);
+                assert.equal(row.checksum, createHash('sha256').update(fs.readFileSync(path.join(directory, row.name, 'migration.sql'))).digest('hex'));
+              }
+              console.log(JSON.stringify({ source: process.env.GITHUB_SHA, cores: registered.map(core => core.id).sort(),
+                postgres: 17, migrations: rows.length, authenticated: true, deployment: 'ci-only' }));
+            } finally { await database.$disconnect(); }
+          })().catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
+          SMOKE
   development-evidence:
-    if: github.repository == 'jenssenc/Zelo'
+    name: 独立 Rental 固定来源复建
+    if: ${{ github.repository == 'jenssenc/Zelo' && github.event_name == 'workflow_dispatch' && inputs.independent_sources }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

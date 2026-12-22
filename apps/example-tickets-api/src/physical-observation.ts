@@ -141,7 +141,7 @@ export function createTicketsPhysicalPlans(root: Reader) {
           // Only the statically selected physical readers supply these names.
           // No business statement, parameters or caller SQL enters this view.
           if (!query || typeof query !== "object" || !("sql" in query) || !("values" in query)
-            || typeof query.sql !== "string" || !/^\s*SELECT\b/iu.test(query.sql)
+            || typeof query.sql !== "string" || !/^\s*(?:SELECT\b|WITH\s+target_tables\s+AS\s*\(\s*SELECT\b)/iu.test(query.sql)
             || !/\b(?:pg_catalog|information_schema)\./iu.test(query.sql) || parameters.length || !Array.isArray(query.values)
             || query.values.length < 1 || query.values.length > 256
             || query.values.some(name => typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/u.test(name)))
@@ -149,6 +149,8 @@ export function createTicketsPhysicalPlans(root: Reader) {
           const names = [...new Set(query.values as string[])].sort(), key = JSON.stringify(names);
           let holding = locked.get(key);
           if (!holding) {
+            // The shared platform reader uses a single target_tables catalog CTE.
+            // Lock the same registered names before that read as for direct SELECTs.
             // PostgreSQL retains ACCESS SHARE table locks until this native transaction
             // ends, including zero-row SELECTs. DDL cannot change the snapshot.
             holding = native.$queryRaw(sql`${join(names.map(name => sql`SELECT 1 FROM ${raw('"' + name + '"')} WHERE 1=0`), " UNION ALL ")}`);

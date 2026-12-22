@@ -6,6 +6,8 @@
 
 ## 固定来源与选装
 
+当前同仓接线的运行版本为 `@rental-os/rental-core@0.2.3`，与根锁和可选 peer 一致。日常客户端 CI 从本次完整 Git SHA 构建四个入口，并核对正式贡献出口及运行版本。下文固定独立来源保留其历史组合证据，手动选择 `independent_sources` 时仍须提供已核 PG17 来源并通过原准备门禁。[当前客户端 CI](../../.github/workflows/zelo-client-ci.yml)
+
 客户端从 Zelo 基线 `d6ccb0dcad63ee2e06043b71c2651f326c7e8e3a` 开发，已普通合入宿主所需固定底座 `5a6bbbf7593414a122a060018cb1abd87f1c20bf`，候选在 [PR #14](https://github.com/JinPen-G/Zelo/pull/14)。运行组合必须再锁定所选 PR 提交的完整 SHA。业务依赖固定为 [Rental 2457a57b26fabe6c5d04bfb58250dabbc9a22195](https://github.com/JinPen-G/Zelo-rental-core/commit/2457a57b26fabe6c5d04bfb58250dabbc9a22195)，基于 Rental main `1ca7374a64db65bada538254cc95aba7950ea588`；对应 [Rental PR #4](https://github.com/JinPen-G/Zelo-rental-core/pull/4)。
 
 | 选择 | 独立入口 | 在已准备锁定依赖的组合中构建 |

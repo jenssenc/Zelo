@@ -12,6 +12,16 @@ on:
         type: boolean
         required: false
         default: false
+      pg17_release_upgrade:
+        description: 使用已核 PG17 正式 Release 验证跨发行升级
+        type: boolean
+        required: false
+        default: false
+      independent_rental_sources:
+        description: 使用已核独立 Rental PG17 来源验证双仓 AI 新装
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +32,7 @@ concurrency:
 
 jobs:
   source-workspace:
-    name: 同仓 Rental 与 CRM 源码构建
+    name: 同仓 Rental、CRM 与多式联运源码构建
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -35,6 +45,17 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run dev:check
           npm run dev:prepare
+      - name: 核 PG17 架构及原升级、授权与事务合同
+        run: |
+          node --test tests/pg17-architecture-invariants.test.cjs tests/pg-v14-cross-boundary-ledger.test.cjs \
+            packages/core-contracts/test/core-contracts.test.cjs \
+            packages/core-contracts/test/deployment-targets.test.cjs \
+            packages/core-host/test/deployment-targets.test.cjs \
+            packages/core-host/test/deployment-admission.test.cjs \
+            packages/platform-core-host/test/platform-local-leases.test.cjs \
+            packages/platform-core-host/test/platform-collaboration-bridge.test.cjs \
+            packages/platform-core-host/test/platform-bridge-authorities.test.cjs \
+            packages/platform-core-host/test/platform-bridge.test.cjs
       - name: 核实际双 Core 后台与正式包构建
         env:
           CRM_PROCESS_ENV: '1'
@@ -69,6 +90,7 @@ jobs:
       DATABASE_URL: postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/zelo_platform_ci?schema=public&connection_limit=1
       CI_DIR: output/.tmp/zelo-platform-ci
       CI_PROFILE: ${{ matrix.profile }}
+      CI_RELEASE_UPGRADE: ${{ github.event_name == 'workflow_dispatch' && inputs.pg17_release_upgrade && 'true' || 'false' }}
       PG17_UPGRADE_PREVIOUS_COMMIT: ${{ vars.PG17_UPGRADE_PREVIOUS_COMMIT }}
       PG17_UPGRADE_PREVIOUS_TAG: ${{ vars.PG17_UPGRADE_PREVIOUS_TAG }}
       PG17_UPGRADE_CANDIDATE_COMMIT: ${{ vars.PG17_UPGRADE_CANDIDATE_COMMIT }}
@@ -153,7 +175,7 @@ jobs:
           }
           console.log('公开 Git 树的私有材料隔离与三份 AI 源码清单通过');
           NODE
-          node --test tests/pg-v14-cross-boundary-ledger.test.cjs
+          node --test tests/pg17-architecture-invariants.test.cjs tests/pg-v14-cross-boundary-ledger.test.cjs
           if [[ "$CI_PROFILE" == platform ]]; then
             npm ci --workspace @rental-os/core-contracts --include-workspace-root --ignore-scripts \
               --no-audit --no-fund --cache "$task/npm-cache"
@@ -655,7 +677,8 @@ jobs:
           }
           NODE
           unset private_source_token private_acceptance
-          if [[ "$CI_PROFILE" == platform ]]; then
+          # 正式发行升级使用维护者明确选择的 Release；日常源码由同仓合同与 PG17 新装核验。
+          if [[ "$CI_PROFILE" == platform && "$CI_RELEASE_UPGRADE" == true ]]; then
             # 当前新装保留自己的数据版本；历史同数据升级只使用本 job 另建的独占历史库。
             kill "$api_pid" "$web_pid"
             wait "$api_pid" "$web_pid" || true
@@ -939,7 +962,7 @@ jobs:
             unset CI_CURRENT_DATABASE_URL
           fi
       - name: 固定 Core 与公共 AI 的原新装和观察接点
-        if: matrix.profile == 'public-ai'
+        if: ${{ matrix.profile == 'public-ai' && github.event_name == 'workflow_dispatch' && inputs.independent_rental_sources }}
         working-directory: ${{ env.CI_DIR }}/source
         shell: bash
         env:

@@ -142,6 +142,8 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zel
 
 ## 验证与兼容约定
 
+日常主线 CI 使用触发提交的完整 SHA，覆盖零 Core、公共 AI、工单 AI/MCP、同仓三 Core 的 PG17 宿主和四个客户端入口。固定独立 Rental 组合与跨正式 PG17 Release 升级通过手动工作流参数选择，继续核验完整 SHA、版本、Tag、真实 Release 和原迁移。[底座与发行升级](.github/workflows/zelo-platform-ci.yml) · [同仓与固定双仓宿主](.github/workflows/rental-development-ci.yml) · [客户端入口](.github/workflows/zelo-client-ci.yml)
+
 - **静态与构建校验**：`npm run lint` · `npm run build` · `npm run contract:validate` · `npm run dto:validate` · `node scripts/check-selected-prisma-types.cjs --mode <platform|rental|rental-ai>` · 独立打包与部署规程见 [scripts/ops/deployment](scripts/ops/deployment/README.md)。
 - **发行与包名兼容**：生态发现统一使用 GitHub Topic `zelo-core`；官方底座发行清单保留 `https://github.com/JinPen-G/Nativark` 作为稳定 `source.repository`、`zelo-*` 协议格式及 `@rental-os/*` workspace 作用域以兼容存量部署锁（详见[稳定发行来源](packages/core-contracts/README.md#stable-release-source)）。
 

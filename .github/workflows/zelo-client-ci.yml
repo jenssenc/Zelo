@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      independent_sources:
+        description: 使用已核 PG17 独立 Rental 固定来源核验历史客户端组合
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -23,8 +29,57 @@ env:
   CI_DIR: output/.tmp/zelo-client-ci
 
 jobs:
+  workspace:
+    name: 同仓固定源码的四个客户端入口
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 检出本次固定同仓源码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: 固定 Node 工具链
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.13.0
+      - name: 按原锁安装并核正式贡献版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
+          node <<'SOURCE'
+          const assert = require('node:assert/strict'), fs = require('node:fs');
+          const core = require('./packages/rental-core/package.json'), bridge = require('./templates/platform-clients/rental/package.json');
+          assert.equal(bridge.peerDependencies[core.name], core.version);
+          assert.equal(core.exports['./clients/contribution'], './clients/contribution/index.ts');
+          const configuration = fs.readFileSync('templates/platform-clients/rental/config.ts', 'utf8');
+          assert(configuration.includes('RENTAL_CLIENT_VERSION = "' + core.version + '"'));
+          SOURCE
+      - name: 编译原公共合同、接线与四端实际入口
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --ignore-scripts run build -w @rental-os/platform-contracts -w @rental-os/core-contracts -w @rental-os/platform-client-contracts
+          npm --ignore-scripts run build:client-contribution -w @rental-os/rental-core
+          npm --ignore-scripts run lint -w @rental-os/platform-client-web -w @rental-os/platform-client-wechat -w @rental-os/client-template-rental
+          for surface in customer-web staff-web wechat-customer wechat-staff; do
+            npm --ignore-scripts run lint -w "@rental-os/client-template-$surface"
+            npm --ignore-scripts run build -w "@rental-os/client-template-$surface"
+          done
+          node <<'OUTPUT'
+          const assert = require('node:assert/strict'), fs = require('node:fs');
+          for (const surface of ['customer-web', 'staff-web', 'wechat-customer', 'wechat-staff']) {
+            const entry = surface.startsWith('wechat-') ? 'app.js' : 'index.html';
+            assert(fs.statSync('templates/platform-clients/' + surface + '/dist/' + entry).size > 0);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '- ' + surface + ' 本次固定同仓源码的类型和入口构建通过。\n');
+          }
+          console.log(JSON.stringify({ source: process.env.GITHUB_SHA, rentalVersion: require('./packages/rental-core/package.json').version,
+            entries: 4, types: 'passed', build: 'passed' }));
+          OUTPUT
   selected-source:
     name: 四个入口分别准备与构建（不是宿主验收）
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.independent_sources }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -108,6 +163,7 @@ jobs:
 
   combination:
     name: 固定组合前检（不是 A03 验收）
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.independent_sources }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -221,7 +277,7 @@ jobs:
   web-host:
     name: 独立 v2 宿主与客户员工 Web
     needs: combination
-    if: needs.combination.outputs.ready == 'true'
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.independent_sources && needs.combination.outputs.ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services:
