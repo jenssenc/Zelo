@@ -77,6 +77,56 @@ function fixture(value = manifest()) {
   return dir;
 }
 
+test("岗位共享版本化模板与能力，索引只复用校验后的声明，企业限制逐次生效", () => {
+  const { defineCoreAgentDirectory, parseCoreAiContribution, resolveCoreAiPreset } = require(path.join(dist, "ai.js"));
+  const core = manifest("support");
+  core.entries.ai = "ai.cjs";
+  core.permissions.push({ resource: "ticket", action: "reply", name: "准备回复" });
+  const assistants = [
+    { id: "service", name: "客服", description: "读取原工单", skills: ["lookup", "reply"] },
+    { id: "review", name: "复核", description: "复核回复", skills: ["review"] },
+  ];
+  const directory = defineCoreAgentDirectory({ version: 1, coreId: core.id, assistants });
+  assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [assistants[0], { ...assistants[1], skills: ["reply"] }] }));
+  assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [assistants[0], { ...assistants[1], id: "service" }] }));
+  assistants[0].skills.pop();
+  assert.deepEqual(directory.assistants[0].skills, ["lookup", "reply"]);
+  assert.ok(Object.isFrozen(directory.assistants[0].skills));
+
+  const schema = require("zod").z.object({}).strict();
+  const read = { id: "support.ticket.read", version: core.version };
+  const write = { id: "support.ticket.reply", version: core.version };
+  const shared = { inputSchema: schema, outputSchema: schema, scopeKinds: ["tenant"], resourceTypes: ["ticket"],
+    permissions: ["support:ticket:read"], projectionPolicy: "ticket", purposes: ["support"], preconditions: [] };
+  const capabilities = [
+    { ...shared, ...read, tool: { code: "read", version: "1" }, effectLevel: "read", approvalPolicy: "none" },
+    { ...shared, ...write, tool: { code: "reply", version: "1" }, effectLevel: "draft", idempotencyPolicy: "by-key",
+      permissions: ["support:ticket:reply"], approvalPolicy: "mandatory_proposal", reconcileRead: read },
+  ];
+  const preset = { id: "reply", version: core.version, title: "回复", description: "准备回复", goal: "准备回复草稿",
+    requiredPages: [], permissions: [], resourceTypes: [], capabilities: [read, write], modelPolicies: ["standard"],
+    resourceLimits: { calls: 2 }, requiredScopePolicies: [], optionalScopePolicies: [], requireApprovalFor: [write],
+    configurable: ["capabilities", "resourceLimits", "requireApprovalFor"] };
+  const legacy = { contractVersion: 1, coreId: core.id, implementationVersion: core.version, capabilities,
+    checkpoints: [], artifactRenderers: [], proposalTargets: [], presets: [preset, { ...preset, version: "0.1.1" },
+      { ...preset, id: "review", capabilities: [read], requireApprovalFor: [] }] };
+  const input = { ...legacy, agentDirectory: directory };
+  const contribution = parseCoreAiContribution(core, input);
+  const ref = { coreId: core.id, presetId: "reply", templateVersion: core.version };
+  const select = restrictions => resolveCoreAiPreset(contribution, ref, restrictions);
+  assert.deepEqual(select({}), resolveCoreAiPreset(parseCoreAiContribution(core, legacy), ref, {}));
+  assert.equal(resolveCoreAiPreset(contribution, { ...ref, templateVersion: "0.1.1" }, {}).preset.version, "0.1.1");
+  assert.throws(() => parseCoreAiContribution(core, { ...input, agentDirectory: { ...directory, coreId: "other" } }));
+  assert.throws(() => parseCoreAiContribution(core, { ...input, presets: [{ ...preset, id: "missing" }] }));
+  assert.throws(() => resolveCoreAiPreset(contribution, { ...ref, coreId: "other" }, {}));
+  assert.throws(() => select({ capabilities: [write] }), /原结果/);
+  assert.throws(() => select({ resourceLimits: { calls: 3 } }), /上限/);
+  assert.deepEqual(select({ requireApprovalFor: [] }).limits.requireApprovalFor, [write]);
+  assert.equal(select({ capabilities: [read] }).capabilities.length, 1);
+  assert.equal(select({}).capabilities.length, 2);
+  assert.equal(select({}).limits.executionGranted, false);
+});
+
 test("清单最小贡献和可选 AI 分开，未知字段及错误版本有结构化诊断", () => {
   assert.equal(CoreManifestSchema.parse(manifest()).entries.ai, undefined);
   for (const change of [

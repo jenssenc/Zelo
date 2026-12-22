@@ -34,6 +34,8 @@ const { runWithRequestIdentity } = require("../packages/platform-server/dist/com
 const { consumeRateLimitBucket } = require("../packages/platform-server/dist/modules/public-rate-limit/postgres-rate-limit.js");
 const { PLATFORM_API_RATE_LIMIT_TABLE } = require("../packages/platform-server/dist/modules/public-rate-limit/rate-limit.store.js");
 const { readPostgresHistory } = require("../packages/platform-core-host/dist/postgres-history.js");
+const { readPostgresPhysicalData } = require("@rental-os/platform-core-host/postgres-physical");
+const { postgresStructureFromMigrations } = require("@rental-os/platform-core-host/postgres-structure");
 const { createPublicPlatformDataPlan } = require("../apps/platform-api/dist/platform-data.js");
 const { ConflictException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } = require("@nestjs/common");
 
@@ -219,9 +221,11 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
   try {
     assert.equal(runSql("SELECT 1;"), "1");
   } catch (error) {
+    if (process.env.CI === "true") throw error;
     t.skip(`本地 PostgreSQL 17 未就绪，跳过实库校验: ${error.message}`);
     return;
   }
+  assert.match(runSql("SHOW server_version_num"), /^17\d{4}$/);
 
   const dbName = `zelo_hotpath_edge_${process.pid}_${Date.now().toString(36)}`;
   assert.notEqual(dbName, "rental_os");
@@ -270,6 +274,13 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
     assert.ok(cleanObs);
     assert.equal(cleanObs.sha256, "a8e0617a27bda57975cb087a47eee44fd9110b8ea094db3445eb453e1f5d6355");
     assert.equal(queryCount, 1, "readPostgresPhysicalData 应在单条 MVCC SQL 快照内完成");
+    const extendedPlan = createPublicPlatformDataPlan([{ table: "User", foreignKey: {
+      name: "uninstalled_fk", columns: ["tenantId"], targetTable: "Tenant", targetColumns: ["id"],
+      deleteRule: "NO ACTION", updateRule: "NO ACTION",
+    } }]);
+    assert.equal(await extendedPlan.readPhysical(prisma), undefined);
+    assert.equal((await plan.readPhysical(prisma)).sha256, cleanObs.sha256, "组合外键不能污染既有基础计划");
+    assert.equal((await createPublicPlatformDataPlan().readPhysical(prisma)).sha256, cleanObs.sha256);
 
     queryCount = 0;
     const historyObs = await readPostgresHistory(prisma);
@@ -305,7 +316,52 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
     assert.ok(restoredObs);
     assert.equal(restoredObs.sha256, "a8e0617a27bda57975cb087a47eee44fd9110b8ea094db3445eb453e1f5d6355");
 
-    // 2) 写入测试租户、组织、3 个角色、12 个乱序权限及活跃会话，验证 ORM 与 1-SQL 认证路径严格一致
+    await t.test("结构观察核对主键、实际键列、NULL 唯一语义、枚举顺序及最新预期", async () => {
+      const ddl = `
+        CREATE TYPE "review_state" AS ENUM ('open', 'can''t close');
+        CREATE TABLE "review_probe" ("id" INTEGER NOT NULL, "code" TEXT, "state" "review_state" NOT NULL,
+          CONSTRAINT "review_pk" PRIMARY KEY ("id"), CONSTRAINT "review_positive" CHECK ("id" > 0));
+        CREATE UNIQUE INDEX "review_key" ON "review_probe" ("code", "state");`;
+      runSql(ddl, dbName);
+      const expected = postgresStructureFromMigrations([ddl]);
+      const read = () => readPostgresPhysicalData(prisma, expected, "0.2.0");
+      const original = await read();
+      assert.ok(original);
+      const check = expected[0].checks[0];
+      const clause = check.clause;
+      check.clause = '"id" > 1';
+      assert.equal(await read(), undefined, "复用数组也须按当前 CHECK 核对");
+      check.clause = clause;
+      async function rejectsDrift(description, change) {
+        await prisma.$transaction(async tx => {
+          await tx.$executeRaw`SAVEPOINT before_drift`;
+          await change(tx);
+          assert.equal(await readPostgresPhysicalData(tx, expected, "0.2.0"), undefined, description);
+          await tx.$executeRaw`ROLLBACK TO SAVEPOINT before_drift`;
+        });
+        assert.equal((await read()).sha256, original.sha256);
+      }
+      await rejectsDrift("INCLUDE 列不能充当联合唯一键的一列", async tx => {
+        await tx.$executeRaw`DROP INDEX "review_key"`;
+        await tx.$executeRaw`CREATE UNIQUE INDEX "review_key" ON "review_probe" ("code") INCLUDE ("state")`;
+      });
+      await rejectsDrift("NULL 唯一性改变", async tx => {
+        await tx.$executeRaw`DROP INDEX "review_key"`;
+        await tx.$executeRaw`CREATE UNIQUE INDEX "review_key" ON "review_probe" ("code", "state") NULLS NOT DISTINCT`;
+      });
+      await rejectsDrift("同名唯一索引替代主键", async tx => {
+        await tx.$executeRaw`ALTER TABLE "review_probe" DROP CONSTRAINT "review_pk"`;
+        await tx.$executeRaw`CREATE UNIQUE INDEX "review_pk" ON "review_probe" ("id")`;
+      });
+      await rejectsDrift("枚举追加值", tx => tx.$executeRaw`ALTER TYPE "review_state" ADD VALUE 'pending' BEFORE 'open'`);
+      await rejectsDrift("枚举同名同值但次序相反", async tx => {
+        await tx.$executeRaw`ALTER TYPE "review_state" RENAME TO "old_state"`;
+        await tx.$executeRaw`CREATE TYPE "review_state" AS ENUM ('can''t close', 'open')`;
+        await tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "state" TYPE "review_state" USING "state"::text::"review_state"`;
+      });
+    });
+
+    // 2) 普通成员的三个角色及六项乱序权限。管理员的通配权限会掩盖权限顺序回归。
     await prisma.tenant.create({
       data: { id: "t_edge", code: "edge", name: "Edge Tenant", status: "ACTIVE" },
     });
@@ -341,7 +397,7 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
       data: {
         id: "u_edge", tenantId: "t_edge", organizationId: "org_edge",
         account: "admin", displayName: "Edge Admin", passwordHash: "not-used",
-        isActive: true, isPlatformAdmin: true, isSaasAdmin: false, mustChangePassword: false,
+        isActive: true, isPlatformAdmin: false, isSaasAdmin: false, mustChangePassword: false,
       },
     });
     await prisma.userRole.createMany({
@@ -361,8 +417,17 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
 
     const identityRepo = new PlatformIdentityRepository(prisma);
     const ormUser = await identityRepo.findUserById("u_edge");
+    assert.deepEqual(ormUser.roleIds, ["role_a", "role_b", "role_c"]);
+    assert.deepEqual(ormUser.permissions, ["b", "m", "c", "k", "a", "z"].map(id => `system:perm_${id}:manage`));
     const rawTxUser = await prisma.$transaction(tx => identityRepo.findUserByIdInPostgresTransaction("u_edge", tx));
     assert.equal(isDeepStrictEqual(ormUser, rawTxUser), true, "ORM findUserById 与 PG 事务 SQL 映射须完全一致");
+    await prisma.$transaction(async tx => {
+      await tx.user.update({ where: { id: "u_edge" }, data: { isPlatformAdmin: true } });
+      const admin = await identityRepo.findUserById("u_edge", tx);
+      assert.deepEqual(admin.permissions, ["*"]);
+      assert.deepEqual(await identityRepo.findUserByIdInPostgresTransaction("u_edge", tx), admin);
+      await tx.user.update({ where: { id: "u_edge" }, data: { isPlatformAdmin: false } });
+    });
 
     const platformAuth = new PlatformAuthService(
       identityRepo,

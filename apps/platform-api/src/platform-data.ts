@@ -21,16 +21,19 @@ const baseDataContract = CoreDataContractSchema.parse({
   })),
 });
 const baseMigrationNames = migrations.map(migration => migration.name);
+let foundation: ReturnType<typeof postgresStructureFromMigrations> | undefined;
 
 export function createPublicPlatformDataPlan(coreForeignKeys: readonly PostgresForeignKeyExtension[] = []): CorePostgresDataPlan {
-  const texts = migrations.map(migration => {
+  const contents = migrations.map(migration => {
     const file = resolve(__dirname, "../prisma/migrations", migration.name, "migration.sql");
     const content = readFileSync(file);
     if (createHash("sha256").update(content).digest("hex") !== migration.sha256)
       throw new Error(`公共迁移原文摘要变化：${migration.name}`);
-    return content.toString("utf8");
+    return content;
   });
-  const expected = extendPostgresPublicForeignKeys(postgresStructureFromMigrations(texts), coreForeignKeys);
+  // 每次核原件摘要，只在本模块内部复用对应的结构。Core 外键沿各自部署组合单独复制。
+  foundation ??= postgresStructureFromMigrations(contents.map(content => content.toString("utf8")));
+  const expected = coreForeignKeys.length ? extendPostgresPublicForeignKeys(foundation, coreForeignKeys) : foundation;
   const data = structuredClone(baseDataContract);
   return { data, migrationNames: [...baseMigrationNames],
     readPhysical: database => readPostgresPhysicalData(database, expected, data.version) };

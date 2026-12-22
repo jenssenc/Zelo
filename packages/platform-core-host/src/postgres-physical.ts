@@ -7,12 +7,12 @@ import type { CorePhysicalDataObservation } from "@rental-os/core-contracts";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { postgresCheckShape, postgresColumnDefault, postgresColumnType, type PostgresTableShape } from "./postgres-structure";
 
-function byTable<Row extends { tableName: string }>(rows: readonly Row[]): Map<string, Row[]> {
+function groupBy<Row>(rows: readonly Row[], key: (row: Row) => string): Map<string, Row[]> {
   const result = new Map<string, Row[]>();
   for (const row of rows) {
-    const group = result.get(row.tableName);
+    const name = key(row), group = result.get(name);
     if (group) group.push(row);
-    else result.set(row.tableName, [row]);
+    else result.set(name, [row]);
   }
   return result;
 }
@@ -40,43 +40,30 @@ type CatalogSnapshot = {
   extraConstraints: number | bigint;
 };
 
-interface CompiledExpectedTable {
-  uniqueIndexNames: ReadonlySet<string>;
-  checkShapes: ReadonlyArray<string | undefined>;
-  foreignKeyColumnTotal: number;
+// 调用方可以在两次观察之间修改同一结构。仅在 CHECK 原文一致时复用其解析结果。
+type ExpectedCheck = PostgresTableShape["checks"][number];
+const checkShapes = new WeakMap<ExpectedCheck, { clause: string; shape: string | undefined }>();
+function expectedCheckShape(check: ExpectedCheck) {
+  const cached = checkShapes.get(check);
+  if (cached && cached.clause === check.clause) return cached.shape;
+  const shape = postgresCheckShape(check.clause);
+  checkShapes.set(check, { clause: check.clause, shape });
+  return shape;
 }
 
-const compiledExpectedCache = new WeakMap<readonly PostgresTableShape[], Map<string, CompiledExpectedTable>>();
-
-function compileExpected(expected: readonly PostgresTableShape[]): Map<string, CompiledExpectedTable> {
-  let cached = compiledExpectedCache.get(expected);
-  if (cached) return cached;
-  cached = new Map();
-  for (const table of expected) {
-    cached.set(table.name, {
-      uniqueIndexNames: new Set(table.indexes.filter(index => index.unique).map(index => index.name)),
-      checkShapes: table.checks.map(check => postgresCheckShape(check.clause)),
-      foreignKeyColumnTotal: table.foreignKeys.reduce((count, key) => count + key.columns.length, 0),
-    });
-  }
-  compiledExpectedCache.set(expected, cached);
-  return cached;
-}
-
-function byName<Row extends { name: string }>(rows: readonly Row[]): Map<string, Row[]> {
-  const result = new Map<string, Row[]>();
-  for (const row of rows) {
-    const group = result.get(row.name);
-    if (group) group.push(row);
-    else result.set(row.name, [row]);
-  }
-  return result;
+function matchesType(field: PostgresTableShape["columns"][number], type: string, enums: CatalogSnapshot["enumValues"]) {
+  if (!field.enumValues) return postgresColumnType(type) === field.type;
+  // format_type 按需引用标识符，迁移中的枚举名称则始终有双引号。
+  const quoted = type.startsWith('"') ? type : `"${type}"`;
+  const labels = enums[type];
+  return field.type === quoted && Array.isArray(labels) && field.enumValues.length === labels.length
+    && field.enumValues.every((label, at) => labels[at] === label);
 }
 
 export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransaction, "$queryRaw">,
   expected: readonly PostgresTableShape[], version: string): Promise<CorePhysicalDataObservation | undefined> {
   const tableNames = expected.map(table => table.name);
-  if (!tableNames.length) throw new Error("物理平台检查必须有实际数据表");
+  if (!tableNames.length || new Set(tableNames).size !== tableNames.length) throw new Error("物理平台检查须有唯一的实际表名");
   const snapshotRows = await database.$queryRaw<Array<{ snapshot: CatalogSnapshot | string }>>(sql`
     WITH target_tables AS (
       SELECT c.oid, c.relname
@@ -177,49 +164,49 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
   if (parsed.extraConstraints !== 0 || !parsed.primaryKeys || !parsed.enumValues) return;
   const { tables, columns, indexes, checks, foreignKeys } = parsed;
   if (tables.length !== expected.length) return;
-  const compiledByTable = compileExpected(expected);
-  const tablesByName = byTable(tables), columnsByTable = byTable(columns), indexesByTable = byTable(indexes),
-    checksByTable = byTable(checks), foreignKeysByTable = byTable(foreignKeys);
+  const actualTables = new Set(tables.map(row => row.tableName));
+  const columnsByTable = groupBy(columns, row => row.tableName);
+  const indexesByTable = groupBy(indexes, row => row.tableName);
+  const checksByTable = groupBy(checks, row => row.tableName);
+  const foreignKeysByTable = groupBy(foreignKeys, row => row.tableName);
   for (const table of expected) {
-    if (!tablesByName.get(table.name)?.[0]) return;
-    const compiled = compiledByTable.get(table.name)!;
+    if (!actualTables.has(table.name)) return;
     const fields = columnsByTable.get(table.name) ?? [];
     if (fields.length !== table.columns.length || fields.some((row, index) => {
       const field = table.columns[index];
-      const labels = parsed.enumValues[field.type];
       return row.name !== field.name
-        || postgresColumnType(row.type) !== field.type
-        || (field.enumValues && (!Array.isArray(labels) || labels.length !== field.enumValues.length
-          || field.enumValues.some((label, at) => labels[at] !== label)))
+        || !matchesType(field, row.type, parsed.enumValues)
         || Boolean(row.nullable) !== field.nullable
         || postgresColumnDefault(field.type, row.defaultValue) !== field.defaultValue;
     })) return;
     const tableIndexes = indexesByTable.get(table.name) ?? [];
-    const indexesByName = byName(tableIndexes);
+    const indexesByName = groupBy(tableIndexes, row => row.name);
     for (const index of table.indexes) {
       if (index.primary !== undefined && index.primary !== (parsed.primaryKeys[table.name] === index.name)) return;
       const rows = indexesByName.get(index.name);
       if (!rows || rows.length !== index.columns.length || rows.some((row, at) => Number(row.position) !== at + 1
         || row.columnName !== index.columns[at] || Boolean(row.isUnique) !== index.unique)) return;
+      indexesByName.delete(index.name);
     }
-    if (tableIndexes.some(row => Boolean(row.isUnique) && !compiled.uniqueIndexNames.has(row.name))) return;
+    for (const rows of indexesByName.values()) if (rows.some(row => row.isUnique)) return;
     const tableChecks = checksByTable.get(table.name) ?? [];
     if (tableChecks.length !== table.checks.length) return;
-    const checksByName = byName(tableChecks);
-    if (table.checks.some((check, index) => {
-      const expectedShape = compiled.checkShapes[index];
+    const checksByName = groupBy(tableChecks, row => row.name);
+    if (table.checks.some(check => {
+      const expectedShape = expectedCheckShape(check);
       const observedRows = checksByName.get(check.name);
       return !expectedShape || !observedRows || observedRows.length !== 1 || !Boolean(observedRows[0].validated)
         || postgresCheckShape(observedRows[0].clause) !== expectedShape;
     })) return;
     const keys = foreignKeysByTable.get(table.name) ?? [];
-    if (keys.length !== compiled.foreignKeyColumnTotal) return;
-    const fksByName = byName(keys);
+    const fksByName = groupBy(keys, row => row.name);
+    if (fksByName.size !== table.foreignKeys.length) return;
     for (const key of table.foreignKeys) {
       const rows = fksByName.get(key.name);
       if (!rows || rows.length !== key.columns.length || rows.some((row, at) => Number(row.position) !== at + 1
         || row.columnName !== key.columns[at] || row.targetTable !== key.targetTable || row.targetColumn !== key.targetColumns[at]
         || !row.sameSchema || fkAction(row.deleteRule) !== key.deleteRule || fkAction(row.updateRule) !== key.updateRule)) return;
+      fksByName.delete(key.name);
     }
   }
   // 新增的目录事实只用于拒绝漂移，原有合规安装仍使用同一份物理摘要材料。

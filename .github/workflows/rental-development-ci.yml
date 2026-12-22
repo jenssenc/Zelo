@@ -63,14 +63,14 @@ jobs:
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
           npm run dev:check
           npm run dev:prepare
-      - name: 在 PG17 独占临时库核 Outbox 原事务与恢复
+      - name: 在 PG17 独占临时库核 Outbox、物理结构与认证热路径
         env:
           ZELO_OUTBOX_PG_SMOKE: '1'
           ZELO_PG_TEST_USER: zelo_ci
           ZELO_PG_TEST_PASSWORD: zelo_workspace_ci_database_only
           ZELO_PG_TEST_HOST: 127.0.0.1
           ZELO_PG_TEST_PORT: '5432'
-        run: node --test packages/core-host/test/postgres-outbox.test.cjs
+        run: node --test packages/core-host/test/postgres-outbox.test.cjs tests/platform-hotpath-edge-cases.test.cjs
       - name: 在独占 PG17 库核迁移、登录与登记组合
         shell: bash
         run: |
