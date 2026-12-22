@@ -1,6 +1,6 @@
 /** 原租户锁内的PostgreSQL实际账务仓储；正反流水只追加，修改只作CAS状态推进，原操作账由中心统一提交。 */
 import { empty, join, type Sql } from "@prisma/client/runtime/library";
-import { multimodalSql as sql } from "../postgres-sql";
+import { multimodalSql as sql, multimodalInstantSql as instantSql } from "../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import { isNewFixedTotalApproval } from "../billing/contract-line-pricing";
@@ -144,7 +144,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
     return value;
   }
   chargeDue(enterpriseId: string, chargeId: string, cutoff?: string) {
-    return this.findChargeDue(enterpriseId, sql`charge_id=${chargeId} ${cutoff ? sql`AND created_at<=${new Date(cutoff)}` : empty}`);
+    return this.findChargeDue(enterpriseId, sql`charge_id=${chargeId} ${cutoff ? instantSql`AND created_at<=${new Date(cutoff)}` : empty}`);
   }
   chargeDueById(enterpriseId: string, id: string) { return this.findChargeDue(enterpriseId, sql`id=${id}`); }
   async appendChargeDue(input: ChargeDue) {
@@ -158,7 +158,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
       || previous && Date.parse(value.createdAt) < Date.parse(previous.createdAt)) return settlementConflict("结算期限或费用修订已变化，请重新读取");
     if (await this.findChargeDue(value.enterpriseId, sql`charge_id=${value.chargeId} AND source_reference=${value.basis.reference}`))
       return settlementConflict("同一原期限依据已核准，请读取原记录");
-    const writes = await this.tx.$executeRaw(sql`INSERT INTO "multimodal_charge_due_versions"
+    const writes = await this.tx.$executeRaw(instantSql`INSERT INTO "multimodal_charge_due_versions"
       (tenant_id,enterprise_id,charge_id,id,revision,previous_id,source_reference,due_at,created_at,body)
       VALUES (${this.tenantId},${value.enterpriseId},${value.chargeId},${value.id},${value.revision},${value.previousId},${value.basis.reference},
         ${new Date(value.dueAt)},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`);

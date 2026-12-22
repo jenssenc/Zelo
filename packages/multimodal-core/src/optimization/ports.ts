@@ -1,4 +1,4 @@
-/** 优化沿同一Core执行边界，只读运输权威；原操作仍写唯一multimodal_operations。 */
+/** 优化沿同一Core执行边界，只读运输权威；原收据沿唯一操作索引和本域独立表。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { ExecutionRequest } from "../service";
 import type { MultimodalWaybillsService } from "../waybills/service";

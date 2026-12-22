@@ -107,7 +107,7 @@ async function runSchema(schema, prepared) {
     const migrated = cp.spawnSync(process.execPath, [path.join(root, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', path.join(prepared.deployment, 'schema.prisma')],
       {cwd: prepared.deployment, encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024, env: {...process.env, DATABASE_URL: connection, PRISMA_HIDE_UPDATE_MESSAGE: '1'}});
     assert.equal(migrated.status, 0, migrated.stderr + migrated.stdout);
-    assert.equal(query(database, 'SET search_path TO "' + schema + '"; SELECT COUNT(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'), '2');
+    assert.equal(query(database, 'SET search_path TO "' + schema + '"; SELECT COUNT(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'), '3');
     const {PlatformDatabaseClient} = require('@rental-os/platform-api/database'), queries = [];
     client = new PlatformDatabaseClient({datasources: {db: {url: connection}}, log: [{level: 'query', emit: 'event'}]}); live.set(database, client);
     client.$on('query', item => queries.push(item.query));
@@ -148,17 +148,53 @@ async function runSchema(schema, prepared) {
     await step('正式部署准入', () => saas.run(() => admission.change(saas.principal, {coreId: 'multimodal', state: 'accepting', operationId: id(), expectedRevision: 0})));
     await step('正式租户 Core 授权', () => saas.run(() => members.changeTenantGrant(saas.principal, {coreId: 'multimodal', tenantId: tenant.tenant.tenantId, state: 'enabled', operationId: id(), expectedRevision: 0})));
     const businessPermissions = prepared.manifest.permissions.filter(item => !['supervision', 'onboarding', 'platform-operations', 'transport-public'].includes(item.resource)).map(item => corePermissionCode('multimodal', item));
-    const customerPermissions = ['multimodal:orders:self', 'multimodal:waybills:self', 'multimodal:operations:read'];
+    const customerPermissions = ['multimodal:orders:self', 'multimodal:waybills:self', 'multimodal:operations:read',
+      'multimodal:profile:read', 'multimodal:profile:manage'];
     const saveRole = (code, permissions) => administrator.run(() => create.saveRole({code, name: '本库 ' + code, scope: RoleScope.Operator, permissions, buttonPermissions: [], dataScope: 'own', enabledBusinessScopes: [], isActive: true}));
     const businessRole = await saveRole('MM_BUSINESS', businessPermissions), customerRole = await saveRole('MM_CUSTOMER', customerPermissions), users = [];
-    for (const [name, role] of [['business', businessRole], ['customer', customerRole], ['other', customerRole]]) users.push(await administrator.run(() => create.saveUser({account: name, displayName: '本库 ' + name, roleIds: [role.id], isActive: true, isPlatformAdmin: false})));
+    for (const [name, role] of [['business', businessRole], ['customer', customerRole], ['other', customerRole]]) users.push(await administrator.run(() => create.saveUser({account: name, displayName: '本库 ' + name,
+      ...(name === 'customer' ? {phone: '18000000002'} : {}), roleIds: [role.id], isActive: true, isPlatformAdmin: false})));
     const [business, customer, other] = await Promise.all(users.map((user, at) => login(at ? 'client' : 'operator', code, user.account, user.temporaryPassword)));
     for (const who of [administrator, business, customer, other]) await administrator.run(() => members.changeMemberAssignment(administrator.principal, {coreId: 'multimodal', userId: who.user.id, state: 'assigned', expectedRevision: 0, operationId: id()}));
     await step('正式成员分配及 Core 绑定', () => administrator.run(() => binding.bind(administrator.principal, {coreId: 'multimodal', expectedRevision: 0, operationId: id()})));
-    const physical = await require('@rental-os/multimodal-core/data').readMultimodalPhysicalData(client); assert.equal(physical.sha256, '06d56856ddbb220d59bdd309cb257a55620c7c0f18311d6c4008a742e8d2145c');
+    const physical = await require('@rental-os/multimodal-core/data').readMultimodalPhysicalData(client); assert.equal(physical.sha256, 'f1cb2939ad7bc6397702b6ada47632836c54cd45237b7dcb450c589536749f4c');
     await businessFlow({schema, client, prepared, service, business, customer, other, administrator, saas, create, admission, tenant, businessRole, businessPermissions, queries, writes, step});
     console.log(JSON.stringify({schema, serviceStages: stages, physicalSha256: physical.sha256, result: 'passed'}));
   } finally { await releaseDatabase(database, client); }
+}
+
+async function applicationFlow({service, business, customer, administrator, other}, enterprise) {
+  const review = service.accountApplications, applicant = review.applicant;
+  const send = command => customer.run(() => applicant.submit(customer.principal, command));
+  const check = command => administrator.run(() => review.review(administrator.principal, applicationNo, command));
+  const submission = {operationId: id(), applicantType: 'individual', entityName: '本库客户', contactName: '本库客户',
+    phone: '18000000002', businessSummary: '申请本人货物运输服务', serviceCode: enterprise.creditCode};
+  const first = await send(submission);
+  assert.equal(first.status, 'recorded');
+  const {applicationNo} = first.value;
+  assert.deepEqual(await send(submission), first);
+  const duplicate = await send({...submission, operationId: id()});
+  assert.equal(duplicate.status, 'existing');
+  assert.equal(duplicate.operationId, submission.operationId);
+  await assert.rejects(send({...submission, contactName: '其他人'}), error => error.code === 'operation_conflict');
+  await assert.rejects(other.run(() => applicant.progress(other.principal, submission.operationId)),
+    error => ['denied', 'state_conflict', 'not_found', 'operation_conflict'].includes(error.code));
+  assert.equal((await other.run(() => applicant.page(other.principal))).rows.length, 0);
+  const returned = await check({operationId: id(), expectedRevision: 1, action: 'return', reason: 'business', evidence});
+  assert.equal(returned.value.state, 'returned');
+  const amended = await send({...submission, operationId: id(), previous: {applicationNo, revision: 2},
+    businessSummary: '申请本人货物公铁联运服务'});
+  assert.equal(amended.value.applicationNo, applicationNo);
+  assert.equal(amended.value.revision, 3);
+  const approval = await check({operationId: id(), expectedRevision: 3, action: 'approve', evidence});
+  assert.equal(approval.value.state, 'approved');
+  assert.deepEqual((await administrator.run(() => review.lookup(administrator.principal, applicationNo, approval.operationId))).receipt, approval);
+  const previous = await customer.run(() => applicant.version(customer.principal, submission.operationId, 1));
+  assert.deepEqual([previous.currentRevision, previous.submitted.businessSummary], [4, submission.businessSummary]);
+  const queue = await business.run(() => review.registrations(business.principal, enterprise.id));
+  assert.equal(queue.rows.length, 1);
+  assert.equal(queue.rows[0].applicationNo, applicationNo);
+  return {applicationNo, revision: approval.value.revision};
 }
 
 async function businessFlow(input) {
@@ -173,10 +209,28 @@ async function businessFlow(input) {
   const activated = await step('原审核及当前企业管理员启用', () => adminCall(() => service.activate(administrator.principal, enterpriseId,
     {operationId: id(), expectedRevision: reviewed.enterprise.revision, administratorId: business.user.id, evidence})));
   assert.equal(activated.enterprise.state, 'active');
-  const party = await call(() => service.directory.saveParty(business.principal, enterpriseId, {operationId: id(), expectedRevision: 0, kind: 'customer', entityKind: 'individual',
+  const application = await step('本人递件、重试防重、跨账号拒绝、退补核准及原件回查', () => applicationFlow(input, activated.enterprise));
+  const party = await call(() => service.directory.saveParty(business.principal, enterpriseId, {operationId: id(), expectedRevision: 0, application, kind: 'customer', entityKind: 'individual',
     legalName: '本库客户', registrationCode: null, contactName: '本库客户', contactPhone: '18000000002', address: '仅本库测试地址', serviceScopes: [], evidence}));
   await call(() => service.directory.decideParty(business.principal, enterpriseId, party.party.id, {operationId: id(), expectedRevision: party.party.revision, state: 'active', evidence}));
-  await call(() => service.directory.setCustomerMember(business.principal, enterpriseId, party.party.id, {operationId: id(), expectedRevision: 0, userId: customer.user.id, role: 'administrator', active: true, evidence}));
+  const member = await call(() => service.directory.setCustomerMember(business.principal, enterpriseId, party.party.id,
+    {operationId: id(), expectedRevision: 0, userId: customer.user.id, role: 'administrator', active: true, evidence}));
+  await step('按核准原件建档、核对账号与成员原收据、确认开通', async () => {
+    const accounts = service.accountApplications;
+    assert.equal((await call(() => accounts.registrations(business.principal, enterpriseId))).rows.length, 0);
+    const page = await call(() => accounts.customers(business.principal, enterpriseId, {offset: 0, limit: 10}));
+    assert.equal(page.rows[0].source, 'application');
+    assert.equal(page.rows[0].identity.maskedPhone, '***0002');
+    const candidates = await adminCall(() => accounts.choices(administrator.principal, application.applicationNo, application.revision));
+    assert.equal(candidates.rows[0].sourceOperationId, member.operationId);
+    const bind = {operationId: id(), expectedRevision: application.revision, sourceOperationId: member.operationId, evidence};
+    const bound = await adminCall(() => accounts.confirmBinding(administrator.principal, application.applicationNo, bind));
+    assert.equal(bound.value.state, 'bound');
+    assert.deepEqual(await adminCall(() => accounts.confirmBinding(administrator.principal, application.applicationNo, bind)), bound);
+    const mine = await customerCall(() => accounts.applicant.page(customer.principal));
+    const progress = await customerCall(() => accounts.applicant.progress(customer.principal, mine.rows[0].operationId));
+    assert.deepEqual(progress.customerOpening, {state: 'current', role: 'administrator'});
+  });
   const qualification = await call(() => service.directory.saveQualification(business.principal, enterpriseId, {operationId: id(), expectedRevision: 0, partyId: null,
     category: 'business-license', title: '仅本库主体及 road 范围输入', certificateNumber: 'PG-MM-TEST', issuer: '本库测试输入', scopes: ['road'], validFrom: '2020-01-01', validUntil: null, validityNote: evidence, evidence}));
   await call(() => service.directory.verifyQualification(business.principal, enterpriseId, qualification.qualification.id, {operationId: id(), expectedRevision: qualification.qualification.revision, decision: 'verify', evidence}));

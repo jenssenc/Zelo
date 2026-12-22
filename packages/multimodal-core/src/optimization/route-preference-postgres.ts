@@ -1,10 +1,9 @@
 /** 企业排序配置保持当前索引和不可变历史；原审计与操作号仍在同一事务提交。 */
-import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { multimodalSql as sql } from "../postgres-sql";
-import type { OptimizationOperationRow } from "./postgres";
+import { readOptimizationOperation, saveOptimizationOperation, type OptimizationOperationRow } from "./postgres";
 import { RoutePreference, RoutePreferenceReceipt } from "./route-preference-contracts";
 import type { RoutePreferenceRepository, StoredRoutePreferenceReceipt } from "./route-preference-ports";
 interface Row { enterpriseId: string; revision: number | bigint; body: unknown }
@@ -44,11 +43,7 @@ export class PostgresRoutePreferenceRepository implements RoutePreferenceReposit
     } catch (error) { if (duplicate(error)) throw new MultimodalError("revision_conflict", "原企业排序版本已存在"); throw error; }
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<OptimizationOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,optimization_result AS "optimizationResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
-    if (!rows.length) return { status: await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? "other" : "absent" } as const;
-    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
-    const receipt = decodeRoutePreferenceReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
+    return readOptimizationOperation(this.tx, this.tenantId, operationId, decodeRoutePreferenceReceipt);
   }
   async saveReceipt(value: StoredRoutePreferenceReceipt) {
     this.write(value.tenantId); const { actorId, fingerprint, ...receipt } = value, enterprise = await this.original.enterprise(value.enterpriseId), config = await this.version(value.enterpriseId, value.revision);
@@ -56,11 +51,7 @@ export class PostgresRoutePreferenceRepository implements RoutePreferenceReposit
     decodeRoutePreferenceReceipt(this.tenantId, value.operationId, { actorId, fingerprint, enterpriseId: value.enterpriseId, result: enterprise, optimizationResult: receipt });
     if (!config || config.id !== value.routePreferenceId) throw new Error("排序配置收据缺少本次准确版本");
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已占用");
-    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
-      enterpriseId: value.enterpriseId, enterprise });
-    try { await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,optimization_result)
-      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`); }
-    catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已占用"); throw error; }
+    await saveOptimizationOperation(this.tx, enterprise, actorId, fingerprint, receipt);
     await this.original.audit(value);
   }
 }

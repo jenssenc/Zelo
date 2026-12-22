@@ -1,13 +1,12 @@
 /** 预测原版本与预警处置使用原SQL事务；不保存第二份计划、资源账或操作收据。 */
-import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import { empty } from "@prisma/client/runtime/library";
 import { MultimodalError } from "../contracts";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
-import { multimodalSql as sql } from "../postgres-sql";
+import { multimodalInstantSql as sql } from "../postgres-sql";
 import { CapacityForecastSchema, CapacityForecastReceipt, type CapacityForecast, type CapacityForecastQuery, type ForecastScope } from "./forecast-contracts";
 import type { CapacityForecastRepository, StoredCapacityForecastReceipt } from "./forecast-ports";
-import type { OptimizationOperationRow } from "./postgres";
+import { readOptimizationOperation, saveOptimizationOperation, type OptimizationOperationRow } from "./postgres";
 import { optimizationHash } from "./observe";
 import { forecastScopeKey } from "./forecast-scope";
 interface Row { id: string; enterpriseId: string; revision: number | bigint; scopeKey: string; body: unknown }
@@ -85,11 +84,7 @@ export class PostgresCapacityForecastRepository implements CapacityForecastRepos
     } catch (error) { if (duplicate(error)) throw new MultimodalError("revision_conflict", "原预测版本已存在"); throw error; }
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<OptimizationOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,optimization_result AS "optimizationResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
-    if (!rows.length) return { status: await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? "other" : "absent" } as const;
-    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
-    const receipt = decodeCapacityForecastReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
+    return readOptimizationOperation(this.tx, this.tenantId, operationId, decodeCapacityForecastReceipt);
   }
   async saveReceipt(value: StoredCapacityForecastReceipt) {
     this.write(value.tenantId); const { actorId, fingerprint, ...receipt } = value, enterprise = await this.original.enterprise(value.enterpriseId), forecast = await this.get(value.forecastId);
@@ -97,11 +92,7 @@ export class PostgresCapacityForecastRepository implements CapacityForecastRepos
     decodeCapacityForecastReceipt(this.tenantId, value.operationId, { actorId, fingerprint, enterpriseId: value.enterpriseId, result: enterprise, optimizationResult: receipt });
     if (!forecast || forecast.enterpriseId !== value.enterpriseId || forecast.revision !== value.revision || forecast.state !== value.state) throw new Error("原预测办理缺少当前保存结果");
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作已用于其他办理");
-    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
-      enterpriseId: value.enterpriseId, enterprise });
-    try { await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,optimization_result)
-      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`); }
-    catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已占用"); throw error; }
+    await saveOptimizationOperation(this.tx, enterprise, actorId, fingerprint, receipt);
     await this.original.audit(value);
   }
 }

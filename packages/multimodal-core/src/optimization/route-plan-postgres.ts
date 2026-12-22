@@ -1,10 +1,9 @@
-/** 计划关联及采用版本加入原事务；唯一计划索引阻止多份观察重复计数，收据沿原operations。 */
-import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
+/** 计划关联及采用版本加入原事务；唯一计划索引阻止多份观察重复计数，收据沿原操作索引。 */
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
-import { multimodalSql as sql } from "../postgres-sql";
-import type { OptimizationOperationRow } from "./postgres";
+import { multimodalInstantSql as sql } from "../postgres-sql";
+import { readOptimizationOperation, saveOptimizationOperation, type OptimizationOperationRow } from "./postgres";
 import { RoutePlanLink, RoutePlanReceipt } from "./route-plan-contracts";
 import type { RoutePlanRepository, StoredRoutePlanReceipt } from "./route-plan-ports";
 import { optimizationHash } from "./observe";
@@ -71,11 +70,7 @@ export class PostgresRoutePlanRepository implements RoutePlanRepository {
     } catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "该计划已有原候选关联或采用记录，不能重复计数"); throw error; }
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<OptimizationOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,optimization_result AS "optimizationResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
-    if (!rows.length) return { status: await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? "other" : "absent" } as const;
-    await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
-    const receipt = decodeRoutePlanReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
+    return readOptimizationOperation(this.tx, this.tenantId, operationId, decodeRoutePlanReceipt);
   }
   async saveReceipt(value: StoredRoutePlanReceipt) {
     this.write(value.tenantId); const { actorId, fingerprint, ...receipt } = value, enterprise = await this.original.enterprise(value.enterpriseId), link = await this.version(value.routePlanId, value.revision);
@@ -83,11 +78,7 @@ export class PostgresRoutePlanRepository implements RoutePlanRepository {
     decodeRoutePlanReceipt(this.tenantId, value.operationId, { actorId, fingerprint, enterpriseId: value.enterpriseId, result: enterprise, optimizationResult: receipt });
     if (!link || link.enterpriseId !== value.enterpriseId || link.state !== value.state) throw new Error("采用收据缺少本次准确关联结果");
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已占用");
-    await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
-      enterpriseId: value.enterpriseId, enterprise });
-    try { await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,optimization_result)
-      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`); }
-    catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已占用"); throw error; }
+    await saveOptimizationOperation(this.tx, enterprise, actorId, fingerprint, receipt);
     await this.original.audit(value);
   }
 }

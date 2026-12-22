@@ -1,6 +1,6 @@
 /** 仅写原监管事项的期限扩展；与case/event和原operations在同一租户锁事务提交。 */
 import type { MultimodalSqlTransaction } from "../../postgres";
-import { multimodalSql as sql } from "../../postgres-sql";
+import { multimodalInstantSql as sql } from "../../postgres-sql";
 import { MultimodalError } from "../../contracts";
 import { SupervisionTerms } from "./contracts";
 import type { SupervisionTermsRepository } from "./ports";

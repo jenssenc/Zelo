@@ -42,6 +42,11 @@ const operationsModules = ["access", "contracts", "enterprise-directory", "finan
 const operationsCaseModules = ["contracts", "http", "index", "postgres", "ports", "receipts", "service"].map(name => `reporting/operations-cases/${name}`);
 const governanceModules = ["contracts", "ports", "authority", "participant", "index"].map(name => `communications/governance-intake/${name}`);
 const checkpointExtensionModules = [
+  ...["forecast-bookings", "forecast-capacity-source", "forecast-numbers", "forecast-outcome", "forecast-postgres",
+    "forecast-railway", "forecast-rules", "forecast-service", "forecast-source-postgres", "forecast-sources",
+    "policy-intervention-postgres", "policy-operations", "policy-postgres", "postgres", "route-plan-contracts", "route-plan-ports",
+    "route-plan-postgres", "route-plan-prepare", "route-plan-service", "route-postgres", "route-preference-postgres",
+    "route-preference-service", "services"].map(name => `optimization/${name}`),
   "communications/customer/evaluation-client", "communications/customer/evaluation-contracts",
   "customer-profile/closure-impact", "customer-profile/transfer-reference",
   "customer-verification/client", "customer-verification/contracts", "customer-verification/postgres", "customer-verification/service",

@@ -128,15 +128,16 @@ test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, 
         assert.equal(observed.version, '0.2.0');
         console.log(JSON.stringify({schema, physicalSha256: observed.sha256, provider: selected ? origin.physicalProvider : 'installed-public-package'}));
       });
+      const tenantId = 'pg17-mm-repository', userId = 'pg17-mm-user';
+      const enterpriseId = crypto.randomUUID();
       await suite.test(schema + '：仓储 JSONB/布尔/非UTC读取、原号及缺审计回滚', async () => {
         const { createPostgresMultimodalRepository, multimodalSql, multimodalSqlArguments } = require('../dist/postgres.js');
         const { EnterpriseSchema } = require('../dist/enterprise-contracts.js');
-        const tenantId = 'pg17-mm-repository', userId = 'pg17-mm-user';
         const make = id => EnterpriseSchema.parse({ tenantId, id, legalName: '星川物流', creditCode: '91330100MA00000001',
           contactName: '林川', contactPhone: '18000000001', evidence: '仅本进程独占库的仓储回归输入', createdBy: userId,
           organizationId: null, state: 'submitted', revision: 1, reviewNote: null, reviewedBy: null, reviewedAt: null,
           administratorId: null, createdAt: '2026-12-19T00:00:00.000Z', updatedAt: '2026-12-19T00:00:00.000Z' });
-        const value = make(crypto.randomUUID());
+        const value = make(enterpriseId);
         await client.$transaction(async native => {
           const repository = createPostgresMultimodalRepository(native, tenantId, true);
           await repository.insert(value);
@@ -239,6 +240,44 @@ test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, 
         }, {isolationLevel: 'ReadCommitted'});
         assert.ok(queries.some(query => query.includes("CASE WHEN c.kind='demand'")));
         assert.ok(queries.some(query => query.includes('EXTRACT(YEAR FROM v.publish_at)') && query.includes('EXTRACT(MONTH FROM v.publish_at)')));
+      });
+      await suite.test(schema + '：带数据升级，核对内部索引、原企业和新版仓储', async () => {
+        const {multimodalStructure, readMultimodalPhysicalData} = require('../dist/data.js');
+        const {createPostgresMultimodalRepository} = require('../dist/postgres.js');
+        const {MULTIMODAL_MIGRATIONS} = require('../dist/migrations.js');
+        const tables = multimodalStructure();
+        assert.equal(tables.length, 200);
+        const names = new Set(tables.map(table => table.name));
+        for (const table of tables) {
+          for (const item of [table, ...table.columns, ...table.indexes, ...table.checks, ...table.foreignKeys]) {
+            assert.match(item.name, /^[A-Za-z_][A-Za-z0-9_]{0,62}$/);
+          }
+          for (const key of table.foreignKeys) {
+            assert.ok(names.has(key.targetTable), key.name);
+            assert.ok(table.indexes.some(index => key.columns.every((name, i) => index.columns[i] === name)), key.name);
+          }
+        }
+        const upgrade = fs.readFileSync(path.resolve(__dirname, '..', MULTIMODAL_MIGRATIONS[1].file), 'utf8');
+        query(database, 'BEGIN; SET LOCAL search_path TO "' + schema + '";\n' + upgrade + '\nCOMMIT;');
+        const observed = await readMultimodalPhysicalData(client);
+        assert.equal(observed?.version, '0.2.1');
+        assert.equal(observed.sha256, 'f1cb2939ad7bc6397702b6ada47632836c54cd45237b7dcb450c589536749f4c');
+        await client.$transaction(async native => {
+          await native.$executeRaw(sql(["SET LOCAL TIME ZONE 'Asia/Shanghai'"]));
+          const repo = createPostgresMultimodalRepository(native, tenantId, true);
+          assert.equal((await repo.find(enterpriseId)).createdBy, userId);
+          assert.equal((await repo.members(enterpriseId))[0].userId, userId);
+          const preference = {tenantId, enterpriseId, id: enterpriseId, revision: 1,
+            definition: {sort: 'earliest_arrival', weights: null, maxLegs: 4, bufferMinutes: 30},
+            confirmedAt: '2026-12-19T23:17:42.123Z', confirmedBy: userId, evidence: '本库原版本核对'};
+          await repo.routePreferences.save(preference, 0);
+          await repo.routePreferences.save({...preference, revision: 2}, 1);
+          assert.deepEqual(await repo.routePreferences.version(enterpriseId, 1), preference);
+          assert.equal((await repo.routePreferences.get(enterpriseId)).revision, 2);
+          assert.deepEqual(await repo.containerUsage.page(enterpriseId, {}), {rows: [], total: 0});
+          assert.deepEqual(await repo.deliveredUnpacking.list(crypto.randomUUID()), []);
+          assert.equal(await repo.costPeriods.records.latest(enterpriseId, crypto.randomUUID(), preference.confirmedAt), undefined);
+        });
       });
     }
   } catch (error) { failure = error; }

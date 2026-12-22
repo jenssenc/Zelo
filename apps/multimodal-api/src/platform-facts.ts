@@ -34,6 +34,10 @@ const specifications = {
   "integrations.carrier_webhook_results.storage.4": 2,
   "integrations.carrier_webhooks.source.1": 2,
   "integrations.carrier_webhooks.source.2": 2,
+  "accounts.staff_by_ids": 2,
+  "accounts.staff_match": 4,
+  "accounts.customers_by_ids": 2,
+  "accounts.organization": 2,
   "platform_host.1": 1,
   "platform_host.2": 1,
   "platform_host.3": 2,
@@ -71,10 +75,14 @@ const timeParameters: Partial<Record<ReadFact, readonly number[]>> = {
 function validate(fact: MultimodalPlatformFact, values: readonly unknown[]): asserts fact is ReadFact {
   if (!Object.hasOwn(specifications, fact)) throw new Error("未登记的平台读取接点");
   if (values.length !== specifications[fact as ReadFact]) throw unavailable();
-  if (fact === "events.by_ids" && (!Array.isArray(values[1]) || values[1].length > 1001
+  const accountsById = fact === "accounts.staff_by_ids" || fact === "accounts.customers_by_ids";
+  const list = accountsById || fact === "events.by_ids";
+  if (list && (!Array.isArray(values[1]) || !values[1].length || values[1].length > (accountsById ? 100 : 1001)
     || !values[1].every(id => typeof id === "string" && id.length > 0))) throw unavailable();
+  if (fact.startsWith("accounts.") && values.some((value, index) => !(accountsById && index === 1)
+    && (typeof value !== "string" || !value.trim()))) throw unavailable();
   for (let index = 0; index < values.length; index++) if (values[index] !== null && typeof values[index] === "object"
-    && !(fact === "events.by_ids" && index === 1)
+    && !(list && index === 1)
     && !(values[index] instanceof Date && (timeParameters[fact as ReadFact] ?? []).includes(index))) throw unavailable();
 }
 function restored<Result>(value: unknown): Result {
@@ -174,6 +182,16 @@ function readNativeFact<Result>(native: MultimodalSqlTransaction, fact: ReadFact
         FROM "automation_events" WHERE "tenantId"=${values[0]} AND id=${values[1]}`);
       case "integrations.carrier_webhooks.source.1": return native.$queryRaw<Result>(sql`SELECT * FROM "automation_events" WHERE "tenantId"=${values[0]} AND id=${values[1]}`);
       case "integrations.carrier_webhooks.source.2": return native.$queryRaw<Result>(sql`SELECT * FROM "automation_events" WHERE "tenantId"=${values[0]} AND id=${values[1]}`);
+      // 平台端按租户和业务已限定的账号集合投影，保持复读顺序稳定。
+      case "accounts.staff_by_ids": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "displayName", "isActive", "mustChangePassword", "isSaasAdmin"
+        FROM "User" WHERE "tenantId"=${values[0]} AND NOT "isSaasAdmin" AND "id" IN (${join(values[1] as string[])}) ORDER BY "id"`);
+      case "accounts.staff_match": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "displayName", "isActive", "mustChangePassword", "isSaasAdmin"
+        FROM "User" WHERE "tenantId"=${values[0]} AND "organizationId"=${values[1]} AND "account"=${values[2]} AND "displayName"=${values[3]}
+          AND "isActive" AND NOT "mustChangePassword" AND NOT "isSaasAdmin" AND NOT "isPlatformAdmin"`);
+      case "accounts.customers_by_ids": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "displayName", "account", "phone", "createdAt", "isActive", "mustChangePassword", "isSaasAdmin"
+        FROM "User" WHERE "tenantId"=${values[0]} AND NOT "isSaasAdmin" AND "id" IN (${join(values[1] as string[])}) ORDER BY "id"`);
+      case "accounts.organization": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "code", "name", "status"
+        FROM "OrganizationUnit" WHERE "tenantId"=${values[0]} AND "id"=${values[1]} AND "status"='enabled'`);
       case "platform_host.1": return native.$queryRaw<Result>(sql`SELECT code FROM "Tenant" WHERE id = ${values[0]} AND status::text = 'active'`);
       case "platform_host.2": return native.$queryRaw<Result>(sql`SELECT id, code, UPPER(status::text) AS status FROM "Tenant"
       WHERE code = ${values[0]} FOR SHARE`);

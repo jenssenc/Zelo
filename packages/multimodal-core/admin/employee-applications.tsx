@@ -64,9 +64,9 @@ type Values = {name?:string;phone?:string;email?:string;role?:Item["role"];evide
 type HistoryRow=z.infer<typeof StaffHistory>["rows"][number];
 function ApplicationHistory({record,review}:{record:Item;review:boolean}) {
   const [offset,setOffset]=useState(0), {request,queryKey}=useCoreRequest(),session=useCoreSession(),host=useCorePageHost();
-  const path=base(record.enterpriseId,review)+"/"+record.id+"/history";
+  const path=base(record.enterpriseId,review)+"/"+record.id;
   const allowed=session.isCurrent("multimodal") && host.canAccess("multimodal",permissions(review));
-  const query=useQuery({queryKey:[...queryKey,path,record.revision,offset],enabled:allowed,gcTime:0,retry:false,
+  const query=useQuery({queryKey:[...queryKey,path,"history",record.revision,offset],enabled:allowed,gcTime:0,retry:false,
     refetchOnMount:"always",meta:{liveRefresh:false},queryFn:async({signal})=>{
       const data=StaffHistory.parse(await request(path,{signal,params:{revision:record.revision,offset}}));
       if(!session.isCurrent("multimodal") || data.enterpriseId!==record.enterpriseId || data.requestId!==record.id

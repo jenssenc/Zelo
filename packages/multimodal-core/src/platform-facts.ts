@@ -33,6 +33,10 @@ export type MultimodalPlatformFact = "communications.delivery.platform.1" |
   "integrations.carrier_webhook_results.storage.4" |
   "integrations.carrier_webhooks.source.1" |
   "integrations.carrier_webhooks.source.2" |
+  "accounts.staff_by_ids" |
+  "accounts.staff_match" |
+  "accounts.customers_by_ids" |
+  "accounts.organization" |
   "platform_host.1" |
   "platform_host.2" |
   "platform_host.3" |

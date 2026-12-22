@@ -1,7 +1,7 @@
 /** 财务核准的独立原收据。原号、业务版本与审计在同一原事务中追加。 */
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
-import { multimodalSql as sql } from "../../postgres-sql";
+import { multimodalInstantSql as sql } from "../../postgres-sql";
 import { decodeMultimodalOperationIndex, MultimodalOperationStorage, saveMultimodalOperationIndex,
   type MultimodalOperationIndexRow } from "../../operation-index";
 import { SettlementId } from "../contracts";

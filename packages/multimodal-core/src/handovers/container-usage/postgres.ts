@@ -3,7 +3,7 @@ import { empty } from "@prisma/client/runtime/library";
 import { MultimodalError } from "../../contracts";
 import { EnterpriseSchema, Id, PlatformId, type Enterprise } from "../../enterprise-contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
-import { multimodalSql as sql } from "../../postgres-sql";
+import { multimodalInstantSql as sql } from "../../postgres-sql";
 import type { MultimodalOperationIndex, MultimodalOperationIndexInput } from "../../operation-index";
 import { ContainerUsageQuery, ContainerUsageReceipt, ContainerUsageSchema, type ContainerUsage } from "./contracts";
 import { matchesContainerUsageReceipt, type ContainerUsageRepository, type StoredContainerUsageReceipt } from "./ports";

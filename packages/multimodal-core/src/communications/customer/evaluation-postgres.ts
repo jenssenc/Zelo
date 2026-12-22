@@ -3,7 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { EnterpriseSchema, PlatformId, type Enterprise } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
-import { multimodalSql as sql } from "../../postgres-sql";
+import { multimodalInstantSql as sql } from "../../postgres-sql";
 import { decodeMultimodalOperationIndex, MultimodalOperationStorage, saveMultimodalOperationIndex,
   type MultimodalOperationIndexRow } from "../../operation-index";
 import { CustomerEvaluation, CustomerEvaluationHistoryQuery, CustomerEvaluationReceipt, SubmitCustomerEvaluation } from "./evaluation-contracts";

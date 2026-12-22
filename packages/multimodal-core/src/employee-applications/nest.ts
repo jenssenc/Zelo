@@ -39,17 +39,9 @@ export class StaffController {
   staffReviewList(@Query() input: unknown) {
     return invokeMultimodalHttp(this.principal, p => staffHandlers(this.service).staffReviewList(p, input));
   }
-  @Get(HTTP.staffHistory.path) @Header("Cache-Control","no-store")
-  staffHistory(@Param() params:unknown,@Query() query:unknown) {
-    return invokeMultimodalHttp(this.principal,p=>staffHandlers(this.service).staffHistory(p,params,query));
-  }
-  @Get(HTTP.staffReviewHistory.path) @Header("Cache-Control","no-store")
-  staffReviewHistory(@Param() params:unknown,@Query() query:unknown) {
-    return invokeMultimodalHttp(this.principal,p=>staffHandlers(this.service).staffReviewHistory(p,params,query));
-  }
   @Get(HTTP.staffDetail.path) @Header("Cache-Control","no-store")
-  staffDetail(@Param() params: unknown) {
-    return invokeMultimodalHttp(this.principal, p => staffHandlers(this.service).staffDetail(p, params));
+  staffDetail(@Param() params: unknown, @Query() query: unknown) {
+    return invokeMultimodalHttp(this.principal, p => staffHandlers(this.service).staffDetail(p, params, query));
   }
   @Post(HTTP.staffDecision.path) @HttpCode(200) @Header("Cache-Control","no-store")
   staffDecision(@Param() params: unknown, @Body() input: unknown) {
@@ -60,8 +52,8 @@ export class StaffController {
     return invokeMultimodalHttp(this.principal, p => staffHandlers(this.service).staffReceipt(p, params));
   }
   @Get(HTTP.staffReviewDetail.path) @Header("Cache-Control","no-store")
-  staffReviewDetail(@Param() params: unknown) {
-    return invokeMultimodalHttp(this.principal, p => staffHandlers(this.service).staffReviewDetail(p, params));
+  staffReviewDetail(@Param() params: unknown, @Query() query: unknown) {
+    return invokeMultimodalHttp(this.principal, p => staffHandlers(this.service).staffReviewDetail(p, params, query));
   }
   @Post(HTTP.staffReviewDecision.path) @HttpCode(200) @Header("Cache-Control","no-store")
   staffReviewDecision(@Param() params: unknown, @Body() input: unknown) {

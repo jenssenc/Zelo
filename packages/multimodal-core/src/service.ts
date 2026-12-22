@@ -6,7 +6,16 @@ import { StoredAdditionalChargeReceipt } from "./settlements/additional-charge-b
 import { createProcurementAcceptanceReader } from "./finance-procurement-receivable-source";
 import { createHash, randomUUID } from "node:crypto";
 import { createWorkspaceServices } from "./enterprise-workspace/service";
-import { createPlanEtaServices, type PlanEtaModuleServices } from "./optimization/eta-services";
+import { createOptimizationModuleServices, type OptimizationModuleServices } from "./optimization/services";
+import { createEnterpriseAccountServices, type EnterpriseAccountServices, type EnterpriseAccountContext } from "./employee-applications/assembly";
+import { linkStore } from "./portal/account-applications/link-store";
+import { createContainerUsageServices, type ContainerUsagePort } from "./handovers/container-usage/services";
+import { createDeliveredUnpackingServices, type DeliveredUnpackingPort } from "./handovers/delivered-unpacking/services";
+import { createCustomerProjectUsageSource, CustomerContainerUsageService } from "./handovers/container-usage/customer";
+import { createCostPeriodServices, type CostPeriodModuleServices } from "./settlements/cost-periods/services";
+import { createCostPeriodReportingSource } from "./settlements/cost-periods/reporting";
+import { createCustomerEvaluationServices, type CustomerEvaluationHost } from "./communications/customer/evaluation-services";
+import type { CustomerEvaluationService } from "./communications/customer/evaluation-service";
 import type { PlanEtaRepository, StoredPlanEtaReceipt } from "./optimization/eta-ports";
 import type { OptimizationPermission } from "./optimization/contracts";
 import { createMultimodalAttachmentParticipants } from "./attachments/participants";
@@ -188,6 +197,7 @@ import type { RefundFollowupRepository } from "./settlements/refund-followups/po
 
 export interface StoredReceipt extends Receipt { actorId: string; fingerprint: string }
 export interface EnterpriseAccess {
+  customerAvailable?(id: string): Promise<boolean>;
   /** 仅原执行器写入的当前认证主体，跨业务原事务参加者据此复权。 */
   principal?: CorePrincipal;
   tenantId: string; userId: string; organizationId: string | null;
@@ -331,6 +341,17 @@ export interface MultimodalRepository extends EnterpriseRepository {
   orders: OrdersRepository;
   transportPlans: TransportPlansRepository;
   waybills: WaybillsRepository;
+  optimization: import("./optimization/ports").OptimizationRepository;
+  routeSearches: import("./optimization/route-ports").RouteSearchRepository;
+  routePreferences: import("./optimization/route-preference-ports").RoutePreferenceRepository;
+  routePlans: import("./optimization/route-plan-ports").RoutePlanRepository;
+  capacityForecasts: import("./optimization/forecast-ports").CapacityForecastRepository;
+  forecastOriginals: import("./optimization/forecast-source-ports").ForecastOriginalRepository;
+  carrierPolicies: import("./optimization/policy-ports").CarrierPolicyRepository;
+  containerUsage: import("./handovers/container-usage/ports").ContainerUsageRepository;
+  deliveredUnpacking: import("./handovers/delivered-unpacking/ports").DeliveredUnpackingRepository;
+  costPeriods: { records: import("./settlements/cost-periods/ports").CostPeriodRepository;
+    operations: import("./settlements/cost-periods/ports").CostPeriodOperations };
   planEtas: PlanEtaRepository;
   transportEventDrafts: TransportEventDraftRepository;
   handovers: HandoversRepository;
@@ -363,11 +384,16 @@ export interface MultimodalAccess extends EnterpriseAccess, PlatformOperationsRe
   handoverPermissions: readonly HandoverPermission[];
   exceptionPermissions: readonly ExceptionPermission[];
   optimizationPermissions: readonly OptimizationPermission[];
+  policyPermissions: readonly import("./optimization/policy-contracts").PolicyPermission[];
 }
 export interface MultimodalExecution {
   run<T>(request: ExecutionRequest, work: (repository: MultimodalRepository, access: MultimodalAccess) => Promise<T>): Promise<T>;
 }
 
+export interface MultimodalBusinessHost {
+  accounts?: Omit<EnterpriseAccountContext, "execution" | "communications" | "directory" | "handovers">;
+  evaluations: CustomerEvaluationHost;
+}
 export class MultimodalService {
   private attachmentConnected = false;
   private attachmentApplication?: MultimodalAttachmentApplication<MultimodalSqlTransaction>;
@@ -450,7 +476,34 @@ export class MultimodalService {
   readonly customerSuggestionRewards: BenefitCustomerReadServices["customerSuggestionRewards"];
   readonly orders: MultimodalOrdersService;
   readonly enterpriseWorkspace: ReturnType<typeof createWorkspaceServices>["enterpriseWorkspace"];
-  readonly planEtas: PlanEtaModuleServices["planEtas"];
+  readonly containerUsage: ContainerUsagePort;
+  readonly deliveredUnpacking: DeliveredUnpackingPort;
+  readonly customerContainerUsage: CustomerContainerUsageService;
+  readonly costPeriods: CostPeriodModuleServices["costPeriods"];
+  private readonly accountServices?: EnterpriseAccountServices;
+  private readonly evaluationService?: CustomerEvaluationService;
+  private get accounts(): EnterpriseAccountServices {
+    if (!this.accountServices) throw new MultimodalError("state_conflict", "原开户与任职服务尚未装配");
+    return this.accountServices;
+  }
+  get customerEvaluations(): CustomerEvaluationService {
+    if (!this.evaluationService) throw new MultimodalError("state_conflict", "原交付评价服务尚未装配");
+    return this.evaluationService;
+  }
+  get accountApplications(): EnterpriseAccountServices["accountApplications"] { return this.accounts.accountApplications; }
+  get employeeHandoffs(): EnterpriseAccountServices["employeeHandoffs"] { return this.accounts.employeeHandoffs; }
+  get staffApplications(): EnterpriseAccountServices["staffApplications"] { return this.accounts.staffApplications; }
+  get enterpriseOrganization(): EnterpriseAccountServices["enterpriseOrganization"] { return this.accounts.enterpriseOrganization; }
+  get customerVerification(): EnterpriseAccountServices["customerVerification"] { return this.accounts.customerVerification; }
+  readonly optimization: OptimizationModuleServices["optimization"];
+  readonly carrierPolicies: OptimizationModuleServices["carrierPolicies"];
+  readonly routeSearches: OptimizationModuleServices["routeSearches"];
+  readonly routePlans: OptimizationModuleServices["routePlans"];
+  readonly routePreferences: OptimizationModuleServices["routePreferences"];
+  readonly planEtas: OptimizationModuleServices["planEtas"];
+  readonly capacityForecasts: OptimizationModuleServices["capacityForecasts"];
+  readonly capacityObservations: OptimizationModuleServices["capacityObservations"];
+
   readonly customerOrderTransport: CustomerOrderTransportService;
   readonly customerProjectTransport: CustomerProjectTransportService;
   readonly transportPlans: MultimodalTransportPlansService;
@@ -469,7 +522,8 @@ export class MultimodalService {
     if (!this.scheduledPublishingService) throw new MultimodalError("state_conflict", "原定时发布宿主未装配");
     return this.scheduledPublishingService;
   }
-  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices" | "scheduledPublishing" | "websiteBrandIn"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; createReportJobs?: (reporting: PublishingReportSources) => ReportJobs; governanceSubject?: GovernanceSubjectAuthority; invoiceSplitAfterIn?: InvoiceRequestSplitOptions["afterSplitIn"]; scheduledPublishing?: Pick<MultimodalScheduledPublishing<AutomationTransaction>, "confirm" | "cancel" | "read" | "forContent"> } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost) {
+  constructor(private readonly execution: MultimodalExecution, private readonly clock: () => Date = () => new Date(), communicationSources: CommunicationSources = {}, portalSources: Pick<PortalSources, "files" | "targets" | "prices" | "scheduledPublishing" | "websiteBrandIn"> = {}, publishingHost: { recipientContext?: PublishingRecipientAuthority; jobs?: ReportJobs; createReportJobs?: (reporting: PublishingReportSources) => ReportJobs; governanceSubject?: GovernanceSubjectAuthority; invoiceSplitAfterIn?: InvoiceRequestSplitOptions["afterSplitIn"]; scheduledPublishing?: Pick<MultimodalScheduledPublishing<AutomationTransaction>, "confirm" | "cancel" | "read" | "forContent"> } = {}, paymentHost?: PaymentManagementHost, carrierHost?: CarrierManagementHost, prepaidHost?: PrepaidFinalBasisHost, smsHost?: SmsDeliveryHost, knowledgeHost?: KnowledgeBindingHost,
+    businessHost?: MultimodalBusinessHost) {
     this.scheduledPublishingService = publishingHost.scheduledPublishing;
     this.paymentManagement = paymentHost ? createPaymentManagement(execution, () => this, paymentHost, clock) : undefined;
     this.portal = new MultimodalPortalService(execution, { ...createMultimodalPortalSources(() => this.portal), ...portalSources,
@@ -638,7 +692,18 @@ export class MultimodalService {
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
     this.invoices = new MultimodalInvoiceService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.invoices, clock,
       { disputeExposureIn: subdomains.statementDisputeParticipants.invoiceExposureIn });
-    this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), createMultimodalReportingSources(() => this), clock);
+    this.costPeriods = createCostPeriodServices({ execution, runner: settlementAuthority,
+      nativeIn: context => multimodalNative(financeContext(context.store, context.access).store),
+      async repositoriesIn(context) {
+        const { store, access } = financeContext(context.store, context.access);
+        return { store, native: multimodalNative(store), tenantId: access.tenantId, ...store.costPeriods };
+      }
+    }).costPeriods;
+    const reportingSources = createMultimodalReportingSources(() => this);
+    this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), {
+      ...reportingSources, costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.reference!,
+        nativeIn: (store, access) => multimodalNative(financeContext(store, access).store) })
+    }, clock);
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);
     const governance = createGovernanceSources({ operations: operationsSources, services: () => this, subject: publishingHost.governanceSubject,
@@ -646,7 +711,8 @@ export class MultimodalService {
         if (domain === "settlements") await settlementAuthority.authorize(await settlementAuthority.context(context.store, context.access, enterpriseId), "settlements:read");
         else await invoiceAuthority.authorize(await invoiceAuthority.context(context.store, context.access, enterpriseId), "invoices:read");
       } });
-    this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
+    this.directory = new MultimodalDirectoryService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock,
+      (store, tenant) => linkStore(multimodalNative(store as MultimodalRepository), tenant));
     const publishingReports = createReportingSubscriptionSources(this.reporting,
       context => ({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }));
     if (publishingHost.jobs && publishingHost.createReportJobs)
@@ -716,7 +782,16 @@ export class MultimodalService {
       } }
     }, clock);
     this.enterpriseWorkspace = createWorkspaceServices({ execution }).enterpriseWorkspace;
-    this.planEtas = createPlanEtaServices({ execution, orders: this.orders, plans: this.transportPlans, waybills: this.waybills, clock }).planEtas;
+    const optimization = createOptimizationModuleServices({ execution, clock,
+      original: { orders: this.orders, plans: this.transportPlans, waybills: this.waybills } });
+    this.optimization = optimization.optimization;
+    this.carrierPolicies = optimization.carrierPolicies;
+    this.routeSearches = optimization.routeSearches;
+    this.routePlans = optimization.routePlans;
+    this.routePreferences = optimization.routePreferences;
+    this.planEtas = optimization.planEtas;
+    this.capacityForecasts = optimization.capacityForecasts;
+    this.capacityObservations = optimization.capacityObservations;
     this.customerOrderTransport = new CustomerOrderTransportService(execution, this.orders, this.waybills.workflow);
     this.railwayRequests = createRailwayRequestsServices({ waybills: this.waybills }).railwayRequests;
     const transportEvents = createTransportEventDraftServices({ execution, waybills: this.waybills });
@@ -737,13 +812,24 @@ export class MultimodalService {
     // 箱货继续复用原交接权威；项目散货也须通过实际预留和场站装载门槛。
     this.containers.workflow.authority.dependencies.waybills = this.waybills.workflow;
     this.containers.workflow.authority.dependencies.projects = this.transportPlans.projects;
-    this.customerProjectTransport = new CustomerProjectTransportService(execution, this.orders, this.customerOrderTransport, this.containers.tracking);
+    this.containerUsage = createContainerUsageServices({ containerUsageExecution: execution, clock }).containerUsage;
+    this.deliveredUnpacking = createDeliveredUnpackingServices({ deliveredUnpackingExecution: execution, clock,
+      orders: this.orders, containerEvents: this.containers.workflow.dependencies.events! }).deliveredUnpacking;
     this.exceptions = createExceptionsServices({ execution, clock, dependencies: {
       orders: this.orders, waybills: this.waybills.workflow, transportPlans: this.transportPlans,
       originReturnCargo: createOriginReturnCargoParticipant(context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),
       reverseTransport: createReverseTransportArrangementsSource(() => this.exceptions.reverseArrangements),
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, exceptionCommunicationEvent(event)) }
     } }).exceptions;
+    this.customerContainerUsage = new CustomerContainerUsageService(execution, this.orders, this.exceptions);
+    this.customerProjectTransport = new CustomerProjectTransportService(execution, this.orders, this.customerOrderTransport,
+      this.containers.tracking, createCustomerProjectUsageSource(this.customerContainerUsage));
+    if (businessHost) {
+      this.evaluationService = createCustomerEvaluationServices({ execution, orders: this.orders, exceptions: this.exceptions,
+        host: businessHost.evaluations, clock }).customerEvaluations;
+      if (businessHost.accounts) this.accountServices = createEnterpriseAccountServices({ ...businessHost.accounts,
+        execution, communications: this.communications, directory: this.directory, handovers: () => this.handovers });
+    }
     this.exceptions.workflow.dependencies.claimFinance = claimParticipants.claimFinance;
     this.orders.workflow.dependencies.contractChanges = createTransportContractChangesSource(() => this.exceptions.changes);
     this.transportPlans.workflow.dependencies.reverseTransport = createReverseTransportPlanSource(() => this.exceptions.reversePlanSources,
@@ -791,6 +877,7 @@ export class MultimodalService {
     if (this.attachmentConnected) throw new MultimodalError("state_conflict", "原附件参加者不可重复登记");
     const visible = async (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => this.visible(store, await store.find(id), access);
     const participants = createMultimodalAttachmentParticipants({ contexts: input.contexts, files: input.files,
+      customerVerification: this.accountServices?.customerVerification.connectFiles(input.files),
       finance: { invoices: new InvoiceContextRunner(this.execution, visible, this.financeSources.invoices, this.clock),
         settlements: new SettlementContextRunner(this.execution, visible, this.financeSources.settlements, this.clock),
         business: this.financeSources.settlements.business!, customerBusiness: this.financeSources.settlements.customerBusiness!, contextIn: input.financeContextIn },

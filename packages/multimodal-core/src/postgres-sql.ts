@@ -3,6 +3,13 @@
  * ISO UTC 文本显式转 TIMESTAMP(3)，与既有快照一致；不改变 JSON、金额或业务权限。 */
 import { sqltag } from "@prisma/client/runtime/library";
 
+/** 002 的时间点列使用带时区的 PG 原生参数。嵌入基线 SQL 时先按 UTC 固定时间点。 */
+export const multimodalInstant = (date: Date) => sqltag(["CAST(", " AS TIMESTAMPTZ(3))"], date.toISOString());
+export const multimodalInstantSql: typeof sqltag = (strings, ...values) => {
+  const expanded = sqltag(strings, ...values);
+  return sqltag(expanded.strings, ...expanded.values.map(value => value instanceof Date ? multimodalInstant(value) : value));
+};
+
 export const multimodalSql: typeof sqltag = (strings, ...values) => {
   // join/嵌套 Sql 先由官方实现展开，避免 Date 藏在片段中而沿会话时区写入。
   const expanded = sqltag(strings, ...values);

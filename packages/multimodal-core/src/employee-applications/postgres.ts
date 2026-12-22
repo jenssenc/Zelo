@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { Enterprise } from "../enterprise-contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
-import { multimodalSql as sql } from "../postgres-sql";
+import { multimodalInstantSql as sql } from "../postgres-sql";
 import { findMultimodalOperationIndex, MultimodalOperationStorage, saveMultimodalOperationIndex } from "../operation-index";
 import { StaffRequest, type StaffQuery } from "./contracts";
 

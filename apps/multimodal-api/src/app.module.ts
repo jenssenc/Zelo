@@ -2,6 +2,8 @@
 import { Module, type DynamicModule, type ExecutionContext, type ModuleMetadata } from "@nestjs/common";
 import { APP_INTERCEPTOR, ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
+import { PlatformManagementService } from "@rental-os/platform-server/management";
+import { TENANT_OPERATOR_INVITATIONS_HTTP_APPLICATION, type PlatformTenantOperatorInvitationsService } from "@rental-os/platform-server/messaging";
 import { CoreDeploymentLockSchema, type CoreDeploymentLock, type CoreHttpRoute, type CoreOpenApiContribution, type PlatformOpenApiDocument } from "@rental-os/core-contracts";
 import { PlatformAuthGuard, PlatformAuthenticationRepository, PlatformServerModule, SecretBox, createPlatformOpenApi, type RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { createPlatformWebhooks, createWebhooksOpenApi, PlatformWebhooksModule, PLATFORM_WEBHOOKS, withWebhookGuard,
@@ -34,7 +36,18 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
     useFactory: (database: PlatformDatabaseClient, modules: ModuleRef) => composeMultimodalApplication(database, lock,
       () => modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }),
       () => modules.get(TenantIntegrationService, { strict: false }),
-      () => modules.get<WebhookHttpRuntime<PublicDatabaseTransaction>>(PLATFORM_WEBHOOKS, { strict: false }), clientAi, clientTasks?.routes) }], exports: [token] })
+      () => modules.get<WebhookHttpRuntime<PublicDatabaseTransaction>>(PLATFORM_WEBHOOKS, { strict: false }), clientAi, clientTasks?.routes, {
+        personnel: () => modules.get(PlatformManagementService, { strict: false }),
+        invitations: () => modules.get<PlatformTenantOperatorInvitationsService>(TENANT_OPERATOR_INVITATIONS_HTTP_APPLICATION, { strict: false }),
+        roleId: (tenantId, role) => {
+          const configured = modules.get(ConfigService, { strict: false }).get<string>("MULTIMODAL_STAFF_ROLE_IDS");
+          if (!configured) return;
+          const mapping = JSON.parse(configured);
+          if (!mapping || !Object.hasOwn(mapping, tenantId)) return;
+          const roles = mapping[tenantId];
+          if (roles && Object.hasOwn(roles, role) && typeof roles[role] === "string") return roles[role].trim() || undefined;
+        }
+      }) }], exports: [token] })
   class Dependencies {}
   const core = CoreHostModule.register({ imports: [Dependencies], inject: [token], useFactory: (value: Assembly) => value.application,
     permissions: { inject: [token, PlatformDatabaseClient], useFactory: (_value: Assembly, database: PlatformDatabaseClient) =>

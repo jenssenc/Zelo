@@ -1,6 +1,6 @@
 /** 原租户写锁内追加完整成本期间后继；唯一版本/前版约束保护不可变历史。 */
 import type { MultimodalSqlTransaction } from "../../postgres";
-import { multimodalSql as sql } from "../../postgres-sql";
+import { multimodalInstantSql as sql } from "../../postgres-sql";
 import { MultimodalError } from "../../contracts";
 import { SettlementId } from "../contracts";
 import { settlementConflict } from "../ledger";

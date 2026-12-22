@@ -2,7 +2,7 @@
 import type { z } from "zod";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
-import { multimodalSql as sql } from "../../postgres-sql";
+import { multimodalInstantSql as sql } from "../../postgres-sql";
 import { findMultimodalOperationIndex, MultimodalOperationStorage, saveMultimodalOperationIndex } from "../../operation-index";
 import { AccountRecord, type AccountQuery } from "./contracts";
 export interface IntakeRepository {

@@ -97,7 +97,7 @@ export const OperationReceiptLookup: z.ZodType<{ status: "recorded"; receipt: Op
 export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend"
   | "members:read" | "members:manage" | "parties:read" | "parties:manage" | "qualifications:read" | "qualifications:manage"
   | "accounts:read" | "accounts:manage" | "customer-members:read" | "customer-members:manage" | "operations:read" | "platform-operations:read"
-  | CarrierPermission | PaymentIntegrationPermission | TransportPermission | BillingPermission | ResourceSafetyPermission | CommunicationPermission | BenefitsPermission | OrderPermission | PlanPermission | WaybillPermission | HandoverPermission | SettlementPermission | InvoicePermission | ReportingPermission | ProfilePermission | PortalPermission | PublishingPermission | ExceptionPermission | OptimizationPermission;
+  | CarrierPermission | PaymentIntegrationPermission | TransportPermission | BillingPermission | ResourceSafetyPermission | CommunicationPermission | BenefitsPermission | OrderPermission | PlanPermission | WaybillPermission | HandoverPermission | SettlementPermission | InvoicePermission | ReportingPermission | ProfilePermission | PortalPermission | PublishingPermission | ExceptionPermission | OptimizationPermission | import("./optimization/policy-contracts").PolicyPermission;
 export class MultimodalError extends Error {
   constructor(readonly code: "denied" | "not_found" | "revision_conflict" | "state_conflict" | "operation_conflict", message: string) { super(message); }
 }
