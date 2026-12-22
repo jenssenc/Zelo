@@ -50,9 +50,7 @@ export function createCarrierServiceIdentityParticipants<Tx extends CarrierSourc
     : createCarrierServiceParticipants({ service, joinIn });
   // 原命令参加者尚未就绪，不在公共授权目录或HTTP中发布空执行器。
   const readOperations = new Set(["carrier.query", ...(logistics ? ["carrier.logistics.original", "carrier.logistics.outbound"] : [])]);
-  const fields = [...new Set([...service.operations.values()].filter(value => value.capability.kind === "query").flatMap(value => value.capability.fields))];
-  return { cores: [{ ...prepared.authority, operations: prepared.authority.operations.filter(value => readOperations.has(value.id))
-    .map(value => value.id === "carrier.query" ? { ...value, fields } : value),
+  return { cores: [{ ...prepared.authority, operations: prepared.authority.operations.filter(value => readOperations.has(value.id)),
     assertGrant: (tx, value) => serviceResult(() => prepared.authority.assertGrant(tx, value)),
     assertCurrent: (tx, principal, scope, target) => serviceResult(() => prepared.authority.assertCurrent(tx, principal, scope, target)) }],
     operations: prepared.operations.filter(value => readOperations.has(value.operation)).map(operation => ({ ...operation,

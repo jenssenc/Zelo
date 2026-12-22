@@ -89,6 +89,8 @@ Booking 原版本通过 `family: waybills` 的原操作号及内部准确版本�
 
 [participants.ts](participants.ts) 的服务身份原结果请求复用 `LogisticsResultRequest.shape.fields`，与普通请求共享正式字段枚举和数量上限。解析通过仍须当前及历史连接两次字段核权和原租约复权，字段数组不能自行取得读取权。
 
+在同一服务身份上按连接分别授权。订单、运输当前和历史查询使用 `carrier.query`，运输查询须包括 `window`。启用 `logistics.result.read` 时要给该连接的 `carrier.logistics.original` 授权 `result` 及所选原件字段。出站回查使用 `carrier.logistics.outbound` 的 `result`。每项授权独立核对，已有连接调整后须重新核实原身份范围。
+
 ## 中心装配接点
 
 1. 原 [carrier-management.ts](../../carrier-management.ts) 的 `createCarrierManagement` 在同一 `repositoriesIn` 上供给 `plans: store.transportPlans`、`waybills: store.waybills`、`handovers: store.handovers`、`containers: store.containers`，并保留 `orders`、`directory`、`native` 与 `tenantId`。关联范围沿同一 Native 的原索引有界读取，原 `get/version/operation` 复核内容，无须新增根宿主仓储方法。工厂继续核原事务实例和租户锁，仓储接口见 [ports.ts](ports.ts)。

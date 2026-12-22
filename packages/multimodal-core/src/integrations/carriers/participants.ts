@@ -28,20 +28,27 @@ export function createCarrierServiceParticipants<Native extends ServiceIdentityT
   joinIn(transaction: Native, tenantId: string, write: boolean): Promise<CarrierContext<Native>>;
 }): { authority: CoreServiceIdentityAuthority<Native>; operations: ServiceHttpOperation<Native>[] } {
   const { service } = options, exchange = new CarrierExchange(service);
-  const fields = [...new Set(["connection", "result", ...[...service.operations.values()].flatMap(item => item.capability.fields)])];
-  // 静态目录覆盖多项能力；实际连接和每次调用仍沿原64字段授权合同。
-  if (fields.length > 256) throw new Error("carrier_service_field_catalog_limit");
-  const operationIds = ["carrier.command", "carrier.query", "carrier.original"] as const;
+  // 运输原件有独立的 original_receipt 路由，不能借查询租约读取原件专有字段。
+  const capabilities = [...service.operations.values()].map(item => item.capability);
+  const queryFields = capabilities.filter(cap => cap.kind === "query" && cap.operation !== "logistics.result.read").flatMap(cap => cap.fields);
+  const commandFields = capabilities.filter(cap => cap.kind === "command").flatMap(cap => cap.fields);
+  const catalog = [
+    { id: "carrier.command", version: 1, fields: [...new Set(["connection", "result", ...commandFields])] },
+    { id: "carrier.query", version: 1, fields: [...new Set(queryFields)] },
+    { id: "carrier.original", version: 1, fields: ["result"] }
+  ];
+  const registered = (scope: Readonly<CoreServiceOperationScope>) => scope.coreId === "multimodal" && catalog.some(op =>
+    op.id === scope.operation && op.version === scope.version && scope.fields.every(field => op.fields.includes(field)));
   const assertCurrent = async (transaction: Native, principal: ServicePrincipal, scope: Readonly<CoreServiceOperationScope>, target: CoreServiceOperationTarget) => {
-    if (scope.coreId !== "multimodal" || scope.version !== 1 || !operationIds.includes(scope.operation as typeof operationIds[number]) || target.coreId !== scope.coreId || target.version !== scope.version
+    if (!registered(scope) || target.coreId !== scope.coreId || target.version !== scope.version
       || target.operation !== scope.operation || !target.objectId || target.fields.some(field => !scope.fields.includes(field)) || scope.objects.mode === "selected" && !scope.objects.ids.includes(target.objectId)) fail("denied", "未登记的承运商服务动作");
     const context = await joinContextIn(options.joinIn, transaction, principal.tenantId, target.purpose === "business" && scope.operation === "carrier.command"), connection = await context.store.carriers.connection(target.objectId!);
     if (!connection || connection.tenantId !== principal.tenantId || connection.serviceIdentityId !== principal.serviceId) return fail("denied", "当前连接不属于服务身份");
     await service.sources.assertServiceIn(context, principal, connection, scope, target);
   };
-  const authority: CoreServiceIdentityAuthority<Native> = { coreId: "multimodal", operations: operationIds.map(id => ({ id, version: 1, fields })),
+  const authority: CoreServiceIdentityAuthority<Native> = { coreId: "multimodal", operations: catalog,
     assertGrant: async (transaction, input) => {
-      if (input.scope.coreId !== "multimodal" || input.scope.version !== 1 || !operationIds.includes(input.scope.operation as typeof operationIds[number]) || input.scope.fields.some(field => !fields.includes(field))) fail("denied", "服务授权不在静态目录");
+      if (!registered(input.scope)) fail("denied", "服务授权不在静态目录");
       await service.sources.assertGrantIn(await joinContextIn(options.joinIn, transaction, input.tenantId, false), input);
     }, assertCurrent };
   const operations: ServiceHttpOperation<Native>[] = [

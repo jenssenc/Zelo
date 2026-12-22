@@ -12,6 +12,7 @@ import { z } from "zod";
 import { CarrierReceipt, CarrierBusinessOutcome, CarrierDomainScope, CarrierQueryResult } from "./integrations/carriers/contracts";
 import { MULTIMODAL_CARRIERS_SERVICE_HTTP } from "./integrations/carriers/participants";
 import { CARRIER_READ_CAPABILITIES, CARRIER_READ_INPUT_SCHEMAS } from "./integrations/carrier-sources/queries";
+import { LogisticsQuery } from "./integrations/carrier-logistics/contracts";
 import { PaymentIntegrationReceipt } from "./integrations/payments/contracts";
 import { MerchantVerificationReceipt, MerchantEvidenceReference, MerchantEvidenceReferences, MerchantEvidenceDownload } from "./integrations/merchant-verification/contracts";
 import { BusinessScopes, DateOnly } from "./directory-contracts";
@@ -250,8 +251,14 @@ export function createMultimodalServiceOpenApi<T extends { paths: Record<string,
     capability: route.body.shape.capability.extend({ id: z.literal(value.operation), version: z.literal(value.version) }),
     payload: CARRIER_READ_INPUT_SCHEMAS[value.operation]
   })));
+  for (const mode of ["current", "history"] as const) {
+    requests.push(coreOpenApiSchema(route.body.extend({
+      capability: route.body.shape.capability.extend({ id: z.literal(`logistics.${mode}.read`), version: z.literal(1) }),
+      payload: LogisticsQuery.extend({ mode: z.literal(mode) })
+    })));
+  }
   result.paths[route.path] = { post: { operationId: "multimodal.service.carrier.query.v1", tags: ["ServiceIdentity"],
-    summary: "查询本方合同、项目摘要和原办理结果", security: [{ bearerAuth: [] }], "x-audience": "service",
+    summary: "查询本方合同、项目摘要、订单结果和运输当前或历史记录", security: [{ bearerAuth: [] }], "x-audience": "service",
     description: "须使用原服务身份凭据及所选连接，逐对象、版本和字段复权；不授予企业写操作。",
     parameters: [{ name: "x-zelo-tenant", in: "header", required: true, schema: { type: "string", minLength: 1, maxLength: 191 } }],
     requestBody: { required: true, content: { "application/json": { schema: { oneOf: requests } } } },

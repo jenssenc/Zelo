@@ -61,7 +61,7 @@ export function createCarrierSources<Native extends CarrierSourceNative>(options
         if (!(await context.store.members(enterpriseId)).some(member => member.userId === row.ownerUserId && member.active)) continue;
         try { await identity.ownerIn(context, enterpriseId, row.ownerUserId); }
         catch (error) { if (error instanceof Error && "code" in error && error.code === "denied") continue; throw error; }
-        if (scopes.some(scope => !("source" in scope) && scope.coreId === "multimodal" && ["carrier.query", "carrier.original"].includes(scope.operation))) serviceIdentities.push({ id: row.id, name: row.name });
+        if (scopes.some(scope => !("source" in scope) && scope.coreId === "multimodal" && ["carrier.query", "carrier.original", "carrier.logistics.original"].includes(scope.operation))) serviceIdentities.push({ id: row.id, name: row.name });
       }
       return CarrierCatalog.parse({ capabilities: operations.map(value => ({ ...value.capability, title: value.title, available: true })), serviceIdentities,
         targets: [], credentials: [], callbackPolicies: [] });
