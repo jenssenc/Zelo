@@ -1,5 +1,6 @@
 /** 本人独立服务回执的当前结果与合同回链；业务确认、数量和原号仍由原订单客户端及服务决定。 */
 import { z } from "zod";
+import { customerEvaluationHistoryDestination } from "@rental-os/multimodal-core/client-service-evaluations";
 import { ClientError, type ClientLifetime, type ClientPageRequest, type ClientScope } from "@rental-os/platform-client-contracts";
 import type { createOrdersClientPort, OrdersClientOptions } from "@rental-os/multimodal-core/client-orders";
 
@@ -68,6 +69,8 @@ export function withCustomerServiceDelivery(factory: OrdersFactory): OrdersFacto
           return service ? { ...item, title: `${service.title} · 本次服务完成量` } : item;
         }), ...(value.state === "submitted" ? [] : [{ id: "service-response-time", title: value.state === "accepted" ? "原客户确认时间" : "原争议登记时间",
           detail: value.confirmedAt ?? "原记录未提供办理时间" }]),
+          ...(value.state === "accepted" && value.confirmedAt ? [{ id: "evaluate-service", title: "评价本次服务或查看原评价",
+            destination: customerEvaluationHistoryDestination({ kind: "service", orderId: order.id, deliveryId: value.id }) }] : []),
           { id: "service-original-order", title: "返回原服务合同与其他回执", destination: { routeId: orderRoute, params: { id: order.id } } }]
       };
     } };

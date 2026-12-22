@@ -10,7 +10,7 @@ import { createCustomerAftercareClientPort } from "./transport/customer-aftercar
 import { bookingWithCurrentActions } from "./transport/booking-continuation";
 import { exceptionsClientRoutes } from "./transport/exceptions";
 import { deliveryReceiptFileDestination } from "./transport/receipt-file";
-import { createCustomerBusinessPorts, type InvoiceClientFiles } from "./client-business";
+import { createCustomerBusinessRoutes, type InvoiceClientFiles } from "./client-business";
 import { createCustomerCommunicationClientRoutes } from "@rental-os/multimodal-core/client-communications";
 import { suggestionRewardDestination } from "@rental-os/multimodal-core/client-benefits";
 import { createCustomerMessagesConsumer } from "./messages/customer";
@@ -18,12 +18,6 @@ import { createMessagesPublishingAccess, createMessagesPublishingContribution } 
 import { createPortalClientPort } from "@rental-os/multimodal-core/client-portal";
 import { portalClientRoutes } from "./portal/client";
 import { createCustomerProfileAccess, createCustomerProfileContribution } from "./profile";
-import { createMultimodalFinanceRoutes } from "./finance/contribution";
-import { refundApplicationsClientRoutes } from "./finance/refund-applications";
-import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
-import { benefitReturnClientRoutes } from "./finance/benefit-returns";
-import { createStatementDisputeClientPort } from "@rental-os/multimodal-core/client-statement-disputes";
-import { statementDisputeClientRoutes } from "./finance/statement-disputes";
 import { createCustomerAttachmentAccess } from "./attachments/access";
 import type { CustomerAttachmentServices } from "./attachments/runtime";
 
@@ -31,28 +25,18 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   attachments?: CustomerAttachmentServices): ClientAccessPort {
   const customerMessages = createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http, { suggestionRewardDestination }), session),
     customerMessageRoutes = new Set(customerMessages.contribution.routes.map(route => route.id));
-  const profile = createCustomerProfileAccess(http, session), profileRoutes = new Set(createCustomerProfileContribution(http, session).routes.map(route => route.id));
+  const profileOptions = { verification: attachments?.verification };
+  const profile = createCustomerProfileAccess(http, session, profileOptions);
+  const profileRoutes = new Set(createCustomerProfileContribution(http, session, profileOptions).routes.map(route => route.id));
   const { orders, bookings } = createCustomerOrderFlowPorts(http);
   const tracking = createCustomerWaybillTrackingPort(http);
   const negotiation = createQuoteNegotiationClientPort(http);
-  const { settlements, refundApplications, prepaidBalances, benefits, benefitReturns, invoices, financeHub } = createCustomerBusinessPorts(http, files);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
   const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
   const booking = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: bookings.readReceipt });
-  const policies: Readonly<Record<string, Policy>> = {
+  const policies: Record<string, Policy> = {
     "transport-tracking": order(tracking.tracking),
     [CUSTOMER_PROJECT_TRACKING_ROUTE]: order(tracking.projectTracking),
-    "customer-finance": order(financeHub.load),
-    "finance-business": { read: settlements.business, actions: [], receipt: settlements.readSettlementReceipt },
-    "finance-statement": { read: settlements.statement, actions: ["confirm-statement", "dispute-statement"], receipt: settlements.readSettlementReceipt },
-    "finance-movement": { read: settlements.movement, actions: [], receipt: settlements.readSettlementReceipt },
-    "finance-transfer": { read: settlements.transfer, actions: ["submit-transfer"], receipt: settlements.readSettlementReceipt },
-    "finance-refund-draft": { read: settlements.refund, actions: ["create-refund-draft"], receipt: settlements.readSettlementReceipt },
-    "finance-benefits": { read: benefits.benefits, actions: ["claim-coupon", "exchange-points"], receipt: benefits.readBenefitsReceipt },
-    "finance-invoices": { read: invoices.business, actions: [], receipt: invoices.readReceipt },
-    "finance-invoice": { read: invoices.book, actions: files ? ["download-original"] : [], receipt: invoices.readReceipt },
-    "finance-invoice-request": { read: invoices.request, actions: [], receipt: invoices.readReceipt },
-    "finance-invoice-submit": { read: invoices.submit, actions: ["submit-invoice"], receipt: invoices.readReceipt },
     "transport-demands": order(orders.demands), "transport-quotes": order(orders.quotes), "transport-orders": order(orders.orders),
     "transport-recurring": order(orders.recurring),
     "transport-project": order(orders.project),
@@ -77,15 +61,14 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   };
   const messages = createMessagesPublishingAccess(http, session), messageRoutes = new Set(createMessagesPublishingContribution(http).routes.map(route => route.id));
   const portal = createPortalClientPort(http);
-  for (const route of portalClientRoutes(portal)) (policies as Record<string, Policy>)[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
-  // 动作与原收据沿实际财务贡献，避免字段装配和已登记动作在两张手写表中漂移。
-  for (const route of [...createMultimodalFinanceRoutes({ ...settlements, ...benefits }, invoices), ...refundApplicationsClientRoutes(refundApplications), ...prepaidBalancesClientRoutes(prepaidBalances), ...benefitReturnClientRoutes(benefitReturns.benefitReturns), ...statementDisputeClientRoutes(createStatementDisputeClientPort(http))]) (policies as Record<string, Policy>)[route.id] = {
+  for (const route of portalClientRoutes(portal)) policies[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
+  for (const route of createCustomerBusinessRoutes(http, files)) policies[route.id] = {
     read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: (reference, scope, life) => {
       const action = route.actions?.find(value => value.id === reference.actionId); if (!action) throw new ClientError("denied");
       return action.readReceipt(reference, scope, life);
     } };
   const exceptions = createCustomerAftercareClientPort(http, attachments ? { deliveryReceiptFileDestination } : {});
-  for (const route of exceptionsClientRoutes(exceptions)) (policies as Record<string, Policy>)[route.id] = {
+  for (const route of exceptionsClientRoutes(exceptions)) policies[route.id] = {
     read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: exceptions.readReceipt
   };
   const attachmentAccess = attachments && createCustomerAttachmentAccess(attachments, (routeId, request, scope, life) => {

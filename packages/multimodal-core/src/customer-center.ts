@@ -3,6 +3,9 @@ import { ClientError, type ClientItem, type ClientRoute, type ClientScope } from
 import type { OrdersClientRequest } from "./orders/client";
 import { CustomerOrdersPage, type CustomerOrderSchema } from "./orders/projections";
 import { EXCEPTIONS_CLIENT_ROUTES } from "./exceptions/client";
+import { customerContainerUsageOrderItem } from "./handovers/container-usage/customer-client";
+export { customerContainerUsageClientRoutes } from "./handovers/container-usage/customer-client";
+export { deliveredUnpackingClientRoutes, deliveredUnpackingDestination } from "./handovers/delivered-unpacking/client";
 import { isCustomerTransportTaskPath } from "./orders/customer-transport/task-contracts";
 import { readRelationshipRecords, relationships } from "./portal/account-applications/organization-client";
 import { RelationshipRecordsQuery } from "./portal/account-applications/organization-contracts";
@@ -22,6 +25,8 @@ export function customerOrderItems(order: ReturnType<typeof CustomerOrderSchema.
     { id: "transport-exceptions", title: "办理本合同签收与异常", destination: { routeId: EXCEPTIONS_CLIENT_ROUTES.workspace, params: { id: order.id } } },
     { id: "transport-fulfillment", title: "查看本合同履约数量", destination: { routeId: EXCEPTIONS_CLIENT_ROUTES.fulfillment, params: { id: order.id } } }
   );
+  const usage = customerContainerUsageOrderItem(order);
+  if (usage) items.push(usage);
   return items;
 }
 
@@ -87,6 +92,10 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
   if (path.startsWith("/my/transport/")) return true;
   const id = "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}",
     customer = `/enterprises/${id}/customers/${id}`;
+  const evaluations = method === "get"
+    ? ["service-evaluation-preparation", "service-evaluations", `service-evaluations/${id}`, `service-evaluation-operations/${id}`]
+    : ["service-evaluations"];
+  if (evaluations.some(suffix => new RegExp(`^/my/${suffix}$`, "u").test(path))) return true;
   const messages = method === "get" ? ["inbox", `inbox/${id}`, `inbox/${id}/work-items`, "subscriptions", "support", `support/${id}`, "support-subjects", "support-subject", `(?:inbox|subscription|support)-operations/${id}`, "report-subscriptions", "report-subscription-catalog", `report-subscriptions/${id}`, "report-subscription-controls", `report-subscription-controls/${id}`, `report-subscriptions/${id}/deliveries`, "news-subscription", "news-subscription-control", `publishing-operations/${id}`]
     : ["inbox/state", "subscriptions", "support", `support/${id}/responses`, "report-subscription-drafts", `report-subscriptions/${id}/actions`, "news-subscription"];
   if (messages.some(suffix => new RegExp(`^/my/messages/${suffix}$`, "u").test(path))) return true;
@@ -96,7 +105,7 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
   const reads = ["finance", `finance/statements/${id}(?:/export)?`, `finance/movements/${id}`, `finance/operations/${id}`, `finance/payments/${id}`,
     "finance/prepaid-balances", "finance/prepaid-balances/surplus", `finance/prepaid-balances/operations/${id}`, `finance/prepaid-balances/records/${id}(?:/history)?`,
     "finance/refund-applications", `finance/refund-applications/drafts/${id}`, `finance/refund-applications/operations/${id}`, `finance/refund-applications/${id}`,
-    "invoices", "invoices/options", `invoices/(?:requests|books)/${id}`, `invoices/books/${id}/files/[A-Za-z0-9._~%-]+`, `invoices/operations/${id}`,
+    "invoices", "invoices/options", `invoices/(?:requests|books)/${id}`, `invoices/requests/${id}/split`, `invoices/books/${id}/files/[A-Za-z0-9._~%-]+`, `invoices/operations/${id}`,
     "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`, `benefits/reservations/${id}/returns`];
   const writes = ["finance/(?:transfers|refund-drafts|payments)", `finance/payments/${id}/confirmation`, `finance/statements/${id}/(?:confirmation|dispute)`,
     "finance/prepaid-balances", "finance/prepaid-balances/refund-drafts", `finance/prepaid-balances/${id}/(?:confirm|cancel)`,

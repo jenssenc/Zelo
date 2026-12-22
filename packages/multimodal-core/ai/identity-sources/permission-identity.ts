@@ -13,7 +13,7 @@ import { readPermissionRelation } from "./permission-relations";
 
 export interface PermissionIdentityBinding<Tx extends PlatformCoreTransaction> extends IdentitySourceBinding<Tx> {
   maxMemberRows: number;
-  /** 必须是原公共实例；目标只读用显式MySQL正式出口，不带根连接或调用listUsers。 */
+  /** 必须是原公共实例；只经原 PostgreSQL 事务读取目标账号，不带根连接或调用listUsers。 */
   identities: Pick<PlatformIdentityRepository, "findUserByIdInPostgresTransaction" | "assertTenantManagementPermission">;
   principals: Pick<PlatformPrincipalAuthority<Tx>, "current" | "lockRead">;
 }

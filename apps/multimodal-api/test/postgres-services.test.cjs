@@ -197,6 +197,38 @@ async function applicationFlow({service, business, customer, administrator, othe
   return {applicationNo, revision: approval.value.revision};
 }
 
+async function customerProfileFlow({service, customer, other, writes}, enterpriseId, partyId) {
+  const profile = service.customerProfile, verification = service.customerVerification;
+  const mine = work => customer.run(() => work(customer.principal));
+  const before = await mine(p => profile.account(p));
+  assert.equal(before.businessContact.canEdit, true);
+  const change = {operationId: id(), expectedRevision: String(before.businessContact.revision),
+    changes: {businessContact: {nickname: '本库收货联系人', businessEmail: 'contact@example.invalid'}}};
+  const saved = await mine(p => profile.saveAccountProfile(p, change));
+  const afterSave = writes();
+  assert.deepEqual(await mine(p => profile.saveAccountProfile(p, change)), saved);
+  assert.deepEqual(await mine(p => profile.originalReceipt(p, change.operationId, 'account')), {status: 'recorded', receipt: saved});
+  await assert.rejects(other.run(() => profile.originalReceipt(other.principal, change.operationId, 'account')), error => error.code === 'denied');
+  await assert.rejects(mine(p => profile.saveAccountProfile(p, {...change, operationId: id()})), error => error.code === 'revision_conflict');
+  const updated = await mine(p => profile.account(p));
+  assert.equal(updated.businessContact.revision, before.businessContact.revision + 1);
+  assert.equal(updated.businessContact.nickname, change.changes.businessContact.nickname);
+  assert.deepEqual(updated.fields, before.fields);
+
+  // 本套件未配置对象存储。核准开户只赋予本人查询资格，不能代替认证或文件版本持有。
+  const {rows} = await mine(p => verification.mine(p));
+  assert.equal(rows.length, 1);
+  const subject = rows[0];
+  assert.deepEqual([subject.enterpriseId, subject.partyId, subject.kind], [enterpriseId, partyId, 'individual']);
+  assert.deepEqual([subject.latest, subject.fileReady, subject.canSubmit], [null, false, false]);
+  assert.deepEqual((await other.run(() => verification.mine(other.principal))).rows, []);
+  const command = {operationId: id(), enterpriseId, partyId, partyRevision: subject.partyRevision, expectedRevision: 0,
+    documents: [{kind: 'personal_identity', fileId: 'file_' + crypto.randomBytes(16).toString('hex')}]};
+  await assert.rejects(mine(p => verification.submit(p, command)), error => error.code === 'state_conflict');
+  assert.equal((await mine(p => verification.lookup(p, command.operationId, false))).status, 'unavailable');
+  assert.equal(writes(), afterSave);
+}
+
 async function businessFlow(input) {
   const {client, service, business, customer, other, administrator, saas, create, admission, tenant, businessRole, businessPermissions, queries, writes, step} = input;
   const call = work => business.run(work), customerCall = work => customer.run(work), adminCall = work => administrator.run(work);
@@ -231,6 +263,8 @@ async function businessFlow(input) {
     const progress = await customerCall(() => accounts.applicant.progress(customer.principal, mine.rows[0].operationId));
     assert.deepEqual(progress.customerOpening, {state: 'current', role: 'administrator'});
   });
+  await step('本人业务资料防重及旧版本拒写、认证主体隔离及缺文件服务拒绝',
+    () => customerProfileFlow(input, enterpriseId, party.party.id));
   const qualification = await call(() => service.directory.saveQualification(business.principal, enterpriseId, {operationId: id(), expectedRevision: 0, partyId: null,
     category: 'business-license', title: '仅本库主体及 road 范围输入', certificateNumber: 'PG-MM-TEST', issuer: '本库测试输入', scopes: ['road'], validFrom: '2020-01-01', validUntil: null, validityNote: evidence, evidence}));
   await call(() => service.directory.verifyQualification(business.principal, enterpriseId, qualification.qualification.id, {operationId: id(), expectedRevision: qualification.qualification.revision, decision: 'verify', evidence}));

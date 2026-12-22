@@ -121,6 +121,7 @@ export function isInlineFormRoute(shortRouteId: string, actionCount: number, ite
     shortRouteId.endsWith("-reopen") ||
     shortRouteId === "message-news-subscriptions" ||
     shortRouteId === "portal-preferences" ||
+    shortRouteId === "profile-customer-certify" ||
     shortRouteId === "portal-application" ||
     shortRouteId === "transport-booking-request" ||
     shortRouteId === "transport-demand-addresses" ||
@@ -180,7 +181,7 @@ function formatProfileStatus(raw: string | undefined): string | undefined {
   return raw;
 }
 
-function ProfileAccountView({ items }: { items: ClientItem[] }) {
+function ProfileAccountView({ items, busy, onNavigate }: Pick<ShipperViewRenderProps, "items" | "busy" | "onNavigate">) {
   const basicFields = items.filter(i => PROFILE_BASIC_IDS.has(i.id));
   const identityNote = items.find(i => i.id === "identity");
   const capabilities = items.filter(i => PROFILE_SECURITY_IDS.has(i.id));
@@ -250,10 +251,13 @@ function ProfileAccountView({ items }: { items: ClientItem[] }) {
       {others.length > 0 && (
         <section className="mm-ws-section-card">
           <dl className="mm-ws-kv-grid">
-            {others.map(item => (
-              <div key={item.id} className="mm-ws-kv-cell">
-                <dt className="mm-ws-kv-label">{item.title}</dt>
-                <dd className="mm-ws-kv-value">{item.detail || "—"}</dd>
+            {others.map(({ id, title, destination, detail }) => (
+              <div key={id} className="mm-ws-kv-cell">
+                <dt className="mm-ws-kv-label">{title}</dt>
+                <dd className="mm-ws-kv-value">{destination
+                  ? <Button type="button" size="sm" variant="secondary" aria-label={title} disabled={busy}
+                      onClick={() => onNavigate(destination)}>进入办理 <ChevronRight size={14} /></Button>
+                  : detail || "—"}</dd>
               </div>
             ))}
           </dl>
@@ -1095,7 +1099,7 @@ export function ShipperRouteBody({
   inlineFormMode = false,
 }: ShipperViewRenderProps & { inlineFormMode?: boolean }) {
   if (shortRouteId === "profile-account" || shortRouteId === "profile-account-edit") {
-    return <ProfileAccountView items={items} />;
+    return <ProfileAccountView items={items} busy={busy} onNavigate={onNavigate} />;
   }
   if (shortRouteId === "customer-communications-subscriptions") {
     return (

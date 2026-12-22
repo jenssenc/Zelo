@@ -5,7 +5,7 @@ import { CustomerWebsite } from "@rental-os/platform-client-web/customer";
 import type { ClientShellProps } from "@rental-os/platform-client-web/customer";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createQuoteNegotiationClientPort } from "@rental-os/multimodal-core/client-quote-negotiation";
-import { customerOrderItems } from "@rental-os/multimodal-core/client-customer";
+import { customerOrderItems, deliveredUnpackingDestination } from "@rental-os/multimodal-core/client-customer";
 import { createCustomerOrderFlowPorts, withCustomerOrderFlowResults } from "./transport/customer-order-flow";
 import { createCustomerWaybillTrackingPort, customerWaybillTrackingDestination } from "./transport/waybill-tracking";
 import { transportTrackingClientRoutes } from "./transport/tracking";
@@ -16,15 +16,9 @@ import { bookingClientRoutes } from "./transport/bookings";
 import { createCustomerAftercareClientPort, withCustomerAftercareResults } from "./transport/customer-aftercare";
 import { exceptionsClientRoutes } from "./transport/exceptions";
 import { deliveryReceiptFileDestination } from "./transport/receipt-file";
-import { createMultimodalFinanceRoutes } from "./finance/contribution";
-import { refundApplicationsClientRoutes } from "./finance/refund-applications";
-import { prepaidBalancesClientRoutes } from "./finance/prepaid-balances";
-import { benefitReturnClientRoutes } from "./finance/benefit-returns";
-import { statementDisputeClientRoutes } from "./finance/statement-disputes";
-import { createStatementDisputeClientPort } from "@rental-os/multimodal-core/client-statement-disputes";
-import { createInvoiceRequestSplitClientPort } from "@rental-os/multimodal-core/client-invoice-splits";
-import { invoiceRequestSplitClientRoutes } from "./finance/invoice-splits";
-import { createCustomerBusinessPorts, namespaceMultimodalWebsite, type InvoiceClientFiles } from "./client-business";
+import { customerEvaluationHistoryDestination } from "@rental-os/multimodal-core/client-service-evaluations";
+import { withCustomerEvaluationFields, withCustomerEvaluationResult } from "./messages/service-evaluation";
+import { createCustomerBusinessRoutes, namespaceMultimodalWebsite, type InvoiceClientFiles } from "./client-business";
 import { ATTACHMENT_CLIENT_ROUTES, attachmentClientRoutes } from "./attachments/routes";
 import { createCustomerAttachmentSlots } from "./attachments/assembly";
 import type { CustomerAttachmentServices } from "./attachments/runtime";
@@ -49,12 +43,7 @@ import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
 /** HTTP由真实宿主按会话及Core范围提供，客户端只消费已登记的订单动作。 */
 export function createMultimodalCustomerContribution(http: OrdersClientRequest, session: ClientSessionPort, files?: InvoiceClientFiles, attachments?: CustomerAttachmentServices): ClientContribution {
-  const business = createCustomerBusinessPorts(http, files), { orders, bookings } = createCustomerOrderFlowPorts(http, { orderItems: customerOrderItems }), invoiceSplits = createInvoiceRequestSplitClientPort(http);
-  const financeRoutes = [...createMultimodalFinanceRoutes({ ...business.settlements, ...business.benefits }, { ...business.invoices, request: invoiceSplits.withRequestSplitEntry(business.invoices.request) }),
-    ...invoiceRequestSplitClientRoutes(invoiceSplits.family),
-    ...refundApplicationsClientRoutes(business.refundApplications), ...prepaidBalancesClientRoutes(business.prepaidBalances),
-    ...statementDisputeClientRoutes(createStatementDisputeClientPort(http)), ...benefitReturnClientRoutes(business.benefitReturns.benefitReturns)]
-    .map(route => files || route.id !== "finance-invoice" ? route : { ...route, actions: [] });
+  const { orders, bookings } = createCustomerOrderFlowPorts(http, { orderItems: customerOrderItems });
   const supportNavigation: CustomerSupportNavigation = {
     suggestionRewardDestination,
     statementDestination: ({ enterpriseId, customerId, id }) => ({ routeId: "finance-statement", params: { enterpriseId, customerId, id } })
@@ -69,12 +58,14 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     ...createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http, supportNavigation), session).contribution.routes,
     ...createMessagesPublishingContribution(http).routes,
     ...portalClientRoutes(createPortalClientPort(http)),
-    ...createCustomerProfileContribution(http, session).routes,
+    ...createCustomerProfileContribution(http, session, { verification: attachments?.verification }).routes,
     ...(attachments ? attachmentClientRoutes(attachments, attachments.bridge) : []),
     ...transportClientRoutes({ ...orders, quote: withQuoteNegotiationEntry(orders.quote) }), quoteNegotiationClientRoute(createQuoteNegotiationClientPort(http)),
     ...transportTrackingClientRoutes(createCustomerWaybillTrackingPort(http)), ...bookingClientRoutes(bookings),
     ...exceptionsClientRoutes(createCustomerDeliveryProgressPort(http, createCustomerAftercareClientPort, TRANSPORT_CLIENT_ROUTES.order,
-      attachments ? { deliveryReceiptFileDestination } : {})), business.financeHub, ...financeRoutes
+      { evaluationHistory: customerEvaluationHistoryDestination, unpacking: deliveredUnpackingDestination,
+        ...(attachments ? { deliveryReceiptFileDestination } : {}) })),
+    ...createCustomerBusinessRoutes(http, files)
   ] };
 }
 export function createMultimodalWebsite(input: {
@@ -108,7 +99,8 @@ export function createMultimodalWebsite(input: {
   }
   if (input.transportTasks) renderPageSupplement = withCustomerTransportTaskPanel(input.transportTasks, renderPageSupplement, input.projectTransportTasks, input.projectExplanationTasks);
   const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots,
-    renderActionField: withCustomerDeliveryActualField(attachmentSlots.renderActionField), renderPageSupplement };
+    renderActionField: withCustomerEvaluationFields(withCustomerDeliveryActualField(attachmentSlots.renderActionField)),
+    renderPageSupplement: withCustomerEvaluationResult(renderPageSupplement) };
   const ClientCenter = () => {
     const channel = useWebsiteChannel();
     return <CustomerWebsite view={view} brand={{ name: channel.brandName + " · 货主中心" }} initialLocale="zh-CN" {...slots} />;
