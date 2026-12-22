@@ -348,24 +348,22 @@ export function postgresCheckShape(clause: string): string | undefined {
   if (clause.length > 32_768) return;
   let text = clause.trim();
   if (/^CHECK\s*\(/i.test(text) && text.endsWith(")")) text = text.slice(text.indexOf("(") + 1, -1).trim();
-  // 先将 PG 显式数值转换字面量（如 '9223372036854775807'::bigint）还原为数字字面量
-  text = text.replace(/'([+-]?\d+)'::(?:bigint|integer|smallint|numeric|int[248]?)\b/gi, "$1");
-  // 剥离 PostgreSQL 显式类型转换 ::text / ::character varying / ::bigint / ::text[] 等
-  text = text.replace(/::(?:character\s+varying|double\s+precision|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|[a-z_][a-z0-9_]*|"[^"]+")(?:\(\d+(?:,\d+)?\))?(?:\[\])?/gi, "");
-  // 统一把 pg_get_constraintdef 产生的 = ANY (ARRAY[...]) / <> ALL (ARRAY[...]) 还原为 IN / NOT IN（严格成对匹配括号）
-  text = text.replace(/=\s*ANY\s*\(\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)\s*\)/gi, "IN ($1)");
-  text = text.replace(/=\s*ANY\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)/gi, "IN ($1)");
-  text = text.replace(/<>\s*ALL\s*\(\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)\s*\)/gi, "NOT IN ($1)");
-  text = text.replace(/<>\s*ALL\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)/gi, "NOT IN ($1)");
-  // 将数字字符串字面量在比较语境下对齐
-  text = text.replace(/(<=|>=|<|>|=)\s*'([+-]?\d+)'/g, "$1 $2");
-  // 将双引号简单标识符去引号，并把 BETWEEN a AND b 展开为 (x >= a AND x <= b)
+  // 先识别完整字符串和带引号的列名。只在词元边界处理 PG 输出的类型转换和数组比较，
+  // 避免把业务值中的 ::text、= ANY (...) 或右方括号改成 SQL 语法。
+  const cast = /::(?:character\s+varying|double\s+precision|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|[a-z_][a-z0-9_]*|"(?:""|[^"])+")(?:\(\d+(?:,\d+)?\))?(?:\[\])?/iy;
+  const numericCast = /::(?:bigint|integer|smallint|numeric|int[248]?)\b/iy;
   type Tok = { kind: "id" | "str" | "num" | "op" | "kw" | "sym"; val: string };
   const rawTokens: Tok[] = [];
-  const pat = /\s+|"((?:""|[^"])+)"|'((?:''|[^'])*)'|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[(),=<>+\-*/%~]|[A-Za-z_][A-Za-z0-9_]*/gy;
+  const pat = /\s+|"((?:""|[^"])+)"|'((?:''|[^'])*)'|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[()\[\],=<>+\-*/%~]|[A-Za-z_][A-Za-z0-9_]*/gy;
   let pos = 0;
-  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE", "CAST", "AS", "DISTINCT", "FROM"]);
+  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE", "CAST", "AS", "DISTINCT", "FROM", "ANY", "ALL", "ARRAY"]);
   while (pos < text.length) {
+    if (text.startsWith("::", pos)) {
+      cast.lastIndex = pos;
+      if (!cast.test(text)) return;
+      pos = cast.lastIndex;
+      continue;
+    }
     pat.lastIndex = pos;
     const m = pat.exec(text);
     if (!m) return undefined;
@@ -373,11 +371,17 @@ export function postgresCheckShape(clause: string): string | undefined {
     const tok = m[0];
     if (/^\s+$/.test(tok)) continue;
     if (m[1] !== undefined) rawTokens.push({ kind: "id", val: m[1].replace(/""/g, '"') });
-    else if (m[2] !== undefined) rawTokens.push({ kind: "str", val: m[2].replace(/''/g, "'") });
-    else if (/^[0-9]/.test(tok)) rawTokens.push({ kind: "num", val: tok });
+    else if (m[2] !== undefined) {
+      // 只有明确的数值转换才还原为数字，文本比较中的 '+1' 和 '1' 仍是不同的值。
+      numericCast.lastIndex = pos;
+      if (/^[+-]?\d+$/.test(m[2]) && numericCast.test(text)) {
+        if (m[2].startsWith("-")) rawTokens.push({ kind: "op", val: "-" });
+        rawTokens.push({ kind: "num", val: m[2].replace(/^[+-]/, "") });
+      } else rawTokens.push({ kind: "str", val: m[2].replace(/''/g, "'") });
+    } else if (/^[0-9]/.test(tok)) rawTokens.push({ kind: "num", val: tok });
     else if (/^(?:>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[=<>+\-*/%~])$/.test(tok)) {
       rawTokens.push({ kind: "op", val: tok === "!=" ? "<>" : tok });
-    } else if (/^[(),]$/.test(tok)) rawTokens.push({ kind: "sym", val: tok });
+    } else if ("(),[]".includes(tok)) rawTokens.push({ kind: "sym", val: tok });
     else {
       const up = tok.toUpperCase();
       rawTokens.push(KWS.has(up) ? { kind: "kw", val: up } : { kind: "id", val: tok.toLowerCase() });
@@ -387,6 +391,11 @@ export function postgresCheckShape(clause: string): string | undefined {
   type Node = string | Node[];
   const peek = () => rawTokens[idx];
   const take = () => rawTokens[idx++];
+  const consume = (kind: Tok["kind"], val: string) => {
+    if (peek()?.kind !== kind || peek().val !== val) return false;
+    idx++;
+    return true;
+  };
   const flatten = (op: string, list: Node[]): Node => {
     const flat: Node[] = [];
     for (const item of list) {
@@ -435,20 +444,24 @@ export function postgresCheckShape(clause: string): string | undefined {
       const hi = parseConcat();
       return flatten("AND", [[">=", left, lo], ["<=", left, hi]]);
     }
-    if (next.kind === "kw" && (next.val === "IN" || next.val === "NOT")) {
-      const negated = next.val === "NOT";
-      if (negated) {
-        if (rawTokens[idx + 1]?.kind !== "kw" || rawTokens[idx + 1]?.val !== "IN") return left;
-        take();
+    const quantifier = rawTokens[idx + 1];
+    const arrayComparison = next.kind === "op" && quantifier?.kind === "kw"
+      && ((next.val === "=" && quantifier.val === "ANY") || (next.val === "<>" && quantifier.val === "ALL"));
+    if (arrayComparison || (next.kind === "kw" && (next.val === "IN" || next.val === "NOT"))) {
+      const negated = next.val === "NOT" || next.val === "<>";
+      if (arrayComparison) idx += 2;
+      else {
+        if (negated) take();
+        if (!consume("kw", "IN")) throw new Error("check");
       }
-      take();
-      if (take()?.val !== "(") throw new Error("check");
+      if (!consume("sym", "(")) throw new Error("check");
+      const wrapped = arrayComparison && consume("sym", "(");
+      if (arrayComparison && !(consume("kw", "ARRAY") && consume("sym", "["))) throw new Error("check");
       const vals: Node[] = [];
-      while (peek() && peek().val !== ")") {
-        vals.push(parseConcat());
-        if (peek()?.val === ",") take();
-      }
-      if (take()?.val !== ")") throw new Error("check");
+      do { vals.push(parseConcat()); } while (consume("sym", ","));
+      if (arrayComparison && !consume("sym", "]")) throw new Error("check");
+      if (wrapped && !consume("sym", ")")) throw new Error("check");
+      if (!consume("sym", ")")) throw new Error("check");
       const node: Node = ["IN", left, ...vals];
       return negated ? ["NOT", node] : node;
     }
@@ -522,14 +535,12 @@ export function postgresCheckShape(clause: string): string | undefined {
     }
     take();
     if (t.kind === "id") {
-      if (peek()?.kind === "sym" && peek().val === "(") {
-        take();
+      if (consume("sym", "(")) {
         const args: Node[] = [];
-        while (peek() && peek().val !== ")") {
-          args.push(parseExpr());
-          if (peek()?.val === ",") take();
+        if (!consume("sym", ")")) {
+          do { args.push(parseExpr()); } while (consume("sym", ","));
+          if (!consume("sym", ")")) throw new Error("check");
         }
-        if (take()?.val !== ")") throw new Error("check");
         return ["CALL", t.val.toLowerCase(), ...args];
       }
       return `id:${t.val}`;
