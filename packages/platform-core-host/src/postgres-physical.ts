@@ -33,7 +33,7 @@ type CatalogSnapshot = {
   tables: TableRow[];
   columns: ColumnRow[];
   indexes: IndexRow[];
-  indexOptions: Record<string, { method: string; options: number[]; expression: boolean }>;
+  indexOptions: Record<string, { method: string; options: number[]; customKeys: boolean }>;
   primaryKeys: Record<string, string>;
   enumValues: Record<string, string[]>;
   checks: CheckRow[];
@@ -110,13 +110,17 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
       ), '[]'::json),
       -- 同一 schema 内索引名唯一。只传输偏离默认 B-tree 的属性，保留原键列摘要。
       'indexOptions', COALESCE((
-        SELECT json_object_agg(ic.relname, json_build_object(
-          'method', am.amname, 'options', i.indoption::int2[], 'expression', i.indexprs IS NOT NULL))
-        FROM target_tables t
-        JOIN pg_catalog.pg_index i ON i.indrelid = t.oid AND i.indisvalid AND i.indpred IS NULL
-        JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
-        JOIN pg_catalog.pg_am am ON am.oid = ic.relam
-        WHERE am.amname <> 'btree' OR i.indexprs IS NOT NULL OR 0 <> ANY(i.indoption::int2[])
+        SELECT json_object_agg(q.name, q) FROM (
+          SELECT ic.relname AS name, am.amname AS method, i.indoption::int2[] AS options,
+            -- 固定迁移仅声明普通键。非默认操作符类和排序规则会改变可用的比较与索引扫描。
+            (i.indexprs IS NOT NULL
+              OR i.indclass::oid[] && ARRAY(SELECT oid FROM pg_catalog.pg_opclass WHERE NOT opcdefault)
+              OR NOT (i.indcollation::oid[] <@ ARRAY[0::oid, 'pg_catalog."default"'::regcollation::oid])) AS "customKeys"
+          FROM target_tables t
+          JOIN pg_catalog.pg_index i ON i.indrelid = t.oid AND i.indisvalid AND i.indpred IS NULL
+          JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+          JOIN pg_catalog.pg_am am ON am.oid = ic.relam
+        ) q WHERE q.method <> 'btree' OR q."customKeys" OR 0 <> ANY(q.options)
       ), '{}'::json),
       'primaryKeys', COALESCE((
         SELECT json_object_agg(t.relname, ic.relname)
@@ -165,7 +169,8 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
       'extraConstraints', (
         -- 当前迁移合同只声明普通列。标识列和生成列会改变可写性，即使 pg_attrdef 表达式相同。
         (SELECT count(*)::int FROM pg_catalog.pg_attribute a JOIN target_tables t ON t.oid = a.attrelid
-          WHERE a.attnum > 0 AND NOT a.attisdropped AND (a.attidentity <> '' OR a.attgenerated <> ''))
+          WHERE a.attnum > 0 AND NOT a.attisdropped AND (a.attidentity <> '' OR a.attgenerated <> ''
+            OR a.attcollation NOT IN (0::oid, 'pg_catalog."default"'::regcollation::oid)))
         +
         (SELECT count(*)::int FROM pg_catalog.pg_constraint con JOIN target_tables t ON t.oid = con.conrelid
           WHERE con.contype = 'x' OR con.condeferrable
@@ -202,7 +207,7 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
     for (const index of table.indexes) {
       if (index.primary !== undefined && index.primary !== (parsed.primaryKeys[table.name] === index.name)) return;
       const actual = Object.hasOwn(parsed.indexOptions, index.name) ? parsed.indexOptions[index.name] : undefined;
-      if (actual?.expression || (actual?.method ?? "btree") !== (index.method ?? "btree")) return;
+      if (actual?.customKeys || (actual?.method ?? "btree") !== (index.method ?? "btree")) return;
       const rows = indexesByName.get(index.name);
       if (!rows || rows.length !== index.columns.length || rows.some((row, at) => Number(row.position) !== at + 1
         || (actual?.options[at] ?? 0) !== (index.sortOptions?.[at] ?? 0)

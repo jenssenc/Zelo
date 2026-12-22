@@ -52,7 +52,7 @@
 
 ### 一个 Core 的多个岗位与技能
 
-业务 Core 新增助手时，须在浏览器和服务端都能加载的模块里，用 `@rental-os/core-contracts/ai` 的 `defineCoreAgentDirectory` 声明一份岗位目录。岗位 ID 用于后台导航，在同一宿主内须唯一。名称、说明及各语言译文都要包含有效文本。技能 ID 对应本 Core 的 `presets[].id`，每个模板版本再按 `id + version` 引用一项或多项 `capabilities`。多个模板可以复用同一个底层能力。
+业务 Core 新增助手时，须在浏览器和服务端都能加载的模块里，用 `@rental-os/core-contracts/ai` 的 `defineCoreAgentDirectory` 声明一份岗位目录。岗位 ID 用于后台导航，在同一宿主内须唯一。服务端 `registerCoreServers` 和后台装配都会拒绝跨 Core 的岗位 ID 冲突。名称、说明及各语言译文都要包含有效文本。技能 ID 对应本 Core 的 `presets[].id`，不同 Core 可以使用同名技能。每个模板版本按 `id + version` 引用一项或多项 `capabilities`。多个模板可以复用同一个底层能力。
 
 ```ts
 import { defineCoreAgentDirectory } from "@rental-os/core-contracts/ai";
