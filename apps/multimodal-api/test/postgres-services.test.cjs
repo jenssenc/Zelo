@@ -197,7 +197,7 @@ async function applicationFlow({service, business, customer, administrator, othe
   return {applicationNo, revision: approval.value.revision};
 }
 
-async function customerProfileFlow({service, customer, other, writes}, enterpriseId, partyId) {
+async function customerProfileFlow({service, customer, other, queries}, enterpriseId, partyId) {
   const profile = service.customerProfile, verification = service.customerVerification;
   const mine = work => customer.run(() => work(customer.principal));
   const before = await mine(p => profile.account(p));
@@ -205,7 +205,7 @@ async function customerProfileFlow({service, customer, other, writes}, enterpris
   const change = {operationId: id(), expectedRevision: String(before.businessContact.revision),
     changes: {businessContact: {nickname: '本库收货联系人', businessEmail: 'contact@example.invalid'}}};
   const saved = await mine(p => profile.saveAccountProfile(p, change));
-  const afterSave = writes();
+  const afterSave = queries.length;
   assert.deepEqual(await mine(p => profile.saveAccountProfile(p, change)), saved);
   assert.deepEqual(await mine(p => profile.originalReceipt(p, change.operationId, 'account')), {status: 'recorded', receipt: saved});
   await assert.rejects(other.run(() => profile.originalReceipt(other.principal, change.operationId, 'account')), error => error.code === 'denied');
@@ -226,7 +226,12 @@ async function customerProfileFlow({service, customer, other, writes}, enterpris
     documents: [{kind: 'personal_identity', fileId: 'file_' + crypto.randomBytes(16).toString('hex')}]};
   await assert.rejects(mine(p => verification.submit(p, command)), error => error.code === 'state_conflict');
   assert.equal((await mine(p => verification.lookup(p, command.operationId, false))).status, 'unavailable');
-  assert.equal(writes(), afterSave);
+  // 重放、旧版本和缺原件各参加一次写事务。仅允许确保租户锁存在的幂等语句。
+  const mutations = queries.slice(afterSave).filter(sql => /^\s*(INSERT|UPDATE|DELETE|MERGE)\b/i.test(sql));
+  assert.equal(mutations.length, 3);
+  for (const sql of mutations) {
+    assert.match(sql, /^INSERT INTO "multimodal_tenant_locks" .* ON CONFLICT \(tenant_id\) DO NOTHING$/i);
+  }
 }
 
 async function businessFlow(input) {
