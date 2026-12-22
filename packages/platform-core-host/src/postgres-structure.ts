@@ -49,7 +49,7 @@ export function postgresColumnType(value: string): string {
   return normalized;
 }
 
-export function postgresDefaultExpression(value: string): string {
+function parseDefaultExpression(value: string): string | null {
   let text = value.trim();
   while (text.startsWith("(") && text.endsWith(")")) {
     let depth = 0, balanced = true;
@@ -60,34 +60,32 @@ export function postgresDefaultExpression(value: string): string {
     if (!balanced) break;
     text = text.slice(1, -1).trim();
   }
-  // 去除 PostgreSQL 显式类型转换后缀（如 'active'::"TenantStatus"、'enabled'::text、'0'::bigint）。
-  const cast = /^((?:'(?:''|[^'])*'|[+-]?\d+(?:\.\d+)?|true|false|null))::(?:"[^"]+"|[a-z ]+(?:\([^)]*\))?(?:\[\])?)$/i.exec(text);
+  // pg_get_expr 可省略枚举类型的引号，例如 'open'::review_state。仅剥离常量上的单个类型转换。
+  const cast = /^('(?:''|[^'])*'|[+-]?\d+(?:\.\d+)?|true|false|null)::(?:"(?:""|[^"])+"|[a-z_][a-z0-9_$]*|character varying|double precision|(?:time|timestamp) with(?:out)? time zone)(?:\(\d+(?:,\s*\d+)?\))?(?:\[\])?$/i.exec(text);
   if (cast) text = cast[1];
+  // 必须在解开字符串引号前区分 SQL NULL 和文本或枚举标签 'null'。
+  if (/^null$/i.test(text)) return null;
   // pg_get_expr adds ::text to a literal timezone even when the original UTC
   // default omitted it. Normalize only that exact text coercion; do not rewrite
   // casts inside business strings or casts whose type changes the expression.
   text = text.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|(\bat\s+time\s+zone\s+)('(?:''|[^'])*')\s*::\s*(?:pg_catalog\.)?text\b/gi,
     (match, clause: string | undefined, literal: string | undefined) => clause ? clause + literal : match);
   if (/^current_timestamp(?:\(\d+\))?$/i.test(text) || /^now\(\)$/i.test(text)) return "current_timestamp";
-  if (/^null$/i.test(text)) return "null";
   if (/^true$/i.test(text)) return "true";
   if (/^false$/i.test(text)) return "false";
   if (text.startsWith("'") && text.endsWith("'")) return text.slice(1, -1).replace(/''/g, "'");
   return lowerOutsideText(text).trim();
 }
 
-const defaultValue = (value: string | undefined): string | null => {
-  if (value === undefined) return null;
-  const trimmed = value.trim();
-  if (/^null(?:::.+)?$/i.test(trimmed)) return null;
-  return trimmed;
-};
+export function postgresDefaultExpression(value: string): string {
+  return parseDefaultExpression(value) ?? "null";
+}
 
 /** 归一 numeric/decimal 默认值小数位，避免浮点运算。 */
 export function postgresColumnDefault(type: string, value: string | null): string | null {
   if (value === null) return null;
-  const normalized = postgresDefaultExpression(value);
-  if (normalized === "null") return null;
+  const normalized = parseDefaultExpression(value);
+  if (normalized === null) return null;
   if (!/^(?:numeric|decimal)\(/i.test(type) || !/^[+-]?\d+(?:\.\d+)?$/.test(normalized)) return normalized;
   const [whole, fraction = ""] = normalized.replace(/^\+/, "").split(".");
   const integer = whole.replace(/^(-?)0+(?=\d)/, "$1");
@@ -102,9 +100,8 @@ function column(line: string, table: PostgresTableShape): PostgresColumnShape {
   const colName = match[1].replace(/""/g, '"');
   const type = postgresColumnType(match[2]);
   const nullability = (match[3] ?? match[5] ?? "NULL").toUpperCase();
-  const def = defaultValue(match[4]);
   return { name: colName, type, nullable: nullability === "NULL", collation: null,
-    defaultValue: postgresColumnDefault(type, def) };
+    defaultValue: postgresColumnDefault(type, match[4] ?? null) };
 }
 
 function foreignKey(line: string) {
@@ -310,7 +307,7 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
         const target = alterSetDefault[1].replace(/""/g, '"');
         const col = table.columns.find(item => item.name === target);
         if (!col) throw new Error(`默认值目标列不存在：${table.name}.${target}`);
-        col.defaultValue = postgresColumnDefault(col.type, defaultValue(alterSetDefault[2]));
+        col.defaultValue = postgresColumnDefault(col.type, alterSetDefault[2]);
       } else throw new Error(`未支持的公共ALTER：${action}`);
     }
   }
