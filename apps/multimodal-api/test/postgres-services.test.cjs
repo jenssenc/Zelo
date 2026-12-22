@@ -95,6 +95,39 @@ async function prepare() {
   return {lock, deployment, manifest: core.manifest};
 }
 
+// 只有完整宿主会构造服务身份登记器，单独装配领域服务无法发现字段超限。
+async function initializeHost(lock, connection, database, schema) {
+  const {NestFactory} = require('@nestjs/core');
+  const {PlatformDatabaseClient} = require('@rental-os/platform-api/database');
+  const {PLATFORM_SERVICE_IDENTITIES} = require('@rental-os/platform-server/service-identities');
+  const {multimodalApplicationModule} = require(path.join(root, 'apps/multimodal-api/dist/app.module'));
+  const environment = {DATABASE_URL: connection, PLATFORM_DATA_SOURCE: 'postgresql', NODE_ENV: 'test',
+    AUTH_TOKEN_SECRET: crypto.randomBytes(32).toString('hex')};
+  const previous = new Map(Object.keys(environment).map(key => [key, process.env[key]]));
+  Object.assign(process.env, environment);
+  try {
+    const app = await NestFactory.create(multimodalApplicationModule(lock), {rawBody: true, logger: false, abortOnError: false});
+    try {
+      // 在权限登记前确认宿主独立连接池也选用了本次临时库和目标 Schema。
+      const [target] = await app.get(PlatformDatabaseClient).$queryRaw`SELECT current_database() AS db, current_schema() AS namespace`;
+      assert.deepEqual(target, {db: database, namespace: schema});
+      app.setGlobalPrefix('api');
+      await app.init();
+      const identities = app.get(PLATFORM_SERVICE_IDENTITIES);
+      for (const operation of ['carrier.query', 'carrier.logistics.original', 'carrier.logistics.outbound']) {
+        assert.equal(identities.registered('POST', '/integrations/services/multimodal/' + operation + '/v1'), true, operation);
+      }
+    } finally {
+      await app.close();
+    }
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 async function runSchema(schema, prepared) {
   const database = 'zelo_pg_pm_mm_service_' + schema + '_' + process.pid;
   let client;
@@ -144,7 +177,7 @@ async function runSchema(schema, prepared) {
     const create = new PlatformManagementService(client), code = 'mm_' + schema;
     const tenant = await step('真实租户创建', () => saas.run(() => create.createTenant({tenantCode: code, tenantName: 'PG17 MM 服务回归租户', adminAccount: 'owner', adminDisplayName: '本库租户管理员'})));
     const administrator = await step('租户管理员原登录改密', () => login('operator', code, 'owner', tenant.temporaryPassword));
-    await client.$transaction(native => require('@rental-os/platform-core-host').registerPlatformCorePermissions(native, [prepared.manifest]), {isolationLevel: 'Serializable'});
+    await step('完整宿主初始化、权限登记和承运商服务身份操作注册', () => initializeHost(prepared.lock, connection, database, schema));
     await step('正式部署准入', () => saas.run(() => admission.change(saas.principal, {coreId: 'multimodal', state: 'accepting', operationId: id(), expectedRevision: 0})));
     await step('正式租户 Core 授权', () => saas.run(() => members.changeTenantGrant(saas.principal, {coreId: 'multimodal', tenantId: tenant.tenant.tenantId, state: 'enabled', operationId: id(), expectedRevision: 0})));
     const businessPermissions = prepared.manifest.permissions.filter(item => !['supervision', 'onboarding', 'platform-operations', 'transport-public'].includes(item.resource)).map(item => corePermissionCode('multimodal', item));
