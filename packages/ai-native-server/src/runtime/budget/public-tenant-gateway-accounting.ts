@@ -40,13 +40,15 @@ export function createTenantGatewayAccounting(input: {
   scopes: Pick<AiScopeRepository, 'resolveCurrent'>;
   bindings: GatewayInvocationStore;
   transactions: AiTaskTransactionBoundary<Tx>;
+  collaborationBudget?: object;
   context(transaction?: Tx): Promise<AiExecutionContext>;
   grant: TenantGatewayBudgetGrant;
   readCertifiedInputBound?: TenantGatewayInputBoundSource;
   clock: () => Date;
 }) {
   const { db, bindings, transactions, scopes, clock } = input;
-  const ledger = createPublicBudgetLedger({ db, taskTransactions: transactions, nativeAuthorization: true, clock });
+  const ledger = createPublicBudgetLedger({ db, taskTransactions: transactions, nativeAuthorization: true, clock,
+    collaborationBudget: input.collaborationBudget });
   const recorded = new GatewayRecordedPricing(db, scopes, clock, true, bindings, 'tenant');
   const calls = (version: string) => new GatewayCallPricing(db, scopes, version, clock, true, bindings, 'tenant');
   const readBound = input.readCertifiedInputBound;

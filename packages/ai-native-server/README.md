@@ -61,7 +61,7 @@
 
 使用 `public-package.cjs` 的 `publicAiClientPaths(ts, client, expectedSchema, readFile)` 核宿主已选择的公共 AI Prisma Client，并将返回值传给编译 `tsconfig.public.json` 的 `compilerOptions.paths`。`expectedSchema` 来自同一宿主底座及固定公共 AI 数据贡献。该检查只读已生成声明，不生成 Client。
 
-用 `assemblePublicAiPackage('server', sources, emitted, ts)` 从同一固定源码、包相对材料和本次 `dist-public` 相对输出组装安装文件，可交现有确定性归档入口。服务端构建仅使用公共依赖。[package.json](package.json) 和 [package.public.json](package.public.json) 使用同一公共身份和31个显式出口；[tsconfig.json](tsconfig.json) 与 [tsconfig.public.json](tsconfig.public.json) 编译相同入口，输出目录分别是 `dist` 和 `dist-public`。旧兼容 `0.1.0` 由独立 Rental 仓库的固定快照提供，既有安装继续使用原包、原锁和原收据。
+用 `assemblePublicAiPackage('server', sources, emitted, ts)` 从同一固定源码、包相对材料和本次 `dist-public` 相对输出组装安装文件，可交现有确定性归档入口。服务端构建仅使用公共依赖。[package.json](package.json) 和 [package.public.json](package.public.json) 使用同一公共身份和显式出口；[tsconfig.json](tsconfig.json) 与 [tsconfig.public.json](tsconfig.public.json) 编译相同入口，输出目录分别是 `dist` 和 `dist-public`。旧兼容 `0.1.0` 由独立 Rental 仓库的固定快照提供，既有安装继续使用原包、原锁和原收据。
 
 - `public-platform-model-settings` 以原 Auth、Guard、主体锁和同一数据库观察安装数据。可读旧操作收据，保存不取得模型调用或业务授权。
 - `public-tenant-model-settings` 提供原租户设置读写、旧配置审阅、原键收据、模型目录和协议识别。将 `PublicTenantModelSettingsModule.register` 接到同一公共服务模块及 Client，工厂返回 `{ db, assertDataAvailable }`。用 `withPublicTenantModelSettingsHttpAccess(existingHttpAccess)` 注册原租户权限；在公共 SaaS 模型及财务文档后调用 `createPublicTenantModelSettingsOpenApi(document)`。租户管理员须同时具有已有 `system:params:manage` 和完整租户数据范围，保存须带 `operationKey`。目录读取只提供元数据，模型能力与额度继续按原准入检查。
@@ -129,6 +129,22 @@
 
 ## Core 宿主的 Task 状态提交
 
+### 协作计划与原 Task 核验
+
+`collaboration-plan` 发布固定续租模板、计划提议校验以及协作创建、节点派发和原待办意图的稳定键。服务端先选模板和单／多模式，再校验闭合的模型提议；同一计划内只有一个汇总负责人，专业节点最多三个角色，每角色最多一个补充节点。已知派发和结果待核的节点在修订时都保留原节点及依赖。
+
+原租户 Task 权威提供两个服务端同事务参加者。`prepareCollaborationPlanOn` 要求拥有该 Native 的原主体授权，核对负责人 Task 及已关联的专业 Task 是否属于同一真实 tenant AI scope、同一原发起成员、固定场景及预期创建键。持久化消费者须在同一事务以当前修订与领取竞争，并从原存储读取既有计划与所有可能派发记录。`observeCollaborationGrantSourceOn` 提供原会话引用和受限期限候选，供后续单次委托存储使用。候选期限取已确认任务期限、访问授权、数据库会话和原动作政策中最早的一项。
+
+`collaboration-persistence` 在原 Task 创建事务内登记根协作与单次委托，追加不可变计划、同 scope 节点及原 Task 派发关系。计划修改、取消和派发登记共用根行锁及修订；同次计划请求失应答后按原修订和输入摘要读取已接受结果。派发租约最多30秒，只表示调度持有者，不能替代原 Run 租约或证明外发结果。当前读口重新检查节点来源权限，响应不含会话与委托定位。
+
+工厂必须绑定当前请求的原 tenant 权威及同一严格事务边界；`registerRootOn`／`registerDispatchOn` 只在原创建的 `registerActions` 完成后参加同一 Native。原成员显式重新认证续接时，先核原 Task、Step、Run、批准消费、资源占用和 Gateway 原账已无待核效果，再撤销旧委托并生成原操作键的新委托；不会清空额度或重派。取消只撤委托、停止新工作，既有 Task 和收据保留。普通 Native 仍为5秒，未改变原计量事务边界。
+
+本节接口目前用于服务端装配，需要公共 AI 数据 `0.3.1`／SDK `0.3.2` 的固定迁移和物理观察。开启执行前仍需接入真实 Core 来源、模板政策、后台原会话复权及原预算准入。请求绑定对象不能交给 worker。原 Task 状态的输入等待、批准等待分别沿 `waiting_input`、`waiting_confirmation`；依赖子结果使用原 `waiting_external`，实际挂起、恢复与结清仍需调度消费者接入。
+
+`collaboration-resource-budget` 与 `collaboration-model-budget` 分别给原资源仓储和原 Gateway 账提供同事务总额门禁。装配者从已确认、不可变的原输入读取根总限额与专业任务合计限额；专业上限必须小于根上限，差额留给负责人。两种工厂绑定同一数据库和严格事务边界，返回的参加者凭证不能由普通对象替代。资源凭证通过 `createPublicAiTaskRunnerResources`／`createPublicAiTaskMeasuredRunnerPorts` 的 `collaborationBudget` 传入；模型凭证通过 `createPublicTenantTaskGateway` 的同名选项传入。续租场景漏接时拒绝记账准入。
+
+原资源账所有写路径按原主体 → tenant AI scope → 协作根 → Task／Run／原预算的顺序取锁，预占及时间区间轮换在同一事务核总额；原未知占用继续计入，原结清不受新工作额度门禁影响。Gateway 仍使用唯一预占与流水，沿原 Run／Invocation 关系统计根与专业 Task 用量；释放必须有原终结流水，unknown 仍保占用。金额、calls、tokens 不混算，原单任务配额与原租户财务政策同时生效。这些工厂不创建后台作业、不构成真实并发或模型验收。
+
 从正式出口导入安全提交工厂，并复用同一请求的绑定和 Task／Step／Gateway 事务边界。
 
 ```ts
@@ -186,6 +202,8 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 
 ## 审批、知识与保留
 
+`createPublicAiTaskPersistence({ resultSources })` 对续租协作正文新增强制来源门禁，原单项/批次读取均在交付前复核服务器完整输入依赖，模型删除引用不减少权限。缺少参加者、版本不支持或来源撤权拒绝正文，unknown保留无正文状态；其他场景保持原读取。见[原结果读取器](src/runtime/runner/ai-task-result.repository.ts)。来源清单持久化与真实Core/知识参加者仍须装配，不能用恒真回调代替。
+
 原动作批次协调由正式 `runtime/goal-delivery-coordinator` 出口提供。`createApprovedCommitDispatcher` 必须装配 `originalOperations`，从原 Core 的既有操作、Task／Run／Step 与收据权威读取当前状态；定位同时绑定租户、原运行、步骤、能力版本、载荷摘要和原幂等键。没有原来源时拒绝构造，不保存内存执行账，也不提供本地 `recordReconciledOutcome` 改写 unknown 的入口。
 
 原来源的 `assertCurrent` 负责当前读权与准确收据复核；`assertDispatchableIn` 必须使用提交通道传入的同一原事务，锁定并检查原步骤／租约／操作，幂等动作与原收据仍由 Core 原子提交。空查询、TTL 或超时不能证明未派发。提交返回值须再次与当前原收据核同；已进入执行器后的异常、收据失配或复读失败保留 unknown 和原核对口，停止后续步骤。GUI 围栏与业务依据在事务内执行前再次检查。该接点不自动装配宿主或登记业务能力，真实 Core 参加者和原 Runner 的生产配对仍须明确提供。
@@ -205,11 +223,15 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 
 ## 源码与构建边界
 
-[公共保留清单](public-source-files.json) 列出本包的189个 TypeScript 源、metadata、构建配置、装包函数和说明。入口清单继续标识原7个后继出口，已在正式 metadata 中完整登记；投影仅接受与之完全一致的声明。通过 `projectPublicAiServerSources(sources, ts)` 取得同一次固定公共投影，再以所选115模型 Client 编译和装包。
+[公共保留清单](public-source-files.json) 列出本包的 TypeScript 源、metadata、构建配置、装包函数和说明。入口清单继续标识原7个后继出口，已在正式 metadata 中完整登记；投影仅接受与之完全一致的声明。通过 `projectPublicAiServerSources(sources, ts)` 取得同一次固定公共投影，再以所选115模型 Client 编译和装包。
 
 直接宿主见 [公共 API 选装入口](../../apps/platform-api/src/ai-main.ts)及[公共数据准入](../ai-native-data/README.md)。服务端依赖公共 `platform-contracts`、`platform-server`、NestJS Common、Ajv、Ajv Formats、Zod 和宿主的 Prisma 5.22 Client。包本身不提供依赖默认混合 Client 的构建钩子，固定宿主构建沿 [prepare-platform-public-ai](../../scripts/prepare-platform-public-ai.cjs)。
 
 业务兼容源码和测试由[独立 Rental 仓库](https://github.com/JinPen-G/Zelo-rental-core)维护。源码迁移期间保留清单外的旧叶供固定对照，统一移除由集成方在原兼容验证闭合后办理。公开使用只依赖清单内的源码和正式出口。
+
+`collaboration-policy` 校验有限并发、期限、纯读重试、角色配额、上下文/输出、模型总额与专业份额，并把创建时政策保存在协作根。`createPublicAiCollaborationBudgets` 从该原快照绑定两类原账参加者；补充分析与同角色首节点共用角色额度。`collaboration-settings` 的读/保存/停用沿原租户配置主体参加者办理，宿主须检查真实路由和工具登记；未提供这些检查不可启用。默认单 Agent，显式多 Agent仍须当前原权限。此应用服务尚未注册宿主 HTTP 或管理页面。
+
+`collaboration-persistence.claimDispatch` 在原scope/根锁下领取已有派发，保留原Task键并递增fence；同CAS只回读原领取。只有未领取、无Step/资源记录的原首Run能进入新工作，其他情形只准原结果观察。`bindPublicAiCollaborationDispatchAuthority` 返回原Task/Run/Step仓储可消费的Native参加者；它不返回完整Gateway/effect权威，也不认证worker。所有效果和Gateway入口还须装配同一围栏与当前授权；未完成这些接线时不可启用后台外发。领取回执在当前绑定内有效，复制或反序列化回执不能获得写权。租户和根并发在scope锁下核对，RUNNING/unknown不会因派发租约过期被当作空槽。
 
 ### 跨业务跟进的原资料与审批收据
 

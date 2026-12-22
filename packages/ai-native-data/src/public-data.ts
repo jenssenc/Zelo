@@ -8,10 +8,16 @@ import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 
 export const PUBLIC_AI_DATA_VERSION = "0.3.0";
 export const PUBLIC_AI_DATA_OWNER = { kind: "platform-capability", id: "ai-native" } as const;
-export const PUBLIC_AI_DATA_FILES = [
+export const BASELINE_PG_PUBLIC_AI_DATA_FILES = [
   { file: "prisma-public/schema.prisma", sha256: "6576f1c843fdef4068fad22adcdb3c59b1b06cad677dc2d5d6274e913c872072" },
   { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "163ec517537ec038858f1d44f260380010728e097644f14fc9e0cf341572d29c" },
   { file: "prisma-public/provenance.json", sha256: "d2fde4e4f27ab739b90d2a255fe4dfdce413831af6e081ec3fe3d11b49f5b588" }
+] as const;
+export const PUBLIC_AI_DATA_FILES = [
+  { file: "prisma-public/schema.prisma", sha256: "54b47494d80781a200b38704cb56974875d061db2d12b8b87bd4d44df8e0a711" },
+  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "163ec517537ec038858f1d44f260380010728e097644f14fc9e0cf341572d29c" },
+  { file: "prisma-public/provenance.json", sha256: "d2fde4e4f27ab739b90d2a255fe4dfdce413831af6e081ec3fe3d11b49f5b588" },
+  { file: "prisma-public/20261220000000-pg-collaboration.sql", sha256: "5beb98ae42e2586e90a07fcaa1f8a07aef8e05c1c11ab15d9e1a5d79f5c8a156" }
 ] as const;
 /** PostgreSQL 17 fresh baseline keeps its exact material list and data version. */
 export function publicAiDataFiles(version = PUBLIC_AI_DATA_VERSION) {
@@ -26,7 +32,11 @@ const initialMigration = {
   id: "ai-native.20261219000000-pg-initial", ...PUBLIC_AI_DATA_FILES[1],
   name: "platform-capability.ai-native.20261219000000-pg-initial"
 } as const;
-const migrations = (_version: string) => [initialMigration];
+const collaborationMigration = {
+  id: "ai-native.20261220000000-pg-collaboration", ...PUBLIC_AI_DATA_FILES[3],
+  name: "platform-capability.ai-native.20261220000000-pg-collaboration"
+} as const;
+const migrations = (_version: string) => [initialMigration, collaborationMigration];
 const contract = (version: string) => CoreDataContractSchema.parse({
   version, readable: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
   migrations: migrations(version).map(({ id, file, sha256 }) => ({ id, file, sha256 }))

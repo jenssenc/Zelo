@@ -10,6 +10,8 @@ import { platformCreditScene } from './platform-credit-policy';
 import { assertBudgetPolicyBinding } from './budget-policy-binding';
 import { assertBudgetSettingsPermit, validateBudgetSettings } from './budget-settings';
 import { assertTaskMoneyLimit } from './task-money-limit';
+import { AI_CRM_RENEWAL_TEMPLATE_V1 } from '../../collaboration-plan';
+import type { AiCollaborationModelBudgetInput, AiCollaborationModelBudgetParticipant } from '../../collaboration-model-budget';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { aiPersistenceScopeColumns } from '../persistence-scope';
 import type { BudgetSettingsOperation } from './budget.ports';
@@ -21,6 +23,7 @@ export type BudgetLedgerDatabase = Pick<PrismaClient, 'aiScope' | 'aiBudgetPolic
 type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
 type LedgerMutation = 'reserve' | 'dispatch' | 'settle' | 'release' | 'unknown' | 'reconcile';
 export interface BudgetLedgerTransactionHooks {
+  collaborationBudget?: AiCollaborationModelBudgetParticipant;
   beginSettings(tx: Tx, key: BudgetPolicyKey, settings: AiUsageSettingsDraft, operation?: BudgetSettingsOperation):
     Promise<{ revalidate(): Promise<void>; close(): void;
       /** Covers the same request, settings authority, scope and configuration on this Native. */
@@ -421,6 +424,7 @@ export class PrismaBudgetLedgerRepository implements BudgetTransactionRepository
     try {
       const result = structuredClone(await this.db.$transaction(async tx => {
 return this.hooks.withTask(tx, quote.association.stepId, 'reserve', async () => {
+        const collaboration = await this.collaborationTarget(tx, quote.association, consumer.scopeId, quote.actorId, command.sceneCode);
         if (tenantId) {
           const tenants = quote.policies.filter(key => key.scopeKind === 'TENANT');
           if (tenants.length !== 1) throw new BudgetError('UNAVAILABLE');
@@ -480,6 +484,7 @@ return this.hooks.withTask(tx, quote.association.stepId, 'reserve', async () => 
           association: quote.association, actorId: quote.actorId, sceneCode: command.sceneCode,
           consumerScope: consumer, quantity: quote.quantity, policies: moneyPolicies.map(policy), phase: 'reserve'
         });
+        if (collaboration) await this.hooks.collaborationBudget!.assert(tx, collaboration, quote.quantity, 'reserve');
         await recheck(tx);
         assertFresh();
         const data = { id: randomUUID(), tenantId, workspaceId, billingMode: quote.association.config.serviceMode, scopeId: consumer.scopeId, scopeKind: consumer.scopeKind, sceneCode: command.sceneCode, actorId: quote.actorId, requestId: quote.association.requestId, runId: quote.association.runId, stepId: quote.association.stepId, actionId: quote.association.actionId, callId: quote.callId, idempotencyKey: quote.association.idempotencyKey, requestHash, configurationHash: requestFingerprint(quote.association.config), configRevision: quote.association.config.configRevision, priceVersion: quote.association.priceVersion, unitKind: quote.quantity.unit, ...quantityFields(quote.quantity, 'reserved'), status: 'reserved', dispatchState: 'not_dispatched', expiresAt: quote.expiresAt };
@@ -566,6 +571,7 @@ return this.hooks.withTask(tx, quote.association.stepId, 'reserve', async () => 
     try { const recordAfter = await this.db.$transaction(async tx => {
 const originalWork = async () => {
       await recheck(tx);
+      const collaboration = await this.collaborationTarget(tx, record.association, record.scopeId, record.actorId, record.sceneCode);
       if (record.association.scope.kind !== 'platform')
         await this.lockTenantCapacity(tx, record.association.scope.tenantId);
       const { rows, links, moneyPolicies } = await this.lockReservationPolicies(tx, record, input.action === 'dispatch');
@@ -588,6 +594,7 @@ const originalWork = async () => {
         || input.action === 'settle' && current.status === 'pending_reconciliation') throw new BudgetError('PENDING_RECONCILIATION');
       await recheck(tx);
       if (input.action === 'dispatch') {
+        if (collaboration) await this.hooks.collaborationBudget!.assert(tx, collaboration, current.reserved, 'dispatch');
         for (const row of rows) {
           if (links.find(link => link.policyId === row.id)?.policyRevision !== row.configRevision) throw new BudgetError('REVISION_CONFLICT');
           assertBudgetSettingsPermit(policy(row).settings, record.association.config.model, record.sceneCode);
@@ -625,5 +632,16 @@ return this.hooks.withTask(tx, record.association.stepId, input.action, original
       if (callbackCompleted || !(error instanceof BudgetError)) throw new BudgetError('PENDING_RECONCILIATION');
       throw error;
     }
+  }
+
+  private async collaborationTarget(tx: Tx, association: BudgetRecord['association'], scopeId: string,
+    actorId: string, sceneCode: string): Promise<AiCollaborationModelBudgetInput | null> {
+    if (sceneCode !== AI_CRM_RENEWAL_TEMPLATE_V1.id) return null;
+    if (!this.hooks.collaborationBudget || association.scope.kind !== 'tenant') throw new BudgetError('UNAVAILABLE');
+    const run = await tx.aiRun.findFirst({ where: { id: association.runId, scopeId }, select: { id: true, taskId: true, scopeId: true } });
+    if (!run || run.id !== association.runId || run.scopeId !== scopeId) throw new BudgetError('FORBIDDEN');
+    const target = { scopeId, taskId: run.taskId, actorId, association };
+    await this.hooks.collaborationBudget.lock(tx, target);
+    return target;
   }
 }

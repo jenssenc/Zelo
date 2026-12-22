@@ -25,7 +25,7 @@ type Reader = GatewayInvocationReader;
 export interface GatewayInvocationChecks {
   /** Exact current Native principal; request fields cannot select an audience. */
   tenantPrincipal?(transaction: Prisma.TransactionClient): Promise<AiExecutionContext>;
-  prepare(db: Reader, step: AiStep, context: AiExecutionContext, input: RegisterGatewayInvocation): Promise<string>;
+  prepare(db: Prisma.TransactionClient, step: AiStep, context: AiExecutionContext, input: RegisterGatewayInvocation): Promise<string>;
   verify(db: Reader, step: AiStep, invocation: { sceneCode: string; intentHash: string }, audience: string): Promise<void>;
   profile?(db: Reader, step: AiStep, input: RegisterGatewayInvocation, profile: AiProviderProfile): Promise<void>;
 }

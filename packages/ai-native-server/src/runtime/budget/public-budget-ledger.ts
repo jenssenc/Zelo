@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 import type { createAiTaskTransactionBoundary } from '../../task-transactions';
 import { BudgetError } from './budget.ports';
 import { PrismaBudgetLedgerRepository, type BudgetLedgerDatabase, type BudgetLedgerTransactionHooks } from './prisma-budget-ledger.repository';
+import { consumeAiCollaborationModelBudget } from '../../collaboration-model-budget';
 
 export { BudgetError } from './budget.ports';
 export type { BudgetAuthority, BudgetEvidencePort, BudgetQuotePort } from './budget.ports';
@@ -17,12 +18,15 @@ export function createPublicBudgetLedger(input: {
   settingsTransactions?: Pick<BudgetLedgerTransactionHooks, 'beginSettings'>;
   recovery?: 'original_task';
   nativeAuthorization?: true;
+  collaborationBudget?: object;
   clock?: () => Date;
 }) {
   const begin = input.settingsTransactions?.beginSettings.bind(input.settingsTransactions);
   const task = input.taskTransactions?.withAiTaskTransaction.bind(input.taskTransactions);
   const recoverOriginal = input.recovery === 'original_task';
   return new PrismaBudgetLedgerRepository(input.db, {
+    collaborationBudget: input.collaborationBudget ? consumeAiCollaborationModelBudget(input.collaborationBudget,
+      input.db, input.taskTransactions ?? {}) : undefined,
     nativeAuthorization: input.nativeAuthorization,
     async beginSettings(tx, key, settings, operation) {
       const lease = await begin?.(tx, key, settings, operation);

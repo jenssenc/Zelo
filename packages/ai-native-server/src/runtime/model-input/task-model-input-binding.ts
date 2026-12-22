@@ -6,7 +6,10 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 export const taskModelInputBindingSchema = z.object({ mode: z.enum(['invoke', 'stream']), intent: z.unknown(), configuration: z.unknown(),
-  priceVersion: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u), routingHash: hash, identityHash: hash }).strict();
+  priceVersion: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u), routingHash: hash, identityHash: hash,
+  // Scene-owned server manifest. It is never provider input or authorization;
+  // the current source participant must verify its complete persisted lineage.
+  sourceManifest: z.unknown().optional() }).strict();
 
 export function taskModelIdentity({ requestId: _, authorizedAt: __, ...context }: AiExecutionContext) {
   return requestFingerprint(context);

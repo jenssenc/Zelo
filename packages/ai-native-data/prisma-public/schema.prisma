@@ -1651,6 +1651,8 @@ model AiScope {
   workspaceId String?
   tenant      Tenant?            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   tasks       AiTask[]
+  collaborations AiCollaboration[]
+  collaborationPolicies AiCollaborationPolicy[]
   profiles    AiProviderProfile[]
   modelConfigurationOperations AiModelConfigurationOperation[]
   budgetPolicies AiBudgetPolicy[]
@@ -1719,6 +1721,8 @@ model AiTask {
   createdAt           DateTime        @default(now()) @db.Timestamp(3)
   updatedAt           DateTime        @updatedAt @db.Timestamp(3)
   runs                AiRun[]
+  rootCollaborations  AiCollaboration[] @relation("CollaborationRoot")
+  collaborationDispatches AiCollaborationDispatch[] @relation("CollaborationDispatch")
   steps               AiStep[]
   proposals           AiProposal[]
   events              AiTaskEvent[]
@@ -2140,4 +2144,145 @@ enum AiApprovalConsumptionStatus {
 enum AiTaskOriginalRequestStatus {
   STORED  @map("stored")
   REVOKED @map("revoked")
+}
+
+// Collaboration metadata is bound to original tenant Tasks. Run/Step outcomes,
+// business receipts and financial usage remain in their original stores.
+model AiCollaboration {
+  id                    String @id @db.VarChar(36)
+  scopeId               String @db.VarChar(36)
+  scopeKind             AiScopeKind
+  ownerId               String @db.VarChar(191)
+  rootTaskId            String @db.VarChar(36)
+  creationKey           String @db.VarChar(128)
+  creationFingerprint   String @db.Char(64)
+  templateId            String @db.VarChar(128)
+  templateVersion       Int
+  mode                  String @db.VarChar(16)
+  confirmedInputHash    String @db.Char(64)
+  /// Frozen server policy; legacy candidates without this snapshot fail closed.
+  policySnapshot        Json?
+  policyHash            String? @db.Char(64)
+  policyRevision        Int
+  revision              Int @default(1)
+  planRevision          Int @default(0)
+  activeGrantId         String? @db.VarChar(36)
+  expiresAt             DateTime @db.Timestamp(3)
+  cancelRequestedAt     DateTime? @db.Timestamp(3)
+  createdAt             DateTime @default(now()) @db.Timestamp(3)
+  updatedAt             DateTime @updatedAt @db.Timestamp(3)
+  scope                 AiScope @relation(fields: [scopeId, scopeKind], references: [id, kind], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaborations_scope_fk")
+  rootTask              AiTask @relation("CollaborationRoot", fields: [scopeId, rootTaskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaborations_root_task_fk")
+  plans                 AiCollaborationPlan[]
+  dispatches            AiCollaborationDispatch[]
+  grants                AiCollaborationGrant[]
+
+  @@unique([scopeId, id], map: "ai_collaboration_scope_id")
+  @@unique([scopeId, rootTaskId], map: "ai_collaboration_root_task")
+  @@unique([scopeId, ownerId, creationKey], map: "ai_collaboration_creation_key")
+  @@index([scopeId, ownerId, createdAt], map: "ai_collaboration_owner")
+  @@index([scopeId, scopeKind], map: "ai_collaborations_scope_kind_idx")
+  @@map("ai_collaborations")
+}
+
+model AiCollaborationPlan {
+  scopeId           String @db.VarChar(36)
+  collaborationId   String @db.VarChar(36)
+  revision          Int
+  mutationRevision  Int
+  requestHash       String @db.Char(64)
+  contentHash       String @db.Char(64)
+  content           Json
+  createdAt         DateTime @default(now()) @db.Timestamp(3)
+  collaboration     AiCollaboration @relation(fields: [scopeId, collaborationId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaboration_plans_root_fk")
+  nodes             AiCollaborationPlanNode[]
+
+  @@id([scopeId, collaborationId, revision])
+  @@unique([scopeId, collaborationId, mutationRevision], map: "ai_collaboration_plan_mutation")
+  @@map("ai_collaboration_plans")
+}
+
+model AiCollaborationPlanNode {
+  scopeId           String @db.VarChar(36)
+  collaborationId   String @db.VarChar(36)
+  planRevision      Int
+  nodeId            String @db.VarChar(64)
+  taskKey           String @db.VarChar(128)
+  dispatchKey       String @db.VarChar(128)
+  inputRevision     Int
+  inputHash         String @db.Char(64)
+  plan              AiCollaborationPlan @relation(fields: [scopeId, collaborationId, planRevision], references: [scopeId, collaborationId, revision], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaboration_node_plan_fk")
+
+  @@id([scopeId, collaborationId, planRevision, nodeId])
+  @@map("ai_collaboration_plan_nodes")
+}
+
+model AiCollaborationDispatch {
+  scopeId           String @db.VarChar(36)
+  collaborationId   String @db.VarChar(36)
+  nodeId            String @db.VarChar(64)
+  dispatchKey       String @db.VarChar(128)
+  taskId            String @db.VarChar(36)
+  planRevision      Int
+  inputRevision     Int
+  inputHash         String @db.Char(64)
+  grantId           String @db.VarChar(36)
+  fence             BigInt @default(1)
+  holderId          String @db.VarChar(128)
+  leaseExpiresAt    DateTime @db.Timestamp(3)
+  createdAt         DateTime @default(now()) @db.Timestamp(3)
+  updatedAt         DateTime @updatedAt @db.Timestamp(3)
+  collaboration     AiCollaboration @relation(fields: [scopeId, collaborationId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaboration_dispatches_root_fk")
+  task              AiTask @relation("CollaborationDispatch", fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaboration_dispatches_task_fk")
+  grant             AiCollaborationGrant @relation(fields: [scopeId, collaborationId, grantId], references: [scopeId, collaborationId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaboration_dispatches_grant_fk")
+
+  @@id([scopeId, collaborationId, nodeId])
+  @@unique([scopeId, dispatchKey], map: "ai_collaboration_dispatch_key")
+  @@unique([scopeId, taskId], map: "ai_collaboration_dispatch_task")
+  @@index([scopeId, collaborationId, grantId], map: "ai_collaboration_dispatch_grant_idx")
+  @@map("ai_collaboration_dispatches")
+}
+
+model AiCollaborationGrant {
+  id                         String @id @db.VarChar(36)
+  scopeId                    String @db.VarChar(36)
+  collaborationId            String @db.VarChar(36)
+  actorId                    String @db.VarChar(191)
+  sourceSessionId            String @db.VarChar(191)
+  sourceSessionWorkspaceId   String? @db.VarChar(191)
+  operationKey               String @db.VarChar(128)
+  fingerprint                String @db.Char(64)
+  confirmedInputHash         String @db.Char(64)
+  policyRevision             Int
+  actionPolicyRevision       Int
+  purpose                    String @db.VarChar(64)
+  expiresAt                  DateTime @db.Timestamp(3)
+  revokedAt                  DateTime? @db.Timestamp(3)
+  createdAt                  DateTime @default(now()) @db.Timestamp(3)
+  collaboration              AiCollaboration @relation(fields: [scopeId, collaborationId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaboration_grants_root_fk")
+  dispatches                 AiCollaborationDispatch[]
+
+  @@unique([scopeId, collaborationId, id], map: "ai_collaboration_grant_scope_id")
+  @@unique([scopeId, collaborationId, operationKey], map: "ai_collaboration_grant_operation")
+  @@index([sourceSessionId, revokedAt], map: "ai_collaboration_grant_session")
+  @@map("ai_collaboration_grants")
+}
+
+model AiCollaborationPolicy {
+  scopeId          String @db.VarChar(36)
+  scopeKind        AiScopeKind
+  templateId       String @db.VarChar(128)
+  templateVersion  Int
+  revision         Int
+  enabled          Boolean @default(false)
+  configuration    Json
+  configurationHash String @db.Char(64)
+  expiresAt        DateTime @db.Timestamp(3)
+  createdAt        DateTime @default(now()) @db.Timestamp(3)
+  updatedAt        DateTime @updatedAt @db.Timestamp(3)
+  scope            AiScope @relation(fields: [scopeId, scopeKind], references: [id, kind], onDelete: Restrict, onUpdate: Restrict, map: "ai_collaboration_policies_scope_fk")
+
+  @@id([scopeId, templateId, templateVersion])
+  @@index([scopeId, scopeKind], map: "ai_collaboration_policies_scope_kind_idx")
+  @@map("ai_collaboration_policies")
 }

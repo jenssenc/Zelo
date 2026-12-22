@@ -21,11 +21,14 @@ export function createPublicAiTaskResourceLedger(input: {
   policies: Required<AiTaskExecutionPolicySource>;
   evidence: NonNullable<Repository[3]>;
   transactions: Boundary;
+  collaborationBudget?: object;
   clock?: () => Date;
 }) {
   if (!isStrictAiTaskTransactionBoundary(input?.transactions) || typeof input.evidence?.read !== 'function'
     || typeof input.policies?.resolveReconciliation !== 'function')
     throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
-  return new TaskExecutionBudgetRepository(input.db, input.scopes, input.policies,
+  const repository = new TaskExecutionBudgetRepository(input.db, input.scopes, input.policies,
     input.evidence, input.clock ?? (() => new Date()), input.transactions, true);
+  if (input.collaborationBudget) repository.bindCollaborationBudget(input.collaborationBudget);
+  return repository;
 }

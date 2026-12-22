@@ -3,6 +3,8 @@ import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { consumeOriginalTaskRunEvidenceObservation } from './task-run-evidence.repository';
+import { consumeAiCollaborationResourceBudget, type AiCollaborationResourceParticipant } from '../../collaboration-resource-budget';
+import { AI_CRM_RENEWAL_TEMPLATE_V1 } from '../../collaboration-plan';
 import {
   AiTaskExecutionBudgetError, AiTaskExecutionPreReservationLimitError, isRecoveryTimeLease, type AiTaskExecutionBudgetPort, type AiTaskExecutionBudgetSnapshot,
   type AiTaskExecutionChargeEvidence, type AiTaskExecutionChargeReceipt, type AiTaskExecutionChargeRequest,
@@ -63,6 +65,7 @@ export { isRecoveryTimeLease } from '../task-execution-budget.ports';
  * hard failure rather than an unlimited task.
  */
 export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort {
+  private collaboration?: AiCollaborationResourceParticipant;
   private readObservation?: Readonly<AiTaskExecutionReadObservation>;
   private readOriginalEvidence?: ReturnType<typeof consumeOriginalTaskRunEvidenceObservation>;
   constructor(private readonly db: Db, private readonly scopes: AiTaskExecutionScopeSource,
@@ -73,6 +76,13 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
       || (evidenceSource !== undefined && typeof evidenceSource.read !== 'function')) {
       throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
     }
+  }
+
+  /** Only a same-database factory token may join the original ledger. */
+  bindCollaborationBudget(token: object) {
+    if (!this.nativeScope || this.collaboration || !isStrictAiTaskTransactionBoundary(this.transactions))
+      throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
+    this.collaboration = consumeAiCollaborationResourceBudget(token, this.db, this.transactions);
   }
 
   /** Explicit strict-factory wiring, never inferred from a policy method name.
@@ -123,6 +133,7 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
   private async currentTask(tx: Tx, taskId: string, lease: AiTaskExecutionLease,
     before: Awaited<ReturnType<AiTaskExecutionScopeSource['resolve']>>,
     operation: Parameters<AiTaskExecutionScopeSource['resolve']>[2] = 'write') {
+    await this.collaboration?.lock(tx, before.scopeId, taskId);
     await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${before.scopeId} AND id = ${taskId} FOR UPDATE`);
     await this.verifyCurrentAccess(tx, taskId, lease, before, operation);
   }
@@ -131,8 +142,11 @@ export class TaskExecutionBudgetRepository implements AiTaskExecutionBudgetPort 
     before: Awaited<ReturnType<AiTaskExecutionScopeSource['resolve']>>,
     operation: Parameters<AiTaskExecutionScopeSource['resolve']>[2] = 'write') {
     const current = await this.access(taskId, lease, operation, this.nativeScope ? tx : undefined);
-    if (current.scopeId !== before.scopeId || current.bindingKey !== before.bindingKey
-      || !await tx.aiTask.findFirst({ where: { AND: [current.taskWhere, { scopeId: current.scopeId }] }, select: { id: true } })) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+    if (current.scopeId !== before.scopeId || current.bindingKey !== before.bindingKey) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+    const task = await tx.aiTask.findFirst({ where: { AND: [current.taskWhere, { scopeId: current.scopeId }] }, select: { id: true, sceneCode: true } });
+    if (!task) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
+    if (task.sceneCode === AI_CRM_RENEWAL_TEMPLATE_V1.id && !this.collaboration)
+      throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
   }
 
   private async policy(taskId: string, lease: AiTaskExecutionLease, originalOnly = false) {
@@ -372,6 +386,8 @@ const originalWork = async () => {
       const currentReserved = BigInt((budget as Record<string, unknown>)[spec.reserved] as bigint);
       const currentConsumed = BigInt((budget as Record<string, unknown>)[spec.consumed] as bigint);
       if (action === 'reserve' && currentReserved + currentConsumed + input.amount > BigInt((budget as Record<string, unknown>)[spec.max] as bigint)) throw new AiTaskExecutionBudgetError('AI_RUN_LIMIT');
+      if (this.collaboration && !await this.collaboration.permits(tx, scopeId, input.taskId, { [input.resource]: input.amount }))
+        throw new AiTaskExecutionBudgetError('AI_RUN_LIMIT');
       const data = { scopeId, taskId: input.taskId, chargeId: input.chargeId, runId: input.lease.runId,
         stepId: input.target.kind === 'step' ? input.target.stepId : null, actionId: input.target.kind === 'step' ? input.target.actionId : null,
         stepFingerprint: input.target.kind === 'step' ? input.target.stepFingerprint : null, gatewayInvocationId: input.target.kind === 'step' ? input.target.gatewayInvocationId ?? null : null,
@@ -506,6 +522,8 @@ return this.transactions.withAiTaskTransaction(tx, { kind: recoveryTime ? 'task_
       const maximum = Math.min(input.maximumMs, Date.parse(input.expiresAt) - this.clock().getTime());
       const amount = free < BigInt(Math.max(0, Math.floor(maximum))) ? free : BigInt(Math.max(0, Math.floor(maximum)));
       if (amount < 1n) throw new AiTaskExecutionBudgetError('AI_RUN_LIMIT');
+      if (this.collaboration && !await this.collaboration.permits(tx, access.scopeId, input.taskId,
+        { active_ms: evidence.actualAmount + amount - original.amount })) throw new AiTaskExecutionBudgetError('AI_RUN_LIMIT');
       const request: AiTaskExecutionChargeRequest = { taskId: input.taskId, lease: input.lease, chargeId: input.nextChargeId,
         resource: 'active_ms', amount, target: { kind: 'run' } };
       const fingerprint = this.fingerprint(request);
@@ -672,10 +690,11 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'task', taskId: first
       if (existing.length !== 0 && existing.length !== inputs.length) throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
       const replayed = existing.length === inputs.length;
       const charges = [...existing];
-      const limited = !replayed && inputs.some(input => {
+      const limited = !replayed && (inputs.some(input => {
         const spec = resources[input.resource], row = budget as unknown as Record<string, unknown>;
         return BigInt(row[spec.reserved] as bigint) + BigInt(row[spec.consumed] as bigint) + input.amount > BigInt(row[spec.max] as bigint);
-      });
+      }) || Boolean(this.collaboration && !await this.collaboration.permits(tx, scopeId, first.taskId,
+        Object.fromEntries(inputs.map(input => [input.resource, input.amount])))));
       if (!replayed && !limited) {
         const update: Record<string, unknown> = { revision: { increment: 1 } };
         for (const input of inputs) update[resources[input.resource].reserved] = { increment: input.amount };

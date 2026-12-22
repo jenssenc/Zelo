@@ -23,6 +23,7 @@ export function createPublicAiTaskRunnerResources(input: {
   scopes: AiTaskExecutionScopeSource;
   tasks: Pick<TaskPersistenceRepository, 'readMetadata'>;
   transactions: AiTaskTransactionBoundary<Prisma.TransactionClient>;
+  collaborationBudget?: object;
   planAuthority: TaskRunPlanAuthority & Required<Pick<TaskRunPlanAuthority, 'authorizePreparation'>>;
   toolCatalog: AiTaskToolResourceCatalog;
   invocations?: AiTaskModelInvocationPreparation;
@@ -54,7 +55,8 @@ export function createPublicAiTaskRunnerResources(input: {
     metadata, preparation: (taskId, lease, originalOnly, tx) => preparation.resourcePolicy(taskId, lease, originalOnly, tx),
     ...(planObservation ? { planObservation, accountingPlanObservation: planObservation } : {})
   } : undefined);
-  const accounting = createPublicAiTaskResourceLedger({ db, scopes, policies, transactions, clock: wall, evidence: {
+  const accounting = createPublicAiTaskResourceLedger({ db, scopes, policies, transactions, clock: wall,
+    collaborationBudget: input.collaborationBudget, evidence: {
     read: (request, reconcile) => request.evidenceRef.startsWith('overhead:') ? overhead.read(request, reconcile)
       : request.evidenceRef.startsWith('preparation:') ? preparation.read(request, reconcile) : effects.read(request, reconcile)
   } });

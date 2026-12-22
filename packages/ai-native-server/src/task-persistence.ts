@@ -6,11 +6,13 @@ import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionAuthority, typ
 import { TaskPersistenceRepository } from './runtime/task-persistence.repository';
 import { TaskCreationPersistenceRepository, type AiTaskCreationAuthority,
   type AiTaskCreationReceiptAuthority } from './runtime/task-creation-persistence.repository';
-import { AiTaskResultRepository, type AiTaskResultProjection } from './runtime/runner/ai-task-result.repository';
+import { AiTaskResultRepository, type AiTaskResultProjection, type AiTaskResultSourceAuthority } from './runtime/runner/ai-task-result.repository';
 import { AiTaskRepositoryError } from './task-errors';
 
 export type { AiTaskRepositoryAuthority, AiTaskRepositoryOperation } from './runtime/task-persistence.repository';
-export type { AiTaskCreationAuthority, AiTaskCreationReceiptAuthority, AiTaskResultProjection };
+export type { AiTaskCreationAuthority, AiTaskCreationReceiptAuthority, AiTaskResultProjection, AiTaskResultSourceAuthority };
+/** Direct scene participants inherit the selected AI body's protected view. */
+export { bindAiBodyStorageTransaction } from './runtime/privacy/prisma-ai-body-storage';
 type Database = ConstructorParameters<typeof TaskPersistenceRepository>[0] & ConstructorParameters<typeof TaskCreationPersistenceRepository>[0]
   & ConstructorParameters<typeof AiTaskResultRepository>[0];
 type Authority = AiTaskTransactionAuthority<Prisma.TransactionClient>;
@@ -24,6 +26,8 @@ export function createPublicAiTaskPersistence(input: {
   creation: AiTaskCreationAuthority;
   creationReceipt: AiTaskCreationReceiptAuthority;
   transactions: AiTaskTransactionBoundary<Prisma.TransactionClient>;
+  /** Required before exposing CRM collaboration payloads. Other scenes keep their original policy. */
+  resultSources?: AiTaskResultSourceAuthority;
   clock?: () => Date;
   newId?: () => string;
 }) {
@@ -36,7 +40,7 @@ export function createPublicAiTaskPersistence(input: {
   const tasks = new TaskPersistenceRepository(db, actions, clock, boundary);
   const create = new TaskCreationPersistenceRepository(db, creation, clock, input.newId ?? randomUUID, boundary, undefined, true);
   const receipts = TaskCreationPersistenceRepository.originalReceiptReader(db, creationReceipt, boundary, clock);
-  const results = new AiTaskResultRepository(db, tasks, clock);
+  const results = new AiTaskResultRepository(db, tasks, clock, input.resultSources);
   const once = <T>(authority: Authority, work: () => Promise<T>) => boundary.withAiTaskTransactionAuthority(authority, work);
   return Object.freeze({
     create: (authority: Authority, command: unknown) => once(authority, () => create.create(command)),

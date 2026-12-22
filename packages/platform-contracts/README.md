@@ -42,6 +42,8 @@ import { TenantStatus, type PlatformSessionContextResponse } from "@rental-os/pl
 
 选装公共工作中心从 `@rental-os/platform-contracts/ai-work-center` 读取操作、原定位和封闭结果 schema。`AI_PUBLIC_WORK_CENTER_ORIGINAL_READS` 给 HTTP 与受控 MCP 共用的 Task／会话摘要及原结果返回组件。租户身份、当前角色与源对象权限仍由实际宿主复验。[同源合同](src/ai-work-center.ts)
 
+协作计划消费者从 `@rental-os/platform-contracts/ai-collaboration` 读取计划版本、角色及节点字段。模型提议和服务端计划使用不同类型，任务、派发键及计划修订由服务端建立。[协作合同](src/ai-collaboration.ts)
+
 同一入口提供原 Step 事件、结果错误及 `createAiStepDraftSchemas`。公共宿主按自己的已发布工具和版本核验；原 Rental OpenAPI 沿原工具枚举生成同一组件，shared 的状态类型保留该枚举。来源引用仍受本端对象与字段授权。[原 Step schema](src/ai-step-draft-schemas.ts) · [持久化消费](../ai-native-server/src/task-steps.ts)
 
 `@rental-os/platform-contracts/ai-task-plan` 提供[原保存计划观察](src/ai-task-plan-observation.ts)及同源封闭 schema。它分别表示原运行计划、已登记步骤和原人类目标，保留保存时的哈希与资源上限，不从当前政策重建历史。最多32次原运行、累计1000个计划步骤；超限只给明确状态，不能把局部窗口当完整计划。未登记、内容已清理和未发布保持不同含义。新版计划可包含下述目标绑定与版本图；该观察不授予工具、批准、租约、财务额度或目标完成状态。

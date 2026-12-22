@@ -7,6 +7,11 @@
   "description": "Zelo 公共 AI 配置、Task、Gateway 单账、审批、知识、正文保留与原结果观察",
   "files": ["dist", "README.md", "LICENSE"],
   "exports": {
+    "./collaboration-settings": { "types": "./dist/collaboration-settings.d.ts", "default": "./dist/collaboration-settings.js" },
+    "./collaboration-policy": { "types": "./dist/collaboration-policy.d.ts", "default": "./dist/collaboration-policy.js" },
+    "./collaboration-model-budget": { "types": "./dist/collaboration-model-budget.d.ts", "default": "./dist/collaboration-model-budget.js" },
+    "./collaboration-resource-budget": { "types": "./dist/collaboration-resource-budget.d.ts", "default": "./dist/collaboration-resource-budget.js" },
+    "./collaboration-persistence": { "types": "./dist/collaboration-persistence.d.ts", "default": "./dist/collaboration-persistence.js" },
     "./task-errors": { "types": "./dist/task-errors.d.ts", "default": "./dist/task-errors.js" },
     "./request-binding": { "types": "./dist/request-binding.d.ts", "default": "./dist/request-binding.js" },
     "./task-transactions": { "types": "./dist/task-transactions.d.ts", "default": "./dist/task-transactions.js" },
@@ -47,6 +52,11 @@
     "./delegation": { "types": "./dist/delegation.d.ts", "default": "./dist/delegation.js" }
   },
   "typesVersions": { "*": {
+    "collaboration-settings": ["dist/collaboration-settings.d.ts"],
+    "collaboration-policy": ["dist/collaboration-policy.d.ts"],
+    "collaboration-model-budget": ["dist/collaboration-model-budget.d.ts"],
+      "collaboration-resource-budget": ["dist/collaboration-resource-budget.d.ts"],
+      "collaboration-persistence": ["dist/collaboration-persistence.d.ts"],
     "task-errors": ["dist/task-errors.d.ts"],
     "request-binding": ["dist/request-binding.d.ts"],
     "task-transactions": ["dist/task-transactions.d.ts"],

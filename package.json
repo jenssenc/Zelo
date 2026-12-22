@@ -40,6 +40,7 @@
     "apps/staff-miniprogram",
     "apps/tenant-website",
     "packages/crm-core",
+    "packages/crm-ai-adapters",
     "packages/rental-ai-adapters",
     "packages/rental-core",
     "packages/rental-legacy-ai-admin",

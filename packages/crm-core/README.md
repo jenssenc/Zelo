@@ -583,6 +583,10 @@ UTF-8 CSV 上限为 1MB、500 个数据行、32 列，支持 BOM、引号和引�
 
 [collaboration](src/collaboration.ts) 的 `createCrmServiceCollaboration` 接收来源Core正式清单、完成事件、当前对象投影和 `confirm` 原事实参加者；标准公共服务只持有引用。Rental场景使用其正式 `createRentalServiceCompletion`，完成终点是原 `order.settle` 成功收据。客户由用户明确选择，缺失或多关联保存待人工状态，绝不按名称或联系方式建客户。
 
+同出口的 [createCrmMemberCustomerReader](src/customer-collaboration.ts) 专供普通成员只读协作，复用原客户授权、当前本人/显式共享范围与姓名字段权限，归档客户不可用于新分析。[createCrmRenewalMappingReader](src/renewal-reads.ts) 直接消费该参加者、原 `rental.service-followup@1` 定义及 Rental 的 `memberObject`/正式字段投影，在调用者的原事务读取显式映射订单；`revalidateOn` 重读整个客户与映射快照，新增/删除关系或原字段变化均拒绝沿用旧依据。缺关系保持空来源，覆盖不足保持 `partial`；不会遍历全客户、猜测关联或创建待办。
+
+宿主装配需显式提供当前原 `principals/access/audit`、同源映射定义及 Rental 成员参加者。这组读口不使用 `system:integration:manage`，不装配自动化管理权，不保存会话token。普通请求读口已具备独立服务消费者；后台单次委托、AI工具/来源持久化及宿主HTTP仍须另外接入，不能把类型通过当成真实续租全链验收。
+
 活动与跟进分别调用 [CrmTimelineService](src/timeline-service.ts)，在各自原事务内写业务、收据、审计及必要后继事件。`activity.recordService` 只接受原协作上下文中已确认的来源事实；`task.createFollowUp` 保留同一客户、Activity、映射版本和原动作键，接收者限当前本人且仍有CRM成员、客户主关联和 `crm:task:process` 权限。跟进标题及1～30个24小时间隔由发布规则明确固定，截止时间从原Activity登记时间计算，重开不顺延。
 
 宿主先构造同一个CRM实例，用闭包将 `timelineParticipants` 接回该实例，再建立同一个公共自动化与协作runtime；`handoff()` 必须指向该自动化实例。所有闭包须在接收请求前完成，缺参加者拒绝。`ruleDefinitions` 只返回待确认规则，不自动保存、授权、发布或运行。发布继续由当前本人沿原自动化API办理。
@@ -610,6 +614,8 @@ HTTP 路由为 `GET /api/cores/crm/settings`、`POST /api/cores/crm/settings`、
 `0.1.18` 修正尚未安装的第 10～18 项候选迁移标识，改用 `crm.w0010` 起的固定宽度序号，使原 Prisma 安装器按声明顺序执行。第 1～9 项身份及全部 SQL 原字节、摘要保持。数据版本仍为 `0.1.17`。旧 `0.1.9`～`0.1.17` 开发候选未通过完整安装预检，不作为升级基线；若手动应用过旧标识，须先核原账，不能覆盖账或直接重放。
 
 ## 验证与发行
+
+续租协作可从 `/collaboration` 使用 [createCrmRenewalTaskParticipant](src/renewal-task.ts) 加入原 Native；不另开连接、不生成批准。原 `creationReceipt` 按创建输入的原指纹回读，只需当前原结果资格，Core 停用后不重新进入创建路径。回调结束后待办句柄失效，遗落的异步调用导致原事务失败。选装的 [CRM AI 适配](../crm-ai-adapters/README.md) 连接原批准消费与该参加者；普通 HTTP 继续使用原自开事务执行器。
 
 先在本工作树按原 npm 锁准备所需公共依赖、同一来源的 SDK 和本树官方 Client，再执行：
 

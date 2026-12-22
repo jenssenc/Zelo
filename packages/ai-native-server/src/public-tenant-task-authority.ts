@@ -9,6 +9,8 @@ import { hasEffectivePermission } from '@rental-os/platform-server/permission-ma
 import { AI_CONTRACT_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { SystemUserRow } from '@rental-os/platform-contracts';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
+import type { AiCollaborationMode, AiCollaborationNodeId } from '@rental-os/platform-contracts/ai-collaboration';
+import { AI_CRM_RENEWAL_TEMPLATE_V1, identifyAiCollaborationCreation, prepareAiCollaborationPlan } from './collaboration-plan';
 import { captureAiRequestBinding } from './request-binding';
 import { isAiStepExecutionContext } from './execution-context-validation';
 import { AiTaskRepositoryError } from './task-errors';
@@ -234,6 +236,84 @@ function createAccountTaskAuthority<Audience extends 'operator' | 'client'>(inpu
         if (!held) throw denied();
         return held.resolve(taskId, operation);
       };
+      type CollaborationRoot = { rootTaskId: string; mode: AiCollaborationMode; operationKey: string };
+      const observeCollaborationRoot = async (tx: Tx, { rootTaskId, mode, operationKey }: CollaborationRoot) => {
+        active();
+        const held = grants.get(tx);
+        if (!held) throw denied();
+        const root = await readPublicTenantNativeResourceScope(held, tx, rootTaskId, 'transition_task', 'write');
+        const readTask = (taskId: string, observed: typeof root) => {
+          if (observed.scopeId !== root.scopeId) throw denied();
+          const access = aiTaskAccessFromContext(observed.context, taskId, clock());
+          return tx.aiTask.findFirst({ where: { ...access.where, scopeId: root.scopeId,
+            sceneCode: AI_CRM_RENEWAL_TEMPLATE_V1.id, sceneVersion: String(AI_CRM_RENEWAL_TEMPLATE_V1.version)
+          }, select: { id: true, creationKey: true, inputHash: true } });
+        };
+        const task = await readTask(rootTaskId, root);
+        if (!task?.inputHash) throw denied();
+        const creation = identifyAiCollaborationCreation({ tenantId: tenantId!, ownerId: userId!, scopeId: root.scopeId,
+          mode, inputHash: task.inputHash, operationKey });
+        if (task.creationKey !== creation.creationKey) throw denied();
+        const assertHeld = () => {
+          active();
+          if (grants.get(tx) !== held) throw denied();
+        };
+        assertHeld();
+        return { held, scopeId: root.scopeId, taskId: task.id, inputHash: task.inputHash, creation, readTask, assertHeld };
+      };
+      /** The host must read the plan and all possible dispatches under its
+       * revision lock before calling this participant on the same Native. */
+      const prepareCollaborationPlanOn = async (tx: Tx, input: CollaborationRoot & Pick<
+        Parameters<typeof prepareAiCollaborationPlan>[0], 'collaborationId' | 'currentPlan' | 'proposal'
+      > & {
+        /** Undefined task ID represents a possible dispatch still under reconciliation. */
+        dispatches: ReadonlyMap<AiCollaborationNodeId, string | undefined>;
+      }) => {
+        const { rootTaskId, operationKey, collaborationId, mode } = input;
+        const currentPlan = structuredClone(input.currentPlan), proposal = structuredClone(input.proposal);
+        const dispatches = new Map(input.dispatches);
+        const root = await observeCollaborationRoot(tx, { rootTaskId, operationKey, mode });
+        const plan = prepareAiCollaborationPlan({ collaborationId, rootCreationKey: root.creation.creationKey, mode, currentPlan, proposal,
+          dispatchedNodes: new Set(dispatches.keys()) });
+
+        for (const node of plan.nodes) {
+          const taskId = dispatches.get(node.nodeId);
+          if (taskId === undefined) continue;
+          if (node.role === 'coordinator') {
+            if (taskId !== root.taskId) throw denied();
+            continue;
+          }
+          const observed = await readPublicTenantNativeResourceScope(root.held, tx, taskId, 'read_metadata', 'read');
+          const linked = await root.readTask(taskId, observed);
+          if (!linked || linked.creationKey !== node.taskKey) throw denied();
+        }
+        root.assertHeld();
+        return Object.freeze({ plan, creation: root.creation, scopeId: root.scopeId, rootTaskId: root.taskId });
+      };
+      /** Source facts for the host to persist with the single-task grant.
+       * The output is server-only and does not authenticate a worker. */
+      const observeCollaborationGrantSourceOn = async (tx: Tx, input: CollaborationRoot & { policyDeadline: Date }) => {
+        const policyDeadline = input.policyDeadline.getTime();
+        const root = await observeCollaborationRoot(tx, input);
+        const now = clock(), session = accessSession!;
+        const sessionWorkspaceId = session.workspaceId ?? null;
+        // The original tenant principal lock already holds this session
+        // on the same Native. Record the session reference, never its token.
+        const original = await tx.authSession.findFirst({ where: { id: session.sessionId, userId: userId!,
+          audience: 'operator', currentWorkspaceId: sessionWorkspaceId, revokedAt: null, expiresAt: { gt: now }
+        }, select: { expiresAt: true } });
+        const action = await tx.aiTaskActionPolicy.findUnique({ where: { scopeId_taskId_operation: {
+          scopeId: root.scopeId, taskId: root.taskId, operation: 'transition_task'
+        } }, select: { revision: true, expiresAt: true } });
+        if (!original || !action) throw denied();
+        const expiresAt = Math.min(policyDeadline, session.expiresAt * 1000, original.expiresAt.getTime(), action.expiresAt.getTime());
+        root.assertHeld();
+        if (!Number.isFinite(expiresAt) || expiresAt <= clock().getTime()) throw denied();
+        return Object.freeze({ tenantId: tenantId!, scopeId: root.scopeId, actorId: userId!, rootTaskId: root.taskId,
+          inputHash: root.inputHash, creationFingerprint: root.creation.creationFingerprint,
+          sourceSessionId: session.sessionId, sourceSessionWorkspaceId: sessionWorkspaceId,
+          actionPolicyRevision: action.revision, expiresAt: new Date(expiresAt).toISOString() });
+      };
       const measuredEffects = (database: Pick<PrismaClient, '$transaction'>, boundary: AiTaskTransactionBoundary<Tx>,
         rootObservation: { isolationLevel: Prisma.TransactionIsolationLevel; maxWait: number; timeout: number }) => {
         active();
@@ -256,7 +336,8 @@ function createAccountTaskAuthority<Audience extends 'operator' | 'client'>(inpu
           actionOn: (tx, taskId) => { active(); return actionOn(tx, taskId, 'transition_task'); } });
         return Object.freeze({ actions: effectActions, execution, authority });
       };
-      return Object.freeze({ audience, identities, actions, transaction, principalOn, actionOn, readActionOn, assertCurrent: active,
+      return Object.freeze({ audience, identities, actions, transaction, principalOn, actionOn, readActionOn,
+        prepareCollaborationPlanOn, observeCollaborationGrantSourceOn, assertCurrent: active,
         measuredEffects, resourceScopes: Object.freeze(resourceScopes), close: binding.close });
     } catch (error) { binding.close(); throw error; }
   } });

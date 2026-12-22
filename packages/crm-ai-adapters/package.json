@@ -1,0 +1,17 @@
+{
+  "name": "@rental-os/crm-ai-adapters",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "CRM续租对公共AI原批准与本人客户待办的选装参加者",
+  "type": "commonjs",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "typesVersions": { "*": { "*": ["dist/index.d.ts"] } },
+  "dependencies": {
+    "@rental-os/ai-native-server": "0.2.1",
+    "@rental-os/crm-core": "0.16.0",
+    "@rental-os/platform-contracts": "0.1.0",
+    "zod": "3.25.76"
+  },
+  "peerDependencies": { "@prisma/client": "5.22.0" }
+}

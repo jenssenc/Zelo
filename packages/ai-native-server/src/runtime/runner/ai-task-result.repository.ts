@@ -19,8 +19,10 @@ const artifactSelect = {
   outputBytes: true, activeMs: true, completeMeasurement: true, createdAt: true
 } satisfies Prisma.AiTaskResultArtifactSelect;
 const stepSelect = { id: true, runId: true, actionId: true, requestFingerprint: true, resultRef: true, status: true } satisfies Prisma.AiStepSelect;
-const taskSelect = { id: true, scopeId: true, contractVersion: true } satisfies Prisma.AiTaskSelect;
+const taskSelect = { id: true, scopeId: true, contractVersion: true, sceneCode: true, sceneVersion: true } satisfies Prisma.AiTaskSelect;
 type Db = Pick<PrismaClient, '$transaction' | 'aiTask' | 'aiStep' | 'aiTaskResultArtifact'> & Partial<Pick<PrismaClient, 'aiRun'>>;
+type SourceTask = { id: string; scopeId: string; sceneCode: string; sceneVersion: string };
+type ResultAccess = Awaited<ReturnType<TaskPersistenceRepository['resolveAccess']>>;
 
 export interface AiTaskResultProjection {
   contractVersion: typeof AI_TASK_DRAFT_VERSION;
@@ -40,6 +42,18 @@ export interface AiTaskResultProjection {
   observedAt: string;
 }
 
+/** Current Core/knowledge rights over the COMPLETE server-recorded input dependencies.
+ * Task ownership or model-provided citations are not source authorization. The
+ * host must also check the immutable manifest, parent artifacts and input version.
+ * This read-only participant may neither dispatch work nor change a ledger. */
+export interface AiTaskResultSourceAuthority {
+  revalidateOn(transaction: Prisma.TransactionClient, input: Readonly<{
+    scopeId: string; taskId: string; sceneCode: string; sceneVersion: string;
+    actorKind: string; actorId: string; audience: string;
+    result: AiTaskResultProjection;
+  }>): Promise<void>;
+}
+
 /**
  * Owner-authorized result reader for `task.output_ready` references.
  *
@@ -50,7 +64,8 @@ export interface AiTaskResultProjection {
  * not become a successful model result.
  */
 export class AiTaskResultRepository {
-  constructor(private readonly db: Db, private readonly tasks: Pick<TaskPersistenceRepository, 'resolveAccess'>, private readonly clock: () => Date = () => new Date()) {
+  constructor(private readonly db: Db, private readonly tasks: Pick<TaskPersistenceRepository, 'resolveAccess'>, private readonly clock: () => Date = () => new Date(),
+    private readonly sources?: AiTaskResultSourceAuthority) {
     if (typeof db?.$transaction !== 'function' || typeof db?.aiTaskResultArtifact?.findFirst !== 'function'
       || typeof db?.aiStep?.findFirst !== 'function' || typeof tasks?.resolveAccess !== 'function') {
       throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
@@ -104,9 +119,13 @@ export class AiTaskResultRepository {
       // Sequential reads are not a database-wide atomic snapshot. Reject a
       // changed run/step set instead of mixing generations into a response.
       if (requestFingerprint(initial) !== requestFingerprint(await snapshot())) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
-      if ((await this.tasks.resolveAccess(command.taskId, 'read_step_terminal')).bindingKey !== before.bindingKey) {
+      const current = await this.tasks.resolveAccess(command.taskId, 'read_step_terminal');
+      if (current.bindingKey !== before.bindingKey) {
         throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
       }
+      await this.revalidateSources(initial.task, current, items.flatMap(item => item.result ? [item.result] : []));
+      if ((await this.tasks.resolveAccess(command.taskId, 'read_step_terminal')).bindingKey !== before.bindingKey)
+        throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
       return { contractVersion: AI_TASK_DRAFT_VERSION, taskId: command.taskId, runId: command.runId,
         taskStatus: initial.task.status.toLowerCase(), runStatus: initial.run.status.toLowerCase(),
         taskRevision: initial.task.revision, runRevision: initial.run.revision, items,
@@ -125,10 +144,12 @@ export class AiTaskResultRepository {
     const input = parsed.data;
     const initial = structuredClone(await this.tasks.resolveAccess(input.taskId, 'read_step_terminal'));
     let projection: AiTaskResultProjection;
+    let sourceTask: SourceTask | undefined;
     try {
       projection = await this.db.$transaction(async tx => {
         const task = await tx.aiTask.findFirst({ where: initial.where, select: taskSelect });
         if (!task || task.id !== input.taskId || task.contractVersion !== AI_TASK_DRAFT_VERSION) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+        if (task.sceneCode === 'crm-customer-renewal') sourceTask = task;
         const artifact = await tx.aiTaskResultArtifact.findFirst({ where: { scopeId: task.scopeId, taskId: task.id, id: input.resultId }, select: artifactSelect });
         if (!artifact || artifact.scopeId !== task.scopeId || artifact.taskId !== task.id) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
         const step = await tx.aiStep.findFirst({ where: { scopeId: task.scopeId, taskId: task.id, id: artifact.stepId }, select: stepSelect });
@@ -165,6 +186,30 @@ export class AiTaskResultRepository {
     }
     const current = await this.tasks.resolveAccess(input.taskId, 'read_step_terminal');
     if (initial.bindingKey !== current.bindingKey) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    if (sourceTask && projection.payload !== null) {
+      await this.revalidateSources(sourceTask, current, [projection]);
+      if ((await this.tasks.resolveAccess(input.taskId, 'read_step_terminal')).bindingKey !== current.bindingKey)
+        throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    }
     return projection;
+  }
+
+  private async revalidateSources(source: SourceTask, access: ResultAccess, results: readonly AiTaskResultProjection[]) {
+    const bodies = results.filter(result => result.payload !== null);
+    if (source.sceneCode !== 'crm-customer-renewal' || !bodies.length) return;
+    const revalidate = this.sources?.revalidateOn?.bind(this.sources);
+    if (source.sceneVersion !== '1' || !revalidate) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+    try {
+      // A batch must revalidate all dependencies after its last result read.
+      // No payload is delivered until this bounded current-source pass finishes.
+      await this.db.$transaction(async tx => {
+        const task = await tx.aiTask.findFirst({ where: access.where, select: taskSelect });
+        if (!task || task.id !== source.id || task.scopeId !== source.scopeId
+          || task.sceneCode !== source.sceneCode || task.sceneVersion !== source.sceneVersion) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+        for (const result of bodies) await revalidate(tx, { scopeId: source.scopeId, taskId: source.id,
+          sceneCode: source.sceneCode, sceneVersion: source.sceneVersion, actorKind: access.actorKind,
+          actorId: access.actorId, audience: access.audience, result: structuredClone(result) });
+      }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.RepeatableRead, maxWait: 2500, timeout: 5000 });
+    } catch { throw new AiTaskRepositoryError('AI_ACCESS_DENIED'); }
   }
 }

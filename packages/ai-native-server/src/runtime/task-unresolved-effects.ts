@@ -7,10 +7,24 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 const terminal = ['SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'FAILED', 'CANCELLED'] as const;
 export async function aiTaskHasUnresolvedEffects(tx: Prisma.TransactionClient, scopeId: string, taskId: string,
   owner: { tenantId: string | null; workspaceId: string | null; kind?: 'TENANT' }): Promise<boolean> {
+  return hasUnresolvedEffects(tx, scopeId, taskId, owner, true);
+}
+
+/** A newly authenticated original member may continue a waiting Task only
+ * after all previous effects are settled. Unlike retention, this does not
+ * require the Task itself to be terminal; it still rejects any held Run. */
+export async function aiTaskHasUnsettledExecution(tx: Prisma.TransactionClient, scopeId: string, taskId: string,
+  owner: { tenantId: string | null; workspaceId: string | null; kind?: 'TENANT' }): Promise<boolean> {
+  return hasUnresolvedEffects(tx, scopeId, taskId, owner, false);
+}
+
+async function hasUnresolvedEffects(tx: Prisma.TransactionClient, scopeId: string, taskId: string,
+  owner: { tenantId: string | null; workspaceId: string | null; kind?: 'TENANT' }, requireTerminal: boolean): Promise<boolean> {
   const platform = owner.tenantId === null && owner.workspaceId === null;
   const tenant = owner.kind === 'TENANT' && owner.tenantId !== null && owner.workspaceId === null;
   if (owner.kind === 'TENANT' && !tenant || !tenant && !platform && (owner.tenantId === null || owner.workspaceId === null)) return true;
-  if (await tx.aiTask.findFirst({ where: { id: taskId, scopeId, status: { notIn: [...terminal] } }, select: { id: true } })
+  if (await tx.aiTask.findFirst({ where: { id: taskId, scopeId,
+    status: requireTerminal ? { notIn: [...terminal] } : { in: ['RUNNING', 'CANCEL_REQUESTED'] } }, select: { id: true } })
     || await tx.aiStep.findFirst({ where: { taskId, scopeId, status: { in: ['RUNNING', 'UNKNOWN'] } }, select: { id: true } })
     || await tx.aiTaskExecutionCharge.findFirst({ where: { taskId, scopeId, status: { in: ['RESERVED', 'UNKNOWN'] } }, select: { chargeId: true } })
     || await tx.aiApprovalConsumption.findFirst({ where: { taskId, scopeId, status: { in: ['RESERVED', 'UNKNOWN'] } }, select: { actionId: true } })
@@ -30,7 +44,7 @@ export async function aiTaskHasUnresolvedEffects(tx: Prisma.TransactionClient, s
         { runId: { in: runs.map(row => row.id) } }, { accountingReceipts: { some: { taskId, scopeId } } }
       ] }, select: { id: true } })) return true;
     const originalRuns = await tx.aiRun.findMany({ where: { taskId, scopeId }, take: 101 });
-    if (originalRuns.length !== runs.length || originalRuns.some(run => !terminal.includes(run.status as typeof terminal[number])
+    if (originalRuns.length !== runs.length || originalRuns.some(run => requireTerminal && !terminal.includes(run.status as typeof terminal[number])
       || run.leaseOwnerId !== null || run.leaseExpiresAt !== null)) return true;
     for (const invocation of invocations) {
       const source = await tx.aiGatewayInvocation.findFirst({ where: { taskId, scopeId, callId: invocation.callId } });
