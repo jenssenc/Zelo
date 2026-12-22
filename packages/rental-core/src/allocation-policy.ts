@@ -43,29 +43,35 @@ export function allocationConflict(
   );
   const start = Date.parse(period.startAt),
     end = Date.parse(period.endAt);
-  const others = rows.filter(
-    (r) => r.assetId === asset.id && r.orderId !== order.id,
-  );
-  if (
-    others.some(
-      (r) => Date.parse(r.startAt) < end && Date.parse(r.endAt) > start,
-    )
-  )
-    return others.some(r => r.status === "asset_control" && Date.parse(r.startAt) < end && Date.parse(r.endAt) > start)
-      ? "租期或前后缓冲与未解除的人工管控冲突" : "租期或前后缓冲与其他订单冲突";
-  // 管控没有交付/归还事实，只参与上面的区间冲突；地点衔接只能取原订单。
-  const assignments = others.filter(r => r.status !== "asset_control");
-  const previous = assignments
-    .filter((r) => Date.parse(r.endAt) <= start)
-    .sort((a, b) => Date.parse(b.endAt) - Date.parse(a.endAt))[0];
+  let previous: AssignmentOccupancy | undefined, next: AssignmentOccupancy | undefined;
+  let previousEnd = -Infinity, nextStart = Infinity;
+  let assigned = false, conflict = false;
+  for (const row of rows) {
+    if (row.assetId !== asset.id || row.orderId === order.id) continue;
+    const from = Date.parse(row.startAt), to = Date.parse(row.endAt);
+    const overlaps = from < end && to > start;
+    // 管控冲突的提示优先，但地点衔接只能取原订单。同一时刻沿用首次出现的记录。
+    if (row.status === "asset_control") {
+      if (overlaps) return "租期或前后缓冲与未解除的人工管控冲突";
+      continue;
+    }
+    assigned = true;
+    if (overlaps) conflict = true;
+    if (to <= start && to > previousEnd) {
+      previousEnd = to;
+      previous = row;
+    }
+    if (from >= end && from < nextStart) {
+      nextStart = from;
+      next = row;
+    }
+  }
+  if (conflict) return "租期或前后缓冲与其他订单冲突";
   if (
     (previous?.returnLocationId ?? asset.locationId) !==
     order.fulfillmentLocationId
   )
     return "约定领取地点不可交付，须先处理调拨";
-  const next = assignments
-    .filter((r) => Date.parse(r.startAt) >= end)
-    .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt))[0];
   if (
     next?.locationId &&
     next.locationId !== (order.returnLocationId ?? order.fulfillmentLocationId)
@@ -75,12 +81,12 @@ export function allocationConflict(
     asset.status === RentalAssetStatus.Rented &&
     (!previous ||
       previous.status !== "picked_up" ||
-      Date.parse(previous.endAt) <= clock)
+      previousEnd <= clock)
   )
     return "在租资产缺少可确认的前序归还排期";
   if (
     asset.status === RentalAssetStatus.Reserved &&
-    !assignments.length &&
+    !assigned &&
     !order.allocations.some(
       (a) => a.assetId === asset.id && ACTIVE_ASSIGNMENTS.includes(a.status),
     )

@@ -168,6 +168,7 @@ export interface RentalConfigStore<TTransaction extends RentalCoreConfigurationT
   /** Bounded page/minimal settings/profile fields; no bundles, members or credentials. */
   readOpeningConfigurationFacts?(tenantId: string, workspaceId: string, tx?: TTransaction): Promise<RentalOpeningConfigurationFacts>;
   listItemGroupsPage?(tenantId: string, workspaceId: string, query: RentalItemGroupPageQuery, tx?: TTransaction): Promise<RentalItemGroupPage>;
+  readInventoryGroups?(tenantId: string, workspaceId: string, ids: readonly string[], tx?: TTransaction): Promise<RentalItemGroupPage>;
   listInspectionTemplates?(tenantId: string, workspaceId: string, tx?: TTransaction): Promise<RentalInspectionTemplate[]>;
   loadWorkspace?(tenantId: string, workspaceId: string, tx: TTransaction): Promise<TenantConfigSnapshot>;
   listCouponTemplates?(tenantId: string, workspaceId: string): Promise<RentalCouponTemplate[]>;
@@ -798,7 +799,21 @@ export class RentalCoreConfigRepository<TTransaction extends RentalCoreConfigura
   }
 
   async listItemGroupsPage(tenantId: string, workspaceId: string, value: RentalItemGroupPageQuery, tx?: TTransaction): Promise<RentalItemGroupPage> {
-    const query = parseRentalItemGroupPageQuery(value);
+    return this.readGroupPage(tenantId, workspaceId, parseRentalItemGroupPageQuery(value), tx);
+  }
+
+  /** 仅用于已解析的库存依赖，同一层按精确编号合读。对外目录仍只接受原分页字段。 */
+  async readInventoryGroups(tenantId: string, workspaceId: string, ids: readonly string[], tx?: TTransaction) {
+    if (!ids.length || ids.length > 100 || new Set(ids).size !== ids.length) throw new BadRequestException('商品读取范围无效');
+    const requested = Array.from(ids, itemGroupId => {
+      if (typeof itemGroupId !== 'string') throw new BadRequestException('商品读取范围无效');
+      return parseRentalItemGroupPageQuery({ itemGroupId, limit: 1 }).itemGroupId!;
+    });
+    return this.readGroupPage(tenantId, workspaceId, { limit: requested.length }, tx, requested);
+  }
+
+  private async readGroupPage(tenantId: string, workspaceId: string, query: RentalItemGroupPageQuery,
+    tx?: TTransaction, requested?: string[]): Promise<RentalItemGroupPage> {
     if (tx) {
       if (await this.contacts.resolveWorkspaceId(tx, tenantId) !== workspaceId) throw new ConflictException('商品读取经营空间变化');
       // Item-group writers own this workspace mutex. Current locking reads
@@ -809,6 +824,7 @@ export class RentalCoreConfigRepository<TTransaction extends RentalCoreConfigura
       const rows = await tx.$queryRaw<Prisma.RentalItemGroupGetPayload<object>[]>(sql`
         SELECT * FROM rental_item_groups WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}
         ${query.itemGroupId ? sql`AND id = ${query.itemGroupId}` : empty}
+        ${requested ? sql`AND id IN (${join(requested)})` : empty}
         ${query.name ? sql`AND name = ${query.name}` : empty}
         ${query.cursor ? sql`AND id > ${query.cursor}` : empty}
         ORDER BY id LIMIT ${query.limit + 1} FOR SHARE`);
@@ -817,9 +833,27 @@ export class RentalCoreConfigRepository<TTransaction extends RentalCoreConfigura
         || rows.some(row => row.tenantId !== tenantId || row.workspaceId !== workspaceId))
         throw new ConflictException('商品配置来源无效或超出读取上限');
       const page = rows.slice(0, query.limit), result: RentalItemGroupReadFacts[] = [];
+      type Part = { componentItemGroupId: string; quantity: number; optional: number | boolean;
+        substitutionGroup: string | null; code: string; name: string; tenantId: string; workspaceId: string };
+      const partsByGroup = new Map<string, Part[]>();
+      if (requested && page.length) {
+        const ids = page.map(row => row.id);
+        for (const id of ids) partsByGroup.set(id, []);
+        // 单组上限仍为 256；再多一行即可证明不能用本次结果。锁与商品写入方共用同一工作空间。
+        const components = await tx.$queryRaw<Array<Part & { bundleItemGroupId: string }>>(sql`
+          SELECT b."bundleItemGroupId", b."componentItemGroupId", b.quantity, b.optional, b."substitutionGroup",
+            g.code, g.name, g."tenantId", g."workspaceId"
+          FROM rental_bundle_components b JOIN rental_item_groups g ON g.id = b."componentItemGroupId"
+          WHERE b."bundleItemGroupId" IN (${join(ids)}) ORDER BY b."bundleItemGroupId", b."componentItemGroupId"
+          LIMIT ${ids.length * 256 + 1} FOR SHARE`);
+        for (const item of components) {
+          const parts = partsByGroup.get(item.bundleItemGroupId);
+          if (!parts || parts.length >= 256) throw new ConflictException('商品配置来源无效或超出读取上限');
+          parts.push(item);
+        }
+      }
       for (const row of page) {
-        const parts = await tx.$queryRaw<Array<{ componentItemGroupId: string; quantity: number; optional: number | boolean;
-          substitutionGroup: string | null; code: string; name: string; tenantId: string; workspaceId: string }>>(sql`
+        const parts = partsByGroup.get(row.id) ?? await tx.$queryRaw<Part[]>(sql`
           SELECT b."componentItemGroupId", b.quantity, b.optional, b."substitutionGroup", g.code, g.name, g."tenantId", g."workspaceId"
           FROM rental_bundle_components b JOIN rental_item_groups g ON g.id = b."componentItemGroupId"
           WHERE b."bundleItemGroupId" = ${row.id} ORDER BY b."componentItemGroupId" LIMIT 257 FOR SHARE`);
@@ -840,6 +874,7 @@ export class RentalCoreConfigRepository<TTransaction extends RentalCoreConfigura
     const currentSpace = await this.contacts.resolveWorkspaceId(this.store, tenantId);
     if (currentSpace !== workspaceId) throw new ConflictException('商品读取经营空间变化');
     const rows = await this.store.rentalItemGroup.findMany({ where: { tenantId, workspaceId,
+      ...(requested ? { id: { in: requested } } : {}),
       ...(query.itemGroupId ? { id: query.itemGroupId } : {}), ...(query.name ? { name: query.name } : {}),
       ...(query.cursor ? { AND: [{ id: { gt: query.cursor } }] } : {}) }, orderBy: { id: 'asc' }, take: query.limit + 1,
       select: { id: true, tenantId: true, workspaceId: true, categoryCode: true, code: true, name: true,

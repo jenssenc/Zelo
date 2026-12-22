@@ -59,6 +59,23 @@ export interface RentalRecordedFulfillmentIssueSource {
 type FulfillmentIssueSource = NonNullable<NonNullable<RentalOrder["assignment"]>["issueSource"]>;
 const issueCodes: FulfillmentIssueSource["code"][] = ["configuration_unavailable", "assigned_resource_unavailable", "resource_shortage", "allocation_incomplete"];
 
+function byAsset<T extends { assetId?: string }>(rows: T[]) {
+  const result = new Map<string, T[]>();
+  for (const row of rows) {
+    if (!row.assetId) continue;
+    const entries = result.get(row.assetId);
+    if (entries) entries.push(row);
+    else result.set(row.assetId, [row]);
+  }
+  return result;
+}
+
+function matchesReservation(allocation: RentalAllocation, reservation: RentalReservation) {
+  return allocation.metadata?.reservationId
+    ? allocation.metadata.reservationId === reservation.id
+    : allocation.orderLineId === reservation.orderLineId && allocation.itemGroupId === reservation.itemGroupId;
+}
+
 export class RentalAllocationService<TTransaction extends RentalAllocationTransaction>
   implements OnApplicationBootstrap, OnModuleDestroy
 {
@@ -97,7 +114,7 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
   private async occupancies(
     tenantId: string,
     tx: TTransaction,
-  ): Promise<AssignmentOccupancy[]> {
+  ): Promise<Map<string, AssignmentOccupancy[]>> {
     const workspaceId = await resolveScopeWorkspaceId(tx, tenantId);
     const rows = await tx.rentalAllocation.findMany({
       where: {
@@ -105,7 +122,13 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
         assetId: { not: null },
         order: { tenantId, workspaceId },
       },
-      include: { order: true },
+      select: {
+        orderId: true, assetId: true, status: true,
+        order: { select: {
+          startAt: true, effectiveEndAt: true, endAt: true, ruleSnapshot: true,
+          fulfillmentLocationId: true, returnLocationId: true,
+        } },
+      },
     });
     const assignments = rows.map((r) => {
       const p = bufferedRentalPeriod(
@@ -130,8 +153,8 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
       };
     });
     const controls = await readAssetControlReservations(tx, tenantId, workspaceId);
-    return [...assignments, ...controls.map(row => ({ orderId: `control:${row.assetIds[0]}`, assetId: row.assetIds[0],
-      startAt: row.startAt, endAt: row.endAt, status: "asset_control", locationId: row.locationId, returnLocationId: row.locationId }))];
+    return byAsset<AssignmentOccupancy>([...assignments, ...controls.map(row => ({ orderId: `control:${row.assetIds[0]}`, assetId: row.assetIds[0],
+      startAt: row.startAt, endAt: row.endAt, status: "asset_control", locationId: row.locationId, returnLocationId: row.locationId }))]);
   }
 
   async candidates(
@@ -166,11 +189,11 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
       this.facts.listAssets(tenantId, tx),
       this.occupancies(tenantId, tx)
     ]);
+    const assigned = new Set(order.allocations.filter(row => ACTIVE_ASSIGNMENTS.includes(row.status)).map(row => row.assetId));
     return assets
       .filter((asset) => asset.itemGroupId === itemGroupId && asset.locationId === locationId)
       .map((asset) => {
-        const selectedByCurrent = order.allocations.some((row) => row.assetId === asset.id && ACTIVE_ASSIGNMENTS.includes(row.status));
-        const reason = selectedByCurrent ? "资产已被当前订单占用" : allocationConflict(order, asset, occupancy);
+        const reason = assigned.has(asset.id) ? "资产已被当前订单占用" : allocationConflict(order, asset, occupancy.get(asset.id) ?? []);
         return { assetId: asset.id, assetNo: asset.assetNo, itemGroupId: asset.itemGroupId, available: !reason, reason };
       })
       .sort((left, right) => left.assetNo.localeCompare(right.assetNo));
@@ -186,26 +209,29 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
       this.occupancies(tenantId, tx),
     ]);
     const groups = this.core.listItemGroups(tenantId);
+    const groupsById = new Map(groups.map(group => [group.id, group]));
+    const active = order.allocations.filter(row => ACTIVE_ASSIGNMENTS.includes(row.status));
+    const allocated = byAsset(active);
+    const assetsByLocation = new Map<string, typeof assets>();
+    for (const asset of assets) {
+      const rows = assetsByLocation.get(asset.locationId);
+      if (rows) rows.push(asset);
+      else assetsByLocation.set(asset.locationId, [asset]);
+    }
     return {
       revision: order.assignment?.revision ?? 0,
       reservations: order.reservations
         .filter((r) => r.status === "confirmed")
         .map((r) => {
-          const group = groups.find((g) => g.id === r.itemGroupId);
-          const allowed = this.allowedModels(order, r);
+          const group = groupsById.get(r.itemGroupId);
+          const allowed = new Set(this.allowedModels(order, r));
           const models = groups.filter(
             (g) =>
-              allowed.includes(g.id) &&
+              allowed.has(g.id) &&
               g.inventoryMode === group?.inventoryMode,
           );
-          const matches = order.allocations.filter(
-            (a) =>
-              ACTIVE_ASSIGNMENTS.includes(a.status) &&
-              (a.metadata?.reservationId
-                ? a.metadata.reservationId === r.id
-                : a.orderLineId === r.orderLineId &&
-                  a.itemGroupId === r.itemGroupId),
-          );
+          const matches = active.filter(row => matchesReservation(row, r));
+          const modelById = new Map(models.map(model => [model.id, model]));
           return {
             reservationId: r.id,
             orderLineId: r.orderLineId,
@@ -227,29 +253,17 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
               name: g.name,
               enabled: g.status === "enabled",
             })),
-            candidates: assets
-              .filter(
-                (a) =>
-                  models.some((g) => g.id === a.itemGroupId) &&
-                  a.locationId === r.locationId,
-              )
+            candidates: (assetsByLocation.get(r.locationId) ?? [])
+              .filter(asset => modelById.has(asset.itemGroupId))
               .map((a) => {
-                const selectedElsewhere = order.allocations.some(
-                  (x) =>
-                    x.assetId === a.id &&
-                    ACTIVE_ASSIGNMENTS.includes(x.status) &&
-                    !(x.metadata?.reservationId
-                      ? x.metadata.reservationId === r.id
-                      : x.orderLineId === r.orderLineId &&
-                        x.itemGroupId === r.itemGroupId),
-                );
+                const selectedElsewhere = allocated.get(a.id)?.some(row => !matchesReservation(row, r));
                 const reason =
-                  models.find((g) => g.id === a.itemGroupId)?.status !==
+                  modelById.get(a.itemGroupId)?.status !==
                   "enabled"
                     ? "型号已停用"
                     : selectedElsewhere
                       ? "已分配到本单其他明细"
-                      : allocationConflict(order, a, occupancy);
+                      : allocationConflict(order, a, occupancy.get(a.id) ?? []);
                 return {
                   assetId: a.id,
                   assetNo: a.assetNo,
@@ -327,18 +341,22 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
       throw new BadRequestException("解锁、释放或改配必须填写原因");
     // 所有候选资产按固定顺序加锁；读占用必须在取锁后，避免最后一台被并发重复分配。
     const groups = this.core.listItemGroups(tenantId);
+    const knownModels = new Set(groups.map(group => group.id));
     const targets = order.reservations
       .filter((r) => r.status === "confirmed")
       .flatMap((r) =>
         this.allowedModels(order, r)
-          .filter((id) => groups.some((g) => g.id === id))
-          .map((itemGroupId) => ({ ...r, itemGroupId })),
+          .filter((id) => knownModels.has(id))
+          .map((itemGroupId) => ({ locationId: r.locationId, itemGroupId })),
       );
+    const lockedTargets = new Set<string>();
     for (const r of targets.sort((a, b) =>
       `${a.itemGroupId}:${a.locationId}`.localeCompare(
         `${b.itemGroupId}:${b.locationId}`,
       ),
     )) {
+      const key = JSON.stringify([r.itemGroupId, r.locationId]);
+      if (lockedTargets.has(key)) continue;
       const group = this.core
         .listItemGroups(tenantId)
         .find((g) => g.id === r.itemGroupId);
@@ -355,6 +373,7 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
         r.locationId,
         tx,
       );
+      lockedTargets.add(key);
     }
     const before = structuredClone(order.allocations);
     const movedModels = new Set<string>();
@@ -382,10 +401,10 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
           .map((a) => a.assetId)
           .filter(Boolean),
       );
+      const optionsById = new Map(options.reservations.map(row => [row.reservationId, row]));
+      let protectManual: boolean | undefined;
       for (const selected of selections) {
-        const r = options.reservations.find(
-          (x) => x.reservationId === selected.reservationId,
-        );
+        const r = optionsById.get(selected.reservationId);
         if (!r) throw new BadRequestException("预留明细不存在或不属于本订单");
         const modelId = selected.itemGroupId ?? r.itemGroupId;
         const model = r.models.find((g) => g.itemGroupId === modelId);
@@ -419,15 +438,10 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
         }
         const remaining =
           r.quantity - (input.selections ? 0 : r.assignedQuantity);
-        const ids =
-          selected.assetIds ??
-          r.candidates
-            .filter(
-              (c) =>
-                c.itemGroupId === modelId &&
-                c.available &&
-                !used.has(c.assetId),
-            )
+        const candidates = new Map(r.candidates.filter(row => row.itemGroupId === modelId).map(row => [row.assetId, row]));
+        const ids = selected.assetIds ??
+          [...candidates.values()]
+            .filter(c => c.available && !used.has(c.assetId))
             .slice(0, remaining)
             .map((c) => c.assetId);
         const quantity =
@@ -448,9 +462,7 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
             ids.some(
               (id) =>
                 used.has(id) ||
-                !r.candidates.find(
-                  (c) => c.assetId === id && c.itemGroupId === modelId,
-                )?.available,
+                !candidates.get(id)?.available,
             ))
         )
           throw new ConflictException(
@@ -463,9 +475,11 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
           )!.itemGroupId = modelId;
           movedModels.add(modelId);
         }
-        // 履约准入已持有空间锁；独立配置刷新会等待本事务自己持有的锁。
-        const settings = await this.core.readVersionedBusinessSettings(tenantId, tx);
-        const protectManual = settings.settings.allocation?.protectManual ?? true;
+        // 首次写入前在原事务内读设置。工作空间锁一直持有到本次分配结束。
+        if (protectManual === undefined) {
+          const settings = await this.core.readVersionedBusinessSettings(tenantId, tx);
+          protectManual = settings.settings.allocation?.protectManual ?? true;
+        }
         const add = (assetId?: string) => {
           const locked = preserveLock;
           order.allocations.push({
@@ -474,7 +488,7 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
             orderLineId: r.orderLineId,
             itemGroupId: modelId,
             assetId,
-            assetNo: r.candidates.find((c) => c.assetId === assetId)?.assetNo,
+            assetNo: assetId ? candidates.get(assetId)?.assetNo : undefined,
             quantity: assetId ? 1 : quantity,
             status: locked ? "locked" : "pre_assigned",
             metadata: {
@@ -482,7 +496,7 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
               source,
               protected:
                 source === "manual" &&
-                protectManual,
+                protectManual === true,
               assignedAt: at,
               lockedAt: locked ? at : undefined,
               itemGroupName: model.name,
@@ -496,14 +510,9 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
         else add();
       }
     } else {
-      const chosen = input.allocationIds
-        ? active().filter((a) => input.allocationIds!.includes(a.id))
-        : active();
-      if (
-        !chosen.length ||
-        (input.allocationIds &&
-          chosen.length !== new Set(input.allocationIds).size)
-      )
+      const requested = input.allocationIds && new Set(input.allocationIds);
+      const chosen = requested ? active().filter(row => requested.has(row.id)) : active();
+      if (!chosen.length || (requested && chosen.length !== requested.size))
         throw new BadRequestException("请选择本订单有效分配明细");
       for (const a of chosen) {
         if (input.action === "lock") {
@@ -519,102 +528,83 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
     }
     // 对整个最终组合再校验，而不是仅验证这次新增的一件。
     const finalOptions = await this.buildCandidates(tenantId, order, tx);
-    if (!["release", "unlock"].includes(input.action)) {
+    const requiresCapacity = !["release", "unlock"].includes(input.action);
+    const availableAssets = new Set<string>();
+    const demand = new Map<string, { itemGroupName: string; quantity: number; stockBased: boolean; consumable: boolean }>();
+    const stockKey = (row: { itemGroupId: string; locationId: string }) => JSON.stringify([row.itemGroupId, row.locationId]);
+    for (const r of finalOptions.reservations) {
+      for (const candidate of r.candidates) {
+        if (candidate.available) availableAssets.add(candidate.assetId);
+      }
+      const consumable = r.inventoryMode === RentalInventoryMode.Consumable;
+      const stockBased = consumable || r.inventoryMode === RentalInventoryMode.Quantity;
+      if (!requiresCapacity || (!stockBased && !movedModels.has(r.itemGroupId))) continue;
+      const key = stockKey(r);
+      const entry = demand.get(key);
+      if (entry) entry.quantity += r.quantity;
+      else demand.set(key, { itemGroupName: r.itemGroupName, quantity: r.quantity, stockBased, consumable });
+    }
+    if (demand.size) {
+      const needsStock = [...demand.values()].some(row => row.stockBased);
+      const needsAssets = [...demand.values()].some(row => !row.stockBased);
       const [stock, reservations, assets] = await Promise.all([
-        this.facts.listStockBalances(tenantId, tx),
+        needsStock ? this.facts.listStockBalances(tenantId, tx) : [],
         this.facts.activeReservations(tenantId, tx),
-        this.facts.listAssets(tenantId, tx),
+        needsAssets ? this.facts.listAssets(tenantId, tx) : [],
       ]);
       const period = bufferedRentalPeriod(
         order.startAt,
         order.effectiveEndAt ?? order.endAt,
         order.ruleSnapshot,
       );
-      for (const r of finalOptions.reservations.filter(
-        (r) =>
-          [RentalInventoryMode.Quantity, RentalInventoryMode.Consumable].includes(r.inventoryMode) ||
-          movedModels.has(r.itemGroupId),
-      )) {
-        const balance = stock.find(
-          (s) =>
-            s.itemGroupId === r.itemGroupId && s.locationId === r.locationId,
-        );
-        const others = reservations.filter(
-          (s) =>
-            s.orderId !== order.id &&
-            s.itemGroupId === r.itemGroupId &&
-            s.locationId === r.locationId,
-        );
-        const needed = finalOptions.reservations
-          .filter(
-            (s) =>
-              s.itemGroupId === r.itemGroupId && s.locationId === r.locationId,
-          )
-          .reduce((sum, s) => sum + s.quantity, 0);
-        const stockBased = [RentalInventoryMode.Quantity, RentalInventoryMode.Consumable].includes(r.inventoryMode);
-        const capacity =
-          stockBased
-            ? (balance?.onHandQuantity ?? 0) -
-              (balance?.maintenanceQuantity ?? 0)
-            : assets.filter(
-                (a) =>
-                  a.itemGroupId === r.itemGroupId &&
-                  a.locationId === r.locationId &&
-                  [
-                    RentalAssetStatus.Available,
-                    RentalAssetStatus.Reserved,
-                    RentalAssetStatus.Rented,
-                  ].includes(a.status),
-              ).length;
-        const reserved = r.inventoryMode === RentalInventoryMode.Consumable
+      const capacities = new Map<string, number>();
+      for (const row of stock) {
+        const key = stockKey(row);
+        if (demand.get(key)?.stockBased && !capacities.has(key)) {
+          capacities.set(key, row.onHandQuantity - row.maintenanceQuantity);
+        }
+      }
+      for (const asset of assets) {
+        if (![RentalAssetStatus.Available, RentalAssetStatus.Reserved, RentalAssetStatus.Rented].includes(asset.status)) continue;
+        const key = stockKey(asset);
+        if (demand.get(key)?.stockBased === false) capacities.set(key, (capacities.get(key) ?? 0) + 1);
+      }
+      const otherReservations = new Map<string, typeof reservations>();
+      for (const row of reservations) {
+        if (row.orderId === order.id) continue;
+        const key = stockKey(row);
+        if (!demand.has(key)) continue;
+        const bucket = otherReservations.get(key);
+        if (bucket) bucket.push(row);
+        else otherReservations.set(key, [row]);
+      }
+      for (const [key, r] of demand) {
+        const others = otherReservations.get(key) ?? [];
+        const reserved = r.consumable
           ? others.reduce((sum, row) => sum + row.quantity, 0)
           : peakReservedQuantity(others, period.startAt, period.endAt);
-        if (capacity - reserved < needed)
+        if ((capacities.get(key) ?? 0) - reserved < r.quantity)
           throw new ConflictException(
             `${r.itemGroupName} 可交付数量不足，请先处理库存`,
           );
       }
     }
-    for (const a of active()) {
-      if (
-        !["release", "unlock"].includes(input.action) &&
-        this.core.listItemGroups(tenantId).find((g) => g.id === a.itemGroupId)
-          ?.status !== "enabled"
-      )
-        throw new ConflictException("型号已停用，不能锁定");
-      if (
-        !["release", "unlock"].includes(input.action) &&
-        a.assetId &&
-        !finalOptions.reservations.some((r) =>
-          r.candidates.some((c) => c.assetId === a.assetId && c.available),
-        )
-      )
-        throw new ConflictException(
-          "实际分配组合已不可用，不能锁定或保留冲突资源",
-        );
+    const assigned = active();
+    const complete = allocationComplete(order);
+    if (requiresCapacity) {
+      const enabled = new Set(this.core.listItemGroups(tenantId).filter(row => row.status === "enabled").map(row => row.id));
+      for (const row of assigned) {
+        if (!row.itemGroupId || !enabled.has(row.itemGroupId)) throw new ConflictException("型号已停用，不能锁定");
+        if (row.assetId && !availableAssets.has(row.assetId))
+          throw new ConflictException("实际分配组合已不可用，不能锁定或保留冲突资源");
+      }
+      if (complete) await this.core.validateAllocationEquipment(tenantId, order, assigned, tx, actor);
     }
-    if (
-      !["release", "unlock"].includes(input.action) &&
-      allocationComplete(order)
-    )
-      await this.core.validateAllocationEquipment(
-        tenantId,
-        order,
-        active(),
-        tx,
-        actor,
-      );
     const allLocked = allocationComplete(order, true);
     order.status = allLocked
       ? RentalCoreOrderStatus.ReadyForPickup
       : RentalCoreOrderStatus.Reserved;
-    const invalid = active().some(
-      (a) =>
-        a.assetId &&
-        !finalOptions.reservations.some((r) =>
-          r.candidates.some((c) => c.assetId === a.assetId && c.available),
-        ),
-    );
+    const invalid = assigned.some(row => row.assetId && !availableAssets.has(row.assetId));
     order.assignment = {
       ...state,
       revision: state.revision + 1,
@@ -623,7 +613,7 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
       issueSource: undefined,
       issue: invalid
         ? "分配资源不可交付，请释放或改配"
-        : !allocationComplete(order) && source === "automatic"
+        : !complete && source === "automatic"
           ? "资源未配齐，待人工处理"
           : undefined,
       history: [

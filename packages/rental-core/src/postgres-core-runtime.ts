@@ -16,7 +16,7 @@ import { assertInspectionRequiredResults } from "./inspection-result-validation"
 import { optionalUsageReading, usageDelta } from "./usage-reading";
 import { hasWholeEarlyReturnReduction } from "./early-return";
 import { quoteRentalLineSource } from "./quote-line-source";
-import { inventoryBasisGroups, assertRentalInventoryBasis } from "./quote-inventory-basis";
+import { inventoryBasisGroups, assertRentalInventoryBasis, readInventoryDependencies } from "./quote-inventory-basis";
 import { selectDamageWaiver } from "./damage-waiver";
 import { inspectionClosureError } from "./inspection-customer-response";
 import { readFrozenInspectionTemplates, snapshotInspectionTemplate } from "./inspection-template-snapshot";
@@ -264,6 +264,21 @@ function workOrderTypeForReason(reason: string): RentalWorkOrderType {
 }
 function overlaps(aStart: string, aEnd: string, bStart: string, bEnd: string) {
   return new Date(aStart).getTime() < new Date(bEnd).getTime() && new Date(aEnd).getTime() > new Date(bStart).getTime();
+}
+
+function inventoryTargetKey(itemGroupId: string, locationId: string) {
+  return JSON.stringify([itemGroupId, locationId]);
+}
+
+function blockedAssets(rows: ActiveReservationRow[], period: { startAt: string; endAt: string }) {
+  const blocked = new Set<string>();
+  const start = Date.parse(period.startAt), end = Date.parse(period.endAt);
+  for (const row of rows) {
+    if (row.source === "asset_control" && Date.parse(row.startAt) < end && Date.parse(row.endAt) > start) {
+      for (const id of row.assetIds ?? []) blocked.add(id);
+    }
+  }
+  return blocked;
 }
 
 function defaultBusinessSettings(
@@ -2487,26 +2502,14 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     const locationIds = getRequestStaffLocationIds();
     if (locationIds !== undefined && !locationIds.includes(input.locationId)) throw new ForbiddenException('库存地点不可访问');
     current(); await this.fulfillmentAdmission(tenantId, [{ locationId: input.locationId }], tx); current();
-    const pending = [...new Set(input.lines.map(line => line.itemGroupId))], groups = new Map<string, RentalItemGroupPage['rows'][number]>();
-    // Resolve only requested groups and their required bundle dependencies. A
-    // missing/oversized persisted configuration is not a seeded substitute.
-    for (let index = 0; index < pending.length; index++) {
-      if (pending.length > 100) throw new ServiceUnavailableException('套装库存依赖超出只读上限');
-      const groupId = pending[index], query = parseRentalItemGroupPageQuery({ itemGroupId: groupId, limit: 1 });
-      current();
-      const page = structuredClone(await this.configStore.listItemGroupsPage(tenantId, workspaceId, query, tx)); current();
-      if (page.source !== 'persisted_workspace_configuration' || page.truncated || page.rows.length !== 1
-        || page.rows[0].id !== groupId || page.rows[0].tenantId !== tenantId) throw new NotFoundException('商品库存配置缺失或来源无效');
-      const group = page.rows[0]; groups.set(groupId, group);
-      if (group.inventoryMode === RentalInventoryMode.Bundle) for (const component of group.bundleComponents.filter(row => !row.optional)) {
-        if (!Number.isSafeInteger(component.quantity) || component.quantity <= 0) throw new ConflictException('套装库存组成无效');
-        if (!pending.includes(component.itemGroupId)) pending.push(component.itemGroupId);
-      }
-    }
+    const groups = await readInventoryDependencies(this.configStore, tenantId, workspaceId,
+      input.lines.map(line => line.itemGroupId), tx, 'availability', current);
     current();
-    const snapshot = await this.factStore.readAvailabilitySnapshot(tenantId, workspaceId, { locationId: input.locationId, itemGroupIds: pending }, tx);
+    const snapshot = await this.factStore.readAvailabilitySnapshot(tenantId, workspaceId, {
+      locationId: input.locationId, itemGroupIds: groups.map(group => group.id)
+    }, tx);
     current();
-    return this.computeAvailability({ itemGroups: [...groups.values()] }, snapshot, input);
+    return this.computeAvailability({ itemGroups: groups }, snapshot, input);
   }
 
   async availability(tenantId: string, input: RentalAvailabilityRequest): Promise<RentalAvailabilityResult> {
@@ -2574,7 +2577,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     for (const reservation of order.reservations) {
       const remaining = reservation.quantity - reservation.releasedQuantity;
       if (remaining <= 0 || reservation.status === RentalReservationStatus.Released) continue;
-      const key = `${reservation.locationId}:${reservation.itemGroupId}`;
+      const key = inventoryTargetKey(reservation.itemGroupId, reservation.locationId);
       const row = demands.get(key) ?? { itemGroupId: reservation.itemGroupId, locationId: reservation.locationId, quantity: 0 };
       row.quantity += remaining;
       demands.set(key, row);
@@ -3467,17 +3470,23 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     //
     // 无 tx 的调用方（仍存在的旧路径）退回不加锁的读，行为与此前一致。
     if (tx) {
-      const serializedTargets = new Map<string, string>();
+      const serializedTargets = new Map<string, { itemGroupId: string; locationId: string; sortKey: string }>();
       for (const reservation of order.reservations) {
         const group = this.group(state, reservation.itemGroupId);
         if (group.inventoryMode === RentalInventoryMode.Serialized) {
-          serializedTargets.set(`${group.id}:${reservation.locationId}`, reservation.locationId);
+          const locationId = reservation.locationId;
+          serializedTargets.set(inventoryTargetKey(group.id, locationId), {
+            itemGroupId: group.id, locationId, sortKey: `${group.id}:${locationId}`
+          });
         }
       }
-      // 按 key 排序取锁，与库存锁同样的固定顺序，避免交叉死锁。
-      for (const key of [...serializedTargets.keys()].sort()) {
-        const [itemGroupId] = key.split(":");
-        await this.factStore.lockAssetsForAllocation(tenantId, itemGroupId, serializedTargets.get(key)!, tx);
+      // 保留原排序。编号本身可含冒号，取锁始终使用原字段，同序时再按型号区分。
+      const targets = [...serializedTargets.values()].sort((a, b) => {
+        if (a.sortKey !== b.sortKey) return a.sortKey < b.sortKey ? -1 : 1;
+        return a.itemGroupId.length - b.itemGroupId.length;
+      });
+      for (const target of targets) {
+        await this.factStore.lockAssetsForAllocation(tenantId, target.itemGroupId, target.locationId, tx);
       }
     }
     const [assets, used, availability] = await Promise.all([
@@ -3486,21 +3495,27 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       this.factStore.activeReservations(tenantId, tx)
     ]);
     const allocationPeriod = bufferedRentalPeriod(order.startAt, order.effectiveEndAt ?? order.endAt, order.ruleSnapshot);
+    const blocked = blockedAssets(availability, allocationPeriod);
+    const candidates = new Map<string, { rows: RentalAsset[]; offset: number }>();
+    for (const asset of assets) {
+      if (asset.status !== RentalAssetStatus.Available || used.has(asset.id) || blocked.has(asset.id)) continue;
+      const key = inventoryTargetKey(asset.itemGroupId, asset.locationId);
+      const bucket = candidates.get(key);
+      if (bucket) bucket.rows.push(asset);
+      else candidates.set(key, { rows: [asset], offset: 0 });
+    }
+    const pickedAssets: RentalAsset[] = [];
     const allocations: RentalAllocation[] = [];
     const assetChanges: AssetStatusChange[] = [];
     for (const reservation of order.reservations) {
       const group = this.group(state, reservation.itemGroupId);
       if (group.inventoryMode === RentalInventoryMode.Serialized) {
-        const picked = assets
-          .filter((asset) => asset.itemGroupId === group.id && asset.locationId === reservation.locationId && asset.status === RentalAssetStatus.Available && !used.has(asset.id)
-            && !availability.some(row => row.source === "asset_control" && row.assetIds?.includes(asset.id)
-              && Date.parse(row.startAt) < Date.parse(allocationPeriod.endAt) && Date.parse(row.endAt) > Date.parse(allocationPeriod.startAt)))
-          .slice(0, reservation.quantity);
-        if (picked.length < reservation.quantity) throw new ConflictException(`${group.name} 可分配资产不足`);
-        for (const asset of picked) {
-          // 必须把本次挑中的资产计入 used：内存实现靠就地改 asset.status 让后续过滤跳过，
-          // 而这里的 assets 是取出的快照，改它不影响同一订单内下一个预占的筛选。
+        const bucket = candidates.get(inventoryTargetKey(group.id, reservation.locationId));
+        for (let count = 0; count < reservation.quantity; count++) {
+          const asset = bucket?.rows[bucket.offset++];
+          if (!asset || used.has(asset.id)) throw new ConflictException(`${group.name} 可分配资产不足`);
           used.add(asset.id);
+          pickedAssets.push(asset);
           assetChanges.push({ assetId: asset.id, status: RentalAssetStatus.Reserved });
           allocations.push({ id: id("allocation"), orderId, orderLineId: reservation.orderLineId, itemGroupId: reservation.itemGroupId, assetId: asset.id, assetNo: asset.assetNo, quantity: 1, status: "allocated" });
         }
@@ -3514,10 +3529,6 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     // 数量库存行没有具体资产，仍按商品组展开——那类库存本来就不区分个体。
     // 判定所需的例外确认从**订单固化的例外快照**读（Review P1-6），
     // 不再传空数组：传空等于让配货重新判一遍风险，而下单时已经有人裁决过了。
-    const pickedAssets = allocations
-      .filter((row) => row.assetId)
-      .map((row) => assets.find((asset) => asset.id === row.assetId))
-      .filter((asset): asset is RentalAsset => Boolean(asset));
     const quantityLines = allocations
       .filter((row) => !row.assetId)
       .map((row) => ({ itemGroupId: row.itemGroupId!, quantity: row.quantity }));
@@ -5901,7 +5912,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       const locationId = allocation.metadata?.locationId
         ?? order.reservations.find((row) => row.orderLineId === allocation.orderLineId && row.itemGroupId === allocation.itemGroupId)?.locationId
         ?? order.fulfillmentLocationId;
-      const key = `${allocation.itemGroupId}:${locationId}`;
+      const key = inventoryTargetKey(allocation.itemGroupId!, locationId);
       const current = consumptions.get(key);
       if (current) current.quantity += allocation.quantity;
       else consumptions.set(key, { itemGroupId: allocation.itemGroupId!, locationId, quantity: allocation.quantity });
@@ -6740,7 +6751,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       for (const row of order.reservations) {
         const group = groups.get(row.itemGroupId);
         if (!group) throw new ConflictException("承运订单商品已不存在，需人工核对配货");
-        targets.set(`${row.itemGroupId}:${row.locationId}`, { itemGroupId: row.itemGroupId, locationId: row.locationId, inventoryMode: group.inventoryMode });
+        targets.set(inventoryTargetKey(row.itemGroupId, row.locationId), { itemGroupId: row.itemGroupId, locationId: row.locationId, inventoryMode: group.inventoryMode });
       }
       for (const row of [...targets.values()].sort((a, b) => `${a.itemGroupId}:${a.locationId}`.localeCompare(`${b.itemGroupId}:${b.locationId}`))) {
         await this.factStore.lockInventoryTargets(tenantId, row.locationId, [{ itemGroupId: row.itemGroupId, inventoryMode: row.inventoryMode }], tx);
@@ -6757,7 +6768,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       if (reservation.status === RentalReservationStatus.Released) continue;
       const quantity = Math.max(0, reservation.quantity - reservation.releasedQuantity);
       if (!quantity) continue;
-      const key = `${reservation.itemGroupId}:${reservation.locationId}`;
+      const key = inventoryTargetKey(reservation.itemGroupId, reservation.locationId);
       const demand = demands.get(key) ?? { itemGroupId: reservation.itemGroupId, locationId: reservation.locationId, quantity: 0 };
       demand.quantity += quantity;
       demands.set(key, demand);
@@ -6807,11 +6818,22 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     const rentalStartAt = order.actualRentalStartAt ?? order.startAt;
     const rentalDueAt = rentalOrderDueAt(order);
     const period = bufferedRentalPeriod(rentalStartAt, rentalDueAt, order.ruleSnapshot);
-    for (const a of active.filter((a) => !a.assetId)) {
-      const balance = stock.find((s) => s.itemGroupId === a.itemGroupId && s.locationId === order.fulfillmentLocationId);
-      const needed = active.filter((x) => !x.assetId && x.itemGroupId === a.itemGroupId).reduce((sum, x) => sum + x.quantity, 0);
-      const other = reservations.filter((r) => r.orderId !== order.id && r.itemGroupId === a.itemGroupId && r.locationId === order.fulfillmentLocationId);
-      const group = state.itemGroups.find((row) => row.id === a.itemGroupId);
+    const blocked = blockedAssets(reservations, period);
+    const demand = new Map<string | undefined, number>();
+    for (const row of active) {
+      if (!row.assetId) demand.set(row.itemGroupId, (demand.get(row.itemGroupId) ?? 0) + row.quantity);
+    }
+    const otherByGroup = new Map<string, ActiveReservationRow[]>();
+    for (const row of reservations) {
+      if (row.orderId === order.id || row.locationId !== order.fulfillmentLocationId || !demand.has(row.itemGroupId)) continue;
+      const bucket = otherByGroup.get(row.itemGroupId);
+      if (bucket) bucket.push(row);
+      else otherByGroup.set(row.itemGroupId, [row]);
+    }
+    for (const [groupId, needed] of demand) {
+      const balance = stock.find((s) => s.itemGroupId === groupId && s.locationId === order.fulfillmentLocationId);
+      const other = groupId ? otherByGroup.get(groupId) ?? [] : [];
+      const group = state.itemGroups.find((row) => row.id === groupId);
       const reserved = group?.inventoryMode === RentalInventoryMode.Consumable
         ? other.reduce((sum, row) => sum + row.quantity, 0)
         : peakReservedQuantity(other, period.startAt, period.endAt);
@@ -6821,8 +6843,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       if (!a.assetId) continue;
       const asset = assets.find((s) => s.id === a.assetId);
       if (!asset || ![RentalAssetStatus.Available, RentalAssetStatus.Reserved].includes(asset.status) || asset.locationId !== order.fulfillmentLocationId) throw new ConflictException("锁定资产尚未回库、正在维护或不在领取地点，请先改配或处理整备");
-      if (reservations.some(row => row.source === "asset_control" && row.assetIds?.includes(asset.id)
-        && Date.parse(row.startAt) < Date.parse(period.endAt) && Date.parse(row.endAt) > Date.parse(period.startAt)))
+      if (blocked.has(asset.id))
         throw new ConflictException("锁定车辆存在未解除的人工管控，请先处理管控或经原订单流程改配");
       this.assertAssetDocumentsCoverPeriod(state, asset, rentalDueAt);
     }

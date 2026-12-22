@@ -2488,6 +2488,10 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
       }
       const key = `${line.itemGroupId}:${line.locationId}`;
       const current = grouped.get(key);
+      // 存量出库键按冒号拼接，不能把两组不同的型号、地点合记在同一个原键下。
+      if (current && (current.itemGroupId !== line.itemGroupId || current.locationId !== line.locationId)) {
+        throw new ConflictException("耗材领取的型号与地点对应同一出库键，请核对原分配");
+      }
       if (current) current.quantity += line.quantity;
       else grouped.set(key, { ...line });
     }
