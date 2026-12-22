@@ -4,10 +4,11 @@ import { createHash } from "node:crypto";
 
 export interface PostgresColumnShape {
   name: string; type: string; nullable: boolean; collation: string | null; defaultValue: string | null;
+  enumValues?: readonly string[];
 }
 export interface PostgresTableShape {
   name: string; collation: string; columns: PostgresColumnShape[];
-  indexes: Array<{ name: string; columns: string[]; unique: boolean }>;
+  indexes: Array<{ name: string; columns: string[]; unique: boolean; primary?: boolean }>;
   checks: Array<{ name: string; clause: string }>;
   foreignKeys: Array<{ name: string; columns: string[]; targetTable: string; targetColumns: string[]; deleteRule: string; updateRule: string }>;
 }
@@ -16,17 +17,10 @@ export interface PostgresForeignKeyExtension {
   readonly foreignKey: PostgresTableShape["foreignKeys"][number];
 }
 
-const unquoteIdent = (raw: string): string => {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.slice(1, -1).replace(/""/g, '"');
-  if (trimmed.startsWith("`") && trimmed.endsWith("`")) return trimmed.slice(1, -1).replace(/``/g, "`");
-  return trimmed.toLowerCase();
-};
-
 const names = (list: string): string[] => list.split(",").map(part => {
-  const match = /^\s*(?:"((?:""|[^"])+)"|`([^`]+)`|([A-Za-z_][A-Za-z0-9_]*))(?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*$/i.exec(part);
+  const match = /^\s*(?:"((?:""|[^"])+)"|([A-Za-z_][A-Za-z0-9_]*))(?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*$/i.exec(part);
   if (!match) throw new Error(`未支持的索引或外键列：${part}`);
-  return match[1] ? match[1].replace(/""/g, '"') : match[2] ?? match[3].toLowerCase();
+  return match[1] ? match[1].replace(/""/g, '"') : match[2].toLowerCase();
 });
 
 const lowerOutsideText = (value: string) => value.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|[^'"]+/g,
@@ -141,7 +135,7 @@ function cloneTableShapes(tables: readonly PostgresTableShape[]): PostgresTableS
     name: table.name,
     collation: table.collation,
     columns: table.columns.map(col => ({ ...col })),
-    indexes: table.indexes.map(idx => ({ name: idx.name, columns: [...idx.columns], unique: idx.unique })),
+    indexes: table.indexes.map(idx => ({ ...idx, columns: [...idx.columns] })),
     checks: table.checks.map(chk => ({ ...chk })),
     foreignKeys: table.foreignKeys.map(fk => ({
       name: fk.name,
@@ -229,8 +223,8 @@ function addDefinition(table: PostgresTableShape, definition: string): void {
     const primary = /^(?:CONSTRAINT\s+"((?:""|[^"])+)"\s+)?PRIMARY\s+KEY\s*\(([^)]+)\)$/i.exec(trimmed);
     const unique = /^CONSTRAINT\s+"((?:""|[^"])+)"\s+UNIQUE\s*\(([^)]+)\)$/i.exec(trimmed);
     const check = /^CONSTRAINT\s+"((?:""|[^"])+)"\s+CHECK\s*\(([\s\S]+)\)$/i.exec(trimmed);
-    if (primary) append(table.indexes, { name: primary[1] ? primary[1].replace(/""/g, '"') : `${table.name}_pkey`, columns: names(primary[2]), unique: true }, table.name);
-    else if (unique) append(table.indexes, { name: unique[1].replace(/""/g, '"'), columns: names(unique[2]), unique: true }, table.name);
+    if (primary) append(table.indexes, { name: primary[1] ? primary[1].replace(/""/g, '"') : `${table.name}_pkey`, columns: names(primary[2]), unique: true, primary: true }, table.name);
+    else if (unique) append(table.indexes, { name: unique[1].replace(/""/g, '"'), columns: names(unique[2]), unique: true, primary: false }, table.name);
     else if (check) append(table.checks, { name: check[1].replace(/""/g, '"'), clause: check[2] }, table.name);
     else if (/^CONSTRAINT\s+"(?:""|[^"])+"\s+FOREIGN\s+KEY\b/i.test(trimmed)) append(table.foreignKeys, foreignKey(trimmed), table.name);
     else throw new Error(`未支持的表约束：${table.name} ${trimmed}`);
@@ -248,13 +242,18 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
   const cached = structureCache.get(cacheKey);
   if (cached) return cloneTableShapes(cached);
   const tables = new Map<string, PostgresTableShape>();
-  const enums = new Set<string>();
+  const enums = new Map<string, readonly string[]>();
   for (const text of migrations) for (const statement of postgresMigrationStatements(text)) {
     const enumType = /^CREATE\s+TYPE\s+"((?:""|[^"])+)"\s+AS\s+ENUM\s*\(([\s\S]+)\)$/i.exec(statement);
     if (enumType) {
-      const enumName = enumType[1].replace(/""/g, '"');
+      const enumName = `"${enumType[1]}"`;
       if (enums.has(enumName)) throw new Error(`公共枚举重复定义：${enumName}`);
-      enums.add(enumName);
+      const values = splitSql(enumType[2], ",").map(literal => {
+        if (!/^'(?:''|[^'])*'$/.test(literal)) throw new Error(`未支持的枚举定义：${enumName}`);
+        return literal.slice(1, -1).replace(/''/g, "'");
+      });
+      if (!values.length || new Set(values).size !== values.length) throw new Error(`枚举值缺失或重复：${enumName}`);
+      enums.set(enumName, Object.freeze(values));
       continue;
     }
     const create = /^CREATE\s+TABLE\s+"((?:""|[^"])+)"\s*\(([\s\S]+)\)$/i.exec(statement);
@@ -269,7 +268,7 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
     const index = /^CREATE\s+(UNIQUE\s+)?INDEX\s+"((?:""|[^"])+)"\s+ON\s+"((?:""|[^"])+)"(?:\s+USING\s+\w+)?\s*\(([^)]+)\)$/i.exec(statement);
     if (index && tables.has(index[3].replace(/""/g, '"'))) {
       const table = tables.get(index[3].replace(/""/g, '"'))!;
-      append(table.indexes, { name: index[2].replace(/""/g, '"'), columns: names(index[4]), unique: Boolean(index[1]) }, table.name);
+      append(table.indexes, { name: index[2].replace(/""/g, '"'), columns: names(index[4]), unique: Boolean(index[1]), primary: false }, table.name);
       continue;
     }
     const alter = /^ALTER\s+TABLE\s+"((?:""|[^"])+)"\s+([\s\S]+)$/i.exec(statement);
@@ -316,6 +315,10 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
     }
   }
   const built = [...tables.values()];
+  for (const table of built) for (const field of table.columns) {
+    const values = enums.get(field.type);
+    if (values) field.enumValues = values;
+  }
   if (structureCache.size >= MAX_STRUCTURE_CACHE_ENTRIES) {
     const oldest = structureCache.keys().next().value;
     if (oldest !== undefined) structureCache.delete(oldest);
@@ -355,7 +358,7 @@ export function postgresCheckShape(clause: string): string | undefined {
     pos = pat.lastIndex;
     const tok = m[0];
     if (/^\s+$/.test(tok)) continue;
-    if (m[1] !== undefined) rawTokens.push({ kind: "id", val: unquoteIdent(tok) });
+    if (m[1] !== undefined) rawTokens.push({ kind: "id", val: m[1].replace(/""/g, '"') });
     else if (m[2] !== undefined) rawTokens.push({ kind: "str", val: m[2].replace(/''/g, "'") });
     else if (/^[0-9]/.test(tok)) rawTokens.push({ kind: "num", val: tok });
     else if (/^(?:>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[=<>+\-*/%~])$/.test(tok)) {
