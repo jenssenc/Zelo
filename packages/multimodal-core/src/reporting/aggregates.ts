@@ -4,7 +4,7 @@ import { positiveMoney } from "../settlements/ledger";
 import { ReportAggregate, ReportOrderComposition, ReportTripSummary, type ReportMetric, type ReportOutput, type ReportQuery, type ReportReference, type ReportRow } from "./contracts";
 import type { ReportingDataset } from "./sources";
 import { projectContractCounts } from "./granularity";
-import { businessKey, coverageMissing, inside, matchesBusiness, percent, reportReference, reportingConflict, signedCents, signedFixed, transportDurationMs } from "./rules";
+import { businessKey, contractCoverage, coverageMissing, inside, matchesBusiness, percent, reportReference, reportingConflict, signedCents, signedFixed, transportDurationMs } from "./rules";
 const references = (values: ReportReference[]) => [...new Map(values.map(value => [JSON.stringify([value.enterpriseId, value.kind, value.id, value.version]), value])).values()];
 const sum = (values: Array<string | null>, scale: number, monetary = false) => values.some(value => value === null) ? null
   : signedFixed(values.reduce((total, value) => {
@@ -45,13 +45,14 @@ export function orderComposition(dataset: ReportingDataset, query: ReportQuery):
   const values = dataset.businesses.filter(value => value.customerMaster && value.business.kind === "transport" && matchesBusiness(value, query));
   const effective = values.filter(value => inside(value.effectiveAt, query)), current = effective.filter(value => !["cancelled", "terminated"].includes(value.state));
   const modes = (value: typeof values[number], field: "actualModes" | "plannedModes") => new Set(value[field].filter(mode => mode !== "transfer")).size;
-  const unknown = dataset.coverage.businesses !== "complete", amountMissing = current.some(value => value.transactionGross === null), missing = coverageMissing(dataset, "businesses");
+  const missing = coverageMissing(dataset, contractCoverage(dataset));
+  const unknown = missing.length > 0, amountMissing = current.some(value => value.transactionGross === null);
   if (amountMissing) missing.push("部分客户主合同成交额未知；成交额不代替实收");
   const customerContracts = dataset.businesses.filter(value => value.customerMaster && matchesBusiness(value, query)
     && inside(value.effectiveAt, query) && !["cancelled", "terminated"].includes(value.state));
-  const granular = projectContractCounts(customerContracts, dataset.coverage.businesses === "complete");
+  const granular = projectContractCounts(customerContracts, !unknown);
   return ReportOrderComposition.parse({ ...granular, effective: unknown ? null : current.length,
-    effectiveGross: dataset.coverage.businesses !== "complete" || customerContracts.some(value => value.transactionGross === null) ? null
+    effectiveGross: unknown || customerContracts.some(value => value.transactionGross === null) ? null
       : positiveMoney(customerContracts.reduce((total, value) => total + signedCents(value.transactionGross!), 0n)),
     actualMultimodal: unknown ? null : current.filter(value => modes(value, "actualModes") >= 2).length,
     plannedMultimodalOnly: unknown ? null : current.filter(value => modes(value, "plannedModes") >= 2 && modes(value, "actualModes") < 2).length,

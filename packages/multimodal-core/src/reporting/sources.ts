@@ -35,7 +35,10 @@ export const ReportingTripFact = z.object({ reference: ReportReference, mode: Re
   consumption: z.array(z.object({ unit: z.string().min(1).max(80), quantity: BillingDecimal.nullable() }).strict()) }).strict();
 const Coverage = z.enum(["complete", "incomplete", "unavailable"]);
 export const ReportingDataset = z.object({ tenantId: z.string().min(1), enterpriseIds: z.array(ReportingId), cutoff: DateTime, sourceVersion: z.string().min(1),
-  coverage: z.object({ businesses: Coverage, freight: Coverage, segments: Coverage, capacities: Coverage, transfers: Coverage, performance: Coverage, trips: Coverage.default("unavailable") }).strict(),
+  // 旧来源按原整组覆盖度读取。新来源分别说明生效、履约和首接，避免一项缺证影响整组指标。
+  coverage: z.object({ businesses: Coverage, contracts: Coverage.optional(), completions: Coverage.optional(),
+    freight: Coverage, firstReceipts: Coverage.optional(), segments: Coverage, capacities: Coverage, transfers: Coverage,
+    performance: Coverage, trips: Coverage.default("unavailable") }).strict(),
   businesses: z.array(ReportingBusinessFact), freight: z.array(ReportingFreightFact), segments: z.array(ReportingSegmentFact), capacities: z.array(ReportingCapacityFact),
   transfers: z.array(ReportingTransferFact), performance: z.array(ReportingPerformanceFact), trips: z.array(ReportingTripFact).default([]), weights: PerformanceWeights.nullable(), missing: z.array(z.string()) }).strict();
 export type ReportingDataset = z.infer<typeof ReportingDataset>;
