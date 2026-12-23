@@ -41,15 +41,17 @@ type CatalogSnapshot = {
   extraConstraints: number | bigint;
 };
 
-// 调用方可以在两次观察之间修改同一结构。仅在 CHECK 原文一致时复用其解析结果。
+// 每个声明最多保留一对已匹配的 CHECK 原文。每次先读当前目录，再核原文和验证状态。
 type ExpectedCheck = PostgresTableShape["checks"][number];
-const checkShapes = new WeakMap<ExpectedCheck, { clause: string; shape: string | undefined }>();
-function expectedCheckShape(check: ExpectedCheck) {
-  const cached = checkShapes.get(check);
-  if (cached && cached.clause === check.clause) return cached.shape;
-  const shape = postgresCheckShape(check.clause);
-  checkShapes.set(check, { clause: check.clause, shape });
-  return shape;
+const matchedChecks = new WeakMap<ExpectedCheck, { expected: string; observed: string }>();
+function matchesCheck(check: ExpectedCheck, row: CheckRow): boolean {
+  if (row.validated !== true) return false;
+  const cached = matchedChecks.get(check);
+  if (cached && cached.expected === check.clause && cached.observed === row.clause) return true;
+  const expected = postgresCheckShape(check.clause);
+  if (!expected || postgresCheckShape(row.clause) !== expected) return false;
+  matchedChecks.set(check, { expected: check.clause, observed: row.clause });
+  return true;
 }
 
 function matchesType(field: PostgresTableShape["columns"][number], type: string, enums: CatalogSnapshot["enumValues"]) {
@@ -182,8 +184,8 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
       )
     )::text AS "snapshot"`);
   if (!Array.isArray(snapshotRows) || snapshotRows.length !== 1 || !snapshotRows[0]?.snapshot) return;
-  const parsed: CatalogSnapshot = typeof snapshotRows[0].snapshot === "string"
-    ? JSON.parse(snapshotRows[0].snapshot) : snapshotRows[0].snapshot;
+  const snapshot = snapshotRows[0].snapshot;
+  const parsed: CatalogSnapshot = typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot;
   if (parsed.extraConstraints !== 0 || !parsed.primaryKeys || !parsed.enumValues || !parsed.indexOptions) return;
   const { tables, columns, indexes, checks, foreignKeys } = parsed;
   if (tables.length !== expected.length) return;
@@ -218,12 +220,11 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
     const tableChecks = checksByTable.get(table.name) ?? [];
     if (tableChecks.length !== table.checks.length) return;
     const checksByName = groupBy(tableChecks, row => row.name);
-    if (table.checks.some(check => {
-      const expectedShape = expectedCheckShape(check);
-      const observedRows = checksByName.get(check.name);
-      return !expectedShape || !observedRows || observedRows.length !== 1 || !Boolean(observedRows[0].validated)
-        || postgresCheckShape(observedRows[0].clause) !== expectedShape;
-    })) return;
+    for (const check of table.checks) {
+      const rows = checksByName.get(check.name);
+      if (rows?.length !== 1 || !matchesCheck(check, rows[0])) return;
+      checksByName.delete(check.name);
+    }
     const keys = foreignKeysByTable.get(table.name) ?? [];
     const fksByName = groupBy(keys, row => row.name);
     if (fksByName.size !== table.foreignKeys.length) return;
@@ -235,7 +236,9 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
       fksByName.delete(key.name);
     }
   }
-  // 新增的目录事实只用于拒绝漂移，原有合规安装仍使用同一份物理摘要材料。
-  return { version, observedAt: new Date().toISOString(), sha256: createHash("sha256").update(JSON.stringify(
-    { tables, columns, indexes, checks, foreignKeys }, (_key, value) => typeof value === "bigint" ? value.toString() : value)).digest("hex") };
+  // 原摘要只覆盖五组目录行。文本快照经 JSON.parse 后没有 bigint，避免逐字段调用转换器。
+  const material = { tables, columns, indexes, checks, foreignKeys };
+  const bytes = typeof snapshot === "string" ? JSON.stringify(material)
+    : JSON.stringify(material, (_key, value) => typeof value === "bigint" ? value.toString() : value);
+  return { version, observedAt: new Date().toISOString(), sha256: createHash("sha256").update(bytes).digest("hex") };
 }

@@ -35,7 +35,7 @@ const { consumeRateLimitBucket } = require("../packages/platform-server/dist/mod
 const { PLATFORM_API_RATE_LIMIT_TABLE } = require("../packages/platform-server/dist/modules/public-rate-limit/rate-limit.store.js");
 const { readPostgresHistory } = require("../packages/platform-core-host/dist/postgres-history.js");
 const { readPostgresPhysicalData } = require("@rental-os/platform-core-host/postgres-physical");
-const { postgresStructureFromMigrations } = require("@rental-os/platform-core-host/postgres-structure");
+const { postgresCheckShape, postgresStructureFromMigrations } = require("@rental-os/platform-core-host/postgres-structure");
 const { createPublicPlatformDataPlan } = require("../apps/platform-api/dist/platform-data.js");
 const { ConflictException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } = require("@nestjs/common");
 
@@ -201,6 +201,22 @@ test("consumeRateLimitBucket 拒绝非法窗口秒数与 NaN 时间戳", async (
   assert.equal(called, false);
 });
 
+test("PG17 CHECK 区分截断、取整和原值，CAST 与目录表达式保留同一类型", () => {
+  const length = postgresCheckShape('length(CAST("code" AS varchar(5))) <= 5');
+  assert.ok(length);
+  assert.equal(length, postgresCheckShape('CHECK ((length(((code)::character varying(5))::text) <= 5))'));
+  assert.notEqual(length, postgresCheckShape('length("code") <= 5'));
+  assert.notEqual(length, postgresCheckShape('length("code"::varchar(4)) <= 5'));
+  const rounded = postgresCheckShape('CAST("amount" AS decimal(10, 0)) > 0');
+  assert.ok(rounded);
+  assert.equal(rounded, postgresCheckShape('CHECK (((amount)::numeric(10,0) > (0)::numeric))'));
+  assert.notEqual(rounded, postgresCheckShape('"amount" > 0'));
+  assert.notEqual(rounded, postgresCheckShape('"amount"::numeric(10,2) > 0'));
+  assert.notEqual(postgresCheckShape('"amount"::integer > 0'), postgresCheckShape('"amount" > 0'));
+  assert.notEqual(postgresCheckShape('"Length"("code") <= 5'), postgresCheckShape('length("code") <= 5'));
+  assert.notEqual(postgresCheckShape("code = 'AS numeric(10,0)'"), postgresCheckShape("code = 'AS numeric(10,2)'"));
+});
+
 test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且单查询认证/批处理锁与 ORM 完全一致", { timeout: 120000 }, async t => {
   const defaultMacPsql = "/Applications/Postgres.app/Contents/Versions/17/bin/psql";
   const psql = process.env.ZELO_PG_TEST_PSQL ?? (fs.existsSync(defaultMacPsql) ? defaultMacPsql : "psql");
@@ -320,8 +336,10 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
       const ddl = `
         CREATE TYPE "review_state" AS ENUM ('open', 'can''t close');
         CREATE TABLE "review_probe" ("id" INTEGER NOT NULL, "code" TEXT, "state" "review_state" NOT NULL DEFAULT 'open',
-          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "note" TEXT DEFAULT 'null',
-          CONSTRAINT "review_pk" PRIMARY KEY ("id"), CONSTRAINT "review_positive" CHECK ("id" > 0));
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "amount" NUMERIC(10,2),
+          "note" TEXT DEFAULT 'null', CONSTRAINT "review_pk" PRIMARY KEY ("id"),
+          CONSTRAINT "review_positive" CHECK ("id" > 0), CONSTRAINT "review_length" CHECK (length("code") <= 5),
+          CONSTRAINT "review_amount" CHECK ("amount" > 0));
         CREATE UNIQUE INDEX "review_key" ON "review_probe" ("code", "state");`;
       runSql(ddl, dbName);
       const expected = postgresStructureFromMigrations([ddl]);
@@ -349,6 +367,15 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
         tx.$executeRaw`ALTER TABLE "review_probe" SET UNLOGGED`);
       await rejectsDrift("时间默认值不能将毫秒舍入到整秒", tx =>
         tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "createdAt" SET DEFAULT CURRENT_TIMESTAMP(0)`);
+      await rejectsDrift("比较前截断会放行过长文本", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" DROP CONSTRAINT "review_length",
+          ADD CONSTRAINT "review_length" CHECK (length("code"::varchar(5)) <= 5)`);
+      await rejectsDrift("比较前取整会丢失小数金额", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" DROP CONSTRAINT "review_amount",
+          ADD CONSTRAINT "review_amount" CHECK (CAST("amount" AS numeric(10,0)) > 0)`);
+      await rejectsDrift("相同 CHECK 原文仍须验证已有数据", tx =>
+        tx.$executeRaw`ALTER TABLE "review_probe" DROP CONSTRAINT "review_positive",
+          ADD CONSTRAINT "review_positive" CHECK ("id" > 0) NOT VALID`);
       await rejectsDrift("文本默认值 'null' 与空值不同", tx =>
         tx.$executeRaw`ALTER TABLE "review_probe" ALTER COLUMN "note" DROP DEFAULT`);
       await rejectsDrift("枚举默认值变化", tx =>
