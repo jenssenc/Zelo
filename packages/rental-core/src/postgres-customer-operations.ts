@@ -1,6 +1,6 @@
 /** Rental客户状态、风险与访问审计。主档写入委托同一客户仓储，状态与历史沿原事务组合；
  * 敏感访问审计保留独立写入，客户锁与当前业务权限由调用方共同核验。 */
-import { prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
+import { isPrismaKnownRequestError, prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
 import type { Prisma } from "@prisma/client";
 import type {
   CustomerAccount,
@@ -184,9 +184,9 @@ export class CustomerOperationsRepository {
     }
   }
 
-  /** One InnoDB statement captures all bounded recipients or none. Prisma/PostgreSQL
-   * cannot prepare SAVEPOINT; never emulate one with partial inserts or retries. */
+  /** 接收人整批捕获。PG 语句失败后必须先恢复保存点，原事务才能继续办理会员停用和撤权。 */
   private async captureCorporateStatusRecipients(tenantId: string, historyId: string, tx: CustomerTx | RentalCustomerOperationsStorage): Promise<void> {
+    await tx.$executeRaw`SAVEPOINT rental_status_recipients`;
     try {
       const count = await tx.$executeRaw`
         INSERT INTO enterprise_corporate_status_recipients
@@ -213,14 +213,13 @@ export class CustomerOperationsRepository {
         WHERE batch."recipientCount"<=200`;
       if (!Number.isSafeInteger(count) || count < 0 || count > 200) throw new Error("Corporate status recipient capture out of bounds");
     } catch (error) {
-      // Only these InnoDB errors roll back the failed statement, not the original
-      // status transaction. Deadlock, timeout, connection loss and unknown errors
-      // propagate: they must never look like a committed safety action.
-      const statementOnly = error instanceof prismaRuntime.PrismaClientKnownRequestError && error.code === "P2010" &&
-        ["1146", "1054", "1452", "1062"].includes(String(error.meta?.code));
-      if (!statementOnly) throw error;
-      console.warn("Corporate status recipient capture unavailable; original status action continues without a message capture");
+      // 仅缺表、缺列、外键和唯一键冲突可放弃消息捕获。其他故障交原事务整体回滚。
+      if (!isPrismaKnownRequestError(error) || error.code !== "P2010"
+        || !["42P01", "42703", "23503", "23505"].includes(String(error.meta?.code))) throw error;
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT rental_status_recipients`;
+      console.warn("企业状态消息接收人未能记录");
     }
+    await tx.$executeRaw`RELEASE SAVEPOINT rental_status_recipients`;
   }
 
   /**
