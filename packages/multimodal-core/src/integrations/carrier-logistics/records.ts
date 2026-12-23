@@ -64,7 +64,7 @@ type VersionRow = { id: string; kind: string; revision: number | bigint; body: u
 async function waybillResultReceiptIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, record: WaybillRecord) {
   const value = record.value, rows = await source.native.$queryRaw<Array<{ operationId: string }>>(sql`SELECT operation_id AS "operationId" FROM "multimodal_operations"
     WHERE tenant_id=${source.tenantId} AND waybill_result IS NOT NULL
-      AND ((waybill_result #> '{records}') @> CAST(jsonb_build_object('kind', CAST(${record.kind} AS TEXT), 'id', CAST(${value.id} AS TEXT), 'revision', CAST(${value.revision} AS TEXT)) AS JSONB))
+      AND ((waybill_result #> '{records}') @> CAST(${JSON.stringify([{ kind: record.kind, id: value.id, revision: value.revision }])} AS JSONB))
     ORDER BY operation_id LIMIT 2`);
   if (rows.length !== 1) return undefined;
   const original = await source.waybills.operation(rows[0].operationId);

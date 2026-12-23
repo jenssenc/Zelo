@@ -1,5 +1,6 @@
 /** 原Native保存草稿索引、不可变版本及独立收据；统一操作号和审计同次提交，不追加旧operations结果列。 */
 import { empty } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../../postgres-errors";
 import { multimodalSql as sql } from "../../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
@@ -15,7 +16,6 @@ export interface TransportEventDraftOperationRow extends MultimodalOperationInde
   eventDraftSchemaVersion: number | bigint | null; transportEventDraftResult: unknown;
 }
 const columns = sql`d.id,d.enterprise_id AS "enterpriseId",d.author_id AS "authorId",d.trip_id AS "tripId",d.waybill_id AS "waybillId",v.revision,v.body`;
-const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 /** 中心未登记新领域时拒绝，不借legacy或其他领域标签占号。 */
 export function transportEventDraftOperationStorage() {
   const kind = MultimodalOperationStorage.safeParse("transport_event_draft");

@@ -1,6 +1,7 @@
 /** 项目对象仍存原plan_records/versions；原plans_result与全域操作号索引同事务，不建立第二本货物账。 */
 import { createHash } from "node:crypto";
 import { join } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../postgres-errors";
 import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
@@ -11,7 +12,6 @@ import { ProjectPlanRecordSchema, ProjectPlansReceiptSchema, type ProjectPlanRec
 import type { ProjectPlansRepository, StoredProjectPlansReceipt } from "./project-ports";
 type Row = { id: string; kind: ProjectPlanRecordKind; projectId: string; revision: number | bigint; body: unknown };
 const columns = sql`c.id,c.kind,c.project_id AS "projectId",v.revision,v.body`;
-const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 export function isProjectPlansReceipt(value: unknown): boolean { return Boolean(value && typeof value === "object" && "projectId" in value); }
 export function decodeProjectPlansReceipt(tenantId: string, operationId: string, row: PlansOperationRow): StoredProjectPlansReceipt | undefined {
   if (!isProjectPlansReceipt(row.plansResult)) return undefined;

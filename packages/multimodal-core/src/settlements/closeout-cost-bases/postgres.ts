@@ -16,7 +16,7 @@ export class PostgresCloseoutCostBasisCandidates implements CloseoutCostBasisCan
       WITH scoped AS (
         SELECT b.basis_id,MIN(b.id) AS scope_source_id FROM "multimodal_direct_cost_bases" b
         WHERE b.tenant_id=${this.tenantId} AND b.enterprise_id=${enterpriseId}
-          AND ((b.body #> '{fields,items}') @> CAST(jsonb_build_object('business', jsonb_build_object('kind', CAST(${business.kind} AS TEXT), 'id', CAST(${business.id} AS TEXT))) AS JSONB))
+          AND ((b.body #> '{fields,items}') @> CAST(${JSON.stringify([{ business }])} AS JSONB))
         GROUP BY b.basis_id),
       current_bases AS (
         SELECT b.basis_id,b.id,s.scope_source_id FROM "multimodal_direct_cost_bases" b INNER JOIN scoped s ON s.basis_id=b.basis_id

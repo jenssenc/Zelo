@@ -3,12 +3,12 @@ import { type Sql } from "@prisma/client/runtime/library";
 import { multimodalSql as sql } from "../postgres-sql";
 import { MultimodalError } from "../contracts";
 import { SettlementReadScope } from "../settlements/list-scope/contracts";
+import { financialBusinessScope } from "../settlements/list-scope/postgres";
 export function invoiceListPredicate(kind: "request" | "book" | "observation", tenantId: string, enterpriseId: string, input: SettlementReadScope): Sql {
   const scope = SettlementReadScope.parse(input);
   if (scope.tenantId !== tenantId || scope.enterpriseId !== enterpriseId || scope.scope.kind === "enterprise" && scope.dataScope !== "all")
     throw new MultimodalError("denied", "票据查询范围与原仓储不符");
-  const businesses = scope.scope.kind === "businesses" ? JSON.stringify(scope.scope.businesses) : undefined;
-  const business = (value: Sql) => businesses === undefined ? sql`1=1` : sql`((CAST(${businesses} AS JSONB) @> CAST(${value} AS JSONB)))`;
+  const { business, allBusinesses } = financialBusinessScope(scope);
   const sameEnterprise = (row: Sql) => sql`${row}.tenant_id=${tenantId} AND ${row}.enterprise_id=${enterpriseId}`;
   const charges = (ids: Sql, party: Sql, direction: Sql) => sql`((CASE jsonb_typeof(CAST(${ids} AS JSONB)) WHEN 'array' THEN jsonb_array_length(${ids}) WHEN 'object' THEN jsonb_array_length(jsonb_path_query_array(CAST(${ids} AS JSONB), '$.*')) WHEN 'null' THEN 1 WHEN 'string' THEN 1 WHEN 'number' THEN 1 WHEN 'boolean' THEN 1 ELSE NULL END)>0 AND
     (SELECT COUNT(*)::int FROM "multimodal_charges" invoice_scope_charge WHERE ${sameEnterprise(sql`invoice_scope_charge`)}
@@ -25,7 +25,7 @@ export function invoiceListPredicate(kind: "request" | "book" | "observation", t
         AND COALESCE((${row}.body -> 'lines' -> CAST(invoice_scope_line.line_number AS INTEGER) ->> 'chargeId'), jsonb_typeof((${row}.body -> 'lines' -> CAST(invoice_scope_line.line_number AS INTEGER) -> 'chargeId')))=invoice_scope_charge.id
         AND invoice_scope_charge.counterparty_id=${row}.counterparty_id AND invoice_scope_charge.direction='receivable'
         AND ${business(sql`(invoice_scope_charge.body #> '{business}')`)})=(CASE jsonb_typeof((${row}.body #> '{lines}')) WHEN 'array' THEN jsonb_array_length((${row}.body #> '{lines}')) WHEN 'object' THEN jsonb_array_length(jsonb_path_query_array((${row}.body #> '{lines}'), '$.*')) WHEN 'null' THEN 1 WHEN 'string' THEN 1 WHEN 'number' THEN 1 WHEN 'boolean' THEN 1 ELSE NULL END)
-    AND ${business(sql`COALESCE(NULLIF(jsonb_path_query_array(${row}.body, '$.lines[*].basis.business'), '[]'::jsonb),'[]'::jsonb)`)})`;
+    AND ${allBusinesses(sql`COALESCE(NULLIF(jsonb_path_query_array(${row}.body, '$.lines[*].basis.business'), '[]'::jsonb),'[]'::jsonb)`)})`;
   const requestReference = (row: Sql) => sql`(${row}.request_id IS NULL OR EXISTS (SELECT 1 FROM "multimodal_invoice_requests" invoice_scope_request
     WHERE ${sameEnterprise(sql`invoice_scope_request`)} AND invoice_scope_request.id=${row}.request_id
       AND invoice_scope_request.counterparty_id=${row}.counterparty_id AND ${request(sql`invoice_scope_request`)}))`;

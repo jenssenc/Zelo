@@ -6,6 +6,13 @@ const prismaFailures = new Set([
 const sqlState = (value: unknown) => typeof value === "string"
   && (/^P\d{4}$/.test(value) || /^[0-9A-Z]{5}$/.test(value) && /\d/.test(value));
 
+/** Prisma 模型写入和原生 PG 语句分别报告 P2002 和 SQLSTATE 23505。 */
+export function isMultimodalUniqueViolation(error: unknown): boolean {
+  const failure = error as { code?: string; meta?: { code?: string } } | null;
+  return failure?.code === "P2002" || failure?.code === "23505"
+    || failure?.code === "P2010" && failure.meta?.code === "23505";
+}
+
 /** 保留实际 Prisma/PG 原错误；其他业务缺失仍由原服务按原码处理。 */
 export function rethrowMultimodalPostgresFailure(error: unknown): void {
   const seen = new Set<object>();

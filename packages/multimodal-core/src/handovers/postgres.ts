@@ -1,5 +1,6 @@
 /** 交接对象与不可变修订参加原SQL事务；全域操作号索引、原收据和审计同次提交。 */
 import { empty } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../postgres-errors";
 import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
@@ -13,7 +14,6 @@ type Indexed = { id: string; kind: HandoverRecordKind; enterpriseId: string; ope
 export interface HandoversOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; handoverResult: unknown }
 const columns = sql`c.id,c.kind,c.enterprise_id AS "enterpriseId",c.operator_enterprise_id AS "operatorEnterpriseId",c.order_id AS "orderId",c.project_id AS "projectId",c.receiver_order_id AS "receiverOrderId",
   c.stay_id AS "stayId",c.direct_waybill_id AS "directWaybillId",c.direct_waybill_revision AS "directWaybillRevision",v.revision,v.body`;
-const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 function directIndex(record: HandoverRecord) {
   if (record.kind !== "handover") return null;
   const value = record.value, direct = value.directTarget;

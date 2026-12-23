@@ -1,5 +1,6 @@
 /** 箱货当前索引和不可变版本沿原SQL事务；全域操作号索引与原收据同次保存，不另建业务操作账。 */
 import { empty, join } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../../postgres-errors";
 import { multimodalSql as sql } from "../../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
@@ -16,7 +17,6 @@ type Indexed = { id: string; kind: ContainerRecordKind; enterpriseId: string; op
 const columns = sql`c.id,c.kind,c.enterprise_id AS "enterpriseId",c.operator_enterprise_id AS "operatorEnterpriseId",c.receiver_enterprise_id AS "receiverEnterpriseId",
   c.order_id AS "orderId",c.container_id AS "containerId",c.target_kind AS "targetKind",c.target_id AS "targetId",c.registry,c.identifier,
   c.provider_key AS "providerKey",c.original_event_id AS "originalEventId",v.revision,v.body`;
-const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 export const trackingProviderKey = (provider: string) => provider.normalize("NFKC").trim().toLowerCase();
 function identities(record: ContainerRecord) {
   return { enterpriseId: record.value.enterpriseId, operatorEnterpriseId: "operatorEnterpriseId" in record.value ? record.value.operatorEnterpriseId : record.value.enterpriseId,
