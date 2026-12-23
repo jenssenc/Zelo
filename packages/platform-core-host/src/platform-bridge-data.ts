@@ -137,7 +137,7 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
       || value.permissionCodes.some(code => !code.startsWith(value.coreId + ':'))))
     throw new Error('platform_bridge_registry_invalid');
   const principals = new PlatformPrincipalAuthority<Tx>(input.users, now, input.users.currentIdentity);
-  const clientPrincipals = new PlatformClientPrincipalAuthority<Tx>(input.users, now);
+  const clientPrincipals = new PlatformClientPrincipalAuthority<Tx>(input.users, now, input.users.currentClientIdentity);
   const inPlatform = async <T>(work: (tx: Tx) => Promise<T>): Promise<T> => {
     try { return await input.database.$transaction(work, { isolationLevel: 'ReadCommitted', timeout: 10000 }); }
     catch (error) {

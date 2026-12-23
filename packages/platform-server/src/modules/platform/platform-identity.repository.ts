@@ -12,7 +12,7 @@ import {
 } from "@rental-os/platform-contracts";
 import { hashPassword, verifyPassword } from "../../common/password";
 import { getRequestIdentity, type RequestIdentity } from "../../common/request-identity";
-import { PlatformPrincipalAuthority } from "./platform-principal.authority";
+import { PlatformPrincipalAuthority, type PlatformClientPrincipalAuthority } from "./platform-principal.authority";
 import type { PlatformAuthDataStore, PlatformAuthTransaction, StoredPlatformUser,
   StoredPlatformTenant, StoredPlatformRole, StoredPlatformRoleScope, StoredPlatformDataScope, StoredTenantStatus,
   PlatformAuthSessionExtension } from "./platform-auth-data-store";
@@ -30,6 +30,7 @@ type PostgresIdentityRow = {
   permissionCodes: (string | null)[];
 };
 type CurrentPrincipalRead = NonNullable<ConstructorParameters<typeof PlatformPrincipalAuthority>[2]>["read"];
+type CurrentClientRead = NonNullable<ConstructorParameters<typeof PlatformClientPrincipalAuthority>[2]>["read"];
 type PostgresCurrentIdentityRow = Omit<PostgresIdentityRow, "id"> & {
   id: string | null; sessionId: string; sessionUserId: string; sessionAudience: string;
   sessionWorkspaceId: string | null; sessionExpiresAt: Date; sessionRevokedAt: Date | null;
@@ -223,8 +224,22 @@ export class PlatformIdentityRepository {
    * 当前会话与完整身份；只减少往返，不缓存事实、不读取认证密文。 */
   async readCurrentIdentityInPostgresTransaction(transaction: PlatformAuthTransaction,
     input: Parameters<CurrentPrincipalRead>[1]): ReturnType<CurrentPrincipalRead> {
+    if (input.audience !== "operator") throw invalidIdentity();
+    return this.readSessionIdentity(transaction, input);
+  }
+
+  /** 客户只接受公共客户会话和空空间。原主体围栏仍逐次核实账号与客户身份。 */
+  async readCurrentClientIdentityInPostgresTransaction(transaction: PlatformAuthTransaction,
+    input: Parameters<CurrentClientRead>[1]): ReturnType<CurrentClientRead> {
+    if (input.audience !== "client" || input.workspaceId !== null || !isPlatformClientSession(input.sessionId))
+      throw invalidIdentity();
+    return this.readSessionIdentity(transaction, input);
+  }
+
+  private async readSessionIdentity(transaction: PlatformAuthTransaction,
+    input: Parameters<CurrentPrincipalRead | CurrentClientRead>[1]): ReturnType<CurrentPrincipalRead> {
     if (!transaction || transaction === this.prisma || "$transaction" in transaction
-      || typeof transaction.$queryRaw !== "function" || input.audience !== "operator"
+      || typeof transaction.$queryRaw !== "function"
       || !(input.now instanceof Date) || !Number.isFinite(input.now.getTime())) throw invalidIdentity();
     this.requireSessionExtension(input.sessionId);
     const rows = await transaction.$queryRaw<PostgresCurrentIdentityRow[]>`

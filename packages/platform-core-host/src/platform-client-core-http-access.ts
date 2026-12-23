@@ -10,7 +10,7 @@ export function composePlatformClientCoreHttpAccess<Tx extends PlatformCoreTrans
   database: CoreHostSqlClient<Tx>; users: PlatformCoreUsers<Tx>; term: PlatformCoreTermPolicy<Tx>;
   catalogue: CoreDeployedCatalogue; deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
 }): RegisteredClientCoreHttpAccess {
-  const principals = new PlatformClientPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformClientPrincipalAuthority<Tx>(input.users, Date.now, input.users.currentClientIdentity);
   const access = new PlatformCoreAccess<Tx>(input.term, input.catalogue.availability, input.deploymentForTransaction);
   return {
     registered: (method, path) => Boolean(input.catalogue.http.resolve(method, normalizeRequestPath(path), "client")),

@@ -23,6 +23,10 @@ export function createPublicCoreDependencies<Tx extends PublicCoreTransaction = 
           read: (tx: Tx, input: Parameters<PlatformIdentityRepository["readCurrentIdentityInPostgresTransaction"]>[1]) =>
             identity.readCurrentIdentityInPostgresTransaction(tx, input),
         },
+        currentClientIdentity: {
+          read: (tx: Tx, input: Parameters<PlatformIdentityRepository["readCurrentClientIdentityInPostgresTransaction"]>[1]) =>
+            identity.readCurrentClientIdentityInPostgresTransaction(tx, input),
+        },
       })
     : identity;
   return { database, users, audit: createPlatformCoreAudit<Tx>(),
