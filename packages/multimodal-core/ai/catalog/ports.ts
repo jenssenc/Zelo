@@ -30,7 +30,7 @@ export interface OriginalTaskParticipants {
   authority: PublicAccountTaskAuthority;
   creation: AiTaskCreationAuthority;
   creationReceipt: AiTaskCreationReceiptAuthority;
-  planAuthority: Required<TaskRunPlanAuthority>;
+  planAuthority: Required<Pick<TaskRunPlanAuthority, "authorize" | "authorizePreparation">>;
 }
 export interface ArtifactReleaseSources {
   /** 原Task绑定的已保存计划，不能由HTTP/model提交一个较宽计划替代。 */

@@ -190,7 +190,9 @@ async function runSchema(schema, prepared) {
     const [business, customer, other] = await Promise.all(users.map((user, at) => login(at ? 'client' : 'operator', code, user.account, user.temporaryPassword)));
     for (const who of [administrator, business, customer, other]) await administrator.run(() => members.changeMemberAssignment(administrator.principal, {coreId: 'multimodal', userId: who.user.id, state: 'assigned', expectedRevision: 0, operationId: id()}));
     await step('正式成员分配及 Core 绑定', () => administrator.run(() => binding.bind(administrator.principal, {coreId: 'multimodal', expectedRevision: 0, operationId: id()})));
-    const physical = await require('@rental-os/multimodal-core/data').readMultimodalPhysicalData(client); assert.equal(physical.sha256, 'f1cb2939ad7bc6397702b6ada47632836c54cd45237b7dcb450c589536749f4c');
+    const physical = await require('@rental-os/multimodal-core/data').readMultimodalPhysicalData(client);
+    assert.equal(physical.version, '0.2.1');
+    assert.equal(physical.sha256, 'f1cb2939ad7bc6397702b6ada47632836c54cd45237b7dcb450c589536749f4c');
     await businessFlow({schema, client, prepared, service, business, customer, other, administrator, saas, create, admission, tenant, businessRole, businessPermissions, queries, writes, step});
     console.log(JSON.stringify({schema, serviceStages: stages, physicalSha256: physical.sha256, result: 'passed'}));
   } finally { await releaseDatabase(database, client); }

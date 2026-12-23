@@ -23,7 +23,7 @@ const profileModules = ["client", "contracts", "http", "index", "postgres", "ope
 const transportModules = ["contracts", "ports", "service", "postgres", "http", "index"].map(name => `transport-resources/${name}`);
 const billingModules = ["contract-line-pricing", "contracts", "ports", "service", "postgres", "http", "index", "receipts", "calculation", "decimal", "retirement", "openapi"].map(name => `billing/${name}`);
 const safetyModules = ["contracts", "material-contracts", "material-document-contracts", "material-preparation-contracts", "ports", "service", "postgres", "http", "index", "rules", "readiness"].map(name => `resource-safety/${name}`);
-const supportDraftModules = ["contracts", "ports", "service", "rules", "http", "postgres", "index"].map(name => `communications/support-drafts/${name}`);
+const supportDraftModules = ["contracts", "consumers", "ports", "service", "rules", "http", "postgres", "index"].map(name => `communications/support-drafts/${name}`);
 const customerCommunicationModules = ["contracts", "service", "sources", "http", "client-common", "client-inbox", "client-support", "client", "index"].map(name => `communications/customer/${name}`);
 const communicationModules = ["contracts", "ports", "service", "postgres", "http", "events", "event-declarations", "railway-events", "platform", "index"].map(name => `communications/${name}`);
 const smsDeliveryModules = ["sources", "contracts", "ports", "service", "rules", "postgres", "platform", "http", "index", "operations", "services", "storage"].map(name => `communications/delivery/${name}`);
@@ -48,10 +48,13 @@ const checkpointExtensionModules = [
     "route-plan-postgres", "route-plan-prepare", "route-plan-service", "route-postgres", "route-preference-postgres",
     "route-preference-service", "services"].map(name => `optimization/${name}`),
   "communications/customer/evaluation-client", "communications/customer/evaluation-contracts",
+  "communications/customer/evaluation-ports", "communications/customer/evaluation-postgres", "communications/customer/evaluation-source",
   "customer-profile/closure-impact", "customer-profile/transfer-reference",
   "customer-verification/client", "customer-verification/contracts", "customer-verification/postgres", "customer-verification/service",
-  "employee-applications/contracts", "employee-handoffs/station-contracts",
-  "handovers/container-usage/contracts", "handovers/container-usage/customer-contracts",
+  "employee-applications/contracts", "employee-applications/member-change", "employee-applications/postgres", "employee-handoffs/station-contracts",
+  "enterprise-organization/contracts", "enterprise-organization/postgres", "enterprise-organization/service",
+  "handovers/container-usage/contracts", "handovers/container-usage/customer-contracts", "handovers/container-usage/ports", "handovers/container-usage/postgres",
+  "handovers/delivered-unpacking/contracts", "handovers/delivered-unpacking/ports", "handovers/delivered-unpacking/postgres",
   "handovers/whole-box-contracts", "handovers/whole-box-transfer",
   "invoices/reissue", "orders/recurring-client",
   "portal/account-applications/applicant", "portal/account-applications/contracts",
@@ -63,8 +66,9 @@ const checkpointExtensionModules = [
   "portal/account-applications/organization-members", "portal/account-applications/postgres",
   "portal/account-applications/registration", "portal/account-applications/service", "portal/account-applications/services",
   "reporting/financial-pages", "reporting/list-scope", "reporting/receipt-contracts",
+  "reporting/supervision-submissions/contracts", "reporting/supervision-submissions/ports", "reporting/supervision-submissions/postgres",
   "settlements/charge-due", "settlements/cost-periods/contracts", "settlements/cost-periods/integrity",
-  "settlements/cost-periods/ports", "settlements/cost-periods/postgres", "settlements/cost-periods/reporting",
+  "settlements/cost-periods/operations", "settlements/cost-periods/ports", "settlements/cost-periods/postgres", "settlements/cost-periods/reporting",
   "waybills/box-capacity-source", "waybills/box-capacity"
 ];
 const checkpointExtensionAdminAssets = [

@@ -22,7 +22,7 @@ export function createEventTaskSources(service: MultimodalEventConsumerService, 
       if (native) await authority.natives.withNative(context, async actual => {
         if (actual !== native) throw new MultimodalError("denied", "Task与Core源复核不在同一原Native");
         if (purpose === "create") {
-          const lock = await native.$queryRaw<Array<{ tenant_id: string }>>`SELECT tenant_id FROM multimodal_tenant_locks WHERE tenant_id=${context.access.tenantId} FOR UPDATE`;
+          const lock = await native.$queryRaw<Array<{ tenant_id: string }>>`SELECT "tenant_id" FROM "multimodal_tenant_locks" WHERE "tenant_id"=${context.access.tenantId} FOR UPDATE`;
           if (lock.length !== 1 || lock[0].tenant_id !== context.access.tenantId) throw new MultimodalError("state_conflict", "原Core事务锁不存在");
         }
       });

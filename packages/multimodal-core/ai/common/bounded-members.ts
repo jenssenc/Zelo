@@ -11,8 +11,8 @@ export function boundedMemberReadsIn(store: MultimodalRepository, native: Multim
   const members: MultimodalRepository["members"] = async enterpriseId => {
     const rows = await native.$queryRaw<Array<Omit<EnterpriseMember, "active" | "revision" | "updatedAt"> & {
       active: boolean | number; revision: number | bigint; updatedAt: Date | null }>>`
-      SELECT enterprise_id AS enterpriseId,user_id AS userId,role,active,evidence,revision,updated_at AS updatedAt
-      FROM multimodal_enterprise_members WHERE tenant_id=${tenantId} AND enterprise_id=${enterpriseId} ORDER BY user_id LIMIT ${limit}`;
+      SELECT "enterprise_id" AS "enterpriseId", "user_id" AS "userId", "role", "active", "evidence", "revision", "updated_at" AS "updatedAt"
+      FROM "multimodal_enterprise_members" WHERE "tenant_id"=${tenantId} AND "enterprise_id"=${enterpriseId} ORDER BY "user_id" LIMIT ${limit}`;
     if (rows.length > maxRows) return denied();
     return rows.map(row => {
       if (row.enterpriseId !== enterpriseId || ![true, false, 0, 1].includes(row.active)) return denied();
@@ -22,8 +22,8 @@ export function boundedMemberReadsIn(store: MultimodalRepository, native: Multim
   };
   const customerMembers: MultimodalRepository["directory"]["customerMembers"] = async (enterpriseId, partyId) => {
     const rows = await native.$queryRaw<Array<{ userId: string; revision: number | bigint; body: unknown }>>`
-      SELECT user_id AS userId,revision,body FROM multimodal_customer_members
-      WHERE tenant_id=${tenantId} AND enterprise_id=${enterpriseId} AND party_id=${partyId} ORDER BY user_id LIMIT ${limit}`;
+      SELECT "user_id" AS "userId", "revision", "body" FROM "multimodal_customer_members"
+      WHERE "tenant_id"=${tenantId} AND "enterprise_id"=${enterpriseId} AND "party_id"=${partyId} ORDER BY "user_id" LIMIT ${limit}`;
     if (rows.length > maxRows) return denied();
     return rows.map(row => {
       const value = CustomerMemberSchema.parse(row.body);

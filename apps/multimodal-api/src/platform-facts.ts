@@ -16,6 +16,10 @@ const specifications = {
   "communications.report_jobs.records.2": 1,
   "communications.report_jobs.records.3": 6,
   "communications.work_items.postgres.1": 2,
+  "identity.permission_target": 2,
+  "employee.organization_unit": 2,
+  "portal.account_tenant": 1,
+  "portal.account_grant": 1,
   "integrations.carrier_logistics.commission_response_original.1": 4,
   "integrations.carrier_logistics.outbound_original_resolvers.1": 2,
   "integrations.carrier_logistics.outbound_reads.1": 2,
@@ -79,7 +83,9 @@ function validate(fact: MultimodalPlatformFact, values: readonly unknown[]): ass
   const list = accountsById || fact === "events.by_ids";
   if (list && (!Array.isArray(values[1]) || !values[1].length || values[1].length > (accountsById ? 100 : 1001)
     || !values[1].every(id => typeof id === "string" && id.length > 0))) throw unavailable();
-  if (fact.startsWith("accounts.") && values.some((value, index) => !(accountsById && index === 1)
+  const accountFact = fact.startsWith("accounts.") || fact === "employee.organization_unit"
+    || fact === "identity.permission_target" || fact === "portal.account_tenant" || fact === "portal.account_grant";
+  if (accountFact && values.some((value, index) => !(accountsById && index === 1)
     && (typeof value !== "string" || !value.trim()))) throw unavailable();
   for (let index = 0; index < values.length; index++) if (values[index] !== null && typeof values[index] === "object"
     && !(list && index === 1)
@@ -116,6 +122,16 @@ export function createMultimodalPlatformFactHandlers(native: MultimodalSqlTransa
 
 function readNativeFact<Result>(native: MultimodalSqlTransaction, fact: ReadFact, values: readonly unknown[]): Promise<Result> {
         switch (fact) {
+      case "identity.permission_target": return native.$queryRaw<Result>(sql`SELECT u."tenantId", u."id" AS "userId",
+        a."state", a."revision"::text AS "revision", a."operation_id" AS "operationId"
+        FROM "User" u LEFT JOIN "platform_member_core_assignments" a
+          ON a."tenant_id" = u."tenantId" AND a."user_id" = u."id" AND a."core_id" = 'multimodal'
+        WHERE u."tenantId" = ${values[0]} AND u."id" = ${values[1]} AND u."isSaasAdmin" = FALSE`);
+      case "portal.account_tenant": return native.$queryRaw<Result>(sql`SELECT "id", "status"::text AS "status"
+        FROM "Tenant" WHERE "id" = ${values[0]} FOR SHARE`);
+      case "portal.account_grant": return native.$queryRaw<Result>(sql`SELECT "tenant_id" AS "tenantId", "core_id" AS "coreId",
+        "state", "revision"::text AS "revision", "operation_id" AS "operationId" FROM "platform_tenant_core_grants"
+        WHERE "tenant_id" = ${values[0]} AND "core_id" = 'multimodal' FOR SHARE`);
       case "communications.delivery.platform.1": return native.$queryRaw<Result>(sql`SELECT id FROM "NotificationSendLog"
       WHERE "tenantId"=${values[0]} AND "businessType"='multimodal.sms' AND "businessId"=${values[1]} LIMIT 1`);
       case "communications.delivery.platform.2": return native.$queryRaw<Result>(sql`SELECT id FROM "NotificationSendLog" WHERE "tenantId"=${values[0]}
@@ -190,6 +206,7 @@ function readNativeFact<Result>(native: MultimodalSqlTransaction, fact: ReadFact
           AND "isActive" AND NOT "mustChangePassword" AND NOT "isSaasAdmin" AND NOT "isPlatformAdmin"`);
       case "accounts.customers_by_ids": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "displayName", "account", "phone", "createdAt", "isActive", "mustChangePassword", "isSaasAdmin"
         FROM "User" WHERE "tenantId"=${values[0]} AND NOT "isSaasAdmin" AND "id" IN (${join(values[1] as string[])}) ORDER BY "id"`);
+      case "employee.organization_unit":
       case "accounts.organization": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "code", "name", "status"
         FROM "OrganizationUnit" WHERE "tenantId"=${values[0]} AND "id"=${values[1]} AND "status"='enabled'`);
       case "platform_host.1": return native.$queryRaw<Result>(sql`SELECT code FROM "Tenant" WHERE id = ${values[0]} AND status::text = 'active'`);

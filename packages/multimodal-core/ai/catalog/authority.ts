@@ -79,7 +79,7 @@ export function createOperatorCatalogParticipants(original: OriginalTaskParticip
       subject: checked.plan.subject, inputRef: checked.plan.input.inputRef, planHash: checked.planHash }, "run", tx), true);
     return { saved, checked, publication, identity: assertCatalogIdentity(current, checked.plan.subject, owner) };
   }
-  const planAuthority: Required<TaskRunPlanAuthority> = {
+  const planAuthority: OriginalTaskParticipants["planAuthority"] = {
     async authorize(plan, lease, tx) {
       const before = await validateRun(plan, lease, tx), granted = await original.planAuthority.authorize(plan, lease, tx);
       const after = await validateRun(plan, lease, tx);

@@ -10,6 +10,8 @@
 
 [平台分派](demands.ts)须有运营范围及询价分派权，选中的物流企业逐一核对。企业办理按[原服务](context.ts)核对在岗、操作权限和单据状态。平台与监管账号不能代企业受理、签约或审核报价。货主通过官网确认原报价。
 
+[企业询价读取](service.ts)仅给货物份额、区域和节点等询价资料，隐藏详细地址、姓名、电话及独立服务的原材料引用。企业列表和详情中的预受理单、未成交报价均移除地址簿快照，报价同时隐藏客户档案中的联系字段。成交企业从获权合同读取履约资料。客户本人和内部计价仍沿原快照。
+
 [客户适配](client.ts)的每次prepare只允许派发一次写请求；首次发出后，无论响应丢失或再次点击，execute保持原reference并只调用本人原号读取。结果未找到继续unknown，不能换号重发；页面寿命和当前本人身份仍在每次调用前后核对。
 
 原成团失败解除在保存根收据后、同一Native提交前处理原已消费权益：仅`unstarted_no_custody`调用`benefits.returnForCancellation(store, access, enterpriseId, reservationId, operationId)`。原解除操作号作为取消来源，结果须回链同一租户、企业、订单和占用；参加者缺失、来源不符或返还失败均回滚原解除、重订份额、运输取消、索引及权益。普通同号恢复只读原结果，不再次返还。
@@ -79,11 +81,45 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 客户适配的`readReceipt`只读`/my/transport/operations/:operationId`，由中心按client、orders:self及原本人收据复权；不会请求operator的全领域`/operations/:operationId`。
 
-原订单权限、Guard/HTTP、收据、仓储、菜单及客户包出口已由中心装配；项目和地址消费者新增接点见下节，仍需真实组合验证。客户入口可保存单行运输或服务需求、提交、接受、签署、核对服务回执，尚需扩展客户多行编辑、拆份额、周期模板编辑／生成及重复需求流程。后端已提供这些领域动作和合同，不能以只读模板列表替代其客户验收。
+原订单权限、Guard/HTTP、收据、仓储、菜单及客户包出口已由中心装配；项目和地址消费者新增接点见下节，仍需真实组合验证。
 
-需求拆分、撤回、未成交项目重配及同范围接受报价，均在原事务通过[quote-retirement.ts](quote-retirement.ts)使竞争报价失效并调用原权益`releaseForQuote`。已成交合同不被该级联撤销。已成交合同数量、地址和时间变更、实际取消成本及差额确认属于与MM09等后续原规则的集成，当前不提供通用改状态或无依据退款。MM06～09项目执行、MM17方案及政策、MM22工具仍按原任务推进。
+[本人周期模板](recurring-client.ts)可从已保存的需求建立，维护周期、计划批数、参考窗口与每批数量，再启用、暂停或结束。批量生成逐批确认号码、数量和时间，[原模板事务](recurring.ts)只从当前模板采用货物／服务行、单位、地址和偏好；数量变更不沿用原申报价值或总售价。新批次是未提交草稿，已生成批次不跟随后续模板改动；已选企业仅作为本批原询价意向，由货主随后明确提交并复核授权与资格。本人批次通过原订单列表的 `recurringTemplateId` 读取，原唯一批次键和操作收据继续使用。
+
+[周期表单](../../../../apps/multimodal-web/src/transport/recurring-field.tsx)接官网 `transport-recurring` 现有路由及模板的五个原动作。公共宿主须装上字段和动作准入；现有三条模板办理 HTTP 与本人订单流保持原路径。
+
+[货主多行明细](client.ts)沿原草稿保存入口创建和修改一份需求。运输按各货物行分别保存单位、数量、可选重量、体积及货物价值；独立服务分别保存约定内容和完成条件。草稿编辑先重读当前本人修订，保留未删除行的原编号、新增行才分配编号；地址、时间、来源及服务文件继续沿原草稿。只有本人明确提交时才形成原需求份额，逐行沿用这次已保存的编号和计量。[官网字段](../../../../apps/multimodal-web/src/transport/demand-lines-field.tsx)使用外壳的原编辑保护；公共宿主须同时连上该字段和 `transport-demand-lines` 的办理准入。
+
+[客户份额页](client.ts)读取本人需求及实际份额，按父子关系回显；只有当前可拆的原份额显示拆分动作。项目范围须核原项目和配置修订，单主承运范围只读查看。货主在[官网表单](../../../../apps/multimodal-web/src/transport/demand-share-field.tsx)选择原货物或服务行并分完每一行，精确余量只作核对。确认沿原 `split_share` 服务、项目及份额锁、原报价退役和同号收据，子份额仍需单独分派并报价。官网宿主须同时登记 `transport-demand-share` 准入和表单字段。
+
+[从成交合同复制需求](demands.ts)沿原客户保存接口、`orders:self` 和唯一收据办理。服务端核本人、当前客户成员及所选合同修订，只复制该合同的货物或服务、地址文字和偏好，重新生成行编号并采用本次明确填写的时间；历史线路版本、节点授权、地址簿关联、服务文件及报价、付款等结果不会带入。新需求保留原需求 ID 和所选合同 ID／修订，之后编辑仍保留来源。保存只产生草稿，提交询价仍单独由本人确认。
+
+[客户适配](client.ts)和[官网运输贡献](../../../../apps/multimodal-web/src/transport/index.ts)提供合同详情入口、运输／服务时间表单及原号找回新草稿。官网公共准入须将 `transport-repeat-order` 绑定 `orders.repeatOrder` 和两个已登记的保存动作；仍由现有会话及本单 GET 复权。无新增服务端路由或迁移，普通 `SaveDemand` 和 Agent 原输入不变。
+
+需求拆分、撤回、未成交项目重配及同范围接受报价，均在原事务通过[quote-retirement.ts](quote-retirement.ts)使竞争报价失效并调用原权益`releaseForQuote`。已成交合同不被该级联撤销。旧合同未履行数量调整沿下节的原MM09确认来源实施；项目数量、地址和时间变更、实际取消成本及差额确认仍须各自原规则集成，当前不提供通用改状态或无依据退款。MM06～09项目执行、MM17方案及政策、MM22工具仍按原任务推进。
 
 验证入口为本树原TypeScript源合同noEmit、全部导出schema及HTTP的原OpenAPI转换、正式postgresStructureFromMigrations与所引外键类型核对。已有包prelint/prebuild会构建其他包，不能当作默认离线入口。未运行数据库迁移、真实HTTP或浏览器；类型／结构解释通过不代替并发持久化、撤权、通知及整Core业务验收。
+
+## 已确认的未履行数量调整
+
+[contract-adjustments.ts](contract-adjustments.ts)通过`service.contractAdjustments.applyIn`参加调用者原事务。数量只能由`OrdersDependencies.contractChanges.readIn`从原MM09已确认申请和准确历史读取；客户端不提供签署快照或生效量。当前`orders:manage`、真实企业成员岗位、原项目/份额锁序与订单CAS仍须通过。多直接合同项目按双方确认减少未接量；余量继续由原合同履行。
+
+[contract-adjustment-contracts.ts](contract-adjustment-contracts.ts)的调整追加在原订单当前/历史JSON中，保留原`allocations`、成交份额、报价、签约主体、签署和账票。逐行只能减少未履行义务，不能低于原实收或增加未经核定的量，件/箱/车保留整数。同申请不能重复实施；结果的订单修订、调整ID、申请修订和方案摘要回链父动作同一原收据，不新增订单操作账。
+
+[contract-obligations.ts](contract-obligations.ts)提供纯数量`effectiveOrderAllocations/activeOrderAllocations`，按所读订单版本重建有效义务并核主体、调整顺序及唯一来源。普通两端、MM06数量/计划边界、MM09履约和MM17候选读取同一结果；零义务行保留在余额投影，运输候选只取非零行。该文件不引入服务端执行器，合同减量也不改变原货物位置或实际交付。
+
+中心使用[原MM09来源工厂](../exceptions/change-contract-execution.ts)的`createTransportContractChangesSource(() => exceptions.changes)`，延迟取已装配原服务以保持构造顺序；订单与异常必须共用原store/access，不能另开事务或造确认来源。工厂的`assertReleaseIn`从原解除收据、订单调整、申请和项目/份额不可变历史核对重订来源；缺该参加者时不能形成或消费重订份额。[原委托取消参加者](../exceptions/change-commission-execution.ts)另调用原计划动作并回链准确结果；双方确认来源沿真实历史兼容本方案已实施的减量/取消，其他来源变化仍拒绝。外部占用释放、实际逆向及费用/退款/红冲继续分别办理，数量调整不表示整单取消或结清。
+
+[project-contract-release.ts](project-contract-release.ts)保留已成交父份额、签约量、报价和主体。每次实施只把当次实际减少的逐行差额开放为同项目、同服务范围的重订子份额；原合同剩余义务与历次释放合计等于原成交量。原项目货量及已实收量不变。子份额沿原分派、受理、报价和本人接受链重新成交，精确回链本次合同实施历史。后继共同计划保留原合同的有效余量和不变批次，加入新成交范围；仅全部义务归零时排除旧合同。单主承运不因部分减量生成第二份主合同，成团条款仍走原专用入口。
+
+固定组合的原服务验证走货主申请、企业受理并提出方案、货主确认、原实施、原报价接受以及共同计划确认。原100吨合同留下60吨，只有40吨成为新的重订份额；旧100吨计划不能再办理，后继计划按60／40确认，项目货物余额和位置不变。原收据失败时合同、申请、项目、份额与事件一并回滚；同原号只读既有结果。该事例在同一企业的两份合同上验证，未覆盖其他企业分别确认或前段已实收后的组合。
+
+已在项目起点实收的首段合同仍可只减未接量。逐笔核验原首接收据、计量、批次及当前和历史位置；实收仍由原合同企业原地保管，重订合同不能领用该货。已有装运、外部资源、未决占用或上下段交接时，先按各自原动作处置。
+
+原服务验证：签约100吨、已在起点实收40吨，减量后原合同保留60吨（40吨已实收、20吨未接），重订份额40吨。无原首接收据拒绝实施；重订合同不能领原位置，原合同可按新计划继续预留。
+
+本企业公路首段已装未发时，沿原运单办理真实卸回及取消，取消已无任务的原趟次并释放占用；共享趟次有其他合同任务时保留其资源。减量时核原装卸收据、原位货量和运力结果。已解除的装卸历史不再锁旧计划，发到事实、未决占用及缺收据的记录仍阻止覆盖。外部订舱、在箱、直接过驳和实际交接走各自原处置。
+
+既有非项目合同调整的七入口noEmit为0诊断；来源补核后受影响订单/异常两入口1191源文件、0诊断、0产物。原服务内存冒烟核100吨签约、40吨实收后减至50吨，保留原报价/货物并生成一条调整；原号恢复、撤权和收据失败整体回滚已核。另实际调用原MM06首接，40+11吨拒绝且无写入，40+10吨成功后有效50/实收50/未接0。仓储、合同材料及事务均为明确夹具，不证明真实SQL、HTTP、签署或宿主通过；客户/后台运行时依赖扫描未引入Node，尚未完成本片实际browser bundle和实页验收。
 
 ## 关联干线成团条件
 
@@ -113,21 +149,13 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 本人项目读口按[原项目和份额树](projects.ts)补读已解除合同的重订结果。两类解除分别核原收据和当时版本；原合同及后继成交继续核同一项目、准确服务范围、成交报价和当前客户成员。重订份额若又拆分，按当前子份额分别显示待成交、已形成后继合同或已撤回；再次解除另保留自身的历史。缺原依据时只提示待核，原项目仍可读。[客户项目页](project-client.ts)沿已注册的订单与报价入口查看详情，读口不办理新成交、不改变项目货量，也不判断签约、付款或发运条件。
 
-[project-contract-release.ts](project-contract-release.ts)保留已成交父份额、签约量、报价和主体。每次实施只把当次实际减少的逐行差额开放为同项目、同服务范围的重订子份额；原合同剩余义务与历次释放合计等于原成交量。原项目货量及已实收量不变。子份额沿原分派、受理、报价和本人接受链重新成交，精确回链本次合同实施历史。后继共同计划保留原合同的有效余量和不变批次，加入新成交范围；仅全部义务归零时排除旧合同。单主承运不因部分减量生成第二份主合同，成团条款仍走原专用入口。
-
-固定组合的原服务验证走货主申请、企业受理并提出方案、货主确认、原实施、原报价接受以及共同计划确认。原100吨合同留下60吨，只有40吨成为新的重订份额；旧100吨计划不能再办理，后继计划按60／40确认，项目货物余额和位置不变。原收据失败时合同、申请、项目、份额与事件一并回滚；同原号只读既有结果。该事例在同一企业的两份合同上验证，未覆盖其他企业分别确认或前段已实收后的组合。
-
-已在项目起点实收的首段合同仍可只减未接量。逐笔核验原首接收据、计量、批次及当前和历史位置；实收仍由原合同企业原地保管，重订合同不能领用该货。已有装运、外部资源、未决占用或上下段交接时，先按各自原动作处置。
-
-原服务验证：签约100吨、已在起点实收40吨，减量后原合同保留60吨（40吨已实收、20吨未接），重订份额40吨。无原首接收据拒绝实施；重订合同不能领原位置，原合同可按新计划继续预留。
-
-本企业公路首段已装未发时，沿原运单办理真实卸回及取消，取消已无任务的原趟次并释放占用；共享趟次有其他合同任务时保留其资源。减量时核原装卸收据、原位货量和运力结果。已解除的装卸历史不再锁旧计划，发到事实、未决占用及缺收据的记录仍阻止覆盖。外部订舱、在箱、直接过驳和实际交接走各自原处置。
-
 中心已合入`MULTIMODAL_ORDERS_HTTP`新增五路由及对应`OrdersHttpHandlers`：`customerProject/customerProjectRoutes/customerProjectPrepare/customerProjectConfigure/customerProjectCoordinator`。原`OrdersReceiptSchema.projects?`只增加准确项目版本引用；客户模式动作仍以来源share为第一对象，沿唯一`orders_result`和原public CHECK，不把项目当假企业。`PostgresOrdersRepository`已委托[project-postgres.ts](project-postgres.ts)，构造签名不变；项目结构必须随该组代码进入正式链后才能运行。
 
 普通客户[project-client.ts](project-client.ts)通过真实公共参考线路准备节点/段，逐段确认时间、模式、合同与协调授权。[官网运输贡献](../../../../apps/multimodal-web/src/transport/index.ts)已声明四个项目route，宿主`access.ts`已登记四个读取权威及动作：`transport-project`→`project`、`transport-project-routes`→`projectRoutes`、`transport-project-confirm`→`projectConfirm`（`configure-single-lead/configure-multi-direct`）、`transport-project-coordinator`→`projectCoordinator`（`authorize-project-coordinator/revoke-project-coordinator`）；原`readReceipt`共用。真实宿主与客户身份仍待实际环境核收。
 
-本切片尚未覆盖分流路径配置、项目独立服务合同关联、分期定约及暂存确认、合同变更和项目全阶段完成投影。缺前置时原动作拒绝，不将拒绝路径记为完整验收。MM07/08已沿[MM06项目入口](../transport-plans/README.md#项目共同计划及唯一货物)消费两类执行依据和唯一货物链；签收、异常及后继变更独立集成，不作为本切片的隐含依赖。
+[client.ts](client.ts)的协调授权／撤销收据以原命令的项目ID定位，避免从重订子份额进入时将已成功的原操作误判为unknown。新项目定位与旧根份额定位直接核同一原收据；旧子份额定位仅GET本人原项目关系，保留原reference和操作号，不重发。原action或项目关系不符拒绝，缺结果保持unknown，当前Core权限撤回仍由原服务拒绝。该修复的完整定向noEmit为1218源码、0诊断、0产物；原Orders服务与实际客户适配的内存正向及原号恢复已核。62份浏览器运行时源码没有Node导入，Native、仓储及HTTP映射为明确内存夹具，不代表实际HTTP、browser bundle或实页验收。
+
+本切片尚未覆盖分流路径配置、项目独立服务合同关联、分期定约及暂存确认、项目部分减量/主体/时限变更和项目全阶段完成投影。缺前置时原动作拒绝，不将拒绝路径记为完整验收。MM07/08已沿[MM06项目入口](../transport-plans/README.md#项目共同计划及唯一货物)消费两类执行依据和唯一货物链；签收、异常及后继变更独立集成，不作为本切片的隐含依赖。
 
 ## 原地址引用与完整快照
 
@@ -135,7 +163,7 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 草稿保持原引用；编辑保存及提交均重核准确版本/用途/当前授权，删除、改版、撤权不得静默改用新默认。明确手填才解除原绑定；重复来源在新草稿保存时重核。已提交需求复制完整`AddressSnapshot`到报价及合同，保留owner、原引用、采纳时间、全字段和备注；正式合同不追随当前地址簿。`DemandAddress`移到[address-contracts.ts](address-contracts.ts)并从原contracts重导出，原语义不变；地址模块已由PM改从该基础文件引用，避免运行时循环。
 
-[address-client.ts](address-client.ts)复用原公共HTTP、ClientLifetime和已登记`/my/profile/`地址读取，提供地址簿→分页脱敏候选→完整当前预览→保存的普通入口；导航仅携带原引用，不缓存完整地址。客户/后台详情直接展示原快照。新增宿主准入：`transport-address-books`→`addressBooks`、`transport-address-choices`→`addressChoices`、`transport-demand-addresses`→`demandAddresses`（动作`save-demand-addresses`）。新建草稿仍走原本人需求准入，不能把带id请求开放到新建草稿页。
+[address-client.ts](address-client.ts)复用原公共HTTP、ClientLifetime和已登记`/my/profile/`地址读取，提供地址簿→分页脱敏候选→完整当前预览→保存的普通入口；导航仅携带原引用，不缓存完整地址。货主本人及获权成交企业可读原地址快照，候选企业的未成交报价和受理单不提供该快照。新增宿主准入：`transport-address-books`→`addressBooks`、`transport-address-choices`→`addressChoices`、`transport-demand-addresses`→`demandAddresses`（动作`save-demand-addresses`）。新建草稿仍走原本人需求准入，不能把带id请求开放到新建草稿页。
 
 [address-openapi.ts](address-openapi.ts)显式消费MM12具名refine映射，`ordersOpenApiSchema`覆盖包含快照的订单输出；运行时完整校验不变。公共客户`ClientActionField`尚无动态字段/初值，`ClientShell`的失败保留与未保存保护仍是原已登记底座缺口；本Core不造第二表单或会话层。
 
@@ -166,19 +194,19 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 原请求准备按准确工具输入生成摘要；读取发布时可传该输入的原工具描述，缺省仍核 T05。T04 的计划与原输入在同一事务保存，既有计划回读不补写第二份输入。发布撤回后仅获权的原登记可按 `read_step_terminal` 核对；本入口不新建 Task 存储或模型执行器，真实官网场景与宿主接线仍待核收。
 
 [财务原费用](../settlements/order-charge-pricing.ts)据已生效的同一成交修订及明确的逐行期限办理。按实重量必须能与原合同的重量单位、预估申报量、首接及生效减量交叉核对，已确认费用与旧收据保留原证据。
-
-
-货主项目查运继续使用同一 T05 工具和六条原任务接口。`customer_project_tracking` 输入固定原项目修订与五合同页界，执行消费[普通项目运踪](customer-transport/project-progress.ts)的本人范围、逐合同进度及近期事件。原成果以[闭合投影](customer-transport/agent-artifact.ts)绑定该次输入；回读重新核当前本人项目、每份合同及原事件承载区间，不拿后续项目或合同修订冒充执行时依据。任一已包含合同或原事件关系失权即拒绝本次旧成果，未确认结果只观察原号。旧合同 T05 输入及无判别字段的准备收据保持兼容。
-
 ## 本企业原受理与客户成交凭据
 
 [acceptance.ts](acceptance.ts)只读本合同的企业 `receive_inquiry` 与货主 `accept_quote` 原收据，核准确动作、企业、历史修订、正式报价及当前合同关系。两笔事实成立才显示已进入原流程；未成交保留待客户接受，取消保留取消，缺来源／收据／历史明确待核。当前成员和读取权限前后复核，不新增第二次接单状态，不判断签署、付款或运输就绪。
 
-[纯HTTP声明与handler](acceptance-http.ts)提供本企业合同的 GET 原凭据；[薄工厂](acceptance-services.ts)延迟读取原 `orders.acceptance`，[静态子域贡献](acceptance-module.ts)和[Nest适配](acceptance-nest.ts)沿原 Guard/ALS 挂载并禁止缓存。[原合同详情](../../admin/orders/detail.tsx)复用[只读组件](../../admin/orders/acceptance.tsx)，缓存绑定宿主、企业、合同与修订，办理未知、忙碌或脏表单时不显示旧成功。原子域聚合登记路由、服务、控制器与包资产，根复用同一订单服务。
+[纯HTTP声明与handler](acceptance-http.ts)提供本企业合同的 GET 原凭据；[薄工厂](acceptance-services.ts)延迟读取原 `orders.acceptance`，[静态子域贡献](acceptance-module.ts)和[Nest适配](acceptance-nest.ts)沿原 Guard/ALS 挂载并禁止缓存。[原合同详情](../../admin/orders/detail.tsx)复用[只读组件](../../admin/orders/acceptance.tsx)，缓存绑定宿主、企业、合同与修订，办理未知、忙碌或脏表单时不显示旧成功。根注册与资产由负责人接入。
 
+原仓储 `receiptForRecord`按租户、企业、原动作与准确对象修订定位，`LIMIT 2`发现重复即冲突，继续统一操作号元数据与原收据解码；不择新、不写操作账。必要源码检查3213份全图0诊断，原需求→项目→询价受理→报价审核→客户接受及GET零业务写入通过；原权限／成员撤回、缺失历史与收据、读取期间修订变化按原门槛拒绝或待核。计价、主体和仓储为明确历史快照夹具，使用真实 `calculateBillingLine`；真实SQL／HTTP／Guard、浏览器及完整Task/Runner未验。
 ## 原报价审核结果与T31
 
-[quotes.ts](quotes.ts)的observeReview/observeReviewIn按当前本企业办理人、原审核命令及准确历史报价读取原收据，缺结果保持unknown；读取权不恢复审核写权。[context.ts](context.ts)复用原字段顺序的ordersOperationFingerprint，由[正式T31参加者](../ai/transport/quote-issuance.ts)同Native消费，不新增HTTP、业务状态或操作账。
+[quotes.ts](quotes.ts)的 `observeReview/observeReviewIn`只读取本办理人、企业、原审核命令及准确历史报价收据；缺结果保持unknown，当前读取权不恢复审核写权。[context.ts](context.ts)让原办理与读取共用原 `ordersOperationFingerprint`，保留原JSON字段顺序与SHA-256依据。该接点由[运输T31批准参加者](../ai/transport/quote-issuance.ts)同Native消费，不新增HTTP、操作账或业务状态。
+
+
+货主项目查运继续使用同一 T05 工具和六条原任务接口。`customer_project_tracking` 输入固定原项目修订与五合同页界，执行消费[普通项目运踪](customer-transport/project-progress.ts)的本人范围、逐合同进度及近期事件。原成果以[闭合投影](customer-transport/agent-artifact.ts)绑定该次输入；回读重新核当前本人项目、每份合同及原事件承载区间，不拿后续项目或合同修订冒充执行时依据。任一已包含合同或原事件关系失权即拒绝本次旧成果，未确认结果只观察原号。旧合同 T05 输入及无判别字段的准备收据保持兼容。
 
 ## 原本人需求提交的批准与恢复
 
@@ -190,13 +218,13 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 本组两个业务入口完整noEmit为2008源码、0诊断，三份声明仅在内存生成。原100吨本人需求的未指定／指定企业路径分别生成1份首份额和0／1项询价；准备和原号观察／恢复零业务写入，不创建合同或改变实际货物／运单／运力。指定企业路径的收据／批准证明失败整体回滚，企业修订变化须重新预览；当前本人读取权、Task撤回及其他主体办理均按原门槛拒绝。运行加载840份真实源码，仓储、Task与批准为明确内存夹具；真实SQL、HTTP／Guard、页面、完整Task发布和企业代录仍未验／未接。没有新增落盘测试脚本、临时目录或编译物。
 
-原地址服务直接接点另已核实并修复当前`capturedAt`采集时钟导致的错误冲突：原`addressSnapshotIn`在等待两秒后只更新采集时间，修复后原C05提交100吨需求成功，原已存快照保留；地址版本变化及当前地址读取权撤回仍拒绝，恢复零业务写入。执行只排除当前重新取得地址快照的采集时钟，不忽略原需求中的完整快照、地址内容／修订／归属或真实读取权。只复验这一实际接点，原提交与回滚证据复用；最终2008源码和三份内存声明均0诊断，真实SQL、HTTP／Guard及页面仍未验。
-
 ### 本人项目说明任务
 
 货主项目页在已确认的项目来源上提供概况、原货物余额、各合同金额与计划四个查询入口。原同 Native 的 [项目来源](customer-transport/project-explain-source.ts)复用普通项目与订单读取，不进入第二次事务；逐合同保持本人成员权和客户字段投影。货物只读一次项目原账，配置量不冒充实收，不跨合同累加；金额来自原已接受报价，不合计跨币种。
 
 [T04 客户成果](customer-transport/project-explain-contracts.ts)按原请求类型、章节、分页及执行时修订闭合。选装宿主明确装配并发布 T04 才能创建任务；原 Task／Run／Step、计量和加密成果沿同一条任务链。历史回读按当前项目、原合同及运单关系复权，后续修订本身不重做原查询；失权即拒绝。官网将章节与页码分开保留原号，丢回复只核原记录，收到原终态后才可明确另查一次。
+
+原地址服务直接接点另已核实并修复当前`capturedAt`采集时钟导致的错误冲突：原`addressSnapshotIn`在等待两秒后只更新采集时间，修复后原C05提交100吨需求成功，原已存快照保留；地址版本变化及当前地址读取权撤回仍拒绝，恢复零业务写入。执行只排除当前重新取得地址快照的采集时钟，不忽略原需求中的完整快照、地址内容／修订／归属或真实读取权。只复验这一实际接点，原提交与回滚证据复用；最终2008源码和三份内存声明均0诊断，真实SQL、HTTP／Guard及页面仍未验。
 
 ## T32客户接受原正式报价
 
@@ -207,5 +235,3 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 必要完整noEmit为2014源码、0诊断，三份声明只在内存生成。原需求／模式配置、询价分派／受理、报价保存送审发布及C05接受通过SINGLE_LEAD、MULTI_DIRECT和独立装卸服务；两企业两段分别接受，第一笔后另一报价仍approved、订单received，第二笔另行批准后两合同成交，项目货物保持100吨。事件／收据／批准证明失败整体回滚，当前权限／成员／Task／修订拒绝，viewer与Task撤回后的合法原读取零写入；需客户签署的合同仍pending_signature。运行842份实际源码。
 
 签约企业、客户／账户、服务价税及资格、Native／Task和原批准为明确内存夹具；只补齐旧夹具的完整法人／客户、明确固定包干及逐行到期、独立服务规则和资格，未放宽产品校验。含实际优惠占用的接受正向、真实SQL、HTTP／Guard、页面／H5与完整Runner发布尚未验；原acceptForOrder消费代码和真实参加者依赖保留，不能以本组替代MM05／MM22及整Core门槛。中心须装配真实来源、当前发布及原TaskRegisteredExecutor，本片不改PM的projects.ts／service.ts接点，不新增HTTP、业务账或迁移。
-
-[货主多行明细](client.ts)沿原草稿入口分别保存运输货物与独立服务明细；修改时重读当前本人草稿及修订，保留原明细编号。地址与时间沿用当前草稿，保存不自动提交询价。现行官网由[结构化表单](https://github.com/jenssenc/Zelo/blob/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/apps/multimodal-web/src/portal/shipper-forms.tsx)提供明细编辑，`transport-demand-lines` 沿原权限、会话和操作收据。

@@ -8,7 +8,7 @@
 
 [core-sources.ts](./core-sources.ts) 的 `withCommonCoreSourcesIn` 是原事务的只读参加者：
 
-1. 中心在原 `createMysqlMultimodalExecution`/Task 原 Native 围栏内传入原 `store`、`native`、`principal`、已发布 `maxMemberRows`，以及原 Core `authorizeIn` 参加者。用 [mysql.ts](../../src/mysql.ts) 已有 `withMultimodalNative` 核定仓储归属；本目录不开 `$transaction`。
+1. 中心在原 `createPostgresMultimodalExecution`/Task 原 Native 围栏内传入原 `store`、`native`、`principal`、已发布 `maxMemberRows`，以及原 Core `authorizeIn` 参加者。用 [postgres.ts](../../src/postgres.ts) 已有 `withMultimodalNative` 核定仓储归属；本目录不开 `$transaction`。
 2. `sources(execution)` 用给定的只读 execution 构造原 `MultimodalService`，保留中心真实依赖，再经 `commonCoreSources(service, exceptions?)` 提取有限读取方法。不能传入另开根连接的普通服务单例；普通服务适配函数本身不是同 Native 证明。
 3. 原服务仍逐次申请原 permission、purpose 并核当前对象/成员。参加者拒绝 write、新业务、目标授权和换主体请求，结束后不能再使用。原主体/Core/租户锁须由外层持有，不能只创建仓储便宣称已取得锁。
 4. T48 的原成员读取经 [bounded-members.ts](./bounded-members.ts) 对同一 `multimodal_enterprise_members` / `multimodal_customer_members` 加 `LIMIT maxMemberRows + 1`。原 MM02 可见性/岗位检查继续执行，索引与原 schema 一致。超限整体拒绝，不截断后判断最后一名管理员；复杂大组织回原人工页，受限单目标+管理员计数入口可后续由中心供给。其他原领域仓储不替换。

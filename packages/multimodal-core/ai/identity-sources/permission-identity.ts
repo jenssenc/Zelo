@@ -6,6 +6,7 @@ import type { PlatformPrincipalAuthority } from "@rental-os/platform-server/prin
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../src/contracts";
+import { readMultimodalPlatformFact } from "../../src/platform-facts";
 import { PermissionChangeInput, PermissionIdentitySnapshot } from "../common/contracts";
 import type { CommonIdentityPermissionSources } from "../common/ports";
 import { denied, same, withIdentityReadScopeIn, type IdentitySourceBinding } from "./boundary";
@@ -18,6 +19,9 @@ export interface PermissionIdentityBinding<Tx extends PlatformCoreTransaction> e
   principals: Pick<PlatformPrincipalAuthority<Tx>, "current" | "lockRead">;
 }
 type Snapshot = ReturnType<typeof PermissionIdentitySnapshot.parse>;
+type PermissionTarget = {
+  tenantId: string; userId: string; state: string | null; revision: string | null; operationId: string | null;
+};
 export async function withPermissionIdentitySourceIn<Tx extends PlatformCoreTransaction, T>(input: PermissionIdentityBinding<Tx>,
   work: (source: { read(raw: unknown): Promise<Snapshot | null>; identity: CommonIdentityPermissionSources }) => Promise<T>): Promise<T> {
   if (input.principal.audience !== "operator" || !Number.isSafeInteger(input.maxMemberRows) || input.maxMemberRows < 1 || input.maxMemberRows > 50) denied();
@@ -45,20 +49,17 @@ export async function withPermissionIdentitySourceIn<Tx extends PlatformCoreTran
         async function snapshot(): Promise<Snapshot | null> {
           scope.assertCurrent();
           // 先用tenant+单个原ID定位；不存在/别租户目标不进入带账号资料的公共身份读取。
-          const matches = await scope.native.$queryRaw<Array<{ id: string }>>`
-            SELECT id FROM \`User\` WHERE tenantId=${actor.tenantId} AND id=${query.targetUserId} AND isSaasAdmin=FALSE LIMIT 1`;
+          const matches = await readMultimodalPlatformFact<PermissionTarget[]>(scope.native, "identity.permission_target",
+            [actor.tenantId, query.targetUserId]);
           if (!matches.length) return null;
-          if (matches.length !== 1 || matches[0].id !== query.targetUserId) denied();
+          const row = matches[0];
+          if (matches.length !== 1 || row.tenantId !== actor.tenantId || row.userId !== query.targetUserId) denied();
           const target = await input.identities.findUserByIdInPostgresTransaction(query.targetUserId, scope.native);
           if (!target) return null; // 原公开读取不返回已停用账号，不能据此伪报其权限为空。
           if (target.id !== query.targetUserId || target.tenantId !== actor.tenantId || target.isSaasAdmin || !target.isActive
             || target.roleIds.length > 20 || new Set(target.roleIds).size !== target.roleIds.length) denied();
-          const assignments = await scope.native.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`
-            SELECT state,revision,operation_id AS operationId FROM platform_member_core_assignments
-            WHERE tenant_id=${actor.tenantId} AND core_id='multimodal' AND user_id=${query.targetUserId} LIMIT 1`;
-          if (assignments.length > 1) denied();
-          const row = assignments[0], assignment = row ? MemberCoreAssignmentSchema.parse({ ...row, revision: Number(row.revision),
-            tenantId: actor.tenantId, coreId: "multimodal", userId: query.targetUserId }) : null;
+          const assignment = row.state === null && row.revision === null && row.operationId === null ? null
+            : MemberCoreAssignmentSchema.parse({ ...row, revision: Number(row.revision), coreId: "multimodal" });
           const value = { tenantId: actor.tenantId, userId: target.id, audience: query.scope === "customer_member" ? "client" as const : "operator" as const,
             active: target.isActive, mustChangePassword: target.mustChangePassword, coreAssigned: assignment?.state === "assigned",
             roleIds: [...target.roleIds].sort(), inspectedPermissions: asked,
