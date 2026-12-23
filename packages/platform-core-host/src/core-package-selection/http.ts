@@ -6,23 +6,14 @@ import { CoreAccessError } from "@rental-os/core-host";
 import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { z } from "zod";
 import { CORE_PACKAGE_HTTP_BASE } from "../core-package-ports";
-import { createPlatformCorePackageHttpAccess } from "../core-package-http";
+import { corePackageAccess } from "../core-package-access";
 import { CORE_PACKAGE_SELECTION_HTTP } from "./protocol";
 import type { CorePackageReleaseApplication } from "./ports";
 
 export const CORE_PACKAGE_SELECTION_APPLICATION = Symbol("platform.core-packages.selection");
 
 export function createPlatformCorePackageSelectionHttpAccess(): RegisteredCoreHttpAccess {
-  const management = createPlatformCorePackageHttpAccess();
-  const registered = (verb: string, path: string) => Object.values(CORE_PACKAGE_SELECTION_HTTP).some(route =>
-    route.method === verb.toUpperCase() && path === `/${CORE_PACKAGE_HTTP_BASE}/${route.path}`);
-  return {
-    registered: (verb, path, audience) => audience === "operator" && registered(verb, path),
-    async authorize(verb, path) {
-      if (!registered(verb, path)) throw new ForbiddenException("发行选择路径或方法未登记");
-      await management.authorize("GET", `/${CORE_PACKAGE_HTTP_BASE}/catalogue`);
-    }
-  };
+  return corePackageAccess(CORE_PACKAGE_SELECTION_HTTP, () => new ForbiddenException("发行选择路径或方法未登记"));
 }
 
 @Controller(CORE_PACKAGE_HTTP_BASE)
