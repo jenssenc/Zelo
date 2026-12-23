@@ -27,6 +27,11 @@ export class WaybillResources {
   async checkTripIn(context: WaybillsContext, trip: Trip, safety: boolean, dispatch = false) {
     const evaluatedAt = this.workflow.clock(), now = evaluatedAt.toISOString();
     validateTrip(trip, evaluatedAt); const resources: TransportRecord[] = [];
+    const road = trip.assignment.mode === "road";
+    if (safety && !dispatch && road && evaluatedAt.getTime() > Date.parse(trip.departureAt))
+      planConflict("原趟次已过装货窗口，请先调整安排");
+    // 公路装货窗口开启后只对当前至释放时段作安全承诺，司机仍按整趟核工时。
+    const from = dispatch || (road && Date.parse(trip.loadFrom) < evaluatedAt.getTime()) ? now : trip.loadFrom;
     for (const reference of [trip.from, trip.to]) {
       const node = await this.published(context, reference, null);
       if (node.data.kind !== "node" || !node.data.modes.includes(trip.assignment.mode)) planConflict("节点不支持本次运输方式");
@@ -41,8 +46,8 @@ export class WaybillResources {
       if (Date.parse(resource.data.availableFrom) > Date.parse(trip.loadFrom) || Date.parse(resource.data.availableUntil) < Date.parse(trip.releaseUntil)) planConflict("原资源可用时段不能覆盖装卸与运输");
       if (safety) {
         const driver = trip.assignment.mode === "road" ? trip.assignment.drivers.find(value => value.resource.id === resource.id) : undefined;
-        const from = dispatch ? now : trip.loadFrom;
-        const gate = await assessResourceSafetyIn(context.store, { tenantId: context.access.tenantId, enterpriseId: trip.enterpriseId }, target.reference,
+        const gate = await assessResourceSafetyIn(context.store, { tenantId: context.access.tenantId, enterpriseId: trip.enterpriseId,
+          driverDutyFrom: driver ? trip.loadFrom : undefined }, target.reference,
           { from, until: trip.releaseUntil, ...(driver ? { driverPolicy: driver.policy, activity: "driving" } : {}) }, () => evaluatedAt);
         if (gate.state !== "eligible") planConflict(`资源 ${resource.title} 不可调度：${gate.reasons.join("；")}`);
       }

@@ -6,7 +6,7 @@ import type { ResourceSafetyStore } from "./ports";
 import { evaluateDriverWork, evaluateResourceSafety } from "./rules";
 
 export async function assessResourceSafetyIn(store: Pick<ResourceSafetyStore, "transportResources" | "resourceSafety">,
-  scope: { tenantId: string; enterpriseId: string | null }, reference: TransportReference, input: unknown, clock: () => Date = () => new Date()) {
+  scope: { tenantId: string; enterpriseId: string | null; driverDutyFrom?: string }, reference: TransportReference, input: unknown, clock: () => Date = () => new Date()) {
   const query = SafetyReadinessQuery.parse(input), current = await store.transportResources.get(reference.id), resource = await store.transportResources.version(reference);
   if (!current || !resource || current.tenantId !== scope.tenantId || resource.tenantId !== scope.tenantId
     || current.enterpriseId !== scope.enterpriseId || resource.enterpriseId !== scope.enterpriseId || !["resource", "node"].includes(current.kind))
@@ -35,8 +35,10 @@ export async function assessResourceSafetyIn(store: Pick<ResourceSafetyStore, "t
     const latest = query.driverPolicy ? await store.resourceSafety.get(query.driverPolicy.id) : undefined;
     const validPolicy = policy && latest && policy.tenantId === scope.tenantId && policy.enterpriseId === scope.enterpriseId && latest.tenantId === scope.tenantId
       && latest.enterpriseId === scope.enterpriseId && policy.kind === "driver_policy" && policy.state === "active" && latest.activeVersion === query.driverPolicy?.version ? policy : null;
+    // 工时从原趟次上岗起算。复核时已过的装车时间仍全额计入，不能把它当成新的班前休息。
+    const dutyFrom = scope.driverDutyFrom && Date.parse(scope.driverDutyFrom) < Date.parse(query.from) ? scope.driverDutyFrom : query.from;
     const work = evaluateDriverWork({ policy: validPolicy?.data ?? null, records: facts.rows.filter(value => value.state === "recorded" && value.data.kind === "driver_work").map(value => value.data),
-      from: query.from, until: query.until, activity: query.activity ?? "driving", now: evaluatedAt });
+      from: dutyFrom, until: query.until, activity: query.activity ?? "driving", now: evaluatedAt });
     if (work.state === "blocked" || gate.state !== "blocked" && work.state === "needs_review") gate.state = work.state;
     gate.reasons.push(...work.reasons); if (validPolicy) gate.evidence.push({ id: validPolicy.id, version: validPolicy.revision });
   }
