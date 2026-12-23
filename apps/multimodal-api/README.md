@@ -6,6 +6,8 @@
 
 `withMultimodalPlatformFacts(database, source)` 的来源工厂兼容原 Native，也可返回固定版本的 `{ targetVersion, bridge, tenantId? }`。平台节点登记 `createMultimodalPlatformFactHandlers` 的原固定目录；日期参数先成为 ISO UTC 文本，返回的 SQL 日期字段恢复为原 DTO，并复读版本和摘要。按 code 查询租户的 `platform_host.2` 须由原绑定提供准确 tenantId；缺来源、断线、错误摘要或未登记 fact 明确拒绝，不返回空数组。当前三个通知写口在独立来源下仍拒绝，须接入正式 Outbox；签名、实时复权及提交租约由实际平台宿主提供。[读口与写入边界回归](test/platform-facts-bridge.test.cjs)保留原 Native 和独立平台池的断言。
 
+权限目标 `identity.permission_target` 与官网开户准入 `portal.account_tenant`、`portal.account_grant` 依赖原事务持锁。宿主只在同一事务中提供这三个读取接点，独立来源会在查询前被拒绝。事件批量读取按 ID 排序后复核摘要。
+
 先在已授权环境准备原公共数据与本 Core 标准包；[制备入口](src/prepare-deployment.ts)只生成固定部署锁和原 Prisma 迁移组合，不执行迁移。标准包内 `core.manifest.json`、`openapi.json`、迁移和编译资产须与 API 和后台选用的相同固定版本一致。
 
 ```sh

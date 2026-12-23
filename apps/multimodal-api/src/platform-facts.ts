@@ -76,6 +76,9 @@ const timeParameters: Partial<Record<ReadFact, readonly number[]>> = {
   "integrations.carrier_logistics.webhook_history_operator.1": [2, 3],
   "integrations.carrier_logistics.webhook_history.1": [2, 3]
 };
+function requiresOriginalTransaction(fact: MultimodalPlatformFact): boolean {
+  return fact === "identity.permission_target" || fact === "portal.account_tenant" || fact === "portal.account_grant";
+}
 function validate(fact: MultimodalPlatformFact, values: readonly unknown[]): asserts fact is ReadFact {
   if (!Object.hasOwn(specifications, fact)) throw new Error("未登记的平台读取接点");
   if (values.length !== specifications[fact as ReadFact]) throw unavailable();
@@ -83,8 +86,7 @@ function validate(fact: MultimodalPlatformFact, values: readonly unknown[]): ass
   const list = accountsById || fact === "events.by_ids";
   if (list && (!Array.isArray(values[1]) || !values[1].length || values[1].length > (accountsById ? 100 : 1001)
     || !values[1].every(id => typeof id === "string" && id.length > 0))) throw unavailable();
-  const accountFact = fact.startsWith("accounts.") || fact === "employee.organization_unit"
-    || fact === "identity.permission_target" || fact === "portal.account_tenant" || fact === "portal.account_grant";
+  const accountFact = fact.startsWith("accounts.") || fact === "employee.organization_unit" || requiresOriginalTransaction(fact);
   if (accountFact && values.some((value, index) => !(accountsById && index === 1)
     && (typeof value !== "string" || !value.trim()))) throw unavailable();
   for (let index = 0; index < values.length; index++) if (values[index] !== null && typeof values[index] === "object"
@@ -111,7 +113,8 @@ export function createMultimodalPlatformFactHandlers(native: MultimodalSqlTransa
   return Object.fromEntries((Object.keys(specifications) as ReadFact[]).map(fact => [fact, async (value: PlatformFactRequest) => {
     const request = PlatformFactRequestSchema.parse(value), values: unknown[] = [...request.parameters];
     validate(fact, values);
-    if (request.coreId !== "multimodal" || request.fact !== fact || fact !== "platform_host.2" && values[0] !== request.tenantId
+    if (requiresOriginalTransaction(fact) || request.coreId !== "multimodal" || request.fact !== fact
+      || fact !== "platform_host.2" && values[0] !== request.tenantId
       || fact === "platform_host.3" && values[1] !== request.coreId) throw unavailable();
     for (const index of timeParameters[fact] ?? []) values[index] = timestamp(values[index]);
     if (fact === "platform_host.2") return native.$queryRaw(sql`SELECT id,code,UPPER(status::text) AS status FROM "Tenant"
@@ -243,7 +246,9 @@ function readNativeFact<Result>(native: MultimodalSqlTransaction, fact: ReadFact
           AND COALESCE((v.definition #>> '{action,input,id,value}'), jsonb_typeof((v.definition #> '{action,input,id,value}')))=${values[3]}
           AND COALESCE((v.definition #>> '{action,input,publisherId,value}'), jsonb_typeof((v.definition #> '{action,input,publisherId,value}')))=${values[4]}
         ORDER BY v."publishedAt" DESC NULLS LAST,v."ruleId",v.version LIMIT 101 FOR UPDATE`);
-      case "events.by_ids": return native.$queryRaw<Result>(sql`SELECT * FROM "automation_events" WHERE "tenantId"=${values[0]} AND id IN (${join(values[1] as string[])})`);
+      // 平台桥按数组顺序复核摘要，PG 堆表的物理顺序可能在两次读取间改变。
+      case "events.by_ids": return native.$queryRaw<Result>(sql`SELECT * FROM "automation_events"
+        WHERE "tenantId"=${values[0]} AND id IN (${join(values[1] as string[])}) ORDER BY "id"`);
           default: throw new Error("未登记的平台读取接点");
         }
 }
@@ -259,6 +264,8 @@ export function withMultimodalPlatformFacts<Client extends object>(database: Cli
         ? Object.freeze({ targetVersion: selected.targetVersion, bridge: selected.bridge, tenantId: selected.tenantId }) : undefined;
       source = { async read<Result>(fact: MultimodalPlatformFact, values: readonly unknown[]): Promise<Result> {
         validate(fact, values);
+        // 目标身份复核和开户准入依赖当前主体锁及租户共享锁，独立连接持有的锁不能覆盖原提交点。
+        if (requiresOriginalTransaction(fact) && (native !== transaction || "$transaction" in transaction)) throw unavailable();
         if (native) return readNativeFact<Result>(native, fact, values);
         if (!remote || !remote.targetVersion || !remote.bridge || typeof remote.bridge.read !== "function"
           || typeof remote.bridge.revalidate !== "function") throw unavailable();
