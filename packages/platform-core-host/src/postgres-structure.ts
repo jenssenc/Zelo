@@ -350,20 +350,13 @@ export function postgresCheckShape(clause: string): string | undefined {
   if (/^CHECK\s*\(/i.test(text) && text.endsWith(")")) text = text.slice(text.indexOf("(") + 1, -1).trim();
   // 先识别完整字符串和带引号的列名。只在词元边界处理 PG 输出的类型转换和数组比较，
   // 避免把业务值中的 ::text、= ANY (...) 或右方括号改成 SQL 语法。
-  const cast = /::(?:character\s+varying|double\s+precision|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|[a-z_][a-z0-9_]*|"(?:""|[^"])+")(?:\(\d+(?:,\d+)?\))?(?:\[\])?/iy;
-  const numericCast = /::(?:bigint|integer|smallint|numeric|int[248]?)\b/iy;
-  type Tok = { kind: "id" | "str" | "num" | "op" | "kw" | "sym"; val: string };
+  const castType = /\s*((?:character\s+varying|double\s+precision|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|[a-z_][a-z0-9_]*|"(?:""|[^"])+")(?:\(\d+(?:,\s*\d+)?\))?(?:\[\])?)/iy;
+  type Tok = { kind: "id" | "str" | "num" | "op" | "kw" | "sym" | "cast" | "as"; val: string };
   const rawTokens: Tok[] = [];
-  const pat = /\s+|"((?:""|[^"])+)"|'((?:''|[^'])*)'|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[()\[\],=<>+\-*/%~]|[A-Za-z_][A-Za-z0-9_]*/gy;
+  const pat = /\s+|"((?:""|[^"])+)"|'((?:''|[^'])*)'|[0-9]+(?:\.[0-9]+)?|::|>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[()\[\],=<>+\-*/%~]|[A-Za-z_][A-Za-z0-9_]*/gy;
   let pos = 0;
-  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE", "CAST", "AS", "DISTINCT", "FROM", "ANY", "ALL", "ARRAY"]);
+  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE", "CAST", "DISTINCT", "FROM", "ANY", "ALL", "ARRAY"]);
   while (pos < text.length) {
-    if (text.startsWith("::", pos)) {
-      cast.lastIndex = pos;
-      if (!cast.test(text)) return;
-      pos = cast.lastIndex;
-      continue;
-    }
     pat.lastIndex = pos;
     const m = pat.exec(text);
     if (!m) return undefined;
@@ -371,13 +364,16 @@ export function postgresCheckShape(clause: string): string | undefined {
     const tok = m[0];
     if (/^\s+$/.test(tok)) continue;
     if (m[1] !== undefined) rawTokens.push({ kind: "id", val: m[1].replace(/""/g, '"') });
-    else if (m[2] !== undefined) {
-      // 只有明确的数值转换才还原为数字，文本比较中的 '+1' 和 '1' 仍是不同的值。
-      numericCast.lastIndex = pos;
-      if (/^[+-]?\d+$/.test(m[2]) && numericCast.test(text)) {
-        if (m[2].startsWith("-")) rawTokens.push({ kind: "op", val: "-" });
-        rawTokens.push({ kind: "num", val: m[2].replace(/^[+-]/, "") });
-      } else rawTokens.push({ kind: "str", val: m[2].replace(/''/g, "'") });
+    else if (m[2] !== undefined) rawTokens.push({ kind: "str", val: m[2].replace(/''/g, "'") });
+    else if (tok === "::" || /^AS$/i.test(tok)) {
+      castType.lastIndex = pos;
+      const target = castType.exec(text);
+      if (!target) return;
+      pos = castType.lastIndex;
+      // PG 会在 ANY 的 ARRAY 外添加 ::text[]。其余类型转换须先确定作用的表达式。
+      const type = postgresColumnType(target[1]);
+      if (tok === "::" && type === "text[]") continue;
+      rawTokens.push({ kind: tok === "::" ? "cast" : "as", val: type });
     } else if (/^[0-9]/.test(tok)) rawTokens.push({ kind: "num", val: tok });
     else if (/^(?:>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[=<>+\-*/%~])$/.test(tok)) {
       rawTokens.push({ kind: "op", val: tok === "!=" ? "<>" : tok });
@@ -501,13 +497,25 @@ export function postgresCheckShape(clause: string): string | undefined {
     }
     return left;
   };
-  const parseUnary = (): Node => {
-    if (peek()?.kind === "op" && (peek().val === "-" || peek().val === "+")) {
-      const op = take().val;
-      const operand = parseAtom();
-      return op === "+" ? operand : ["NEG", operand];
+  const converted = (value: Node, type: string): Node => {
+    // pg_get_constraintdef 会补充文本、枚举及数值常量的类型。限定长度或精度则会截断、舍入。
+    if (typeof value === "string" && value.startsWith("str:")) {
+      const literal = value.slice(4);
+      if (/^[+-]?\d+$/.test(literal) && /^(bigint|integer|smallint|numeric)$/.test(type)) {
+        const number = "num:" + literal.replace(/^[+-]/, "");
+        return literal.startsWith("-") ? ["NEG", number] : number;
+      }
+      if (type.startsWith('"') || /^[a-z_][a-z0-9_]*$/.test(type)) return value;
     }
-    return parseAtom();
+    if (type === "text" || type === "character varying" || type === "numeric") return value;
+    return ["CAST", type, value];
+  };
+  const parseUnary = (): Node => {
+    const negative = consume("op", "-");
+    if (!negative) consume("op", "+");
+    let value = parseAtom();
+    while (peek()?.kind === "cast") value = converted(value, take().val);
+    return negative ? ["NEG", value] : value;
   };
   const parseAtom = (): Node => {
     const t = peek();
@@ -522,16 +530,9 @@ export function postgresCheckShape(clause: string): string | undefined {
       take();
       if (take()?.val !== "(") throw new Error("check");
       const inner = parseExpr();
-      if (take()?.val !== "AS") throw new Error("check");
-      // Skip target type tokens until matching ')'
-      let depth = 0;
-      while (peek() && (depth > 0 || peek().val !== ")")) {
-        const cur = take();
-        if (cur.val === "(") depth++;
-        else if (cur.val === ")") depth--;
-      }
-      if (take()?.val !== ")") throw new Error("check");
-      return inner;
+      const target = take();
+      if (target?.kind !== "as" || !consume("sym", ")")) throw new Error("check");
+      return converted(inner, target.val);
     }
     take();
     if (t.kind === "id") {
@@ -541,7 +542,7 @@ export function postgresCheckShape(clause: string): string | undefined {
           do { args.push(parseExpr()); } while (consume("sym", ","));
           if (!consume("sym", ")")) throw new Error("check");
         }
-        return ["CALL", t.val.toLowerCase(), ...args];
+        return ["CALL", t.val, ...args];
       }
       return `id:${t.val}`;
     }
