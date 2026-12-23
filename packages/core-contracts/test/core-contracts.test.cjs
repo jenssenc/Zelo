@@ -78,7 +78,7 @@ function fixture(value = manifest()) {
 }
 
 test("岗位共享版本化模板与能力，索引只复用校验后的声明，企业限制逐次生效", () => {
-  const { defineCoreAgentDirectory, parseCoreAiContribution, resolveCoreAiPreset } = require(path.join(dist, "ai.js"));
+  const { constrainCoreAiPreset, defineCoreAgentDirectory, parseCoreAiContribution, resolveCoreAiPreset } = require(path.join(dist, "ai.js"));
   const core = manifest("support");
   core.entries.ai = "ai.cjs";
   core.permissions.push({ resource: "ticket", action: "reply", name: "准备回复" });
@@ -125,9 +125,39 @@ test("岗位共享版本化模板与能力，索引只复用校验后的声明�
   assert.throws(() => select({ capabilities: [write] }), /原结果/);
   assert.throws(() => select({ resourceLimits: { calls: 3 } }), /上限/);
   assert.deepEqual(select({ requireApprovalFor: [] }).limits.requireApprovalFor, [write]);
+  assert.deepEqual(select({ requireApprovalFor: [read, write] }).limits.requireApprovalFor, [write, read]);
+  assert.deepEqual(select({ capabilities: [] }).capabilities, []);
+  assert.deepEqual(select({ capabilities: [write, read] }).capabilities.map(item => item.id), [write.id, read.id]);
+  assert.throws(() => select({ capabilities: [{ ...read, version: "0.1.1" }] }), /范围/);
+  assert.throws(() => resolveCoreAiPreset(contribution, { ...ref, presetId: "review" }, { capabilities: [read, write] }), /范围/);
+  // 已装配模板可被独立调用者复用，只有对应的登记贡献才拥有预先绑定的能力表。
+  const other = { ...contribution, capabilities: [contribution.capabilities[0]] };
+  assert.throws(() => resolveCoreAiPreset(other, ref, {}), /未装配/);
+  assert.equal(resolveCoreAiPreset(other, ref, { capabilities: [read] }).capabilities.length, 1);
+  const previous = select({ resourceLimits: { calls: 1 } });
+  previous.capabilities.pop();
+  previous.limits.capabilities[0].id = "changed";
+  previous.limits.requireApprovalFor[0].id = "changed";
+  assert.deepEqual(select({}).limits, constrainCoreAiPreset(preset, {}));
   assert.equal(select({ capabilities: [read] }).capabilities.length, 1);
   assert.equal(select({}).capabilities.length, 2);
   assert.equal(select({}).limits.executionGranted, false);
+});
+
+test("能力投影按原顺序保留可恢复的版本，重复或循环的读取链不能证明写入可恢复", () => {
+  const { recoverableCoreAiCapabilities } = require(path.join(dist, "ai.js"));
+  const receipt = { id: "support.reply.receipt", version: "0.1.0" };
+  const status = { id: "support.reply.status", version: "0.1.0" };
+  const write = { id: "support.reply.send", version: "0.1.0", effectLevel: "commit", reconcileRead: receipt };
+  const reader = { ...receipt, effectLevel: "read", reconcileRead: status };
+  const terminal = { ...status, effectLevel: "read" };
+  const next = { ...terminal, version: "0.1.1" };
+  const allowed = [write, next, reader, terminal];
+  assert.deepEqual(recoverableCoreAiCapabilities(allowed), allowed);
+  assert.deepEqual(recoverableCoreAiCapabilities([...allowed, terminal]), [next]);
+  assert.deepEqual(recoverableCoreAiCapabilities([...allowed, { ...terminal }]), [next]);
+  assert.deepEqual(recoverableCoreAiCapabilities([write, next, reader, { ...terminal, reconcileRead: receipt }]), [next]);
+  assert.deepEqual(recoverableCoreAiCapabilities(allowed), allowed);
 });
 
 test("清单最小贡献和可选 AI 分开，未知字段及错误版本有结构化诊断", () => {
