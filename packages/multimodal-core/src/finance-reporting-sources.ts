@@ -1,6 +1,7 @@
 /** 报表从原订单、计划和运单版本读取；当前权限与历史截止分别核对，不复制经营事实或猜测缺失计量。 */
 import { createHash } from "node:crypto";
 import { MultimodalError } from "./contracts";
+import { publicationsIn, publicationPrefix, publicationReferenceIn } from "./reporting/freight-publications";
 import { contractEffectiveAt, firstReceiptsIn, fulfillmentAt, loadedTonnes, receiptReferenceIn, tripConsumption, type ReportServices } from "./reporting/transport-facts";
 import { financeContext } from "./finance-sources";
 import { financialProjectSnapshot } from "./finance-payment-sources";
@@ -57,13 +58,26 @@ export function createMultimodalReportingSources(services: () => ReportServices)
       const businesses: ReportingBusinessFact[] = [], segments: ReportingDataset["segments"] = [], trips: ReportingDataset["trips"] = [];
       const freight: ReportingDataset["freight"] = [], versions: string[] = [];
       const coverage: ReportingDataset["coverage"] = { businesses: "complete", contracts: "complete", completions: "complete",
-        firstReceipts: "complete", segments: "incomplete", trips: "complete", freight: "unavailable", capacities: "unavailable", transfers: "unavailable", performance: "unavailable" };
+        firstReceipts: "complete", publications: "complete", segments: "incomplete", trips: "complete", freight: "unavailable", capacities: "unavailable", transfers: "unavailable", performance: "unavailable" };
       for (const enterpriseId of enterpriseIds) {
         if (context.access.operationsRead) {
           const enterprise = await store.find(enterpriseId);
           if (!enterprise) throw new MultimodalError("denied", "当前运营企业已不可见");
           assertOperationsObject(context.access, enterpriseId, { tenantId: enterprise.tenantId, enterpriseId: enterprise.id });
         } else await service.orders.workflow.enterprise(context, enterpriseId, "orders:read");
+        const readInvitations = async (offset: number, limit: number) => {
+          const page = await context.store.orders.page({ kind: "inquiry", enterpriseId, offset, limit }, { kind: "enterprise", enterpriseId });
+          return { total: page.total, rows: page.rows.map(document => {
+            if (document.kind !== "inquiry") return reportingConflict("原询价分页返回了其他业务类型");
+            return document.value;
+          }) };
+        };
+        const publications = await publicationsIn(context, service, enterpriseId, query.cutoff, pages(readInvitations, row => row.id));
+        if (!publications.complete) coverage.publications = "incomplete";
+        for (const row of publications.rows) {
+          freight.push(row);
+          versions.push(JSON.stringify(["publication", enterpriseId, row.eventKey, row.reference.version]));
+        }
         const businessOrders = new Set<string>();
         const readOrders = (offset: number, limit: number) => context.store.orders.page({ kind: "order", enterpriseId, offset, limit }, { kind: "enterprise", enterpriseId });
         for await (const rows of pages(readOrders, row => row.value.id)) {
@@ -120,14 +134,14 @@ export function createMultimodalReportingSources(services: () => ReportServices)
             }
             const fulfillment = await fulfillmentAt(context, service, order, query.cutoff);
             if (!fulfillment.complete) coverage.completions = "incomplete";
-            businesses.push({ enterpriseId, business: { kind: order.kind, id: order.id }, customerId: order.customerId,
+            businesses.push({ enterpriseId, demandId: order.demandId, business: { kind: order.kind, id: order.id }, customerId: order.customerId,
               routeId: payload.kind === "transport" ? payload.serviceRoute?.id ?? null : null,
               originRegion: payload.kind === "transport" ? payload.origin.region : payload.contact.region,
               destinationRegion: payload.kind === "transport" ? payload.destination.region : payload.contact.region,
               plannedModes: [...plannedModes], actualModes: [...new Set(bills.filter(value => value.departedAt).map(value => value.mode))],
               sourceVersion: String(order.revision), createdAt: order.createdAt, effectiveAt: effectiveAt ?? null, departedAt: departed[0] ?? null, completedAt: fulfillment.completedAt,
               state: order.state === "cancelled" ? "cancelled" : fulfillment.completedAt ? "completed" : "active", hasInTransit: bills.some(value => value.state === "departed"),
-              hasWaiting: fulfillment.hasWaiting, customerMaster: true, onlineAccepted: Boolean(order.acceptedAt && order.acceptedBy),
+              hasWaiting: bills.some(value => value.state === "loaded") || fulfillment.hasWaiting, customerMaster: true, onlineAccepted: Boolean(order.acceptedAt && order.acceptedBy),
               transactionGross: order.benefitReservation?.snapshot.discounted.gross ?? quote?.calculation?.totals?.gross ?? null,
               costComplete: null, incomeCostBasisCompatible: null,
               project: project ? { projectId: project.projectId, transactionMode: project.mode, contractOrderId: order.id,
@@ -170,13 +184,16 @@ export function createMultimodalReportingSources(services: () => ReportServices)
       return ReportingDataset.parse({ tenantId: access.tenantId, enterpriseIds: [...enterpriseIds], cutoff: query.cutoff,
         sourceVersion: createHash("sha256").update(JSON.stringify(versions.sort())).digest("hex"), businesses, segments, trips,
         freight, coverage, capacities: [], transfers: [], performance: [], weights: null,
-        missing: ["实测里程、能耗和完整成本依据待核", "发布及优化采用、场站、资源和绩效尚待原领域参加者"] });
+        missing: ["实测里程、能耗和完整成本依据待核", "优化采用、场站、资源和绩效尚待原领域参加者"] });
     },
     async reference(store, access, reference) {
       const context = financeContext(store, access), revision = Number(reference.version);
       if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== reference.version) return undefined;
       let value: { id: string; revision: number; tenantId: string } | undefined;
-      if (reference.kind === "freight") return receiptReferenceIn(context, services(), reference.enterpriseId, reference.id, revision);
+      if (reference.kind === "freight") {
+        if (reference.id.startsWith(publicationPrefix)) return publicationReferenceIn(context, services(), reference);
+        return receiptReferenceIn(context, services(), reference.enterpriseId, reference.id, revision);
+      }
       if (reference.kind === "order") {
         const current = await context.store.orders.get("order", reference.id); if (!current) return undefined;
         if (context.access.operationsRead) assertOperationsObject(context.access, reference.enterpriseId, current);

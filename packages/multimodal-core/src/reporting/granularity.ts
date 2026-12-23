@@ -72,7 +72,9 @@ export function uniqueOperationalEvents(facts: ReportingDataset["freight"], kind
       continue;
     }
     rows.set(key, { key: rowKey(kind, key), label: kind === "published" ? "真实货源发布" : "实际采用线路变更", value: "1", unit: "次", references: [fact.reference],
-      at: fact.at, region: fact.region, facts: [{ label: "原事件", value: fact.eventKey }] });
+      at: fact.at, region: fact.region, facts: [{ label: "原事件", value: fact.eventKey },
+        ...("publication" in fact ? [{ label: "原需求", value: fact.publication.demandId }, { label: "需求版本", value: fact.reference.version },
+          { label: "提交范围", value: fact.publication.scope === "pool" ? "待受理池" : "指定企业" }] : [])] });
   }
   return { rows: [...rows.values()], missing: [...new Set(missing)] };
 }

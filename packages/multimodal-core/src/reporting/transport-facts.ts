@@ -7,7 +7,7 @@ import { assertOperationsObject } from "../operations-sources";
 import type { Order } from "../orders/contracts";
 import { evaluateContractGates } from "../orders/rules";
 import type { MultimodalService } from "../service";
-import { transportRevenueNodesIn } from "../settlements/revenue-performance/original";
+import { operationsTransportCompletedAtIn, transportRevenueNodesIn } from "../settlements/revenue-performance/original";
 import type { CargoMeasurement, CargoMovement } from "../transport-plans/contracts";
 import type { ProjectMovement } from "../transport-plans/project-contracts";
 import type { Trip, Waybill } from "../waybills/contracts";
@@ -163,18 +163,22 @@ export async function fulfillmentAt(context: Context, service: ReportServices, o
   const pending = { complete: false, completedAt: null, hasWaiting: null };
   if (order.kind !== "transport" || order.state !== "customer_confirmed") return { complete: true, completedAt: null, hasWaiting: false };
   const { access } = context;
-  if (access.operationsRead || !access.exceptionPermissions.includes("exceptions:read")) return pending;
-  await service.exceptions.workflow.owner(context, order, order.enterpriseId, "exceptions:read");
+  if (access.operationsRead) assertOperationsObject(access, order.enterpriseId, order);
+  else {
+    if (!access.exceptionPermissions.includes("exceptions:read")) return pending;
+    await service.exceptions.workflow.owner(context, order, order.enterpriseId, "exceptions:read");
+  }
   const { status, updatedAt } = await service.exceptions.fulfillmentObservationIn(context, order.id);
   if (!knownBy(updatedAt, cutoff)) return pending;
   const hasWaiting = status.balances.some(line => decimal(line.unreceived).numerator > 0n || decimal(line.atNodes).numerator > 0n);
   if (!status.fulfillmentComplete) return { complete: true, completedAt: null, hasWaiting };
-  if (!access.handoverPermissions.includes("handovers:read") || status.balances.some(line =>
+  if ((!access.operationsRead && !access.handoverPermissions.includes("handovers:read")) || status.balances.some(line =>
     decimal(line.returned).numerator > 0n || decimal(line.lost).numerator > 0n)) return { ...pending, hasWaiting };
   const cargoIds = status.balances.filter(line => decimal(line.contracted).numerator > 0n).map(line => line.lineId);
-  const [latest] = await transportRevenueNodesIn(context, order, cargoIds, {
-    contextIn: financeContext, orders: () => service.orders, exceptions: () => service.exceptions, handovers: () => service.handovers
-  });
-  if (!latest || !knownBy(latest.source.completedAt, cutoff)) return { ...pending, hasWaiting };
-  return { complete: true, completedAt: latest.source.completedAt, hasWaiting };
+  const completedAt = access.operationsRead ? await operationsTransportCompletedAtIn(context, order, cargoIds)
+    : (await transportRevenueNodesIn(context, order, cargoIds, {
+      contextIn: financeContext, orders: () => service.orders, exceptions: () => service.exceptions, handovers: () => service.handovers
+    }))[0]?.source.completedAt;
+  if (!completedAt || !knownBy(completedAt, cutoff)) return { ...pending, hasWaiting };
+  return { complete: true, completedAt, hasWaiting };
 }

@@ -9,6 +9,8 @@ import type { Order } from "../../orders/contracts";
 import { CargoMovementSchema } from "../../transport-plans/contracts";
 import { ProjectMovementSchema } from "../../transport-plans/project-contracts";
 import { MultimodalError } from "../../contracts";
+import { assertOperationsObject } from "../../operations-sources";
+import { assertOperationsEnterprises } from "../../reporting/operations/access";
 import { settlementConflict } from "../ledger";
 import type { RevenuePerformanceDependencies } from "./ports";
 import type { RevenuePerformanceReference } from "./contracts";
@@ -31,8 +33,7 @@ function critical(value: Marker["value"]) {
       accepted: value.accepted, receivedAt: value.receivedAt, projectTransfer: value.projectTransfer };
 }
 
-async function originalMarker(context: ExceptionsContext, order: Order, marker: Marker, cargoIds: readonly string[],
-  dependencies: RevenuePerformanceDependencies): Promise<RevenuePerformanceReference | null> {
+async function originalMarker(context: ExceptionsContext, order: Order, marker: Marker, cargoIds: readonly string[]): Promise<RevenuePerformanceReference | null> {
   const { store } = context, projectId = order.projectScope?.projectId ?? null, repository = store.transportPlans;
   const movementId = marker.value.movementId;
   if (!movementId) return settlementConflict("履约节点缺少原实际货物移动");
@@ -66,14 +67,12 @@ async function originalMarker(context: ExceptionsContext, order: Order, marker: 
       || !["confirm_delivery", "verify_delivery_proxy"].includes(operation.receipt.action)
       || !operation.receipt.records.some(value => value.kind === "delivery" && value.id === marker.value.id && value.revision === revision))
       return settlementConflict("实际签收缺少同一原确认操作及不可变收据");
-    await dependencies.exceptions().assertReadIn(context, { kind: "delivery", value: marker.value }, order.enterpriseId);
   } else {
     const operation = await store.handovers.operation(movement.operationId);
     if (operation.status !== "recorded" || operation.receipt.tenantId !== order.tenantId || operation.receipt.orderId !== order.id
       || operation.receipt.action !== "confirm_handover"
       || !operation.receipt.records.some(value => value.kind === "handover" && value.id === marker.value.id && value.revision === revision))
       return settlementConflict("跨合同实收缺少同一原确认操作及不可变收据");
-    await dependencies.handovers().assertReadIn(context, { kind: "handover", value: marker.value }, order.enterpriseId);
   }
   // 签收表只带位置编号，费用货物范围须回原移动核对；不能选中同合同另一费用的较晚节点。
   if (!movement.to.some(value => cargoIds.includes(value.lineId) && compare(decimal(value.quantity), zero) > 0)) return null;
@@ -114,6 +113,24 @@ export async function transportCompletionIn(context: ExceptionsContext, order: O
 /** 原已确认节点只证明实际提供的服务；部分阶段金额由财务核准，不按节点数量分摊价格。 */
 export async function transportRevenueNodesIn(context: ExceptionsContext, order: Order, cargoIds: readonly string[],
   dependencies: RevenuePerformanceDependencies): Promise<{ source: RevenuePerformanceReference; evidence: string }[]> {
+  return verifiedNodesIn(context, order, cargoIds, marker => marker.kind === "transport_delivery"
+    ? dependencies.exceptions().assertReadIn(context, { kind: "delivery", value: marker.value }, order.enterpriseId)
+    : dependencies.handovers().assertReadIn(context, { kind: "handover", value: marker.value }, order.enterpriseId));
+}
+
+/** 独立运营按已授权的原参与企业复核，只投影最终时间，签收凭证与操作号留在本事务。 */
+export async function operationsTransportCompletedAtIn(context: ExceptionsContext, order: Order, cargoIds: readonly string[]) {
+  assertOperationsObject(context.access, order.enterpriseId, order);
+  const [latest] = await verifiedNodesIn(context, order, cargoIds, marker => {
+    assertOperationsObject(context.access, order.enterpriseId, marker.value);
+    const parties = [marker.value.operatorEnterpriseId];
+    if (marker.kind === "project_handover" && marker.value.receiverEnterpriseId) parties.push(marker.value.receiverEnterpriseId);
+    assertOperationsEnterprises(context.access, parties);
+  });
+  return latest?.source.completedAt ?? null;
+}
+
+async function verifiedNodesIn(context: ExceptionsContext, order: Order, cargoIds: readonly string[], authorize: (marker: Marker) => Promise<void> | void) {
   const deliveries = (await context.store.exceptions.records(order.id, "delivery")).map(value => DeliverySchema.parse(value));
   const handovers = (await context.store.handovers.records(order.id, "handover")).map(value => HandoverSchema.parse(value));
   const markers: Marker[] = [], seen = new Set<string>();
@@ -138,7 +155,8 @@ export async function transportRevenueNodesIn(context: ExceptionsContext, order:
   markers.sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
   const nodes: { source: RevenuePerformanceReference; evidence: string }[] = [];
   for (const marker of markers) {
-    const source = await originalMarker(context, order, marker, cargoIds, dependencies);
+    await authorize(marker);
+    const source = await originalMarker(context, order, marker, cargoIds);
     if (source) nodes.push({ source, evidence: marker.evidence });
   }
   return nodes;

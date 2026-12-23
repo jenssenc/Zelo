@@ -7,7 +7,7 @@ const DateTime = z.string().datetime();
 /** 只读原合同保存的项目关联及当前可核来源；缺失时不能推断单主承运或一个合同一个项目。 */
 export const ReportingProjectBasis = z.object({ projectId: ReportingId, transactionMode: z.enum(["SINGLE_LEAD", "MULTI_DIRECT"]),
   contractOrderId: ReportingId, serviceScopeId: ReportingId.nullable(), sourceVersion: z.string().min(1).max(191), sourceUpdatedAt: DateTime.nullable() }).strict();
-export const ReportingBusinessFact = z.object({ enterpriseId: ReportingId, business: BusinessReference, customerId: ReportingId, routeId: ReportingId.nullable(),
+export const ReportingBusinessFact = z.object({ enterpriseId: ReportingId, business: BusinessReference, demandId: ReportingId.optional(), customerId: ReportingId, routeId: ReportingId.nullable(),
   originRegion: z.string().nullable(), destinationRegion: z.string().nullable(), plannedModes: z.array(ReportMode), actualModes: z.array(ReportMode),
   sourceVersion: z.string().min(1), createdAt: DateTime, effectiveAt: DateTime.nullable(), departedAt: DateTime.nullable(), completedAt: DateTime.nullable(),
   state: z.enum(["active", "cancelled", "terminated", "completed"]), hasInTransit: z.boolean().nullable(), hasWaiting: z.boolean().nullable(),
@@ -20,6 +20,10 @@ export const ReportingFreightFact = z.object({ reference: ReportReference, busin
   firstReceiptSource: z.object({ projectId: ReportingId, cargoSourceId: z.string().min(1).max(191), firstReceiptId: z.string().min(1).max(191),
     sourceVersion: z.string().min(1).max(191), sourceUpdatedAt: DateTime.nullable() }).strict().nullable().optional(),
   eventKey: z.string().min(1).max(191).nullable().optional() }).strict();
+// 发布可以早于成交，一次原提交可以对应多家询价，不能借用其中某一张合同当作发布身份。
+const PublicationFact = ReportingFreightFact.extend({ kind: z.literal("published"), business: z.null(),
+  publication: z.object({ demandId: ReportingId, scope: z.enum(["pool", "targeted"]), destinationRegion: z.string(), routeId: ReportingId.nullable() }).strict()
+}).strict();
 export const ReportingSegmentFact = z.object({ reference: ReportReference, business: BusinessReference, mode: ReportMode, departedAt: DateTime.nullable(), arrivedAt: DateTime.nullable(),
   actualTonnes: BillingDecimal.nullable(), actualDistanceKm: BillingDecimal.nullable(), fuelQuantity: BillingDecimal.nullable(), fuelUnit: z.string().nullable(), empty: z.boolean().nullable() }).strict();
 export const ReportingCapacityFact = z.object({ reference: ReportReference, resourceId: z.string().min(1), mode: ReportMode, unit: z.string().min(1), window: ReportWindow,
@@ -37,8 +41,8 @@ const Coverage = z.enum(["complete", "incomplete", "unavailable"]);
 export const ReportingDataset = z.object({ tenantId: z.string().min(1), enterpriseIds: z.array(ReportingId), cutoff: DateTime, sourceVersion: z.string().min(1),
   // 旧来源按原整组覆盖度读取。新来源分别说明生效、履约和首接，避免一项缺证影响整组指标。
   coverage: z.object({ businesses: Coverage, contracts: Coverage.optional(), completions: Coverage.optional(),
-    freight: Coverage, firstReceipts: Coverage.optional(), segments: Coverage, capacities: Coverage, transfers: Coverage,
+    freight: Coverage, publications: Coverage.optional(), firstReceipts: Coverage.optional(), segments: Coverage, capacities: Coverage, transfers: Coverage,
     performance: Coverage, trips: Coverage.default("unavailable") }).strict(),
-  businesses: z.array(ReportingBusinessFact), freight: z.array(ReportingFreightFact), segments: z.array(ReportingSegmentFact), capacities: z.array(ReportingCapacityFact),
+  businesses: z.array(ReportingBusinessFact), freight: z.array(z.union([ReportingFreightFact, PublicationFact])), segments: z.array(ReportingSegmentFact), capacities: z.array(ReportingCapacityFact),
   transfers: z.array(ReportingTransferFact), performance: z.array(ReportingPerformanceFact), trips: z.array(ReportingTripFact).default([]), weights: PerformanceWeights.nullable(), missing: z.array(z.string()) }).strict();
 export type ReportingDataset = z.infer<typeof ReportingDataset>;

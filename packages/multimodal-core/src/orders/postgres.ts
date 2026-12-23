@@ -176,6 +176,25 @@ export class PostgresOrdersRepository implements OrdersRepository {
     const receipt = decodeOrdersReceipt(this.tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
+  async demandSubmissions(demandIds: readonly string[]) {
+    if (!demandIds.length) return [];
+    if (demandIds.length > 100) throw new MultimodalError("state_conflict", "一次仅核对一页原需求发布");
+    const rows = await this.tx.$queryRaw<Array<OrdersOperationRow & { operationId: string }>>(sql`SELECT "operation_id" AS "operationId",
+      "actor_id" AS "actorId", "fingerprint", "enterprise_id" AS "enterpriseId", "result", "orders_result" AS "ordersResult"
+      FROM "multimodal_operations" WHERE "tenant_id"=${this.tenantId} AND "enterprise_id" IS NULL
+        AND "orders_result" ->> 'action' = 'submit_demand' AND "orders_result" #>> '{records,0,id}' IN (${join([...demandIds])})
+      ORDER BY "operation_id" LIMIT 101`);
+    const seen = new Set<string>(), receipts: StoredOrdersReceipt[] = [];
+    for (const row of rows) {
+      await assertLegacyMultimodalOperation(this.tx, this.tenantId, row.operationId, row);
+      const receipt = decodeOrdersReceipt(this.tenantId, row.operationId, row), demand = receipt?.records[0];
+      if (!receipt || receipt.action !== "submit_demand" || demand?.kind !== "demand" || !demandIds.includes(demand.id) || seen.has(demand.id))
+        throw new MultimodalError("state_conflict", "需求与原提交收据不符或重复");
+      seen.add(demand.id);
+      receipts.push(receipt);
+    }
+    return receipts;
+  }
   async receiptForRecord(enterpriseId: string, action: "receive_inquiry" | "accept_quote", record: { kind: "order" | "quote"; id: string; revision: number }) {
     const rows = await this.tx.$queryRaw<Array<OrdersOperationRow & { operationId: string }>>(sql`SELECT operation_id AS "operationId",
       actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,orders_result AS "ordersResult"
