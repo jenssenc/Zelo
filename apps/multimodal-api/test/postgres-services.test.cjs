@@ -182,7 +182,7 @@ async function runSchema(schema, prepared) {
     await step('正式租户 Core 授权', () => saas.run(() => members.changeTenantGrant(saas.principal, {coreId: 'multimodal', tenantId: tenant.tenant.tenantId, state: 'enabled', operationId: id(), expectedRevision: 0})));
     const businessPermissions = prepared.manifest.permissions.filter(item => !['supervision', 'onboarding', 'platform-operations', 'transport-public'].includes(item.resource)).map(item => corePermissionCode('multimodal', item));
     const customerPermissions = ['multimodal:orders:self', 'multimodal:waybills:self', 'multimodal:operations:read',
-      'multimodal:profile:read', 'multimodal:profile:manage'];
+      'multimodal:profile:read', 'multimodal:profile:manage', 'multimodal:settlements:self', 'multimodal:invoices:self'];
     const saveRole = (code, permissions) => administrator.run(() => create.saveRole({code, name: '本库 ' + code, scope: RoleScope.Operator, permissions, buttonPermissions: [], dataScope: 'own', enabledBusinessScopes: [], isActive: true}));
     const businessRole = await saveRole('MM_BUSINESS', businessPermissions), customerRole = await saveRole('MM_CUSTOMER', customerPermissions), users = [];
     for (const [name, role] of [['business', businessRole], ['customer', customerRole], ['other', customerRole]]) users.push(await administrator.run(() => create.saveUser({account: name, displayName: '本库 ' + name,
@@ -265,6 +265,337 @@ async function customerProfileFlow({service, customer, other, queries}, enterpri
   for (const sql of mutations) {
     assert.match(sql, /^INSERT INTO "multimodal_tenant_locks" .* ON CONFLICT \(tenant_id\) DO NOTHING$/i);
   }
+}
+
+function action(expectedRevision) {
+  return {operationId: id(), expectedRevision, evidence};
+}
+const recorded = (receipt, kind) => {
+  const row = receipt.records.find(item => item.kind === kind);
+  assert.ok(row, '原收据须含 ' + kind);
+  return row;
+};
+const nowIso = () => new Date().toISOString();
+const occurrence = originalReference => ({occurredAt: nowIso(), source: 'direct_record', originalReference, evidence});
+const measurement = (net, measuredAt, externalReference) => ({net, gross: null, tare: null, weightUnit: 'tonne', volumeM3: null,
+  measuredAt, source: '地磅', externalReference, evidence});
+
+async function scheduleRoadTrip({service, business, step}, {call, enterpriseId, iso, past, due, limits, originNode, destinationNode}) {
+  const {resourceSafety, transportResources, waybills} = service, {principal} = business;
+  const source = {origin: 'self_owned', method: 'manual', provider: '本库星川物流', observedAt: iso(-180000), confirmedAt: iso(-175000),
+    confirmation: 'confirmed', externalReference: null, evidence};
+  async function resource(resourceType, identifier) {
+    const {record} = await call(() => transportResources.save(principal, {operationId: id(), expectedRevision: 0, enterpriseId, title: identifier, source,
+      data: {kind: 'resource', resourceType, registry: '星川物流车队', identifier, operatorPartyId: null, controlBasis: 'owned', controlEvidence: evidence,
+        qualificationEvidence: evidence, qualificationValidUntil: due, specification: '公路普货', availableFrom: past, availableUntil: due, limits,
+        capacities: resourceType === 'road_vehicle' ? [{unit: 'tonne', confirmed: '1', declared: '1'}] : []}}));
+    const published = await call(() => transportResources.decide(principal, record.id, {...action(record.revision), action: 'publish'}));
+    return {id: record.id, version: published.record.publishedVersion};
+  }
+  async function safety(title, data, decision = 'activate') {
+    const saved = await call(() => resourceSafety.save(principal, {operationId: id(), expectedRevision: 0, enterpriseId, title, data, source}));
+    const {safety: confirmed} = await call(() => resourceSafety.decide(principal, saved.safety.id,
+      {...action(saved.safety.revision), action: decision, occurredAt: null, reviewInspection: null}));
+    if (data.kind === 'inspection') assert.equal(confirmed.data.evaluation.outcome, 'passed');
+    return {id: confirmed.id, version: confirmed.revision};
+  }
+  const vehicle = await resource('road_vehicle', '浙A83219'), driver = await resource('road_driver', '本库驾驶员');
+  const standard = await safety('营运前检查', {kind: 'standard', purpose: 'resource_safety', cargoCategories: [], modes: ['road'],
+    criteria: [{code: 'ready', title: '出车准备检查', valueType: 'pass_fail', unit: '项', minimum: null, maximum: null, required: true,
+      samplesRequired: 1, method: '逐项核实'}], samplingMethod: '全检', validFrom: past, validUntil: due, authorityEvidence: evidence});
+  for (const reference of [vehicle, driver]) {
+    const target = {kind: 'transport', reference};
+    const plan = await safety('当日安全检查', {kind: 'plan', target, standard, nextDueAt: due, intervalDays: null, ownerUserId: business.user.id, instruction: evidence});
+    await safety('检查记录', {kind: 'inspection', target, plan, performedAt: iso(-150000), performedBy: '本库检查员', responsiblePartyId: null,
+      professionalEvidence: evidence, observations: [{code: 'ready', unit: '项', values: ['pass'], evidence}], evaluation: null}, 'record');
+  }
+  const policy = await safety('公路工时规则', {kind: 'driver_policy', maximumDutyMinutes24h: 600, maximumDrivingMinutes24h: 480,
+    minimumRestMinutesBeforeDuty: 480, validFrom: past, validUntil: due, authorityEvidence: evidence});
+  const loadFrom = iso(-60000);
+  const rest = (from, until) => safety('驾驶员休息记录', {kind: 'driver_work', driver, phase: 'actual', activity: 'rest', from, until,
+    verified: true, verifier: '本库检查员', verificationEvidence: evidence}, 'record');
+  const saveTrip = async number => recorded(await call(() => waybills.trips.save(principal, enterpriseId, {operationId: id(), number, expectedRevision: 0,
+    assignment: {mode: 'road', vehicle, trailer: null, drivers: [{resource: driver, policy}]}, from: originNode, to: destinationNode,
+    loadFrom, departureAt: iso(3700000), arrivalAt: iso(10800000), releaseUntil: iso(13800000), actualCarrierPartyId: null,
+    carrierAuthorization: evidence, sourceEvidence: evidence, observedAt: iso(-62000)})), 'trip');
+  const schedule = trip => call(() => waybills.trips.schedule(principal, enterpriseId, trip.id, action(trip.revision)));
+  const split = iso(-10 * 3600000);
+  await rest(iso(-25 * 3600000), split);
+  const trip = await saveTrip('XC-公路-01');
+  await assert.rejects(schedule(trip), /工作|休息|时段/);
+  // 连续休息只到本趟装货起点。实装和发车稍后发生，仍须按本趟整班工时复核。
+  await rest(split, loadFrom);
+  const receipt = await step('公路司机连续休息、车辆检查及运力预留', () => schedule(trip));
+  await assert.rejects(schedule(await saveTrip('XC-公路-02')), /重叠趟次/);
+  return {vehicle, trip: recorded(receipt, 'trip')};
+}
+
+async function roadTransport(input, shipment) {
+  const {service, business, step} = input, {principal} = business;
+  const {transportPlans, waybills} = service;
+  const {call, enterpriseId, orderId, projectId, planId, contract, quoteId, waybill, cargo, cargoId, originNode} = shipment;
+  const waybillId = waybill.value.id, {vehicle, trip} = await scheduleRoadTrip(input, shipment);
+  const balance = async () => (await call(() => transportPlans.projects.ledger(principal, enterpriseId, projectId))).ledger.balances[0];
+  const receivedAt = nowIso();
+  const receipt = {operationId: id(), projectId, planId, orderId, expectedOrderRevision: contract.value.revision, node: originNode,
+    cargo: cargo[0], batchTitle: '首批', receivedAt, measurement: measurement('1', receivedAt, '衡-01'), evidence};
+  await step('唯一首接、原号复核及超量拒绝', async () => {
+    const receive = command => call(() => transportPlans.projects.cargo.receive(principal, enterpriseId, command));
+    const result = await receive(receipt);
+    assert.deepEqual(await receive(receipt), result);
+    await assert.rejects(receive({...receipt, operationId: id()}), /首段分配量/);
+    assert.equal((await balance()).received, '1');
+  });
+  const [choice] = (await call(() => waybills.cargoOptions(principal, enterpriseId, waybillId))).rows;
+  assert.equal(choice.available, '1');
+  const assignment = {...action(waybill.value.revision), tripId: trip.id, expectedTripRevision: trip.revision,
+    allocations: [{positionId: choice.positionId, expectedRevision: choice.revision, lineId: cargoId, quantity: '1'}],
+    capacities: [{target: vehicle, unit: 'tonne', quantity: '1'}]};
+  const planned = await call(() => waybills.lifecycle.assign(principal, enterpriseId, waybillId, assignment));
+  assert.equal((await balance()).reserved, '1');
+  const load = net => {
+    const event = occurrence('装载-01');
+    return call(() => waybills.lifecycle.load(principal, enterpriseId, waybillId, {...action(recorded(planned, 'waybill').revision), occurrence: event,
+      measurements: [{lineId: cargoId, measurement: measurement(net, event.occurredAt, '装载磅单')}]}));
+  };
+  await step('超装拒绝及按原安排装载', async () => {
+    await assert.rejects(load('1.1'), /超装/);
+    await load('1');
+    assert.equal((await balance()).inCustody, '1');
+  });
+  const departure = {...action(trip.revision), occurrence: occurrence('发车单')};
+  const depart = () => call(() => waybills.trips.depart(principal, enterpriseId, trip.id, departure));
+  const departed = await depart();
+  assert.deepEqual(await depart(), departed);
+  assert.equal((await balance()).inCustody, '1');
+  const arrived = await call(() => waybills.trips.arrive(principal, enterpriseId, trip.id,
+    {...action(recorded(departed, 'trip').revision), occurrence: occurrence('到达单')}));
+  const finish = () => call(() => waybills.trips.finish(principal, enterpriseId, trip.id, action(recorded(arrived, 'trip').revision)));
+  await assert.rejects(finish(), /未结束运单/);
+  assert.equal((await balance()).delivered, '0');
+  await step('成交原收据、订舱筛选与承运单按运单及原号回查', async () => {
+    const accepted = await call(() => service.orders.acceptance.read(principal, enterpriseId, orderId, {expectedOrderRevision: contract.value.revision}));
+    assert.equal(accepted.status, 'recorded');
+    assert.equal(accepted.confirmed.quoteId, quoteId);
+    for (const bookingType of ['schedule', 'railway_bulk']) {
+      const bookings = await call(() => waybills.page(principal, enterpriseId, {kind: 'booking', bookingType}));
+      assert.equal(bookings.total, 0);
+    }
+    const original = {operationId: id(), mode: 'road', documentType: 'road_original', issuer: '本库星川物流', number: 'XC08343',
+      issuedAt: nowIso(), evidence, allocations: [{waybillId, cargo}], parentDocumentId: null};
+    const register = () => call(() => waybills.documents.register(principal, enterpriseId, original));
+    const saved = await register();
+    assert.deepEqual(await register(), saved);
+    const documents = await call(() => waybills.carrierDocuments(principal, enterpriseId, waybillId));
+    assert.deepEqual(documents.rows.map(row => row.id), [recorded(saved, 'document').id]);
+    const found = await call(() => waybills.page(principal, enterpriseId, {kind: 'waybill', search: original.number}));
+    assert.equal(found.total, 1);
+    assert.equal(found.rows[0].value.id, waybillId);
+  });
+  return {balance, finish};
+}
+
+async function signDeliveries(input, shipment, {balance, finish}) {
+  const {service, business, customer, other, writes, step} = input, {principal} = business;
+  const {call, customerCall, enterpriseId, orderId, contract, waybill, cargoId, destination, due} = shipment;
+  const {exceptions} = service, {deliveries} = exceptions, waybillId = waybill.value.id;
+  const validFrom = nowIso();
+  const delegated = await customerCall(() => deliveries.grantAuthority(customer.principal, null, {operationId: id(), orderId,
+    expectedOrderRevision: contract.value.revision, signerName: destination.contactName, signerUserId: customer.user.id, lineIds: [cargoId],
+    validFrom, validUntil: due, basis: 'contract_receiver', authorityEvidence: evidence, customerSignedBy: destination.contactName,
+    customerSignedAt: validFrom, identityEvidence: evidence}));
+  const original = recorded(delegated, 'authority');
+  const authority = {authorityId: original.id, expectedAuthorityRevision: original.revision};
+  const fulfillment = () => customerCall(() => exceptions.fulfillment(customer.principal, null, orderId));
+  async function handOver(quantity, label) {
+    const [option] = (await call(() => exceptions.deliveryOptions(principal, enterpriseId, orderId, waybillId))).rows;
+    const [position] = option.positions;
+    assert.equal(position.lineId, cargoId);
+    const offered = await call(() => deliveries.offer(principal, enterpriseId, {operationId: id(), waybillId,
+      expectedWaybillRevision: option.waybillRevision, occurredAt: nowIso(), evidence,
+      lines: [{positionId: position.positionId, expectedRevision: position.revision, quantity}]}));
+    const batch = recorded(offered, 'delivery');
+    const confirm = (actor, command) => actor.run(() => deliveries.confirm(actor.principal, null, batch.id, command));
+    function signature(revision) {
+      const signedAt = nowIso();
+      return {...action(revision), ...authority, signedAt, signatureEvidence: evidence, identityEvidence: evidence,
+        lines: [{positionId: position.positionId, delivered: quantity, refused: '0', shortage: '0', damagedDelivered: '0',
+          measurement: measurement(quantity, signedAt, label), evidence}]};
+    }
+    await assert.rejects(confirm(customer, signature(batch.revision)), {code: 'state_conflict'});
+    const released = await call(() => deliveries.issueRelease(principal, enterpriseId, batch.id, {...action(batch.revision), ...authority}));
+    const page = await customerCall(() => exceptions.deliveryPreparation(customer.principal, null, batch.id));
+    assert.equal(page.delivery.id, batch.id);
+    assert.equal(page.lines[0].quantity, quantity);
+    const command = signature(recorded(released, 'delivery').revision);
+    await assert.rejects(confirm(other, command), {code: 'denied'});
+    const signed = await confirm(customer, command);
+    assert.equal(recorded(signed, 'delivery').state, 'confirmed');
+    const before = writes();
+    const observed = await customerCall(() => exceptions.readReceipt(customer.principal, null, command.operationId));
+    assert.deepEqual(observed.receipt, signed);
+    assert.equal(writes(), before);
+    assert.deepEqual(await confirm(customer, command), signed);
+    return batch.id;
+  }
+  await step('首批放货前拒签、错人拒签、本人签收及原号恢复', () => handOver('0.4', '签收1'));
+  const partial = await balance();
+  assert.equal(partial.delivered, '0.4');
+  assert.equal(partial.inCustody, '0.6');
+  assert.equal((await fulfillment()).fulfillmentComplete, false);
+  const finalDelivery = await step('剩余货量签收及重放', () => handOver('0.6', '签收2'));
+  const settled = await balance();
+  assert.equal(settled.delivered, '1');
+  assert.equal(settled.inCustody, '0');
+  assert.equal(settled.received, '1');
+  await finish();
+  assert.equal((await fulfillment()).fulfillmentComplete, true);
+  const status = await call(() => exceptions.fulfillment(principal, enterpriseId, orderId));
+  assert.equal(status.quantitySettled, true);
+  assert.equal(status.fulfillmentComplete, true);
+  return finalDelivery;
+}
+
+async function verifySettlement(input, shipment, deliveryId) {
+  const {service, business, customer, other, step} = input, {principal} = business;
+  const {call, customerCall, enterpriseId, orderId, accountId, partyId} = shipment;
+  const {charges, statements, customer: account, money} = service.settlements;
+  const prepare = {operationId: id(), source: {kind: 'order', id: orderId, lineId: 'transport_fee'}, evidence};
+  const prepareFee = () => call(() => charges.prepare(principal, enterpriseId, prepare));
+  const prepared = await prepareFee(), draft = prepared.settlement.value;
+  assert.equal(draft.state, 'draft');
+  assert.deepEqual(draft.amounts, {net: '1000.00', tax: '90.00', gross: '1090.00'});
+  assert.deepEqual(await prepareFee(), prepared);
+  const fee = (await call(() => charges.decide(principal, enterpriseId, draft.id, {...action(draft.revision), decision: 'confirm'}))).settlement.value;
+  assert.equal(fee.state, 'confirmed');
+  const lines = [{chargeId: fee.id, amount: fee.amounts.gross}];
+  await step('企业及本人双边确认账单、跨账号拒绝', async () => {
+    const statement = (await call(() => statements.save(principal, enterpriseId, {...action(0), counterpartyId: partyId,
+      direction: 'receivable', currency: 'CNY', lines, replacesId: null}))).settlement.value;
+    const sent = (await call(() => statements.submit(principal, enterpriseId, statement.id, action(statement.revision)))).settlement.value;
+    const owner = (await call(() => statements.confirm(principal, enterpriseId, statement.id, {...action(sent.revision),
+      side: 'owner', confirmedName: fee.seller.legalName, confirmedAt: nowIso()}))).settlement.value;
+    assert.equal(owner.state, 'pending');
+    const list = await call(() => statements.page(principal, enterpriseId, {businessId: orderId}));
+    assert.deepEqual(list.rows.map(item => item.id), [statement.id]);
+    const read = actor => actor.run(() => account.getStatement(actor.principal, enterpriseId, partyId, statement.id));
+    assert.equal((await read(customer)).revision, owner.revision);
+    await assert.rejects(read(other), error => ['denied', 'not_found'].includes(error.code));
+    const approval = action(owner.revision);
+    const agree = () => customerCall(() => account.confirmStatement(customer.principal, enterpriseId, partyId, statement.id, approval));
+    const agreement = await agree();
+    assert.deepEqual(await agree(), agreement);
+    assert.equal((await read(customer)).state, 'confirmed');
+  });
+  await step('收款待核与未知结果禁止核销，确认后按原号核销一次', async () => {
+    const payment = {operationId: id(), expectedRevision: 0, kind: 'receipt', amount: fee.amounts.gross, counterpartyId: partyId,
+      accountId, currency: 'CNY', business: fee.business, actualPayer: fee.buyer.legalName, actualPayee: fee.seller.legalName,
+      occurredAt: nowIso(), voucherEvidence: evidence};
+    const save = () => call(() => money.save(principal, enterpriseId, payment));
+    const receipt = await save(), saved = receipt.settlement.value;
+    assert.equal(saved.state, 'pending');
+    assert.deepEqual(await save(), receipt);
+    const allocation = {operationId: id(), movementId: saved.id, lines, evidence};
+    const allocate = command => call(() => money.allocate(principal, enterpriseId, command));
+    const verify = (revision, decision, bankReference) => call(() => money.verify(principal, enterpriseId, saved.id,
+      {...action(revision), decision, bankReference}));
+    await assert.rejects(allocate(allocation), {code: 'state_conflict'});
+    const unclear = (await verify(saved.revision, 'unknown', null)).settlement.value;
+    assert.equal(unclear.state, 'unknown');
+    await assert.rejects(allocate(allocation), {code: 'state_conflict'});
+    const verified = await verify(unclear.revision, 'confirm', '本库已核流水-1');
+    assert.equal(verified.settlement.value.state, 'confirmed');
+    const allocated = await allocate(allocation);
+    assert.deepEqual(await allocate(allocation), allocated);
+    await assert.rejects(allocate({...allocation, operationId: id()}), {code: 'state_conflict'});
+    const {balance} = await call(() => money.get(principal, enterpriseId, saved.id));
+    assert.equal(balance.allocatedAmount, fee.amounts.gross);
+    assert.equal(balance.availableAmount, '0.00');
+  });
+  await step('按最后一批签收确认未税收入，拒绝超额确认', async () => {
+    const preview = () => call(() => service.settlementRevenuePerformance.get(principal, enterpriseId, fee.id));
+    const performance = await preview();
+    assert.equal(performance.status, 'ready');
+    assert.equal(performance.availableNet, fee.amounts.net);
+    assert.equal(performance.options[0].basis.source.id, deliveryId);
+    const command = {operationId: id(), chargeId: fee.id, performanceId: deliveryId, amountNet: performance.availableNet,
+      recognizedAt: nowIso(), evidence};
+    const recognize = input => call(() => charges.recognize(principal, enterpriseId, input));
+    await assert.rejects(recognize({...command, operationId: id(), amountNet: fee.amounts.gross}), {code: 'state_conflict'});
+    const revenue = await recognize(command);
+    assert.equal(revenue.settlement.value.amountNet, '1000.00');
+    assert.deepEqual(await recognize(command), revenue);
+    assert.equal((await preview()).availableNet, '0.00');
+  });
+  return fee;
+}
+
+async function verifyInvoiceQuota({service, business, customer, other}, {call, customerCall, enterpriseId, partyId}, fee) {
+  const {invoices} = service, {principal} = business;
+  const basis = await call(() => invoices.basis.prepare(principal, enterpriseId, fee.id));
+  const party = (value, taxpayerIdentity) => ({...value, taxpayerIdentity, addressAndPhone: '', bankDetails: ''});
+  const header = {seller: party(basis.seller, basis.sellerTaxpayerIdentity), buyer: party(basis.buyer, '本库个人'), currency: 'CNY',
+    invoiceType: 'digital_ordinary', channel: '本库人工登记', mergeBasis: '单笔运输', agencyEvidence: null};
+  const approval = await call(() => invoices.basis.confirm(principal, enterpriseId, {operationId: id(), chargeId: fee.id,
+    expectedChargeRevision: basis.chargeRevision, expectedVersion: 0, sourceFingerprint: basis.sourceFingerprint, header,
+    serviceName: basis.serviceName, unit: basis.unit, quantity: basis.quantity, tax: basis.tax, priceBasis: basis.priceBasis, eligible: basis.amounts, evidence}));
+  assert.equal(approval.invoice.value.version, 1);
+  const options = actor => actor.run(() => invoices.customer.options(actor.principal, enterpriseId, partyId, fee.business));
+  const quota = async () => (await options(customer)).charges[0].quota;
+  await assert.rejects(options(other), error => ['denied', 'not_found'].includes(error.code));
+  assert.deepEqual((await quota()).available, fee.amounts);
+  const amounts = {net: '600.00', tax: '54.00', gross: '654.00'};
+  const apply = command => customerCall(() => invoices.customer.submit(customer.principal, enterpriseId, partyId, command));
+  const commands = [0, 1].map(() => ({operationId: id(), lines: [{chargeId: fee.id, amounts}], evidence}));
+  const requests = await Promise.all(commands.map(apply));
+  assert.notEqual(requests[0].recordId, requests[1].recordId);
+  assert.deepEqual(await apply(commands[0]), requests[0]);
+  const listed = await call(() => invoices.requests.page(principal, enterpriseId, {chargeId: fee.id}));
+  assert.equal(listed.total, 2);
+  assert.deepEqual((await quota()).available, fee.amounts);
+  // 两笔申请都能提交，只有企业核准时才按原费用占额，两笔合计超过价税上限。
+  const decide = (requestId, revision, decision, externalReference = null) => call(() => invoices.requests.decide(principal,
+    enterpriseId, requestId, {...action(revision), decision, externalReference}));
+  const results = await Promise.allSettled(requests.map(row => decide(row.recordId, row.revision, 'approve')));
+  const approved = results.filter(result => result.status === 'fulfilled');
+  assert.equal(approved.length, 1);
+  assert.equal(results.find(result => result.status === 'rejected').reason.code, 'state_conflict');
+  const ticket = approved[0].value.invoice.value;
+  assert.equal(ticket.state, 'approved');
+  const issued = (await decide(ticket.id, ticket.revision, 'start_external', '本库人工受理引用-01')).invoice.value;
+  const pending = (await decide(ticket.id, issued.revision, 'unknown')).invoice.value;
+  assert.equal(pending.state, 'unknown');
+  assert.ok(issued.externalOperationId);
+  assert.equal(pending.externalOperationId, issued.externalOperationId);
+  await assert.rejects(decide(ticket.id, pending.revision, 'withdraw'), {code: 'state_conflict'});
+  const held = await quota();
+  assert.deepEqual(held.reserved, amounts);
+  assert.deepEqual(held.available, {net: '400.00', tax: '36.00', gross: '436.00'});
+}
+
+async function verifyCloseout({service, business}, {call, enterpriseId}, fee) {
+  const {closeout} = service.settlements, {principal} = business;
+  const preview = await call(() => closeout.get(principal, enterpriseId, fee.business));
+  const {current} = preview;
+  assert.equal(current.fulfillmentComplete, true);
+  assert.equal(current.financialState, 'open');
+  assert.equal(current.invoicesComplete, false);
+  assert.equal(current.balances[0].recognizedNet, '1000.00');
+  assert.equal(current.balances[0].outstandingGross, '0.00');
+  assert.equal(preview.movementUses[0].allocated, '1090.00');
+  assert.equal(preview.movementUses[0].undisposed, '0.00');
+  // 申请只占用可申请额度。没有取得真实税票时，已核销款项依然有全额待开义务。
+  const obligation = current.details.invoiceObligations.find(row => row.chargeId === fee.id);
+  assert.equal(obligation.state, 'request_pending');
+  assert.equal(obligation.remainingGross, '1090.00');
+  const report = {operationId: id(), business: fee.business, confirmFinancialSettlement: false, evidence, sourceFingerprint: current.sourceFingerprint};
+  const save = command => call(() => closeout.create(principal, enterpriseId, command));
+  const first = await save(report);
+  assert.equal(first.settlement.value.version, 1);
+  assert.equal(first.settlement.value.financialState, 'open');
+  assert.deepEqual(await save(report), first);
+  const snapshot = await call(() => closeout.export(principal, enterpriseId, {...fee.business, reportId: first.settlement.value.id}));
+  assert.deepEqual(JSON.parse(snapshot.content).report, first.settlement.value);
 }
 
 async function businessFlow(input) {
@@ -428,6 +759,13 @@ async function businessFlow(input) {
     amountRounding: 'half_up', validFrom: past, validUntil: null, evidence}));
   const unavailable = await call(() => service.billing.calculate(business.principal, enterpriseId, {direction: 'sales', lines: [{...billingInput, ruleId: unpublished.billing.value.id}]}));
   assert.equal(unavailable.status, 'incomplete'); assert.equal(unavailable.lines[0].status, 'unavailable'); assert.equal(unavailable.totals, null);
+  const shipment = {call, customerCall, enterpriseId, orderId, projectId, planId, contract, quoteId, waybill, cargo, cargoId,
+    partyId: party.party.id, accountId: account.account.id, originNode, destinationNode, destination, limits, iso, past, due};
+  const trip = await roadTransport(input, shipment);
+  const delivery = await signDeliveries(input, shipment, trip);
+  const fee = await verifySettlement(input, shipment, delivery);
+  await step('两份蓝票申请并发核准防超额、未知结果保留原占用', () => verifyInvoiceQuota(input, shipment, fee));
+  await step('履约与财务分列、未开票余额及原结单版本回查', () => verifyCloseout(input, shipment, fee));
   const readOnly = businessPermissions.filter(code => !['multimodal:waybills:manage', 'multimodal:orders:manage', 'multimodal:plans:manage'].includes(code));
   await adminCall(() => create.saveRolePermissions(businessRole.id, readOnly));
   await assert.rejects(call(() => service.waybills.lifecycle.save(business.principal, enterpriseId, {...waybillCommand, operationId: id(), number: 'REJECTED'})), error => error.code === 'denied');
@@ -438,7 +776,7 @@ async function businessFlow(input) {
   assert.equal((await call(() => service.waybills.lifecycle.observeCreation(business.principal, enterpriseId, waybillCommand))).status, 'recorded');
   console.log(JSON.stringify({schema: input.schema, contractId: orderId, waybillId, originalOperationId: waybillCommand.operationId,
     originalReceiptAfterWriteRevocation: true, stoppedAdmissionDeniedBusiness: true, unpublishedPrice: 'unavailable_line/incomplete_total', missingPricingVersion: 'not_found', otherCustomerDenied: true,
-    serviceBoundary: '原月结合同与自营运单草稿；未伪造实物收货、调度、支付、保险或外部签署', sqlQueries: queries.length}));
+    serviceBoundary: '独占库内自营公路运输、分批签收、月结核销、票据占额与阶段报告。外部银行、税务和签署仅有测试输入。', sqlQueries: queries.length}));
 }
 
 async function main() {
@@ -448,4 +786,4 @@ async function main() {
   finally { try { await cleanup(); } catch (error) { failure = failure ? new AggregateError([failure, error], '服务验证及清理均有错误') : error; } }
   if (failure) throw failure;
 }
-test('MM 原身份、准入与绑定下的双 schema 非 UTC 合同和运单服务', {timeout: 300000}, main);
+test('MM 双 Schema 非 UTC 单主承运合同、分批签收及账票核对', {timeout: 600000}, main);
