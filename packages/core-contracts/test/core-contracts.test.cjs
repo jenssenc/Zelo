@@ -162,6 +162,35 @@ test("无 Core、单 Core、多 Core，以及底座和 Core 独立版本预检",
   assert.deepEqual(checkCoreCombination([tickets], { ...host, capabilities: { "file-storage": "0.1.4" } }).issues, []);
 });
 
+test("HTTP 路径索引按受众匹配完整后缀，双向拦截参数重叠并隔离返回的政策", () => {
+  const { registerCoreHttpRoutes } = require(path.join(dist, "http.js"));
+  const core = manifest("support");
+  const register = routes => registerCoreHttpRoutes([{ manifest: core,
+    contribution: { coreId: core.id, implementationVersion: core.version, routes } }]);
+  const read = { id: "read", method: "GET", path: "/:ticket/receipt", audiences: ["operator"],
+    permissions: [{ resource: "ticket", action: "read" }], purpose: "original_receipt", startsNewBusiness: false };
+  const fixed = { ...read, id: "fixed", path: "/active/list" };
+  const head = { ...read, id: "head", path: "/active/receipt", method: "HEAD" };
+  for (const routes of [[head, read], [read, head]]) {
+    const rejected = register(routes);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.issues[0].field, "routes." + routes[1].id + ".path");
+  }
+  const { registry } = register([fixed, read, { ...head, audiences: ["staff"] }]);
+  const pathName = "/cores/support/ACTIVE/receipt";
+  const result = registry.resolve("HEAD", pathName, "operator");
+  assert.equal(result.id, "read");
+  assert.equal(registry.resolve("HEAD", pathName, "staff").id, "head");
+  assert.equal(registry.resolve("GET", pathName, "staff"), undefined);
+  assert.equal(registry.resolve("GET", "/cores/support//receipt", "operator"), undefined);
+  assert.equal(registry.resolve("GET", pathName + "/", "operator"), undefined);
+  result.permissions[0].action = "write";
+  registry.entries[1].permissionCodes.length = 0;
+  const again = registry.resolve("GET", pathName, "operator");
+  assert.deepEqual(again.permissions, read.permissions);
+  assert.deepEqual(again.permissionCodes, ["support:ticket:read"]);
+});
+
 test("对象定位隔离 Core、租户与容器，不拼接有歧义的字符串", () => {
   const ref = { coreId: "tickets", tenantId: "tenant-a", objectType: "ticket", objectId: "1" };
   const keys = [coreObjectKey(ref), coreObjectKey({ ...ref, coreId: "rental" }),

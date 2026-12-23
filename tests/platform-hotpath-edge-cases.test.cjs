@@ -499,6 +499,41 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
       }),
     );
 
+    await t.test("PG17 身份按每个角色一行返回，空权限、旧主角色与撤权逐次对齐 ORM", async () => {
+      const rowCounts = [];
+      const observed = prisma.$extends({ query: { async $queryRaw({ args, query }) {
+        const rows = await query(args);
+        rowCounts.push(rows.length);
+        return rows;
+      } } });
+      const repository = new PlatformIdentityRepository(observed);
+      const input = { userId: "u_edge", sessionId: "sess_edge", tenantId: "t_edge", workspaceId: "ws_1", audience: "operator" };
+      async function compare(roleIds) {
+        const user = await repository.findUserById(input.userId);
+        assert.deepEqual(user.roleIds, roleIds);
+        const access = { ...input, now: new Date() };
+        rowCounts.length = 0;
+        assert.deepEqual((await repository.resolveOperatorAccessInPostgres(access)).user, user);
+        await observed.$transaction(async tx => {
+          assert.deepEqual(await repository.findUserByIdInPostgresTransaction(input.userId, tx), user);
+          assert.deepEqual((await repository.readCurrentIdentityInPostgresTransaction(tx, access)).user, user);
+        });
+        // 无角色时仍须返回一行有效账号。权限数量不能放大账号、组织和会话的行数。
+        assert.deepEqual(rowCounts, Array(3).fill(Math.max(1, roleIds.length)));
+        return user.permissions;
+      }
+      const where = { id: input.userId };
+      await prisma.user.update({ where, data: { roleId: "role_a", isPlatformAdmin: false } });
+      await compare(["role_a", "role_b", "role_c"]);
+      await prisma.userRole.deleteMany({ where: { userId: input.userId, roleId: "role_a" } });
+      await prisma.rolePermission.deleteMany({ where: { roleId: "role_c" } });
+      const permissions = await compare(["role_b", "role_c", "role_a"]);
+      assert.deepEqual(permissions, ["c", "k", "b", "m"].map(id => "system:perm_" + id + ":manage"));
+      await prisma.userRole.deleteMany({ where: { userId: input.userId } });
+      await prisma.user.update({ where, data: { roleId: null } });
+      assert.deepEqual(await compare([]), []);
+    });
+
     // 4) consumeRateLimitBucket 与 recordFailedLogin 均为单条原子 SQL 往返
     queryCount = 0;
     const c1 = await consumeRateLimitBucket(prisma, { code: "edge_rl", limit: 2, windowSeconds: 60 }, "ip:1", 1_700_000_000_000, undefined, PLATFORM_API_RATE_LIMIT_TABLE);

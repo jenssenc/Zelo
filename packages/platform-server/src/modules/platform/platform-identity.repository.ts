@@ -27,7 +27,7 @@ type PostgresIdentityRow = {
   membershipSource: number | bigint | null; membershipRoleId: string | null; roleId: string | null;
   roleName: string | null; roleIsActive: unknown; roleFixedAllPermissions: unknown;
   roleScope: string | null; roleDataScope: string | null; roleButtonsJson: string | null;
-  permissionId: string | null; permissionCode: string | null;
+  permissionCodes: (string | null)[];
 };
 type CurrentPrincipalRead = NonNullable<ConstructorParameters<typeof PlatformPrincipalAuthority>[2]>["read"];
 type PostgresCurrentIdentityRow = Omit<PostgresIdentityRow, "id"> & {
@@ -115,14 +115,14 @@ export class PlatformIdentityRepository {
         m.source AS "membershipSource", m."roleId" AS "membershipRoleId", r."id" AS "roleId", r."name" AS "roleName",
         r."isActive" AS "roleIsActive", r."fixedAllPermissions" AS "roleFixedAllPermissions",
         r."scope"::text AS "roleScope", r."dataScope"::text AS "roleDataScope", CAST(r."buttonPermissions" AS TEXT) AS "roleButtonsJson",
-        rp."permissionId", p."code" AS "permissionCode"
+        ARRAY(SELECT p."code" FROM "RolePermission" rp
+          LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
+          WHERE rp."roleId" = r."id" ORDER BY rp."permissionId") AS "permissionCodes"
       FROM selected_session s
       LEFT JOIN selected_user u ON u."id" = s."userId"
       LEFT JOIN memberships m ON m."userId" = u."id"
       LEFT JOIN "Role" r ON r."id" = m."roleId"
-      LEFT JOIN "RolePermission" rp ON rp."roleId" = r."id"
-      LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
-      ORDER BY m.source, m."roleId", rp."permissionId"`;
+      ORDER BY m.source, m."roleId"`;
     if (!Array.isArray(rows) || !rows.length) return undefined;
     const first = rows[0];
     if (first.sessionUserId !== input.userId || first.sessionAudience !== "operator") return undefined;
@@ -186,7 +186,7 @@ export class PlatformIdentityRepository {
   async findUserByIdInPostgresTransaction(id: string, transaction: PlatformAuthTransaction): Promise<SystemUserRow | undefined> {
     if (!transaction || transaction === this.prisma || "$transaction" in transaction
       || typeof transaction.$queryRaw !== "function") throw invalidIdentity();
-    // 平铺关系避免每次复权的多层include往返；不用聚合上限截断权限。
+    // 每个角色一行，按 permissionId 读取完整权限数组。LEFT JOIN 保留失联的权限以便拒绝。
     // UserRole按原复合主键顺序在前，旧roleId在后，同一toUserRow仍拥有去重/首角色语义。
     // 成员关系直接按原账号键读取，避免UNION重复展开租户/组织关联；外层活跃账号仍是唯一入口。
     const rows = await transaction.$queryRaw<PostgresIdentityRow[]>`
@@ -210,12 +210,12 @@ export class PlatformIdentityRepository {
         m.source AS "membershipSource", m."roleId" AS "membershipRoleId", r."id" AS "roleId", r."name" AS "roleName",
         r."isActive" AS "roleIsActive", r."fixedAllPermissions" AS "roleFixedAllPermissions",
         r."scope"::text AS "roleScope", r."dataScope"::text AS "roleDataScope", CAST(r."buttonPermissions" AS TEXT) AS "roleButtonsJson",
-        rp."permissionId", p."code" AS "permissionCode"
+        ARRAY(SELECT p."code" FROM "RolePermission" rp
+          LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
+          WHERE rp."roleId" = r."id" ORDER BY rp."permissionId") AS "permissionCodes"
       FROM selected_user u LEFT JOIN memberships m ON m."userId" = u."id"
       LEFT JOIN "Role" r ON r."id" = m."roleId"
-      LEFT JOIN "RolePermission" rp ON rp."roleId" = r."id"
-      LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
-      ORDER BY m.source, m."roleId", rp."permissionId"`;
+      ORDER BY m.source, m."roleId"`;
     return this.postgresUserRow(id, rows);
   }
 
@@ -255,13 +255,13 @@ export class PlatformIdentityRepository {
         m.source AS "membershipSource", m."roleId" AS "membershipRoleId", r."id" AS "roleId", r."name" AS "roleName",
         r."isActive" AS "roleIsActive", r."fixedAllPermissions" AS "roleFixedAllPermissions",
         r."scope"::text AS "roleScope", r."dataScope"::text AS "roleDataScope", CAST(r."buttonPermissions" AS TEXT) AS "roleButtonsJson",
-        rp."permissionId", p."code" AS "permissionCode"
+        ARRAY(SELECT p."code" FROM "RolePermission" rp
+          LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
+          WHERE rp."roleId" = r."id" ORDER BY rp."permissionId") AS "permissionCodes"
       FROM selected_session s LEFT JOIN selected_user u ON u."id" = s."userId"
       LEFT JOIN memberships m ON m."userId" = u."id"
       LEFT JOIN "Role" r ON r."id" = m."roleId"
-      LEFT JOIN "RolePermission" rp ON rp."roleId" = r."id"
-      LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
-      ORDER BY m.source, m."roleId", rp."permissionId"`;
+      ORDER BY m.source, m."roleId"`;
     if (!Array.isArray(rows)) throw invalidIdentity();
     if (!rows.length) return { session: null, user: undefined };
     const first = rows[0];
@@ -305,35 +305,29 @@ export class PlatformIdentityRepository {
       role: null, roleAssignments: []
     };
     if (!user.isActive) throw invalidIdentity();
-    const roles = new Map<string, StoredPlatformRole>();
     for (const row of rows) {
-      if (row.id !== id || row.tenantId !== user.tenantId || row.membershipRoleId !== row.roleId) throw invalidIdentity();
+      if (row.id !== id || row.tenantId !== user.tenantId || row.membershipRoleId !== row.roleId
+        || !Array.isArray(row.permissionCodes)) throw invalidIdentity();
       if (row.roleId === null) {
-        if (row.membershipSource !== null || row.permissionId !== null || row.permissionCode !== null) throw invalidIdentity();
+        if (row.membershipSource !== null || row.permissionCodes.length) throw invalidIdentity();
         continue;
       }
-      const source = row.membershipSource === 0 || row.membershipSource === 0n ? 0
-        : row.membershipSource === 1 || row.membershipSource === 1n ? 1 : undefined;
-      if (source === undefined || typeof row.roleName !== "string"
-        || row.permissionId !== null && typeof row.permissionCode !== "string"
-        || row.permissionId === null && row.permissionCode !== null) throw invalidIdentity();
-      const key = `${source}:${row.roleId}`;
-      let role = roles.get(key);
-      if (!role) {
-        let buttons: unknown;
-        try { buttons = row.roleButtonsJson === null ? null : JSON.parse(row.roleButtonsJson); }
-        catch { throw invalidIdentity(); }
-        role = { id: row.roleId, name: row.roleName, isActive: postgresBoolean(row.roleIsActive),
-          fixedAllPermissions: postgresBoolean(row.roleFixedAllPermissions), scope: postgresScope(row.roleScope),
-          dataScope: postgresDataScope(row.roleDataScope), buttonPermissions: buttons, permissions: [] };
-        roles.set(key, role);
-        if (source === 0) user.roleAssignments.push({ role });
-        else {
-          if (user.role) throw invalidIdentity();
-          user.role = role;
-        }
-      }
-      if (row.permissionCode !== null) role.permissions.push({ permission: { code: row.permissionCode } });
+      if (typeof row.roleName !== "string") throw invalidIdentity();
+      let buttons: unknown;
+      try { buttons = row.roleButtonsJson === null ? null : JSON.parse(row.roleButtonsJson); }
+      catch { throw invalidIdentity(); }
+      const role: StoredPlatformRole = {
+        id: row.roleId, name: row.roleName, isActive: postgresBoolean(row.roleIsActive),
+        fixedAllPermissions: postgresBoolean(row.roleFixedAllPermissions), scope: postgresScope(row.roleScope),
+        dataScope: postgresDataScope(row.roleDataScope), buttonPermissions: buttons,
+        permissions: row.permissionCodes.map((code: string | null) => {
+          if (typeof code !== "string") throw invalidIdentity();
+          return { permission: { code } };
+        })
+      };
+      if (row.membershipSource === 0 || row.membershipSource === 0n) user.roleAssignments.push({ role });
+      else if ((row.membershipSource === 1 || row.membershipSource === 1n) && !user.role) user.role = role;
+      else throw invalidIdentity();
     }
     return this.toUserRow(user);
   }
