@@ -79,7 +79,7 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   const projection = input.permissionProjection;
   if (projection && (!input.catalogue.registrations.has(projection.coreId) || typeof projection.project !== "function"))
     throw new Error("工作能力权限投影须属于已登记Core的原会话投影");
-  const project = projection?.project.bind(projection);
+  const projectedCoreId = projection?.coreId, project = projection?.project.bind(projection);
   const definition = (reference: CoreAiPresetReference) => {
     const selected = contributions.get(reference.coreId)?.templates.get(templateKey(reference));
     if (!selected) throw unavailable();
@@ -124,14 +124,16 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   const memberContext = async (transaction: Tx, coreId: string) => {
     if (!transaction || "$transaction" in transaction) throw denied();
     const actor = principals.current(), lease = await principals.lockRead(transaction, actor);
-    if (lease.user.isSaasAdmin) throw denied();
-    const readProjection = async (user: SystemUserRow) => {
-      if (!project || projection?.coreId !== coreId) return undefined;
-      const permissions = await project(transaction, user);
+    // 每次核验独立读取一次权限。经营空间投影只认精确码，通配权限仅适用于公共身份。
+    const readMember = async (user: SystemUserRow) => {
+      if (user.isSaasAdmin) throw denied();
+      const projected = project && projectedCoreId === coreId;
+      const permissions = projected ? await project(transaction, user) : user.permissions;
       if (!Array.isArray(permissions) || permissions.some(code => typeof code !== "string")) throw denied();
-      return new Set(permissions);
+      const granted = new Set(permissions), all = !projected && granted.has("*");
+      return { id: user.id, roleIds: new Set(user.roleIds), permitted: (code: string) => all || granted.has(code) };
     };
-    const initialPermissions = await readProjection(lease.user);
+    const initial = await readMember(lease.user);
     // 与本人 Core 会话保持相同锁序：公共身份 → 经营空间身份 → Core 授权/成员分配。
     await access.requireMemberRead(transaction, lease.user, coreId);
     await access.requireBusinessAdmission(transaction, coreId);
@@ -140,23 +142,20 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
     const roles = lease.user.roleIds.length ? await transaction.$queryRaw<Array<{ id: string }>>(sql`
       SELECT "id" FROM "Role" WHERE "tenantId"=${actor.tenantId} AND "id" IN (${join(lease.user.roleIds)})
         AND "isActive"=TRUE ORDER BY "id" FOR SHARE`) : [];
-    const originalRoles = new Set(lease.user.roleIds);
-    if (!Array.isArray(roles) || roles.some(role => !originalRoles.has(role.id))) throw denied();
+    if (!Array.isArray(roles) || roles.some(role => !initial.roleIds.has(role.id))) throw denied();
     const activeRoles = new Set(roles.map(role => role.id));
-    const permitted = (user: SystemUserRow, code: string, projected: ReadonlySet<string> | undefined) =>
-      projection?.coreId === coreId ? projected?.has(code) === true : hasEffectivePermission(user.permissions, code);
-    const assigned = (configuration: CoreAiTenantConfiguration, user: SystemUserRow) => !user.isSaasAdmin
-      && (configuration.assignees.users.includes(user.id) || configuration.assignees.roles.some(id =>
-        activeRoles.has(id) && user.roleIds.includes(id)));
-    return { actor, lease, initialPermissions, readProjection, permitted, assigned };
+    const assigned = (configuration: CoreAiTenantConfiguration, member: typeof initial) =>
+      configuration.assignees.users.includes(member.id) || configuration.assignees.roles.some(id =>
+        activeRoles.has(id) && member.roleIds.has(id));
+    return { actor, lease, initial, readMember, assigned };
   };
   type MemberContext = Awaited<ReturnType<typeof memberContext>>;
   const memberSelection = (context: MemberContext, reference: CoreAiPresetReference, configuration: CoreAiTenantConfiguration | undefined) => {
-    if (!configuration?.enabled || !context.assigned(configuration, context.lease.user)) return undefined;
+    if (!configuration?.enabled || !context.assigned(configuration, context.initial)) return undefined;
     const selected = definition(reference);
     if (configuration.templateDigest !== selected.digest) return undefined;
     const effective = resolveCoreAiPreset(selected.contribution, reference, configuration.restrictions);
-    const permitted = (code: string) => context.permitted(context.lease.user, code, context.initialPermissions);
+    const { permitted } = context.initial;
     if (!selected.preset.permissions.every(permitted)) return undefined;
     const allowed = effective.capabilities.filter(capability => capability.permissions.every(permitted));
     const available = recoverableInDeclaredScopes(allowed);
@@ -166,10 +165,10 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   };
   type MemberSelection = NonNullable<ReturnType<typeof memberSelection>>;
   const revalidateSelections = async (context: MemberContext, selections: readonly MemberSelection[]) => {
-    const current = await context.lease.revalidate(), projected = await context.readProjection(current);
-    if (current.isSaasAdmin || selections.some(selection => !context.assigned(selection.configuration, current)
-      || !selection.preset.permissions.every(code => context.permitted(current, code, projected))
-      || selection.capabilities.some(capability => !capability.permissions.every(code => context.permitted(current, code, projected))))) throw denied();
+    const current = await context.readMember(await context.lease.revalidate());
+    if (selections.some(selection => !context.assigned(selection.configuration, current)
+      || !selection.preset.permissions.every(current.permitted)
+      || selection.capabilities.some(capability => !capability.permissions.every(current.permitted)))) throw denied();
   };
 
   const memberRestrictions = async (transaction: Tx, reference: CoreAiPresetReference) => {
