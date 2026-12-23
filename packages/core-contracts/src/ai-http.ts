@@ -49,9 +49,11 @@ export const CORE_AI_CONFIGURATION_HTTP = {
     request: CoreAiConfigurationOperationQuerySchema, response: CoreAiConfigurationObservationSchema },
 } as const;
 
+const configurationRoutes = new Set(Object.values(CORE_AI_CONFIGURATION_HTTP).map(item =>
+  item.method + " /" + CORE_AI_CONFIGURATION_HTTP_BASE + "/" + item.path));
+
 export function coreAiConfigurationHttpPolicy(method: string, path: string) {
-  return Object.values(CORE_AI_CONFIGURATION_HTTP).some(item => method.toUpperCase() === item.method
-    && path === `/${CORE_AI_CONFIGURATION_HTTP_BASE}/${item.path}`)
+  return configurationRoutes.has(method.toUpperCase() + " " + path)
     ? { audience: "tenant" as const, permission: "system:user:manage" as const } : undefined;
 }
 

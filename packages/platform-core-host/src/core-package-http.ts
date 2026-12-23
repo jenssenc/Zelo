@@ -2,9 +2,9 @@
  * Core 包管理的真实 Nest 只读入口，原签名 Guard 粗准入后由应用复验当前 SaaS 管理权。
  * 只接受三个固定路径，未映射方法仍拒绝，部署和授权继续走各自原入口。
  */
-import { Body, Controller, ForbiddenException, Get, HttpCode, HttpException, Inject, Module, Post, type DynamicModule } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, HttpException, Inject, Module, Post, type DynamicModule } from "@nestjs/common";
 import { CoreAccessError } from "@rental-os/core-host";
-import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
+import { corePackageAccess } from "./core-package-access";
 import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { z } from "zod";
 import { CORE_PACKAGE_HTTP, CORE_PACKAGE_HTTP_BASE, type CorePackageHttpApplication } from "./core-package-ports";
@@ -12,17 +12,7 @@ import { CORE_PACKAGE_HTTP, CORE_PACKAGE_HTTP_BASE, type CorePackageHttpApplicat
 export const CORE_PACKAGE_APPLICATION = Symbol("platform.core-packages.http");
 
 export function createPlatformCorePackageHttpAccess(): RegisteredCoreHttpAccess {
-  const registered = (verb: string, path: string) => Object.values(CORE_PACKAGE_HTTP).some(route =>
-    route.method === (verb.toUpperCase() === "HEAD" ? "GET" : verb.toUpperCase()) && path === `/${CORE_PACKAGE_HTTP_BASE}/${route.path}`);
-  return {
-    registered: (verb, path, audience) => audience === "operator" && registered(verb, path),
-    async authorize(verb, path) {
-      const identity = getRequestIdentity(), permissions = identity?.permissions ?? [];
-      if (!registered(verb, path) || !identity?.userId || identity.audience !== "operator" || !identity.isSaasAdmin
-        || !permissions.includes("*") && !permissions.includes("system:tenant:manage"))
-        throw new ForbiddenException("当前主体缺少 SaaS Core 包管理权限");
-    }
-  };
+  return corePackageAccess(CORE_PACKAGE_HTTP);
 }
 
 @Controller(CORE_PACKAGE_HTTP_BASE)

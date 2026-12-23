@@ -42,14 +42,57 @@ export interface CoreHttpRegistry {
 export type CoreHttpRegistrationResult = { ok: true; registry: CoreHttpRegistry }
   | { ok: false; issues: Array<{ coreId: string; field: string; message: string }> };
 
-function overlaps(left: string, right: string): boolean {
-  const a = left.split("/"), b = right.split("/");
-  return a.length === b.length && a.every((part, index) => part.startsWith(":") || b[index].startsWith(":") || part === b[index]);
+// 已校验的声明只含静态段和单段参数，参数名不参与路由定位。
+type Segment = string | undefined;
+class RouteNode {
+  readonly children = new Map<Segment, RouteNode>();
+  policy?: CoreHttpPolicy;
+
+  match(path: string, offset: number, declaring: boolean): CoreHttpPolicy | undefined {
+    const slash = path.indexOf("/", offset);
+    const end = slash < 0 ? path.length : slash;
+    if (end === offset) return;
+    if (declaring && path[offset] === ":") {
+      // 登记参数时，已有的任一非空段都可能与它重叠。请求中的冒号只当普通文本。
+      for (const child of this.children.values()) {
+        const match = slash < 0 ? child.policy : child.match(path, end + 1, true);
+        if (match) return match;
+      }
+      return;
+    }
+    const literal = this.children.get(path.slice(offset, end));
+    const parameter = this.children.get(undefined);
+    // 静态分支后缀可能不匹配，仍须尝试同层参数分支。
+    if (slash < 0) return literal?.policy ?? parameter?.policy;
+    return literal?.match(path, end + 1, declaring) ?? parameter?.match(path, end + 1, declaring);
+  }
+
+  insert(parts: readonly Segment[], policy: CoreHttpPolicy) {
+    let node: RouteNode = this;
+    for (const part of parts) {
+      let child = node.children.get(part);
+      if (!child) {
+        child = new RouteNode();
+        node.children.set(part, child);
+      }
+      node = child;
+    }
+    node.policy = policy;
+  }
+}
+
+function copyPolicy(entry: CoreHttpPolicy): CoreHttpPolicy {
+  return { ...entry, audiences: [...entry.audiences], permissions: entry.permissions.map(item => ({ ...item })),
+    permissionCodes: [...entry.permissionCodes] };
 }
 
 /** HTTP贡献由Core的实际接口声明生成，范围和原结果政策仍由所属服务执行，空组合合法。 */
 export function registerCoreHttpRoutes(sources: readonly { manifest: CoreManifest; contribution: CoreHttpContribution }[]): CoreHttpRegistrationResult {
   const issues: Array<{ coreId: string; field: string; message: string }> = [], entries: CoreHttpPolicy[] = [], coreIds = new Set<string>();
+  // Express 从 GET 隐式提供 HEAD。两者按同一组检测冲突，读取时再区分仅允许 HEAD 的政策。
+  const prefix = "/cores/";
+  const roots = new Map<string, RouteNode>();
+  const group = (verb: string, audience: string) => (verb === "HEAD" ? "GET" : verb) + ":" + audience;
   for (const { manifest, contribution } of sources) {
     const add = (field: string, message: string) => issues.push({ coreId: manifest.id, field, message });
     const parsed = CoreHttpContributionSchema.safeParse(contribution);
@@ -64,26 +107,34 @@ export function registerCoreHttpRoutes(sources: readonly { manifest: CoreManifes
       ids.add(route.id);
       const permissionCodes = route.permissions.map(permission => corePermissionCode(manifest.id, permission));
       if (permissionCodes.some(code => !allowed.has(code))) add(`routes.${route.id}.permissions`, "HTTP操作引用清单未声明的权限");
-      const fullPath = `/cores/${manifest.id}${route.path === "/" ? "" : route.path}`;
-      const matchesMethod = (entry: CoreHttpPolicy) => entry.method === route.method
-        || [entry.method, route.method].every(method => method === "GET" || method === "HEAD");
-      if (entries.some(entry => matchesMethod(entry) && entry.audiences.some(audience => route.audiences.includes(audience))
-        && overlaps(entry.fullPath, fullPath))) add(`routes.${route.id}.path`, "HTTP路径与已有政策重叠，不能依赖处理器登记顺序决定授权");
-      entries.push({ ...route, coreId: manifest.id, key: `${manifest.id}:${route.id}`, fullPath, permissionCodes });
+      const fullPath = `${prefix}${manifest.id}${route.path === "/" ? "" : route.path}`;
+      const entry = { ...route, coreId: manifest.id, key: `${manifest.id}:${route.id}`, fullPath, permissionCodes };
+      const parts = fullPath.slice(prefix.length).split("/").map(part => part.startsWith(":") ? undefined : part);
+      let overlaps = false;
+      for (const audience of route.audiences) {
+        const key = group(route.method, audience);
+        const root = roots.get(key) ?? new RouteNode();
+        if (root.match(fullPath, prefix.length, true)) overlaps = true;
+        root.insert(parts, entry);
+        roots.set(key, root);
+      }
+      if (overlaps) add(`routes.${route.id}.path`, "HTTP路径与已有政策重叠，不能依赖处理器登记顺序决定授权");
+      entries.push(entry);
     }
   }
   if (issues.length) return { ok: false, issues };
-  const matchers = entries.map(entry => ({ entry, pattern: new RegExp("^" + entry.fullPath.split("/")
-    .map(segment => segment.startsWith(":") ? "[^/]+" : segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("/") + "$(?![\\s\\S])", "i") }));
   const registry: CoreHttpRegistry = {
-    get entries() { return matchers.map(({ entry }) => structuredClone(entry)); },
+    get entries() { return entries.map(copyPolicy); },
     resolve(method, path, audience) {
-      const exact = method.toUpperCase();
-      const find = (verb: string) => matchers.find(({ entry, pattern }) => entry.method === verb
-        && entry.audiences.includes(audience) && pattern.test(path));
-      // Express沿原GET提供HEAD；登记时禁止二者重叠，不能因隐式HEAD落入空权限。
-      const found = find(exact) ?? (exact === "HEAD" ? find("GET") : undefined);
-      return found && structuredClone(found.entry);
+      if (typeof audience !== "string" || !/^\/cores\//i.test(path)) return;
+      const verb = method.toUpperCase();
+      const root = roots.get(group(verb, audience));
+      if (!root) return;
+      // 与原正则的 i 选项一致，非 ASCII 字符不能折叠为静态路径的 ASCII 字母。
+      const normalized = /[^\x00-\x7f]/.test(path) ? path.replace(/[A-Z]/g, c => c.toLowerCase()) : path.toLowerCase();
+      const found = root.match(normalized, prefix.length, false);
+      if (!found || verb === "GET" && found.method === "HEAD") return;
+      return copyPolicy(found);
     }
   };
   return { ok: true, registry: Object.freeze(registry) };
