@@ -11,25 +11,30 @@ import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import type { CoreHostHttpApplication } from "./core-host.module";
 
 export function createPlatformCoreHttpAccess(application: CoreHostHttpApplication): RegisteredCoreHttpAccess {
-  const method = (verb: string) => verb.toUpperCase() === "HEAD" ? "GET" : verb.toUpperCase();
-  const selfRoute = (verb: string, path: string) => method(verb) === CORE_SESSION_HTTP.method && path === `/${CORE_SESSION_HTTP.path}`
-    || method(verb) === CORE_SCOPE_HTTP.method && path === `/${CORE_SCOPE_HTTP.path}`;
-  const memberCapabilities = (verb: string, path: string) => method(verb) === CORE_AI_MEMBER_CAPABILITIES_HTTP.method
+  const method = (verb: string) => {
+    const upper = verb.toUpperCase();
+    return upper === "HEAD" ? "GET" : upper;
+  };
+  const selfRoute = (verb: string, path: string) => verb === CORE_SESSION_HTTP.method && path === `/${CORE_SESSION_HTTP.path}`
+    || verb === CORE_SCOPE_HTTP.method && path === `/${CORE_SCOPE_HTTP.path}`;
+  const memberCapabilities = (verb: string, path: string) => verb === CORE_AI_MEMBER_CAPABILITIES_HTTP.method
     && path === `/${CORE_AI_MEMBER_CAPABILITIES_HTTP.path}`;
   return {
     registered(verb, path, audience) {
-      return Boolean(coreManagementHttpPolicy(method(verb), path) || coreAiConfigurationHttpPolicy(method(verb), path) || selfRoute(verb, path)
-        || audience === "operator" && memberCapabilities(verb, path)
+      const readMethod = method(verb);
+      return Boolean(coreManagementHttpPolicy(readMethod, path) || coreAiConfigurationHttpPolicy(readMethod, path) || selfRoute(readMethod, path)
+        || audience === "operator" && memberCapabilities(readMethod, path)
         || application.http.resolve(verb, path, audience));
     },
     async authorize(verb, path) {
       const identity = getRequestIdentity();
       if (!identity?.userId || identity.audience !== "operator") throw new ForbiddenException("缺少当前Core操作身份");
-      if (memberCapabilities(verb, path)) {
+      const readMethod = method(verb);
+      if (memberCapabilities(readMethod, path)) {
         if (identity.isSaasAdmin) throw new ForbiddenException("平台运营身份不自动取得企业工作能力");
         return; // 同源服务继续核当前租户/成员、配置和逐项业务权限。
       }
-      const policy = coreManagementHttpPolicy(method(verb), path) ?? coreAiConfigurationHttpPolicy(method(verb), path);
+      const policy = coreManagementHttpPolicy(readMethod, path) ?? coreAiConfigurationHttpPolicy(readMethod, path);
       if (policy) {
         const permissions = identity.permissions ?? [];
         const canManage = policy.audience === "saas" ? identity.isSaasAdmin && hasEffectivePermission(permissions, policy.permission)
@@ -37,7 +42,7 @@ export function createPlatformCoreHttpAccess(application: CoreHostHttpApplicatio
         if (!canManage) throw new ForbiddenException("当前主体缺少对应Core管理权限");
         return;
       }
-      if (selfRoute(verb, path)) return;
+      if (selfRoute(readMethod, path)) return;
       try { await application.authorizeHttp(verb, path); }
       catch (error) {
         if (error instanceof CoreAccessError) throw new HttpException({ code: error.code, message: error.message },

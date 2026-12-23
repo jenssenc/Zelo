@@ -4,20 +4,13 @@ import { z } from "zod";
 import { CoreAccessError } from "@rental-os/core-host";
 import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { CORE_PACKAGE_HTTP_BASE } from "../core-package-ports";
-import { createPlatformCorePackageHttpAccess } from "../core-package-http";
+import { corePackageAccess } from "../core-package-access";
 import type { CorePackageDeploymentApplication } from "./deployment-ports";
 import { CORE_PACKAGE_DEPLOYMENT_HTTP } from "./deployment-protocol";
 
 export const CORE_PACKAGE_DEPLOYMENT_APPLICATION = Symbol("platform.core-packages.deployment");
 export function createCorePackageDeploymentHttpAccess(): RegisteredCoreHttpAccess {
-  const management = createPlatformCorePackageHttpAccess();
-  const matches = (method: string, path: string) => Object.values(CORE_PACKAGE_DEPLOYMENT_HTTP).some(route =>
-    route.method === method.toUpperCase() && path === `/${CORE_PACKAGE_HTTP_BASE}/${route.path}`);
-  return { registered: (method, path, audience) => audience === "operator" && matches(method, path),
-    async authorize(method, path) {
-      if (!matches(method, path)) throw new CoreAccessError("denied", "部署路径或方法未登记");
-      await management.authorize("GET", `/${CORE_PACKAGE_HTTP_BASE}/catalogue`);
-    } };
+  return corePackageAccess(CORE_PACKAGE_DEPLOYMENT_HTTP, () => new CoreAccessError("denied", "部署路径或方法未登记"));
 }
 @Controller(CORE_PACKAGE_HTTP_BASE)
 export class CorePackageDeploymentController {

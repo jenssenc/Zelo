@@ -4,22 +4,13 @@ import { CoreAccessError } from "@rental-os/core-host";
 import { z } from "zod";
 import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { CORE_PACKAGE_HTTP_BASE } from "./core-package-ports";
-import { createPlatformCorePackageHttpAccess } from "./core-package-http";
+import { corePackageAccess } from "./core-package-access";
 import { CORE_PACKAGE_SOURCE_HTTP } from "./core-package-source-protocol";
 import type { CorePackageSourceSettingsApplication } from "./core-package-source-settings";
 
 export const CORE_PACKAGE_SOURCE_SETTINGS = Symbol("platform.core-package-source-settings");
 export function createCorePackageSourceHttpAccess(): RegisteredCoreHttpAccess {
-  const management = createPlatformCorePackageHttpAccess();
-  const registered = (verb: string, path: string) => Object.values(CORE_PACKAGE_SOURCE_HTTP).some(route =>
-    route.method === verb.toUpperCase() && path === `/${CORE_PACKAGE_HTTP_BASE}/${route.path}`);
-  return {
-    registered: (verb, path, audience) => audience === "operator" && registered(verb, path),
-    async authorize(verb, path) {
-      if (!registered(verb, path)) throw new CoreAccessError("denied", "私有来源路径或方法未登记");
-      await management.authorize("GET", `/${CORE_PACKAGE_HTTP_BASE}/catalogue`);
-    }
-  };
+  return corePackageAccess(CORE_PACKAGE_SOURCE_HTTP, () => new CoreAccessError("denied", "私有来源路径或方法未登记"));
 }
 @Controller(CORE_PACKAGE_HTTP_BASE)
 export class CorePackageSourceController {
