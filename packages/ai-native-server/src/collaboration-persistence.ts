@@ -20,7 +20,7 @@ type NodeInput = { inputRevision: number; inputHash: string };
 const template = AI_CRM_RENEWAL_TEMPLATE_V1;
 const id = z.string().min(1).max(36).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/u);
 const key = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/u);
-const uint = z.number().int().min(1).max(4294967294);
+const uint = z.number().int().min(1).max(2147483647);
 const nodeInput = z.object({ inputRevision: uint, inputHash: z.string().regex(/^[a-f0-9]{64}$/u) }).strict();
 const rootCommand = z.object({ rootTaskId: id, operationKey: key, policyRevision: uint,
   mode: z.enum(['single', 'multi']), policyDeadline: z.date() }).strict();
@@ -28,9 +28,9 @@ const mutation = z.object({ collaborationId: id, expectedRevision: uint }).stric
 const dispatchCommand = mutation.extend({ nodeId: z.string().min(1).max(64), taskId: id,
   planRevision: uint, holderId: key, leaseExpiresAt: z.date() }).strict();
 const dispatchPreparation = dispatchCommand.omit({ taskId: true });
-const fence = z.string().regex(/^[1-9][0-9]{0,19}$/u).refine(value => BigInt(value) < 18446744073709551615n);
+const fence = z.string().regex(/^[1-9][0-9]{0,18}$/u).refine(value => BigInt(value) <= 9223372036854775807n);
 const dispatchClaim = mutation.extend({ nodeId: z.string().min(1).max(64), planRevision: uint,
-  expectedFence: fence, holderId: key, leaseExpiresAt: z.date() }).strict();
+  expectedFence: fence.refine(value => BigInt(value) < 9223372036854775807n), holderId: key, leaseExpiresAt: z.date() }).strict();
 const dispatchLease = z.object({ collaborationId: id, nodeId: z.string().min(1).max(64), taskId: id,
   dispatchKey: key, fence, holderId: key, leaseExpiresAt: z.date(), purpose: z.enum(['new_work', 'original_only']) }).strict();
 const renewCommand = mutation.extend({ operationKey: key, creationOperationKey: key }).strict();
@@ -87,7 +87,7 @@ export function createPublicAiCollaborationPersistence(input: {
       ownerId: context.actor.userId, audience: 'OPERATOR', archivedAt: null,
       scope: { kind: 'TENANT', tenantId: context.scope.tenantId, workspaceId: null },
       sceneCode: template.id, sceneVersion: String(template.version)
-    }, select: { id: true, scopeId: true, ownerId: true, inputHash: true, creationKey: true } });
+    }, select: { id: true, scopeId: true, ownerId: true, inputHash: true, inputRevision: true, creationKey: true } });
     if (!task || task.id !== taskId || task.ownerId !== context.actor.userId || !task.inputHash || !task.creationKey) throw denied();
     return { task, tenantId: context.scope.tenantId };
   }
@@ -172,17 +172,40 @@ export function createPublicAiCollaborationPersistence(input: {
     return grant;
   }
 
-  async function dispatchInputOn(tx: Tx, command: z.infer<typeof dispatchPreparation>) {
-    const row = await locked(tx, command.collaborationId, 'transition_task');
-    const plan = await planOn(tx, row), grant = await currentGrant(tx, row);
-    const node = plan?.nodes.find(node => node.nodeId === command.nodeId);
-    if (!node) throw conflict();
+  async function nodeInputOn(tx: Tx, row: Collaboration, node: AiCollaborationPlanNode) {
     const source = await tx.aiCollaborationPlanNode.findUnique({ where: { scopeId_collaborationId_planRevision_nodeId: {
       scopeId: row.scopeId, collaborationId: row.id, planRevision: row.planRevision, nodeId: node.nodeId
     } } });
     if (!source || source.taskKey !== node.taskKey || source.dispatchKey !== node.dispatchKey) throw unavailable();
     await input.assertNodeInput(tx, row, node, source);
-    return { row, grant, node, source };
+    return source;
+  }
+
+  // 根 Task 在计划之前创建，绑定本人确认的目标。负责人节点另有含来源和依赖的计划输入。
+  function assertTaskInput(row: Collaboration, node: AiCollaborationPlanNode, source: NodeInput,
+    task: Awaited<ReturnType<typeof locate>>['task']) {
+    const coordinator = node.role === 'coordinator';
+    if (task.scopeId !== row.scopeId || task.ownerId !== row.ownerId || task.creationKey !== node.taskKey
+      || coordinator !== (task.id === row.rootTaskId)
+      || task.inputHash !== (coordinator ? row.confirmedInputHash : source.inputHash)
+      || !coordinator && task.inputRevision !== source.inputRevision) throw denied();
+  }
+
+  async function verifyDispatchInput(tx: Tx, row: Collaboration, node: AiCollaborationPlanNode,
+    dispatch: NodeInput & { taskId: string; dispatchKey: string }) {
+    const source = await nodeInputOn(tx, row, node);
+    if (dispatch.inputHash !== source.inputHash || dispatch.inputRevision !== source.inputRevision
+      || dispatch.dispatchKey !== node.dispatchKey) throw conflict();
+    const child = await locate(tx, dispatch.taskId, 'transition_task');
+    assertTaskInput(row, node, source, child.task);
+  }
+
+  async function dispatchInputOn(tx: Tx, command: z.infer<typeof dispatchPreparation>) {
+    const row = await locked(tx, command.collaborationId, 'transition_task');
+    const plan = await planOn(tx, row), grant = await currentGrant(tx, row);
+    const node = plan?.nodes.find(item => item.nodeId === command.nodeId);
+    if (!node) throw conflict();
+    return { row, grant, node, source: await nodeInputOn(tx, row, node) };
   }
 
   async function dispatchPurpose(tx: Tx, row: Collaboration, taskId: string) {
@@ -224,11 +247,9 @@ export function createPublicAiCollaborationPersistence(input: {
       if (original.grantId !== grant.id) throw denied();
       const plan = await planOn(tx, row), node = plan?.nodes.find(node => node.nodeId === original.nodeId);
       if (!node || node.dispatchKey !== original.dispatchKey) throw conflict();
-      const child = await locate(tx, original.taskId, 'transition_task');
-      if (child.task.creationKey !== node.taskKey || child.task.inputHash !== original.inputHash) throw denied();
+      await verifyDispatchInput(tx, row, node, original);
       if (await tx.aiRun.findFirst({ where: { scopeId: row.scopeId, taskId: original.taskId,
         leaseOwnerId: { not: lease.holderId }, NOT: { leaseOwnerId: null } }, select: { id: true } })) throw conflict();
-      await input.assertNodeInput(tx, row, node, original);
     } else {
       // Recovery custody does not permit ordinary model/business invocation.
       // The original Task policy must independently admit this read/release.
@@ -262,7 +283,7 @@ export function createPublicAiCollaborationPersistence(input: {
           const grant = await currentGrant(tx, row);
           grantId = grant.id;
           if (until > grant.expiresAt || until > row.expiresAt) throw denied();
-          await input.assertNodeInput(tx, row, node, original);
+          await verifyDispatchInput(tx, row, node, original);
           if (now.getTime() - original.createdAt.getTime() > policy.maxQueueMs) throw denied();
         } else await authority.actionOn(tx, original.taskId, 'read_step_terminal');
         const nextFence = BigInt(command.expectedFence) + 1n;
@@ -420,19 +441,9 @@ export function createPublicAiCollaborationPersistence(input: {
       const command = parse(dispatchCommand, value);
       return transactions.withHeldAiTaskTransaction(tx, { kind: 'task_control', taskId: command.collaborationId }, async () => {
         await input.assertDataAvailable(tx);
-        const row = await locked(tx, command.collaborationId, 'transition_task');
-        const current = await planOn(tx, row), grant = await currentGrant(tx, row);
-        const node = current?.nodes.find(node => node.nodeId === command.nodeId);
-        if (!node) throw conflict();
-        if (node.role === 'coordinator' && command.taskId !== row.rootTaskId) throw denied();
+        const { row, grant, node, source } = await dispatchInputOn(tx, command);
         const child = await locate(tx, command.taskId, 'transition_task');
-        if (child.task.scopeId !== row.scopeId || child.task.ownerId !== row.ownerId
-          || child.task.creationKey !== node.taskKey) throw denied();
-        const source = await tx.aiCollaborationPlanNode.findUnique({ where: { scopeId_collaborationId_planRevision_nodeId: {
-          scopeId: row.scopeId, collaborationId: row.id, planRevision: row.planRevision, nodeId: node.nodeId
-        } } });
-        if (!source || source.inputHash !== child.task.inputHash) throw denied();
-        await input.assertNodeInput(tx, row, node, source);
+        assertTaskInput(row, node, source, child.task);
         const previous = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_collaborationId_nodeId: {
           scopeId: row.scopeId, collaborationId: row.id, nodeId: node.nodeId
         } } });

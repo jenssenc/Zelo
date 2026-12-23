@@ -23,9 +23,11 @@ export function createCustomerAttachmentHttp(bridge: AttachmentClientBridge, ide
   return api;
 }
 export function createCustomerAttachmentOriginals(bridge: AttachmentClientBridge, session: ClientSessionPort, scope: ClientScope,
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">, verificationKind?: string) {
   if (scope.principal.audience !== "client") throw new ClientError("denied");
-  const key = clientScopeKey(scope), store = bridge.originalStore(storage, clientOperationOwnerKey(scope));
+  const key = clientScopeKey(scope), owner = clientOperationOwnerKey(scope);
+  // 营业执照与授权书属于同一客户、同一文件场景，需要各自保留原上传定位。
+  const store = bridge.originalStore(storage, verificationKind ? JSON.stringify([owner, "customer-verification", verificationKind]) : owner);
   const current = () => { const value = session.getSnapshot();
     if (value.status !== "authenticated" || clientScopeKey(value.scope) !== key) throw new ClientError("stale"); };
   return {

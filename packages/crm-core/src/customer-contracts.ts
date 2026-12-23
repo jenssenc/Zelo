@@ -1,5 +1,6 @@
 /** 客户关系的最小合同。主体只定位身份；名称/标签/经营阶段属于本客户关系，不共享其他关系资料。 */
 import { z } from "zod";
+import { CoreAiConversationBindingSchema } from "@rental-os/core-contracts/ai";
 import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
 
 export const CrmPartyKindSchema = z.enum(["organization", "person"]);
@@ -19,6 +20,37 @@ export const CrmCustomerSchema = CrmCustomerFieldsSchema.extend({
   createdBy: CrmMemberIdSchema, updatedBy: CrmMemberIdSchema, createdAt: z.string().datetime(), updatedAt: z.string().datetime()
 }).strict();
 export type CrmCustomer = z.infer<typeof CrmCustomerSchema>;
+// 续租准备只接受原版本和用户明确勾选的来源。日期字段由用户指定，不推定续租资格或应还日。
+const renewalHash = z.string().regex(/^[a-f0-9]{64}$(?![\s\S])/);
+const renewalTime = z.string().datetime({ precision: 3 });
+export const CrmRenewalSelectionSchema = z.object({
+  observationHash: renewalHash,
+  orders: z.array(renewalHash).min(1).max(10),
+  timeField: z.enum(["endAt", "effectiveEndAt", "carrierRentalDueAt"]),
+  from: renewalTime, until: renewalTime,
+}).strict();
+export type CrmRenewalSelection = z.infer<typeof CrmRenewalSelectionSchema>;
+export const CrmRenewalQuerySchema = z.object({
+  expectedRevision: CrmRevisionSchema, selection: CrmRenewalSelectionSchema.optional(),
+  // 仅用作销售助手当前授权的版本前提，不接收会话身份、角色或工具。
+  configuration: CoreAiConversationBindingSchema.pick({ templateVersion: true, templateDigest: true, configurationRevision: true }).optional(),
+}).strict();
+export const CrmRenewalCheckSchema = CrmRenewalQuerySchema.required({ selection: true });
+export type CrmRenewalCheck = z.infer<typeof CrmRenewalCheckSchema>;
+export const CrmRenewalReferenceSchema = CrmRenewalCheckSchema.omit({ configuration: true }).extend({
+  customerId: CrmIdSchema, operationId: CrmIdSchema.optional(),
+});
+export const CrmRenewalReviewSchema = z.object({
+  customerId: CrmIdSchema, revision: CrmRevisionSchema, observedAt: renewalTime,
+  observationHash: renewalHash, mappingCoverage: z.enum(["complete", "partial"]),
+  orders: z.array(z.object({
+    hash: renewalHash, workspaceId: z.string().min(1).max(191), orderId: z.string().min(1).max(191),
+    revision: renewalTime, mappingRevision: CrmRevisionSchema, status: z.string().min(1).max(64),
+    startAt: renewalTime.nullable(), actualRentalStartAt: renewalTime.nullable(), completedAt: renewalTime.nullable(),
+    endAt: renewalTime.nullable(), effectiveEndAt: renewalTime.nullable(), carrierRentalDueAt: renewalTime.nullable(),
+  }).strict()).max(10),
+}).strict();
+export type CrmRenewalReview = z.infer<typeof CrmRenewalReviewSchema>;
 export const CrmPartySchema = z.object({ tenantId: CrmIdSchema, id: CrmIdSchema,
   kind: CrmPartyKindSchema, name: CrmCustomerNameSchema, revision: CrmRevisionSchema,
   mergedIntoId: CrmIdSchema.optional(), mergedAt: z.string().datetime({ precision: 3 }).optional(),

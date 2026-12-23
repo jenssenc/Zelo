@@ -17,7 +17,7 @@ export function OnboardingReview() {
   const {queryKey}=useCoreRequest();
   const [tab,select]=useMultimodalListState<string>(queryKey,"application-kind","customer");
   const kind=tab==="enterprise"?"carrier":"customer";
-  return <CorePage view={<Tabs activeKey={kind==="carrier"?"enterprise":"customer"} onChange={select} items={[
+  return <CorePage view={<Tabs className="uxd-section-tabs" activeKey={kind==="carrier"?"enterprise":"customer"} onChange={select} items={[
     {key:"customer",label:"客户开户"},{key:"enterprise",label:"物流企业入驻"}
   ]}/>}>
     <ApplicationQueue key={kind} kind={kind}/>

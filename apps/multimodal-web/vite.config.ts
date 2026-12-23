@@ -46,7 +46,7 @@ export default defineConfig(({ command, mode }) => {
       "@rental-os/multimodal-core/client-communications", "@rental-os/multimodal-core/client-publishing", "@rental-os/multimodal-core/client-portal", "@rental-os/multimodal-core/portal-contracts", "@rental-os/multimodal-core/client-profile", "@rental-os/multimodal-core/client-tracking", "@rental-os/multimodal-core/client-orders", "@rental-os/multimodal-core/client-bookings", "@rental-os/multimodal-core/client-exceptions", "@rental-os/multimodal-core/client-customer",
       "@rental-os/multimodal-core/client-settlements", "@rental-os/multimodal-core/client-benefits", "@rental-os/multimodal-core/client-invoices",
       "@rental-os/multimodal-core/client-attachments", "@rental-os/multimodal-core/client-quote-negotiation",
-      "@rental-os/multimodal-core/client-statement-disputes", "@rental-os/multimodal-core/client-invoice-splits",
+      "@rental-os/multimodal-core/client-service-evaluations", "@rental-os/multimodal-core/client-statement-disputes", "@rental-os/multimodal-core/client-invoice-splits",
       "@rental-os/multimodal-core/client-benefit-returns", "@rental-os/multimodal-core/client-prepaid-balances",
       "@rental-os/multimodal-core/client-refund-applications", "@rental-os/multimodal-core/client-transport-progress",
       "@rental-os/multimodal-core/event-work-items",

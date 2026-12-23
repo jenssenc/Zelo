@@ -1,12 +1,24 @@
 /** 未发送答复是原客服对象的编辑材料；草稿收据仍由唯一 communications_result 保存，发送沿原 SupportAction。 */
 import { z } from "zod";
+import { BillingEvidence } from "../../billing/contracts";
 import { CommunicationReceipt, SupportAction, SupportCase } from "../contracts";
+import { NotificationSource } from "../publishing/contracts";
 const id = z.string().uuid(), key = z.string().min(1).max(191), hash = z.string().regex(/^[0-9a-f]{64}$/);
 const revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 2);
 const expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 3);
 const timestamp = z.string().datetime();
 export const SupportReplyContent = SupportAction.pick({ text: true, evidence: true, visibility: true, attachments: true });
 export type SupportReplyContent = z.infer<typeof SupportReplyContent>;
+/** 财务助手和原客服草稿端口共用的输入与回执。普通 Core 可独立编译。 */
+export const FinanceSupportReplyInput = z.object({
+  category: z.literal("support_reply"), operationId: id, enterpriseId: id.nullable(),
+  source: NotificationSource.extend({ kind: z.literal("support") }),
+  text: z.string().trim().min(1).max(2000), evidence: BillingEvidence, visibility: z.enum(["shared", "internal"])
+}).strict();
+export const FinanceDraftReference = z.object({
+  operationId: id, recordId: id, revision: z.number().int().min(1), state: z.literal("draft"),
+  sourceVersion: z.string().min(1), receiptReference: z.string().min(1).max(191)
+}).strict();
 export const SupportReplySource = SupportCase.pick({ id: true, revision: true, enterpriseId: true, requesterUserId: true,
   requesterAudience: true, customerId: true, source: true });
 export type SupportReplySource = z.infer<typeof SupportReplySource>;

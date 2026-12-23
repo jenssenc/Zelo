@@ -40,7 +40,7 @@ export function createCustomerEvaluationClientPort(http: CustomerCommunicationCl
     current(scope, life); return raw;
   };
   const preparation = async (request: ClientPageRequest, scope: ClientScope, life: ClientLifetime) => {
-    const source = selected(request), value = CustomerEvaluationPreparation.parse(await read("/my/service-evaluations/prepare", scope, life, source));
+    const source = selected(request), value = CustomerEvaluationPreparation.parse(await read("/my/service-evaluation-preparation", scope, life, source));
     if (!sameSource(value, source) || value.tenantId !== scope.principal.tenantId || value.userId !== scope.principal.subjectId)
       throw new ClientError("denied");
     return value;

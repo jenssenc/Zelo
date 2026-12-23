@@ -3,13 +3,13 @@ import { type Sql } from "@prisma/client/runtime/library";
 import { multimodalSql as sql } from "../../postgres-sql";
 import { MultimodalError } from "../../contracts";
 import { SettlementReadScope } from "../list-scope/contracts";
+import { financialBusinessScope } from "../list-scope/postgres";
 
 export function refundApplicationListPredicate(tenantId: string, enterpriseId: string, input: SettlementReadScope): Sql {
   const scope = SettlementReadScope.parse(input);
   if (scope.tenantId !== tenantId || scope.enterpriseId !== enterpriseId || scope.scope.kind === "enterprise" && scope.dataScope !== "all")
     throw new MultimodalError("denied", "退款申请查询范围与原仓储不符");
-  const businesses = scope.scope.kind === "businesses" ? JSON.stringify(scope.scope.businesses) : undefined;
-  const business = (body: Sql) => sql`jsonb_typeof(CAST(${body} AS JSONB))='object' AND ${businesses === undefined ? sql`1=1` : sql`((CAST(${businesses} AS JSONB) @> CAST(${body} AS JSONB)))`}`;
+  const { business } = financialBusinessScope(scope);
   const sameEnterprise = (row: Sql) => sql`${row}.tenant_id=${tenantId} AND ${row}.enterprise_id=${enterpriseId}`;
   const refund = (body: Sql, movementId: Sql) => sql`EXISTS (SELECT 1 FROM "multimodal_money_movements" application_movement
     WHERE ${sameEnterprise(sql`application_movement`)} AND application_movement.id=${movementId}

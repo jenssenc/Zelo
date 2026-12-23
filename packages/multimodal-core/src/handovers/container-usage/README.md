@@ -10,4 +10,4 @@
 
 原[货主项目总览](../../orders/customer-transport/project-progress.ts)在第五个构造参数接 `createCustomerProjectUsageSource(customerContainerUsage)`，沿普通项目事务逐已获权合同调用。每合同分别展示核实的交付、归还及费用约定；只预览本合同少量用箱记录，不把同一物理箱在不同合同中重复相加。尚未接来源时保留原普通项目运踪；缺本合同原凭据时显示待核。T05 的 `readIn` 与原任务数据合同不消费归还和费用资料。
 
-中心沿[子域模块](module.ts)登记服务、HTTP、后台页及资产，复用同 Native 的原箱、场站、企业和审计。依 [SQL 表源](schema.sql)编制前进迁移；将 `container_usage` 纳入全域操作号合同，并以原 `findMultimodalOperationIndex/saveMultimodalOperationIndex` 提供仓储索引源。保留原 `018` 和旧宽收据表。[纯声明](http.ts)可供静态路由聚合，处理入口由原 Guard／ALS 调用。未具备正式接点时不挂载办理路由。
+中心沿[子域模块](module.ts)登记服务、HTTP、后台页及资产，复用同 Native 的原箱、场站、企业和审计。沿[业务前进迁移](../../../migrations/002-postgres-business.sql)安装版本表与独立收据；将 `container_usage` 纳入全域操作号合同，并以原 `findMultimodalOperationIndex/saveMultimodalOperationIndex` 提供仓储索引源。保留原 `018` 和旧宽收据表。[纯声明](http.ts)可供静态路由聚合，处理入口由原 Guard／ALS 调用。未具备正式接点时不挂载办理路由。

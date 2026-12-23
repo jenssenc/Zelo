@@ -77,13 +77,14 @@ export const CORE_MANAGEMENT_HTTP = {
 } as const;
 
 export type CoreManagementHttpOperation = keyof typeof CORE_MANAGEMENT_HTTP;
+const managementRoutes = new Map(Object.values(CORE_MANAGEMENT_HTTP).map(item =>
+  [item.method + " /" + CORE_MANAGEMENT_HTTP_BASE + "/" + item.path, item]));
 
 /** 原Guard的租户公共策略可消费该映射，未知方法/路径继续由其原未映射规则处理。 */
 export function coreManagementHttpPolicy(method: string, path: string): {
   audience: "saas" | "tenant";
   permission: "system:tenant:manage" | "system:user:manage";
 } | undefined {
-  const operation = Object.values(CORE_MANAGEMENT_HTTP).find(item => item.method === method.toUpperCase()
-    && path === `/${CORE_MANAGEMENT_HTTP_BASE}/${item.path}`);
+  const operation = managementRoutes.get(method.toUpperCase() + " " + path);
   return operation && { audience: operation.audience, permission: operation.permission };
 }

@@ -11,7 +11,7 @@ import { PlatformCoreAccess, type PlatformCoreBusinessAudit, type PlatformCoreTr
   type PlatformCoreUsers, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
-import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError, type CrmConfiguration } from "./contracts";
+import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError, type CrmConfiguration, type CrmRenewalCheck } from "./contracts";
 import { createPostgresCrmExecution, createPostgresCrmRepository, readCrmRemoval } from "./postgres";
 import type { CrmStoredReceipt } from "./ports";
 import { createCrmServer } from "./server";
@@ -187,6 +187,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   /** 公共文件模型提供最多501条原在途主关联；归档沿CRM真实关系检查，不读签名或提供者。 */
   pendingRecordUploads?: CrmPendingRecordUploads<Tx>;
   timelineParticipants?: Parameters<typeof createCrmTimelineAuthority<Tx>>[0]["participants"];
+  verifyRenewalOn?(tx: Tx, principal: CorePrincipal, customerId: string, check: CrmRenewalCheck): Promise<void>;
   reminderWorkerConfigured?: boolean;
   outreachChannel?: CrmOutreachChannel<Tx>;
   outreachWorkerState?: () => "disabled" | "stopped" | "running";
@@ -374,6 +375,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     audit: customerAuthority.audit
   }));
   const customerTasks = new CrmCustomerTaskService(createPostgresCrmCustomerTaskExecution({ database: input.database, audit: input.audit,
+    verifyRenewalOn: input.verifyRenewalOn,
     authorize: (tx, request) => customerAuthority.authorize(tx, {
       principal: request.principal, action: request.action === "process" ? "update" : request.action,
       purpose: request.purpose, mutation: request.action !== "read", taskProcess: request.action === "process"

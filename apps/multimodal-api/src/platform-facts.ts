@@ -16,6 +16,10 @@ const specifications = {
   "communications.report_jobs.records.2": 1,
   "communications.report_jobs.records.3": 6,
   "communications.work_items.postgres.1": 2,
+  "identity.permission_target": 2,
+  "employee.organization_unit": 2,
+  "portal.account_tenant": 1,
+  "portal.account_grant": 1,
   "integrations.carrier_logistics.commission_response_original.1": 4,
   "integrations.carrier_logistics.outbound_original_resolvers.1": 2,
   "integrations.carrier_logistics.outbound_reads.1": 2,
@@ -34,6 +38,10 @@ const specifications = {
   "integrations.carrier_webhook_results.storage.4": 2,
   "integrations.carrier_webhooks.source.1": 2,
   "integrations.carrier_webhooks.source.2": 2,
+  "accounts.staff_by_ids": 2,
+  "accounts.staff_match": 4,
+  "accounts.customers_by_ids": 2,
+  "accounts.organization": 2,
   "platform_host.1": 1,
   "platform_host.2": 1,
   "platform_host.3": 2,
@@ -68,13 +76,21 @@ const timeParameters: Partial<Record<ReadFact, readonly number[]>> = {
   "integrations.carrier_logistics.webhook_history_operator.1": [2, 3],
   "integrations.carrier_logistics.webhook_history.1": [2, 3]
 };
+function requiresOriginalTransaction(fact: MultimodalPlatformFact): boolean {
+  return fact === "identity.permission_target" || fact === "portal.account_tenant" || fact === "portal.account_grant";
+}
 function validate(fact: MultimodalPlatformFact, values: readonly unknown[]): asserts fact is ReadFact {
   if (!Object.hasOwn(specifications, fact)) throw new Error("未登记的平台读取接点");
   if (values.length !== specifications[fact as ReadFact]) throw unavailable();
-  if (fact === "events.by_ids" && (!Array.isArray(values[1]) || values[1].length > 1001
+  const accountsById = fact === "accounts.staff_by_ids" || fact === "accounts.customers_by_ids";
+  const list = accountsById || fact === "events.by_ids";
+  if (list && (!Array.isArray(values[1]) || !values[1].length || values[1].length > (accountsById ? 100 : 1001)
     || !values[1].every(id => typeof id === "string" && id.length > 0))) throw unavailable();
+  const accountFact = fact.startsWith("accounts.") || fact === "employee.organization_unit" || requiresOriginalTransaction(fact);
+  if (accountFact && values.some((value, index) => !(accountsById && index === 1)
+    && (typeof value !== "string" || !value.trim()))) throw unavailable();
   for (let index = 0; index < values.length; index++) if (values[index] !== null && typeof values[index] === "object"
-    && !(fact === "events.by_ids" && index === 1)
+    && !(list && index === 1)
     && !(values[index] instanceof Date && (timeParameters[fact as ReadFact] ?? []).includes(index))) throw unavailable();
 }
 function restored<Result>(value: unknown): Result {
@@ -97,7 +113,8 @@ export function createMultimodalPlatformFactHandlers(native: MultimodalSqlTransa
   return Object.fromEntries((Object.keys(specifications) as ReadFact[]).map(fact => [fact, async (value: PlatformFactRequest) => {
     const request = PlatformFactRequestSchema.parse(value), values: unknown[] = [...request.parameters];
     validate(fact, values);
-    if (request.coreId !== "multimodal" || request.fact !== fact || fact !== "platform_host.2" && values[0] !== request.tenantId
+    if (requiresOriginalTransaction(fact) || request.coreId !== "multimodal" || request.fact !== fact
+      || fact !== "platform_host.2" && values[0] !== request.tenantId
       || fact === "platform_host.3" && values[1] !== request.coreId) throw unavailable();
     for (const index of timeParameters[fact] ?? []) values[index] = timestamp(values[index]);
     if (fact === "platform_host.2") return native.$queryRaw(sql`SELECT id,code,UPPER(status::text) AS status FROM "Tenant"
@@ -108,6 +125,16 @@ export function createMultimodalPlatformFactHandlers(native: MultimodalSqlTransa
 
 function readNativeFact<Result>(native: MultimodalSqlTransaction, fact: ReadFact, values: readonly unknown[]): Promise<Result> {
         switch (fact) {
+      case "identity.permission_target": return native.$queryRaw<Result>(sql`SELECT u."tenantId", u."id" AS "userId",
+        a."state", a."revision"::text AS "revision", a."operation_id" AS "operationId"
+        FROM "User" u LEFT JOIN "platform_member_core_assignments" a
+          ON a."tenant_id" = u."tenantId" AND a."user_id" = u."id" AND a."core_id" = 'multimodal'
+        WHERE u."tenantId" = ${values[0]} AND u."id" = ${values[1]} AND u."isSaasAdmin" = FALSE`);
+      case "portal.account_tenant": return native.$queryRaw<Result>(sql`SELECT "id", "status"::text AS "status"
+        FROM "Tenant" WHERE "id" = ${values[0]} FOR SHARE`);
+      case "portal.account_grant": return native.$queryRaw<Result>(sql`SELECT "tenant_id" AS "tenantId", "core_id" AS "coreId",
+        "state", "revision"::text AS "revision", "operation_id" AS "operationId" FROM "platform_tenant_core_grants"
+        WHERE "tenant_id" = ${values[0]} AND "core_id" = 'multimodal' FOR SHARE`);
       case "communications.delivery.platform.1": return native.$queryRaw<Result>(sql`SELECT id FROM "NotificationSendLog"
       WHERE "tenantId"=${values[0]} AND "businessType"='multimodal.sms' AND "businessId"=${values[1]} LIMIT 1`);
       case "communications.delivery.platform.2": return native.$queryRaw<Result>(sql`SELECT id FROM "NotificationSendLog" WHERE "tenantId"=${values[0]}
@@ -174,6 +201,17 @@ function readNativeFact<Result>(native: MultimodalSqlTransaction, fact: ReadFact
         FROM "automation_events" WHERE "tenantId"=${values[0]} AND id=${values[1]}`);
       case "integrations.carrier_webhooks.source.1": return native.$queryRaw<Result>(sql`SELECT * FROM "automation_events" WHERE "tenantId"=${values[0]} AND id=${values[1]}`);
       case "integrations.carrier_webhooks.source.2": return native.$queryRaw<Result>(sql`SELECT * FROM "automation_events" WHERE "tenantId"=${values[0]} AND id=${values[1]}`);
+      // 平台端按租户和业务已限定的账号集合投影，保持复读顺序稳定。
+      case "accounts.staff_by_ids": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "displayName", "isActive", "mustChangePassword", "isSaasAdmin"
+        FROM "User" WHERE "tenantId"=${values[0]} AND NOT "isSaasAdmin" AND "id" IN (${join(values[1] as string[])}) ORDER BY "id"`);
+      case "accounts.staff_match": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "displayName", "isActive", "mustChangePassword", "isSaasAdmin"
+        FROM "User" WHERE "tenantId"=${values[0]} AND "organizationId"=${values[1]} AND "account"=${values[2]} AND "displayName"=${values[3]}
+          AND "isActive" AND NOT "mustChangePassword" AND NOT "isSaasAdmin" AND NOT "isPlatformAdmin"`);
+      case "accounts.customers_by_ids": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "displayName", "account", "phone", "createdAt", "isActive", "mustChangePassword", "isSaasAdmin"
+        FROM "User" WHERE "tenantId"=${values[0]} AND NOT "isSaasAdmin" AND "id" IN (${join(values[1] as string[])}) ORDER BY "id"`);
+      case "employee.organization_unit":
+      case "accounts.organization": return native.$queryRaw<Result>(sql`SELECT "tenantId", "id", "code", "name", "status"
+        FROM "OrganizationUnit" WHERE "tenantId"=${values[0]} AND "id"=${values[1]} AND "status"='enabled'`);
       case "platform_host.1": return native.$queryRaw<Result>(sql`SELECT code FROM "Tenant" WHERE id = ${values[0]} AND status::text = 'active'`);
       case "platform_host.2": return native.$queryRaw<Result>(sql`SELECT id, code, UPPER(status::text) AS status FROM "Tenant"
       WHERE code = ${values[0]} FOR SHARE`);
@@ -208,7 +246,9 @@ function readNativeFact<Result>(native: MultimodalSqlTransaction, fact: ReadFact
           AND COALESCE((v.definition #>> '{action,input,id,value}'), jsonb_typeof((v.definition #> '{action,input,id,value}')))=${values[3]}
           AND COALESCE((v.definition #>> '{action,input,publisherId,value}'), jsonb_typeof((v.definition #> '{action,input,publisherId,value}')))=${values[4]}
         ORDER BY v."publishedAt" DESC NULLS LAST,v."ruleId",v.version LIMIT 101 FOR UPDATE`);
-      case "events.by_ids": return native.$queryRaw<Result>(sql`SELECT * FROM "automation_events" WHERE "tenantId"=${values[0]} AND id IN (${join(values[1] as string[])})`);
+      // 平台桥按数组顺序复核摘要，PG 堆表的物理顺序可能在两次读取间改变。
+      case "events.by_ids": return native.$queryRaw<Result>(sql`SELECT * FROM "automation_events"
+        WHERE "tenantId"=${values[0]} AND id IN (${join(values[1] as string[])}) ORDER BY "id"`);
           default: throw new Error("未登记的平台读取接点");
         }
 }
@@ -224,6 +264,8 @@ export function withMultimodalPlatformFacts<Client extends object>(database: Cli
         ? Object.freeze({ targetVersion: selected.targetVersion, bridge: selected.bridge, tenantId: selected.tenantId }) : undefined;
       source = { async read<Result>(fact: MultimodalPlatformFact, values: readonly unknown[]): Promise<Result> {
         validate(fact, values);
+        // 目标身份复核和开户准入依赖当前主体锁及租户共享锁，独立连接持有的锁不能覆盖原提交点。
+        if (requiresOriginalTransaction(fact) && (native !== transaction || "$transaction" in transaction)) throw unavailable();
         if (native) return readNativeFact<Result>(native, fact, values);
         if (!remote || !remote.targetVersion || !remote.bridge || typeof remote.bridge.read !== "function"
           || typeof remote.bridge.revalidate !== "function") throw unavailable();

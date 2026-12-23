@@ -4,9 +4,11 @@ import type { AttachmentBoundary, AttachmentBrowserApi, AttachmentBrowserTransfe
   AttachmentLocator, AttachmentReceiptLocator, AttachmentReferenceStore, AttachmentTask } from "@rental-os/multimodal-core/client-attachments";
 import type { AttachmentClientBridge } from "./bridge";
 import type { AttachmentClientSource } from "./routes";
+import type { createVerificationClient } from "@rental-os/multimodal-core/client-profile";
 export const ATTACHMENT_CLIENT_ACTIONS = { list: "list-files", inspect: "inspect-file", upload: "upload-file", recover: "read-original-upload", download: "open-file" } as const;
 export interface CustomerAttachmentServices extends AttachmentClientSource {
   bridge: AttachmentClientBridge;
+  verification?: ReturnType<typeof createVerificationClient>;
   transfer?: AttachmentBrowserTransfer;
   originals?(scope: ClientScope): AttachmentReferenceStore;
 }

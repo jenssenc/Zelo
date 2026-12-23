@@ -1,6 +1,6 @@
 /** Current customer's task/receipt projections from durable originals, not a new
  * notification sender. Corporate queues recheck their exact action and workspace. */
-import { prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
+import { isPrismaKnownRequestError, prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
 import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { EnterpriseManagedCorporate } from "./enterprise";
@@ -237,8 +237,10 @@ export class EnterpriseTaskCenterService {
       FROM enterprise_corporate_status_recipients r LEFT JOIN customer_status_history h ON h."tenantId"=r."tenantId" AND h.id=r."historyId"
       WHERE r."tenantId"=${context.tenantId} AND r."recipientCustomerId"=${context.customerId}
       ORDER BY r."capturedAt" DESC,r."historyId" DESC LIMIT 201`;
-    } catch(error) {
-      if(error instanceof prismaRuntime.PrismaClientKnownRequestError && error.code==="P2010" && ["1146","1054"].includes(String(error.meta?.code)))throw new ServiceUnavailableException("企业状态原接收人消息来源尚未装配");
+    } catch (error) {
+      if (isPrismaKnownRequestError(error) && error.code === "P2010"
+        && (error.meta?.code === "42P01" || error.meta?.code === "42703"))
+        throw new ServiceUnavailableException("企业状态原接收人消息来源尚未装配");
       throw error;
     }
     assertScope();await this.commands.customer(context,this.prisma as unknown as Prisma.TransactionClient,false);assertScope();

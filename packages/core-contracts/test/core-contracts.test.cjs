@@ -77,6 +77,89 @@ function fixture(value = manifest()) {
   return dir;
 }
 
+test("岗位共享版本化模板与能力，索引只复用校验后的声明，企业限制逐次生效", () => {
+  const { constrainCoreAiPreset, defineCoreAgentDirectory, parseCoreAiContribution, resolveCoreAiPreset } = require(path.join(dist, "ai.js"));
+  const core = manifest("support");
+  core.entries.ai = "ai.cjs";
+  core.permissions.push({ resource: "ticket", action: "reply", name: "准备回复" });
+  const assistants = [
+    { id: "service", name: "客服", description: "读取原工单", skills: ["lookup", "reply"] },
+    { id: "review", name: "复核", description: "复核回复", skills: ["review"] },
+  ];
+  const directory = defineCoreAgentDirectory({ version: 1, coreId: core.id, assistants });
+  assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [{ ...assistants[0], name: "  " }] }));
+  assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [{ ...assistants[0],
+    description: { default: "读取原工单", translations: { "en-US": "  " } } }] }));
+  assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [assistants[0], { ...assistants[1], skills: ["reply"] }] }));
+  assert.throws(() => defineCoreAgentDirectory({ ...directory, assistants: [assistants[0], { ...assistants[1], id: "service" }] }));
+  assistants[0].skills.pop();
+  assert.deepEqual(directory.assistants[0].skills, ["lookup", "reply"]);
+  assert.ok(Object.isFrozen(directory.assistants[0].skills));
+
+  const schema = require("zod").z.object({}).strict();
+  const read = { id: "support.ticket.read", version: core.version };
+  const write = { id: "support.ticket.reply", version: core.version };
+  const shared = { inputSchema: schema, outputSchema: schema, scopeKinds: ["tenant"], resourceTypes: ["ticket"],
+    permissions: ["support:ticket:read"], projectionPolicy: "ticket", purposes: ["support"], preconditions: [] };
+  const capabilities = [
+    { ...shared, ...read, tool: { code: "read", version: "1" }, effectLevel: "read", approvalPolicy: "none" },
+    { ...shared, ...write, tool: { code: "reply", version: "1" }, effectLevel: "draft", idempotencyPolicy: "by-key",
+      permissions: ["support:ticket:reply"], approvalPolicy: "mandatory_proposal", reconcileRead: read },
+  ];
+  const preset = { id: "reply", version: core.version, title: "回复", description: "准备回复", goal: "准备回复草稿",
+    requiredPages: [], permissions: [], resourceTypes: [], capabilities: [read, write], modelPolicies: ["standard"],
+    resourceLimits: { calls: 2 }, requiredScopePolicies: [], optionalScopePolicies: [], requireApprovalFor: [write],
+    configurable: ["capabilities", "resourceLimits", "requireApprovalFor"] };
+  const legacy = { contractVersion: 1, coreId: core.id, implementationVersion: core.version, capabilities,
+    checkpoints: [], artifactRenderers: [], proposalTargets: [], presets: [preset, { ...preset, version: "0.1.1" },
+      { ...preset, id: "review", capabilities: [read], requireApprovalFor: [] }] };
+  const input = { ...legacy, agentDirectory: directory };
+  const contribution = parseCoreAiContribution(core, input);
+  const ref = { coreId: core.id, presetId: "reply", templateVersion: core.version };
+  const select = restrictions => resolveCoreAiPreset(contribution, ref, restrictions);
+  assert.deepEqual(select({}), resolveCoreAiPreset(parseCoreAiContribution(core, legacy), ref, {}));
+  assert.equal(resolveCoreAiPreset(contribution, { ...ref, templateVersion: "0.1.1" }, {}).preset.version, "0.1.1");
+  assert.throws(() => parseCoreAiContribution(core, { ...input, agentDirectory: { ...directory, coreId: "other" } }));
+  assert.throws(() => parseCoreAiContribution(core, { ...input, presets: [{ ...preset, id: "missing" }] }));
+  assert.throws(() => resolveCoreAiPreset(contribution, { ...ref, coreId: "other" }, {}));
+  assert.throws(() => select({ capabilities: [write] }), /原结果/);
+  assert.throws(() => select({ resourceLimits: { calls: 3 } }), /上限/);
+  assert.deepEqual(select({ requireApprovalFor: [] }).limits.requireApprovalFor, [write]);
+  assert.deepEqual(select({ requireApprovalFor: [read, write] }).limits.requireApprovalFor, [write, read]);
+  assert.deepEqual(select({ capabilities: [] }).capabilities, []);
+  assert.deepEqual(select({ capabilities: [write, read] }).capabilities.map(item => item.id), [write.id, read.id]);
+  assert.throws(() => select({ capabilities: [{ ...read, version: "0.1.1" }] }), /范围/);
+  assert.throws(() => resolveCoreAiPreset(contribution, { ...ref, presetId: "review" }, { capabilities: [read, write] }), /范围/);
+  // 已装配模板可被独立调用者复用，只有对应的登记贡献才拥有预先绑定的能力表。
+  const other = { ...contribution, capabilities: [contribution.capabilities[0]] };
+  assert.throws(() => resolveCoreAiPreset(other, ref, {}), /未装配/);
+  assert.equal(resolveCoreAiPreset(other, ref, { capabilities: [read] }).capabilities.length, 1);
+  const previous = select({ resourceLimits: { calls: 1 } });
+  previous.capabilities.pop();
+  previous.limits.capabilities[0].id = "changed";
+  previous.limits.requireApprovalFor[0].id = "changed";
+  assert.deepEqual(select({}).limits, constrainCoreAiPreset(preset, {}));
+  assert.equal(select({ capabilities: [read] }).capabilities.length, 1);
+  assert.equal(select({}).capabilities.length, 2);
+  assert.equal(select({}).limits.executionGranted, false);
+});
+
+test("能力投影按原顺序保留可恢复的版本，重复或循环的读取链不能证明写入可恢复", () => {
+  const { recoverableCoreAiCapabilities } = require(path.join(dist, "ai.js"));
+  const receipt = { id: "support.reply.receipt", version: "0.1.0" };
+  const status = { id: "support.reply.status", version: "0.1.0" };
+  const write = { id: "support.reply.send", version: "0.1.0", effectLevel: "commit", reconcileRead: receipt };
+  const reader = { ...receipt, effectLevel: "read", reconcileRead: status };
+  const terminal = { ...status, effectLevel: "read" };
+  const next = { ...terminal, version: "0.1.1" };
+  const allowed = [write, next, reader, terminal];
+  assert.deepEqual(recoverableCoreAiCapabilities(allowed), allowed);
+  assert.deepEqual(recoverableCoreAiCapabilities([...allowed, terminal]), [next]);
+  assert.deepEqual(recoverableCoreAiCapabilities([...allowed, { ...terminal }]), [next]);
+  assert.deepEqual(recoverableCoreAiCapabilities([write, next, reader, { ...terminal, reconcileRead: receipt }]), [next]);
+  assert.deepEqual(recoverableCoreAiCapabilities(allowed), allowed);
+});
+
 test("清单最小贡献和可选 AI 分开，未知字段及错误版本有结构化诊断", () => {
   assert.equal(CoreManifestSchema.parse(manifest()).entries.ai, undefined);
   for (const change of [
@@ -107,6 +190,35 @@ test("无 Core、单 Core、多 Core，以及底座和 Core 独立版本预检",
   assert.equal(checkCoreCombination([tickets], host).issues[0].code, "missing_capability");
   assert.equal(checkCoreCombination([tickets], { ...host, capabilities: { "file-storage": "1.0.0" } }).issues[0].code, "capability_version");
   assert.deepEqual(checkCoreCombination([tickets], { ...host, capabilities: { "file-storage": "0.1.4" } }).issues, []);
+});
+
+test("HTTP 路径索引按受众匹配完整后缀，双向拦截参数重叠并隔离返回的政策", () => {
+  const { registerCoreHttpRoutes } = require(path.join(dist, "http.js"));
+  const core = manifest("support");
+  const register = routes => registerCoreHttpRoutes([{ manifest: core,
+    contribution: { coreId: core.id, implementationVersion: core.version, routes } }]);
+  const read = { id: "read", method: "GET", path: "/:ticket/receipt", audiences: ["operator"],
+    permissions: [{ resource: "ticket", action: "read" }], purpose: "original_receipt", startsNewBusiness: false };
+  const fixed = { ...read, id: "fixed", path: "/active/list" };
+  const head = { ...read, id: "head", path: "/active/receipt", method: "HEAD" };
+  for (const routes of [[head, read], [read, head]]) {
+    const rejected = register(routes);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.issues[0].field, "routes." + routes[1].id + ".path");
+  }
+  const { registry } = register([fixed, read, { ...head, audiences: ["staff"] }]);
+  const pathName = "/cores/support/ACTIVE/receipt";
+  const result = registry.resolve("HEAD", pathName, "operator");
+  assert.equal(result.id, "read");
+  assert.equal(registry.resolve("HEAD", pathName, "staff").id, "head");
+  assert.equal(registry.resolve("GET", pathName, "staff"), undefined);
+  assert.equal(registry.resolve("GET", "/cores/support//receipt", "operator"), undefined);
+  assert.equal(registry.resolve("GET", pathName + "/", "operator"), undefined);
+  result.permissions[0].action = "write";
+  registry.entries[1].permissionCodes.length = 0;
+  const again = registry.resolve("GET", pathName, "operator");
+  assert.deepEqual(again.permissions, read.permissions);
+  assert.deepEqual(again.permissionCodes, ["support:ticket:read"]);
 });
 
 test("对象定位隔离 Core、租户与容器，不拼接有歧义的字符串", () => {

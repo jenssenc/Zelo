@@ -244,8 +244,10 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
   }
   return items;
 }
-/** 宿主仅在正式原件页已登记时注入；定位来自获权预览，文件打开及当前ACL仍由原附件入口核对。 */
+/** 只链接宿主已登记的办理页；入口来自原签收投影，目标页再核当前权限和版本。 */
 export interface ExceptionsClientNavigation {
+  evaluationHistory?(input: { kind: "transport"; orderId: string; deliveryId: string }): NonNullable<ClientItem["destination"]>;
+  unpacking?(deliveryId: string): NonNullable<ClientItem["destination"]>;
   deliveryReceiptFileDestination?(input: Readonly<{ receiptFileId: FileAssetSummary["id"]; deliveryId: string; enterpriseId: string }>): ClientItem["destination"];
 }
 export function createExceptionsClientPort(http: OrdersClientRequest, navigation: ExceptionsClientNavigation = {}): ExceptionsClientPort {
@@ -397,6 +399,17 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
       else if (!pickupPending && release !== null) for (const authority of authorities) items.push({ id: `sign-${authority.id}`, title: `以 ${authority.signerName} 的原授权签收本批`,
         detail: `授权有效至 ${authority.validUntil}`, destination: { routeId: routes.confirm, params: { id: value.value.id, authorityId: authority.id } } });
       if (!authorities.length) items.push({ id: "no-authority", title: "当前没有覆盖本批的本人收货授权", detail: "请先核对原合同收货约定；他人签收须由企业登记真实外部原件。" });
+    }
+    if (value.kind === "delivery" && value.value.state === "confirmed" && value.value.signature && value.value.movementId) {
+      const batch = value.value;
+      if (navigation.evaluationHistory && batch.actual.some(line => /[1-9]/u.test(line.delivered))) {
+        items.push({ id: "evaluate-delivery", title: "评价本次交付或查看原评价",
+          destination: navigation.evaluationHistory({ kind: "transport", orderId: batch.orderId, deliveryId: batch.id }) });
+      }
+      if (navigation.unpacking && !batch.projectId && batch.wholeBoxTransfer?.boxes.length
+        && batch.signature?.method === "customer_platform" && batch.signature.signerUserId === scope.principal.subjectId) {
+        items.push({ id: "unpack-delivery", title: "办理签收后开箱", destination: navigation.unpacking(batch.id) });
+      }
     }
     if (value.kind === "delivery" && ["proxy_pending_verify", "proxy_disputed"].includes(value.value.state) && value.value.proxy) {
       if (value.value.proxy.recordedBy !== scope.principal.subjectId) items.push({ id: "verify-proxy", title: "核对纸签并确认或提出争议", destination: { routeId: routes.proxyVerify, params: { id: value.value.id } } });

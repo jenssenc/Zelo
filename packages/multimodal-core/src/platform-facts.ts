@@ -15,6 +15,10 @@ export type MultimodalPlatformFact = "communications.delivery.platform.1" |
   "communications.report_jobs.records.2" |
   "communications.report_jobs.records.3" |
   "communications.work_items.postgres.1" |
+  "identity.permission_target" |
+  "employee.organization_unit" |
+  "portal.account_tenant" |
+  "portal.account_grant" |
   "integrations.carrier_logistics.commission_response_original.1" |
   "integrations.carrier_logistics.outbound_original_resolvers.1" |
   "integrations.carrier_logistics.outbound_reads.1" |
@@ -33,6 +37,10 @@ export type MultimodalPlatformFact = "communications.delivery.platform.1" |
   "integrations.carrier_webhook_results.storage.4" |
   "integrations.carrier_webhooks.source.1" |
   "integrations.carrier_webhooks.source.2" |
+  "accounts.staff_by_ids" |
+  "accounts.staff_match" |
+  "accounts.customers_by_ids" |
+  "accounts.organization" |
   "platform_host.1" |
   "platform_host.2" |
   "platform_host.3" |
@@ -57,10 +65,18 @@ export function bindMultimodalPlatformFacts(native: object, source: MultimodalPl
 function source(native: object) { const current = facts.get(native); if (!current) throw new MultimodalError("state_conflict", "平台事实宿主不可用"); return current; }
 export function readMultimodalPlatformFact<Result>(native: object, fact: MultimodalPlatformFact, values: readonly unknown[]): Promise<Result> { return source(native).read<Result>(fact, values); }
 export function executeMultimodalPlatformFact(native: object, fact: MultimodalPlatformFact, values: readonly unknown[]): Promise<number> { return source(native).execute(fact, values); }
-export async function readMultimodalPlatformEvents(native: object, tenantId: string, ids: readonly string[]): Promise<Map<string, { id: string; envelope: unknown; state: string; handoff: string; receiptReference: string | null }>> {
+type PlatformEvent = { id: string; envelope: unknown; state: string; handoff: string; receiptReference: string | null };
+export async function readMultimodalPlatformEvents(native: object, tenantId: string, ids: readonly string[]): Promise<Map<string, PlatformEvent>> {
   if (!ids.length) return new Map();
   if (ids.length > 1001) throw new MultimodalError("state_conflict", "原事件读取超出有界范围");
-  const rows = await readMultimodalPlatformFact<Array<{ id: string; tenantId: string; envelope: unknown; state: string; handoff: string; receiptReference: string | null }>>(native, "events.by_ids", [tenantId, [...new Set(ids)]]);
-  if (rows.some(row => row.tenantId !== tenantId || !ids.includes(row.id)) || new Set(rows.map(row => row.id)).size !== rows.length) throw new MultimodalError("state_conflict", "平台原事件与请求范围不符");
-  return new Map(rows.map(row => [row.id, row]));
+  // 固定发出查询时的范围。每个原号只可返回一次，缺失原件仍由调用方按业务语义处理。
+  const requested = new Set(ids);
+  const rows = await readMultimodalPlatformFact<Array<PlatformEvent & { tenantId: string }>>(native, "events.by_ids", [tenantId, [...requested]]);
+  const events = new Map<string, PlatformEvent>();
+  for (const row of rows) {
+    if (row.tenantId !== tenantId || !requested.delete(row.id))
+      throw new MultimodalError("state_conflict", "平台原事件与请求范围不符");
+    events.set(row.id, row);
+  }
+  return events;
 }

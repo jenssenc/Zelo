@@ -11,7 +11,7 @@ const operation = z.object({ operationId: z.string().uuid() }).strict();
 export const CUSTOMER_EVALUATION_HTTP = {
   customerEvaluationHistory: { ...business, method: "GET", path: "my/service-evaluations", query: CustomerEvaluationHistoryQuery,
     response: CustomerEvaluationHistory, summary: "查看本人原交付的评价记录" },
-  customerEvaluationPreparation: { ...business, method: "GET", path: "my/service-evaluations/prepare", query: CustomerEvaluationSourceInput,
+  customerEvaluationPreparation: { ...business, method: "GET", path: "my/service-evaluation-preparation", query: CustomerEvaluationSourceInput,
     response: CustomerEvaluationPreparation, summary: "核对本人已交付服务的评价依据" },
   customerEvaluationSubmit: { ...business, method: "POST", path: "my/service-evaluations", body: SubmitCustomerEvaluation,
     response: CustomerEvaluationReceipt, summary: "记录本人已交付服务评价" },

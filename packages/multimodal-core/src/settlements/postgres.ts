@@ -1,6 +1,6 @@
 /** 原租户锁内的PostgreSQL实际账务仓储；正反流水只追加，修改只作CAS状态推进，原操作账由中心统一提交。 */
 import { empty, join, type Sql } from "@prisma/client/runtime/library";
-import { multimodalSql as sql } from "../postgres-sql";
+import { multimodalSql as sql, multimodalInstantSql as instantSql } from "../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import { isNewFixedTotalApproval } from "../billing/contract-line-pricing";
@@ -144,7 +144,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
     return value;
   }
   chargeDue(enterpriseId: string, chargeId: string, cutoff?: string) {
-    return this.findChargeDue(enterpriseId, sql`charge_id=${chargeId} ${cutoff ? sql`AND created_at<=${new Date(cutoff)}` : empty}`);
+    return this.findChargeDue(enterpriseId, sql`charge_id=${chargeId} ${cutoff ? instantSql`AND created_at<=${new Date(cutoff)}` : empty}`);
   }
   chargeDueById(enterpriseId: string, id: string) { return this.findChargeDue(enterpriseId, sql`id=${id}`); }
   async appendChargeDue(input: ChargeDue) {
@@ -158,7 +158,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
       || previous && Date.parse(value.createdAt) < Date.parse(previous.createdAt)) return settlementConflict("结算期限或费用修订已变化，请重新读取");
     if (await this.findChargeDue(value.enterpriseId, sql`charge_id=${value.chargeId} AND source_reference=${value.basis.reference}`))
       return settlementConflict("同一原期限依据已核准，请读取原记录");
-    const writes = await this.tx.$executeRaw(sql`INSERT INTO "multimodal_charge_due_versions"
+    const writes = await this.tx.$executeRaw(instantSql`INSERT INTO "multimodal_charge_due_versions"
       (tenant_id,enterprise_id,charge_id,id,revision,previous_id,source_reference,due_at,created_at,body)
       VALUES (${this.tenantId},${value.enterpriseId},${value.chargeId},${value.id},${value.revision},${value.previousId},${value.basis.reference},
         ${new Date(value.dueAt)},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
@@ -203,7 +203,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
       if (previous.state === "unknown" || value.state !== "pending") this.unchanged(previous, value, ["state", "bankReference", "verificationEvidence", "verifiedAt", "verifiedBy"]);
     }
     await this.save("movement", value, expectedRevision, [[sql`counterparty_id`, value.counterpartyId], [sql`business_kind`, value.business?.kind ?? null],
-      [sql`business_id`, value.business?.id ?? null], [sql`account_id`, value.accountId], [sql`kind`, value.kind], [sql`state`, value.state], [sql`amount`, value.amount],
+      [sql`business_id`, value.business?.id ?? null], [sql`account_id`, value.accountId], [sql`kind`, value.kind], [sql`state`, value.state], [sql`amount`, sql`CAST(${value.amount} AS NUMERIC)`],
       [sql`bank_reference`, value.bankReference], [sql`occurred_at`, new Date(value.occurredAt)]]);
   }
   allocations(enterpriseId: string, filter: { movementId?: string; chargeId?: string }) {
@@ -215,7 +215,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
     SettlementAllocationSchema.parse(value); requirePositiveAmount(value.amount);
     if ((value.kind === "allocate") !== (value.originalId === null) || (value.kind === "refund") !== (value.refundId !== null)) throw new MultimodalError("state_conflict", "正反核销引用不符");
     return this.save("allocation", value, 0, [[sql`movement_id`, value.movementId], [sql`charge_id`, value.chargeId], [sql`original_id`, value.originalId],
-      [sql`refund_id`, value.refundId], [sql`kind`, value.kind], [sql`amount`, value.amount]]);
+      [sql`refund_id`, value.refundId], [sql`kind`, value.kind], [sql`amount`, sql`CAST(${value.amount} AS NUMERIC)`]]);
   }
   refunds(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
     return this.page("refund", RefundSchema, enterpriseId, query, sql`${query.counterpartyId || query.direction || query.businessId ? sql`AND movement_id IN
@@ -236,7 +236,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
       if (previous.state !== "draft" || value.state !== "draft") this.unchanged(previous, value, ["state", "reservedAt", "resultReference", "resultEvidence", "resultAt", "resultBy", "evidence"]);
     }
     await this.save("refund", value, expectedRevision, [[sql`movement_id`, value.movementId], [sql`account_id`, value.accountId], [sql`source_id`, value.changeSourceId],
-      [sql`state`, value.state], [sql`amount`, value.amount], [sql`result_reference`, value.resultReference]]);
+      [sql`state`, value.state], [sql`amount`, sql`CAST(${value.amount} AS NUMERIC)`], [sql`result_reference`, value.resultReference]]);
   }
   private statementFilter(enterpriseId: string, query: StatementRepositoryQuery) {
     return sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
@@ -278,11 +278,11 @@ export class PostgresSettlementRepository implements SettlementRepository {
         this.unchanged(previous, value, mutable);
       }
     }
-    await this.save("statement", value, expectedRevision, [[sql`counterparty_id`, value.counterpartyId], [sql`direction`, value.direction], [sql`state`, value.state], [sql`replaces_id`, value.replacesId], [sql`amount`, value.amount]]);
+    await this.save("statement", value, expectedRevision, [[sql`counterparty_id`, value.counterpartyId], [sql`direction`, value.direction], [sql`state`, value.state], [sql`replaces_id`, value.replacesId], [sql`amount`, sql`CAST(${value.amount} AS NUMERIC)`]]);
     if (updateItems) {
       if (expectedRevision) await this.tx.$executeRaw(sql`DELETE FROM "multimodal_statement_items" WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND statement_id=${value.id}`);
       for (const line of value.lines) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_statement_items" (tenant_id,enterprise_id,statement_id,charge_id,amount)
-        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.chargeId},${line.amount})`);
+        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.chargeId},CAST(${line.amount} AS NUMERIC))`);
     }
   }
   costs(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
@@ -294,9 +294,9 @@ export class PostgresSettlementRepository implements SettlementRepository {
   costReplacement(enterpriseId: string, id: string) { return this.find("cost", CostAllocationSchema, enterpriseId, sql`replaces_id=${id}`); }
   async appendCost(value: CostAllocation) {
     CostAllocationSchema.parse(value);
-    await this.save("cost", value, 0, [[sql`source_id`, value.sourceId], [sql`replaces_id`, value.replacesId], [sql`category`, value.category], [sql`amount`, value.amount], [sql`occurred_at`, new Date(value.occurredAt)]]);
+    await this.save("cost", value, 0, [[sql`source_id`, value.sourceId], [sql`replaces_id`, value.replacesId], [sql`category`, value.category], [sql`amount`, sql`CAST(${value.amount} AS NUMERIC)`], [sql`occurred_at`, new Date(value.occurredAt)]]);
     for (const line of value.allocations) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_cost_items" (tenant_id,enterprise_id,cost_id,business_kind,business_id,amount)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.business.kind},${line.business.id},${line.amount})`);
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.business.kind},${line.business.id},CAST(${line.amount} AS NUMERIC))`);
   }
   businessCharges(enterpriseId: string, business: BusinessReference) { return this.list("charge", ChargeSchema, enterpriseId, sql`business_kind=${business.kind} AND business_id=${business.id}`); }
   async scanCustomerReceivableIds(enterpriseId: string, customerId: string, after: string | undefined, limit: number) {

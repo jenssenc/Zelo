@@ -6,15 +6,15 @@ import { createAttachmentBrowser, createAttachmentHttpApi, type AttachmentBrowse
 import { attachmentHttpRoutes } from "../attachments/client-routes";
 import type { ProfileClientRequest } from "../customer-profile/client";
 import { Id } from "../enterprise-contracts";
-import { Status, Subjects, Subject, Submit, Receipt, Lookup, stateNames, materialNames, requiredMaterials } from "./contracts";
+import { Status, Subjects, Subject, Submit, Receipt, Lookup, Verification, stateNames, materialNames, requiredMaterials } from "./contracts";
 
 const base="/my/profile/verification";
 export const verificationHome="profile-customer-verification";
-const form="profile-customer-certify";
+export const verificationForm = "profile-customer-certify";
 const text=(s:string)=>({"zh-CN":s,"en-US":s});
 type Row=z.infer<typeof Status>;
 type Kind=keyof typeof materialNames;
-type Connection=(scope:ClientScope,target:Subject,kind:Kind)=>Required<Pick<AttachmentBrowserOptions,"boundary"|"originals"|"transfer">>;
+type Connection=(scope:ClientScope,target:Subject,kind:Kind,life?:ClientLifetime)=>Required<Pick<AttachmentBrowserOptions,"boundary"|"originals"|"transfer">>;
 
 export function createVerificationClient(http:ProfileClientRequest,session:ClientSessionPort,connection?:Connection) {
   function current(scope:ClientScope,life:ClientLifetime) {
@@ -36,10 +36,10 @@ export function createVerificationClient(http:ProfileClientRequest,session:Clien
   const person=async(params:unknown,scope:ClientScope,life:ClientLifetime)=>{
     const s=Subject.parse(params);
     const v=(await rows(scope,life)).find(row=>row.enterpriseId===s.enterpriseId && row.partyId===s.partyId);
-    if(!v?.canSubmit)throw new ClientError("denied");
+    if(!v)throw new ClientError("denied");
     return v;
   };
-  function attachments(scope:ClientScope,s:Subject,kind:Kind) {
+  function attachments(scope:ClientScope,s:Subject,kind:Kind,life?:ClientLifetime) {
     if(!connection)throw new ClientError("unavailable");
     const target={scene:"customer_verification" as const,enterpriseId:s.enterpriseId,id:s.partyId};
     const api=createAttachmentHttpApi({async send<T>(endpoint:AttachmentHttpEndpoint,input:unknown,life:ClientLifetime){
@@ -47,7 +47,7 @@ export function createVerificationClient(http:ProfileClientRequest,session:Clien
       const result=await http.request(endpoint.path,{method:"post",body:input,retryAuthentication:false},life);
       current(scope,life);return result as T;
     }},attachmentHttpRoutes(target,"client"));
-    return createAttachmentBrowser({...connection(scope,s,kind),locator:{target},api});
+    return createAttachmentBrowser({...connection(scope,s,kind,life),locator:{target},api});
   }
   function accept(raw:unknown,ref:ClientOperationReference,scope:ClientScope):ClientOperationResult {
     const r=Receipt.parse(raw);
@@ -57,28 +57,38 @@ export function createVerificationClient(http:ProfileClientRequest,session:Clien
   }
   const readReceipt:ClientAction["readReceipt"]=async(ref,scope,life)=>{
     current(scope,life);
-    if(ref.coreId!=="multimodal" || ref.routeId!==form || ref.actionId!=="submit-verification")throw new ClientError("denied");
+    if(ref.coreId!=="multimodal" || ref.routeId!==verificationForm || ref.actionId!=="submit-verification")throw new ClientError("denied");
     const r=Lookup.parse(await http.request(base+"/operations/"+Id.parse(ref.operationKey),{method:"get"},life));
     current(scope,life);
     return r.status==="recorded"?accept(r.receipt,ref,scope):{status:"unknown",reference:ref};
   };
   const submit:ClientAction={id:"submit-verification",label:text("确认提交给平台运营审核"),readReceipt,
-    async prepare(req,_values,scope,life) {
+    fields: [{ name: "documents", kind: "text", label: text("认证材料"), required: true }],
+    async prepare(req,values,scope,life) {
       const v=await person(req.params,scope,life);
+      if (!v.canSubmit) throw new ClientError("denied");
       if(req.actionBasis!==basis(v))throw new ClientError("stale");
+      // 上传定位可跨会话恢复。提交前仅采纳当前页面选入的原件，另一页更换文件须重新核对。
+      const chosen = Verification.shape.documents.parse(JSON.parse(values.documents || "[]"));
+      const kinds = requiredMaterials(v.kind);
+      if (chosen.length !== kinds.length || new Set(chosen.map(item => item.proof.sha256)).size !== kinds.length)
+        throw new ClientError("unavailable");
       const documents=[];
-      for(const kind of requiredMaterials(v.kind)) {
-        const browser=attachments(scope,Subject.parse(req.params),kind),original=await browser.pending();
+      for(const kind of kinds) {
+        const browser=attachments(scope,Subject.parse(req.params),kind,life),original=await browser.pending();
         if(!original)throw new ClientError("unavailable");
         const result=await browser.recover(original);
         if(result.status!=="completed" || !result.proof)throw new ClientError("unavailable");
+        const selected = chosen.find(item => item.kind === kind)?.proof;
+        if (!selected || selected.fileId !== result.proof.fileId || selected.version !== result.proof.version
+          || selected.sha256 !== result.proof.sha256) throw new ClientError("stale");
         documents.push({kind,fileId:result.proof.fileId});
       }
       current(scope,life);
       if(new Set(documents.map(d=>d.fileId)).size!==documents.length)throw new ClientError("unavailable");
       const cmd=Submit.parse({...req.params,operationId:crypto.randomUUID(),partyRevision:v.partyRevision,
         expectedRevision:v.latest?.revision??0,documents});
-      const reference=Object.freeze({operationKey:cmd.operationId,coreId:"multimodal",routeId:form,
+      const reference=Object.freeze({operationKey:cmd.operationId,coreId:"multimodal",routeId:verificationForm,
         actionId:"submit-verification",targetId:v.enterpriseId+"/"+v.partyId});
       let sent=false;
       return {reference,async execute(active) {
@@ -105,14 +115,22 @@ export function createVerificationClient(http:ProfileClientRequest,session:Clien
       status:v.latest?v.current?stateNames[v.latest.state]:"主体或任职已变化，需重新核验":"未提交",
       detail:[requiredMaterials(v.kind).map(k=>materialNames[k]).join("、"),v.current?v.latest?.message:null,
         v.fileReady===false?"尚未接入原件版本核验，仅可查进度":v.canSubmit && !connection?"当前入口未接入原件上传":null].filter(Boolean).join(" · "),
-      ...(v.canSubmit && connection?{destination:{routeId:form,params:{enterpriseId:v.enterpriseId,partyId:v.partyId}}}:{})}))})}];
-  if(connection)routes.push({id:form,label:text("提交认证材料"),actions:[submit],load:async(req,scope,life)=>{
+      ...(v.canSubmit && connection?{destination:{routeId:verificationForm,params:{enterpriseId:v.enterpriseId,partyId:v.partyId}}}:{})}))})}];
+  if(connection)routes.push({id:verificationForm,label:text("提交认证材料"),actions:[submit],load:async(req,scope,life)=>{
     const v=await person(req.params,scope,life);
+    // 原操作完成后宿主重读同一页。保留本人进度，同时撤去已不适用的提交动作。
+    if (!v.canSubmit) {
+      const status = v.current && v.latest ? stateNames[v.latest.state] : "当前不可提交";
+      return { title: v.customer + " · " + v.enterprise, availableActionIds: [], emptyText: "",
+        items: [{ id: "verification-progress", title: "查看货主认证进度", status, destination: { routeId: verificationHome } }] };
+    }
     return {title:v.customer+" · "+v.enterprise,description:"用途为核实货主身份和经办授权。请核对文件后提交，原件仅供获权平台运营审核员查阅。",
-      actionBasis:basis(v),items:requiredMaterials(v.kind).map(k=>({id:k,title:materialNames[k]})),emptyText:""};
+      availableActionIds:[submit.id],actionBasis:basis(v),items:requiredMaterials(v.kind).map(k=>({id:k,title:materialNames[k]})),emptyText:""};
   }});
-  return {routes,attachments,async materialInputs(params:unknown,scope:ClientScope,life:ClientLifetime) {
+  return {routes,attachments,async materialInputs(params:unknown,scope:ClientScope,life:ClientLifetime,expectedBasis?:string) {
     const s=Subject.parse(params),v=await person(s,scope,life);
-    return requiredMaterials(v.kind).map(kind=>({kind,label:materialNames[kind],browser:attachments(scope,s,kind)}));
+    if (!v.canSubmit) throw new ClientError("denied");
+    if (expectedBasis !== undefined && expectedBasis !== basis(v)) throw new ClientError("stale");
+    return requiredMaterials(v.kind).map(kind=>({kind,label:materialNames[kind],browser:attachments(scope,s,kind,life)}));
   }};
 }

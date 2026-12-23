@@ -37,6 +37,8 @@ export interface OrdersRepository {
   }>;
   shares(demandId: string): Promise<OrderRecordOf<"share">[]>;
   demandInquiries?(demandId: string): Promise<OrderRecordOf<"inquiry">[]>;
+  /** 只取当前已授权询价对应的原提交收据，派单、转派及补材料均不产生新发布。 */
+  demandSubmissions?(demandIds: readonly string[]): Promise<StoredOrdersReceipt[]>;
   inquiries(shareId: string): Promise<OrderRecordOf<"inquiry">[]>;
   latestQuote(inquiryId: string): Promise<OrderRecordOf<"quote"> | undefined>;
   /** 当前正式发出的报价；草稿及待审修订不替代它。时效由办理动作复核。 */

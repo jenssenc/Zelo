@@ -1,6 +1,6 @@
 /** 示例宿主只选择工单Core，公共实现通过正式出口复用；实际版本/来源由显式部署锁提供。 */
 import { CoreDeploymentLockSchema, coreDeploymentHostVersions, type CoreDeploymentLock, type CoreHttpContribution } from "@rental-os/core-contracts";
-import { createCoreDeployedCatalogue, createCoreTransactionCatalogues, type CoreDeploymentAvailability } from "@rental-os/core-host";
+import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeploymentAvailability } from "@rental-os/core-host";
 import { createPostgresCoreDeploymentObservation, type CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import {
@@ -47,7 +47,6 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
   if (selected?.coreData && (!isDeepStrictEqual(selected.coreData.data, manifest.data)
     || !isDeepStrictEqual(selected.coreData.migrationNames, manifest.data.migrations.map(m => corePrismaMigrationName(manifest.id, m.id)))))
     throw new Error("工单选装数据观察须完整对应已核包中的原迁移链");
-  let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
   const http = selected?.http ?? createTicketsHttpContribution();
   const corePlan = { coreId: manifest.id, ...(selected?.coreData ?? { data: manifest.data,
     migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(manifest.id, migration.id)),
@@ -66,14 +65,13 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
     return { read: (coreId?: string) => (coreId === undefined ? complete : business).read(coreId) };
   };
   const catalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
-    createCoreDeployedCatalogue({ lock, registrations: [...catalogue.registrations.values()],
-      http: [http], observations: observation(transaction) }));
+    bindCatalogue({ observations: observation(transaction) }));
   // 能力独立准入只需要平台、所选能力及其声明的Core数据前置。
   // 工单业务仍在自己的原事务参加者核完整工单数据，不在每次AI数据复核中重复扫描无依赖工单表。
   const capabilityCores = lock.dataCapabilities?.some(release => release.prerequisites.cores.some(core => core.coreId === manifest.id))
     ? [corePlan] : [];
   const capabilityCatalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
-    createCoreDeployedCatalogue({ lock, registrations: [...catalogue.registrations.values()], http: [http],
+    bindCatalogue({
       observations: createPostgresCoreDeploymentObservation({ database: transaction, platform: physicalPlan(platformPlan, transaction),
         cores: capabilityCores.map(plan => physicalPlan(plan, transaction)),
         dataCapabilities: selected?.data.map(plan => physicalPlan(plan, transaction)) ?? [] }) }));
@@ -91,15 +89,15 @@ export function composeTicketsApplication(database: PlatformDatabaseClient, inpu
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
   } });
   const observations = observation(database);
-  catalogue = createCoreDeployedCatalogue({ lock, registrations: [{ manifest, server: tickets.server }],
-    http: [http], observations });
+  const bindCatalogue = createCoreDeployedCatalogueFactory({ lock, registrations: [{ manifest, server: tickets.server }], http: [http] });
+  const catalogue = bindCatalogue({ observations });
   const { platformReference, ...options } = packageOptions;
   const sources = createTicketsCorePackageSources({ lock, storageDirectory: options.storageDirectory,
     platformReference, dataCapabilities: selected?.files, composeRuntimeSchema: selected?.composeRuntimeSchema, observe: () => observations.read(),
     observeInTransaction: transaction => observation(transaction).read() });
   return {
     tickets,
-    // 此处固定为createCoreDeployedCatalogue的数据库级观察，第二参数不参与它的数据检查；不构造业务主体。
+    // 此处仅作数据库级观察，第二参数不参与数据检查；不构造业务主体。
     requireCoreDataAvailable: (transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
       catalogueForTransaction(transaction).availability.requireAvailable(manifest.id, ""),
     requireDataCapabilityAvailable: (capabilityId: string, transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>

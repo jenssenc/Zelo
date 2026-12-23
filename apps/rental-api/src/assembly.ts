@@ -6,7 +6,7 @@ import type { ConfigService } from "@nestjs/config";
 import { isDeepStrictEqual } from "node:util";
 import * as shared from "@rental-os/shared";
 import { CoreDeploymentLockSchema, compareCoreReleaseVersions, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
-import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
+import { CoreAccessError, createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { createPostgresCoreDeploymentObservation, type CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
 import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
@@ -202,6 +202,23 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     }
   });
   const bound = additional.map(item => ({ item, value: item.bind({ database, users: rental.authSource,
+    // 与原目录共用配置实例，绑定期只传回调。请求时锁定本 Core 的配置，不能用目录缓存替代。
+    requireAgentRead: phasedData ? async (tx, reference, capability) => {
+      const denied = () => new ForbiddenException("当前助手、技能版本或成员授权已变化");
+      try {
+        const selected = await aiConfiguration.readMemberRestrictions(tx, { coreId: item.coreId,
+          presetId: reference.presetId, templateVersion: reference.templateVersion });
+        const matches = (value: { id: string; version: string }) => value.id === capability.id && value.version === capability.version;
+        const read = selected.capabilities.find(matches);
+        if (selected.configuration.revision !== reference.configurationRevision
+          || selected.configuration.templateDigest !== reference.templateDigest || selected.preset.conversationScene
+          || read?.effectLevel !== "read" || read.approvalPolicy !== "none" || !read.scopeKinds.includes("tenant")
+          || selected.limits.requireApprovalFor.some(matches)) throw denied();
+      } catch (error) {
+        if (error instanceof CoreAccessError) throw denied();
+        throw error;
+      }
+    } : undefined,
     resolveTransaction: (handle, scope) => {
       if (!bindings) throw new Error("Core绑定运行时尚未完成同宿主装配");
       return bindings.resolveTransaction(handle, scope);
@@ -218,7 +235,8 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
         ...(input.aiMode === 'enabled' && input.ai.aiContribution ? { ai: input.ai.aiContribution } : {}) };
       const selected = bound.find(({ item }) => item.coreId === manifest.id);
       if (!selected) throw new Error("所选Core缺少同实例服务绑定：" + manifest.id);
-      return { manifest: selected.item.manifest, server: selected.value.server };
+      return { manifest: selected.item.manifest, server: selected.value.server,
+        ...(phasedData && selected.value.ai ? { ai: selected.value.ai } : {}) };
     }),
     http: additional.map(item => item.http) });
   catalogue = bindCatalogue(source(database));

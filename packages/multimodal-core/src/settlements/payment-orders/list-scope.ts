@@ -3,13 +3,13 @@ import { type Sql } from "@prisma/client/runtime/library";
 import { multimodalSql as sql } from "../../postgres-sql";
 import { MultimodalError } from "../../contracts";
 import { SettlementReadScope } from "../list-scope/contracts";
+import { financialBusinessScope } from "../list-scope/postgres";
 
 export function allocationListPredicate(tenantId: string, enterpriseId: string, input: SettlementReadScope): Sql {
   const scope = SettlementReadScope.parse(input);
   if (scope.tenantId !== tenantId || scope.enterpriseId !== enterpriseId || scope.scope.kind === "enterprise" && scope.dataScope !== "all")
     throw new MultimodalError("denied", "受益分配查询范围与原仓储不符");
-  const businesses = scope.scope.kind === "businesses" ? JSON.stringify(scope.scope.businesses) : undefined;
-  const business = (value: Sql) => sql`jsonb_typeof(CAST(${value} AS JSONB))='object' AND ${businesses === undefined ? sql`1=1` : sql`((CAST(${businesses} AS JSONB) @> CAST(${value} AS JSONB)))`}`;
+  const { business } = financialBusinessScope(scope);
   const sameEnterprise = (row: Sql) => sql`${row}.tenant_id=${tenantId} AND ${row}.enterprise_id=${enterpriseId}`;
   const movement = (row: Sql) => sql`((${business(sql`(${row}.body #> '{business}')`)}) OR
     (jsonb_typeof((${row}.body #> '{business}'))='null' AND ${scope.allowUnboundMoney ? sql`1=1` : sql`1=0`}))`;

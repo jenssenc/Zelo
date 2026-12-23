@@ -20,11 +20,16 @@ export interface CorePermissionRegistrationParticipant {
   declarations(manifest: CoreManifest): readonly CorePermissionRegistrationDeclaration[];
 }
 
+type PermissionCreate = Pick<CorePermissionRegistrationDeclaration, "code" | "name" | "module" | "kind" | "description"> & { id: string };
+
 export interface CorePermissionRegistrationTransaction {
   permission: {
-    findMany(input: { where: { code: { in: string[] } } }): PromiseLike<Array<{ code: string; module: string; kind: string }>>;
+    findMany(input: { where: { code: { in: string[] } } }): PromiseLike<Array<{
+      code: string; module: string; kind: string; name?: string; description?: string | null;
+    }>>;
+    createMany?(input: { data: PermissionCreate[] }): PromiseLike<{ count: number }>;
     upsert(input: { where: { code: string };
-      create: { id: string; code: string; name: string; module: string; kind: "ACTION" | "BUTTON"; description?: string };
+      create: PermissionCreate;
       update: { name: string; module: string; description?: string } }): PromiseLike<unknown>;
   };
 }
@@ -49,7 +54,9 @@ export async function registerPlatformCorePermissions(transaction: CorePermissio
     const declared = new Set(manifest.permissions.map(permission => corePermissionCode(manifest.id, permission)));
     const references = new Set<string>();
     const participant = byCore.get(manifest.id);
-    const entries: readonly CorePermissionRegistrationDeclaration[] = participant ? participant.declarations(manifest)
+    // 固定参加者交付的元数据，避免查询现有目录期间写入范围或兼容模块发生变化。
+    const entries: readonly CorePermissionRegistrationDeclaration[] = participant
+      ? participant.declarations(manifest).map(item => ({ ...item, previousModules: item.previousModules?.slice() }))
       : manifest.permissions.map(permission => ({ permission, code: corePermissionCode(manifest.id, permission),
         name: permission.name, module: `core:${manifest.id}`, kind: "ACTION" }));
     for (const entry of entries) {
@@ -72,12 +79,22 @@ export async function registerPlatformCorePermissions(transaction: CorePermissio
       || previous.module !== item.module && !item.previousModules?.includes(previous.module)))
       throw new Error(`Core权限与原目录归属或类型冲突：${item.code}`);
   }
-  // 只更新本版仍声明的名称，不删除旧权限或RolePermission，历史角色和其他Core由各自更新负责。
+  // 新码整批插入。并发抢占必须使原事务失败，不能跳过冲突或覆盖尚未核对的归属。
+  const createMany = transaction.permission.createMany?.bind(transaction.permission);
+  const additions: PermissionCreate[] = [];
   for (const item of declarations) {
+    const previous = byCode.get(item.code);
+    if (previous && previous.name === item.name
+      && (item.description === undefined || previous.description === item.description)) continue;
     const description = item.description === undefined ? {} : { description: item.description };
-    await transaction.permission.upsert({ where: { code: item.code },
-      create: { id: randomUUID(), code: item.code, name: item.name, module: item.module, kind: item.kind, ...description },
-      update: { name: item.name, module: byCode.get(item.code)?.module ?? item.module, ...description } });
+    const create = { id: randomUUID(), code: item.code, name: item.name, module: item.module, kind: item.kind, ...description };
+    if (!previous && createMany) additions.push(create);
+    else await transaction.permission.upsert({ where: { code: item.code }, create,
+      update: { name: item.name, module: previous?.module ?? item.module, ...description } });
+  }
+  if (createMany && additions.length) {
+    const result = await createMany({ data: additions });
+    if (result.count !== additions.length) throw new Error("Core权限登记数量与新增声明不符");
   }
   return { cores: manifests.map(({ id, version }) => ({ id, version })), permissions: declarations.length };
 }

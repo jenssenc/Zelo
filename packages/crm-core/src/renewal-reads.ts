@@ -6,7 +6,41 @@ import type { CollaborationDefinition, CollaborationObjectParticipant } from "@r
 import type { PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { CollaborationMemberReads, type CollaborationMemberProjection } from "@rental-os/platform-server/collaboration";
 import { createCrmMemberCustomerReader, CRM_MEMBER_CUSTOMER_PROJECTION_V1 } from "./customer-collaboration";
-import { CrmIdSchema } from "./contracts";
+import { CrmError, CrmIdSchema, CrmRenewalQuerySchema, CrmRenewalReviewSchema, CrmRenewalSelectionSchema,
+  type CrmRenewalSelection } from "./contracts";
+
+type Observation = Awaited<ReturnType<CollaborationMemberReads<PlatformCoreTransaction>["readTargetOn"]>> & { hash: string };
+
+/** 先重读完整获权窗口，再缩到本人选择。旧摘要只检出变更，不能作为查询其他订单的凭据。 */
+export function selectCrmRenewalOrders(observation: Observation, input: CrmRenewalSelection) {
+  const selection = CrmRenewalSelectionSchema.parse(input);
+  const keys = new Set(selection.orders);
+  if (keys.size !== selection.orders.length || selection.from >= selection.until)
+    throw new CrmError("state_conflict", "请选择不同订单和有效的时间范围");
+  const sources = observation.sources.filter(source => keys.has(source.hash));
+  if (observation.hash !== selection.observationHash || sources.length !== keys.size || sources.some(source => {
+    const date = source.source.fields[selection.timeField];
+    return typeof date !== "string" || date < selection.from || date >= selection.until;
+  })) throw new CrmError("revision_conflict", "订单依据或范围已变化，请重新核对");
+  const selected = { target: observation.target, sources, mappingCoverage: observation.mappingCoverage };
+  return { ...selected, hash: requestFingerprint(selected) };
+}
+
+/** 只投影原订单的状态与时间。隐藏订单、映射管理字段和客户正文均不进入浏览器响应。 */
+export function projectCrmRenewalReview(observation: Observation, customerId: string, input: unknown) {
+  const { expectedRevision, selection } = CrmRenewalQuerySchema.parse(input);
+  const { reference } = observation.target;
+  if (reference.objectId !== customerId || reference.revision !== String(expectedRevision))
+    throw new CrmError("revision_conflict", "客户资料已变化，请重新读取客户");
+  const { sources } = selection ? selectCrmRenewalOrders(observation, selection) : observation;
+  return CrmRenewalReviewSchema.parse({ customerId, revision: expectedRevision, observedAt: new Date().toISOString(),
+    observationHash: observation.hash, mappingCoverage: observation.mappingCoverage,
+    orders: sources.map(({ source, mapping, hash }) => ({ hash, workspaceId: source.reference.container?.id,
+      orderId: source.reference.objectId, revision: source.reference.revision, mappingRevision: mapping.revision,
+      status: source.fields.status, startAt: source.fields.startAt, actualRentalStartAt: source.fields.actualRentalStartAt,
+      completedAt: source.fields.completedAt, endAt: source.fields.endAt, effectiveEndAt: source.fields.effectiveEndAt,
+      carrierRentalDueAt: source.fields.carrierRentalDueAt })) });
+}
 
 export function createCrmRenewalMappingReader<Tx extends PlatformCoreTransaction>(input: {
   customer: Parameters<typeof createCrmMemberCustomerReader<Tx>>[0];

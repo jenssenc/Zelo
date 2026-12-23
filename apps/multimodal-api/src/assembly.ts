@@ -13,7 +13,8 @@ import { createPublicCoreDependencies } from "@rental-os/platform-api/core-depen
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createMultimodalHttpContribution } from "@rental-os/multimodal-core";
-import { composeMultimodalPlatformHost, createMultimodalFileHost, type MultimodalServiceIdentityHost } from "@rental-os/multimodal-core/platform-host";
+import { PlatformOperationLogService } from "@rental-os/platform-server";
+import { composeMultimodalPlatformHost, createEnterpriseAccountHost, createMultimodalFileHost, type MultimodalServiceIdentityHost } from "@rental-os/multimodal-core/platform-host";
 import type { TenantIntegrationReadPort } from "@rental-os/platform-server/integration-store";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { TenantAppearanceProfileService } from "@rental-os/platform-server/tenant-appearance";
@@ -28,10 +29,15 @@ export interface MultimodalClientAiData extends CorePostgresDataPlan {
   assertSelectedClient(database: object): void;
 }
 
-/** L2/L3 分库宿主可注入的独立平台外观、文件与集成只读端口；缺省沿 L1 同事务兼容。 */
+type AccountSources = Parameters<typeof createEnterpriseAccountHost<PublicDatabaseTransaction>>[0];
+/** 分库宿主可注入独立的平台来源；缺省沿本地同一事务。 */
 export interface MultimodalHostPlatformPorts {
   websiteAppearanceIn?: (tx: PublicDatabaseTransaction, tenantId: string) => Promise<Awaited<ReturnType<TenantAppearanceProfileService["getBranding"]>>>;
   files?: ReturnType<typeof createMultimodalFileHost>;
+  accounts?: ReturnType<typeof createEnterpriseAccountHost>;
+  personnel?: AccountSources["personnel"];
+  invitations?: AccountSources["invitations"];
+  roleId?: AccountSources["roleId"];
   integrationReader?: TenantIntegrationReadPort<PublicDatabaseTransaction>;
 }
 
@@ -70,7 +76,19 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   const catalogueForTransaction = createCoreTransactionCatalogues((tx: PublicDatabaseTransaction) => bindCatalogue({ observations: observe(tx) }));
   const deploymentForTransaction = (tx: PublicDatabaseTransaction) => catalogueForTransaction(tx).availability;
   let automation: PlatformAutomationRuntime<PublicDatabaseTransaction> | undefined;
-  const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, serviceIdentityHttp,
+  // 管理权与 Core 使用权由同一宿主核定。Core 不接收公共表委托，也不按岗位名称猜测角色。
+  const accounts = platformPorts?.accounts ?? createEnterpriseAccountHost<PublicDatabaseTransaction>({
+    users: dependencies.users, audit: dependencies.audit, transaction: native => native as PublicDatabaseTransaction,
+    personnel: platformPorts?.personnel ?? (() => { throw new Error("未装配人员目录"); }),
+    invitations: platformPorts?.invitations ?? (() => { throw new Error("未装配人员邀请"); }),
+    roleId: (tenantId, role) => platformPorts?.roleId?.(tenantId, role),
+    management: () => application.management.management.service,
+    memberAssignment: query => application.management.reads.memberAssignment(query),
+    auditSiteIn: (tx, { tenantId, applicationNo, ...metadata }) => new PlatformOperationLogService(tx).record({
+      tenantId, action: "core.multimodal.changed", operator: "官网申请人", targetType: "portal_application",
+      targetId: applicationNo, metadata, requireSuccess: true })
+  });
+  const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, accounts, deploymentForTransaction, serviceIdentityHttp,
     websiteAppearanceIn: platformPorts?.websiteAppearanceIn ?? ((tx, tenantId) => new TenantAppearanceProfileService(tx).getBranding(tenantId)),
     ...(integrations ? {
       integrations: {
@@ -102,7 +120,8 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
     await current.availability.requireAvailable(manifest.id, "");
     await current.requireDataCapabilityAvailable(clientAi.capabilityId);
   } });
+  const application = composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction });
   return { multimodal, automation, clientAiData,
     clientHttp: composePlatformClientCoreHttpAccess<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }),
-    application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }) };
+    application };
 }

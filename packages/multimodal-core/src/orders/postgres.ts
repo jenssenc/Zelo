@@ -1,5 +1,6 @@
 /** 需求、询价、合同版本和唯一份额成交的原仓储；业务历史与原收据分开，全域操作号索引与收据同事务。 */
 import { empty, join, type Sql } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../postgres-errors";
 import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -13,7 +14,6 @@ import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 type Indexed = { id: string; kind: OrderRecordKind; revision: bigint | number; enterpriseId: string | null; requesterUserId: string; body: unknown };
 export interface OrdersOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; ordersResult: unknown }
 const columns = sql`c.id,c.kind,c.revision,c.enterprise_id AS "enterpriseId",c.requester_user_id AS "requesterUserId",v.body`;
-const duplicate = (error: unknown) => { const known = error as { code?: string; meta?: { code?: string } }; return known.code === "P2002" || known.code === "P2010" && known.meta?.code === "23505"; };
 export function decodeOrdersReceipt(tenantId: string, operationId: string, row: OrdersOperationRow): StoredOrdersReceipt | undefined {
   if (row.ordersResult === null) return undefined;
   const receipt = OrdersReceiptSchema.parse(row.ordersResult);
@@ -176,12 +176,31 @@ export class PostgresOrdersRepository implements OrdersRepository {
     const receipt = decodeOrdersReceipt(this.tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
+  async demandSubmissions(demandIds: readonly string[]) {
+    if (!demandIds.length) return [];
+    if (demandIds.length > 100) throw new MultimodalError("state_conflict", "一次仅核对一页原需求发布");
+    const rows = await this.tx.$queryRaw<Array<OrdersOperationRow & { operationId: string }>>(sql`SELECT "operation_id" AS "operationId",
+      "actor_id" AS "actorId", "fingerprint", "enterprise_id" AS "enterpriseId", "result", "orders_result" AS "ordersResult"
+      FROM "multimodal_operations" WHERE "tenant_id"=${this.tenantId} AND "enterprise_id" IS NULL
+        AND "orders_result" ->> 'action' = 'submit_demand' AND "orders_result" #>> '{records,0,id}' IN (${join([...demandIds])})
+      ORDER BY "operation_id" LIMIT 101`);
+    const seen = new Set<string>(), receipts: StoredOrdersReceipt[] = [];
+    for (const row of rows) {
+      await assertLegacyMultimodalOperation(this.tx, this.tenantId, row.operationId, row);
+      const receipt = decodeOrdersReceipt(this.tenantId, row.operationId, row), demand = receipt?.records[0];
+      if (!receipt || receipt.action !== "submit_demand" || demand?.kind !== "demand" || !demandIds.includes(demand.id) || seen.has(demand.id))
+        throw new MultimodalError("state_conflict", "需求与原提交收据不符或重复");
+      seen.add(demand.id);
+      receipts.push(receipt);
+    }
+    return receipts;
+  }
   async receiptForRecord(enterpriseId: string, action: "receive_inquiry" | "accept_quote", record: { kind: "order" | "quote"; id: string; revision: number }) {
     const rows = await this.tx.$queryRaw<Array<OrdersOperationRow & { operationId: string }>>(sql`SELECT operation_id AS "operationId",
       actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,orders_result AS "ordersResult"
       FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId}
         AND COALESCE((orders_result #>> '{action}'), jsonb_typeof((orders_result #> '{action}')))=${action}
-        AND ((orders_result #> '{records}') @> CAST(jsonb_build_object('kind', CAST(${record.kind} AS TEXT), 'id', CAST(${record.id} AS TEXT), 'revision', CAST(${record.revision} AS TEXT)) AS JSONB))
+        AND ((orders_result #> '{records}') @> CAST(${JSON.stringify([{ kind: record.kind, id: record.id, revision: record.revision }])} AS JSONB))
       LIMIT 2`);
     if (rows.length > 1) throw new MultimodalError("operation_conflict", "同一原对象修订存在多个受理或成交收据，不能择新覆盖");
     const row = rows[0]; if (!row) return undefined;

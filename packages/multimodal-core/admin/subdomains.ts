@@ -1,6 +1,10 @@
 /** 子域页面只静态聚合公开浏览器贡献；不加载服务端模块或建立第二套Shell与会话。 */
 import { enterpriseWorkspacePages } from "./enterprise-workspace";
 import { planEtaPages } from "./optimization/eta-pages";
+import { costPeriodPages } from "./settlements/cost-periods";
+import { containerUsagePages } from "./handovers/container-usage";
+import { deliveredUnpackingPages } from "./handovers/delivered-unpacking";
+import { enterpriseAccountPages } from "./enterprise-accounts";
 import { procurementReceivablePages } from "./settlements/procurement-receivables";
 import { additionalChargePages } from "./settlements/additional-charge-bases";
 import type { ComponentType } from "react";
@@ -29,6 +33,10 @@ import { quoteNegotiationEnterpriseAction, quoteNegotiationPages } from "./quote
 export const MULTIMODAL_SUBDOMAIN_ADMIN = [
   { id: "enterprise-workspace", createPages: enterpriseWorkspacePages },
   { id: "plan-eta", createPages: planEtaPages },
+  { id: "finance-cost-periods", createPages: costPeriodPages },
+  { id: "container-usage", createPages: containerUsagePages },
+  { id: "delivered-unpacking", createPages: deliveredUnpackingPages },
+  { id: "employee-applications", createPages: enterpriseAccountPages },
   { id: "finance-revenue-stage-approvals", createPages: revenueStageApprovalPages },
   { id: "quote-negotiation", createPages: quoteNegotiationPages, enterpriseActions: (enterpriseId: string) => [quoteNegotiationEnterpriseAction(enterpriseId)] },
   { id: "finance-refund-change-approvals", createPages: refundChangeApprovalPages },

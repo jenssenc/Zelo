@@ -8,6 +8,7 @@ import { RecordDetailLayout, RecordFacts, SearchField, type DataTableStatusTone 
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
 import { ChangeContainerSeal, ContainerAction, ContainerRecordSchema, OfferContainerGrant, UnpackContainer } from "../../../src/handovers/containers/contracts";
 import { WaybillRecordSchema } from "../../../src/waybills/contracts";
+import { containerUsageAction } from "../container-usage";
 import { columnRole, InlineControls, ShortCode, StatusPill, TabularText } from "../../list-ui";
 import { readRailwayTrackingCorrection, readRailwayTrackingResultOrigin } from "../../waybills/railway-tracking-correction";
 import { at, ContainerFeedback, dateField, destination, kinds, noteField, options, permit, ReferenceSelect, states, textField, useContainerNavigation, useContainerOperation } from "./shared";
@@ -98,6 +99,10 @@ function Detail() {
     return operation.execute(`/enterprises/${enterpriseId}/container-bindings/${recordId}/unpack`, UnpackContainer.parse({ ...values, ...base, seal: values.seal || null }));
   } });
   const disabled = blocked || editor.busy, actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "箱货工作台", slot: "navigation", to: destination("containers-enterprise", { enterpriseId }) }];
+  if (record?.kind === "container" && record.value.enterpriseId === enterpriseId) {
+    const usage = containerUsageAction(enterpriseId, record.value.id);
+    if (usage.kind === "navigate") actions.push({ ...usage, disabled: disabled || editor.dirty });
+  }
   if (writable && active && !operation.unknown && !operation.receipt && record?.kind === "container" && record.value.enterpriseId === enterpriseId && record.value.state !== "retired") actions.push({ id: "edit", kind: "navigate", label: "修改箱档案", disabled: disabled || editor.dirty, permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId, mode: "container" }) });
   if (action && !operation.unknown && !operation.receipt) actions.push({ id: "clear", kind: "command", label: "取消本次操作", disabled: editor.busy || operation.busy,
     confirmation: editor.dirty ? "放弃本次未保存的输入？" : undefined, execute: async () => { setAction(undefined); setActionRevision(undefined); form.resetFields(); editor.markClean(); } });

@@ -85,6 +85,31 @@ function factBridge(platform, hook = () => {}) {
     },
   }; return bridge;
 }
+test("组织与账号经租户绑定的窄投影读取，越界和空批次在查询前拒绝", async () => {
+  const queries = [];
+  const platform = {async $queryRaw(query) {
+    queries.push(query);
+    return [{tenantId: "t1", id: "user1", createdAt: new Date("2026-12-19T18:30:00.000Z")}];
+  }};
+  const database = withMultimodalPlatformFacts(coreDatabase(), () => ({
+    targetVersion: "multimodal-0.2.1", tenantId: "t1", bridge: factBridge(platform)
+  }));
+  const read = (fact, parameters) => database.$transaction(tx => readMultimodalPlatformFact(tx, fact, parameters));
+  const customers = await read("accounts.customers_by_ids", ["t1", ["user1"]]);
+  assert.ok(customers[0].createdAt instanceof Date);
+  await read("accounts.staff_by_ids", ["t1", ["user1"]]);
+  await read("accounts.staff_match", ["t1", "org1", "account", "办理人"]);
+  await read("accounts.organization", ["t1", "org1"]);
+  assert.equal(queries.length, 8);
+  for (const query of queries) {
+    assert.equal(query.values[0], "t1");
+    assert.doesNotMatch(query.text, /passwordHash|SELECT \*/i);
+  }
+  await assert.rejects(read("accounts.organization", ["t2", "org1"]), /不可用/);
+  await assert.rejects(read("accounts.staff_by_ids", ["t1", []]), /不可用/);
+  await assert.rejects(read("accounts.customers_by_ids", ["t1", Array(101).fill("user1")]), /不可用/);
+  assert.equal(queries.length, 8);
+});
 function coreDatabase() {
   const core = { $queryRaw: async () => { throw new Error("不得在 Core 库查询公共表"); }, $executeRaw: async () => { throw new Error("不得在 Core 库写公共表"); } };
   return { ...core, $transaction: async work => work(core) };

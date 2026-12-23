@@ -50,8 +50,13 @@ export function createCarrierLogisticsSources<Native extends CarrierSourceNative
   };
   const fieldsIn = (connection: CarrierConnection, scope: CoreServiceOperationScope) => {
     if (!["carrier.query", "carrier.original", "carrier.logistics.original", "carrier.logistics.outbound"].includes(scope.operation)) return unavailable("本阶段只读领域能力");
-    const caps = ["carrier.logistics.original", "carrier.logistics.outbound"].includes(scope.operation) ? connection.capabilities.filter(cap => cap.operation === "logistics.result.read") : connection.capabilities;
-    const fields = new Set([...(scope.operation === "carrier.original" ? ["result"] : []), ...caps.flatMap(cap => registry.has(capabilityKey(cap)) ? cap.fields : [])]);
+    const original = scope.operation === "carrier.logistics.original" || scope.operation === "carrier.logistics.outbound";
+    const caps = connection.capabilities.filter(cap => cap.kind === "query" && (cap.operation === "logistics.result.read") === original);
+    const fields = new Set(caps.flatMap(cap => {
+      const registered = registry.get(capabilityKey(cap))?.capability;
+      return registered && registered.domain === cap.domain ? cap.fields.filter(field => registered.fields.includes(field)) : [];
+    }));
+    if (scope.operation === "carrier.original") fields.add("result");
     if (scope.fields.some(field => !fields.has(field))) return fail("denied", "服务身份字段超出已登记原能力");
     if (scope.operation === "carrier.logistics.original" && !scope.fields.includes("result")) return fail("denied", "原结果授权必须保留result语义");
     if (scope.operation === "carrier.logistics.outbound" && (scope.fields.length !== 1 || scope.fields[0] !== "result")) return fail("denied", "出站结果只发布result投影");
@@ -96,7 +101,8 @@ export function createCarrierLogisticsSources<Native extends CarrierSourceNative
       for (const cap of connection.capabilities) {
         const registered = registry.get(capabilityKey(cap));
         if (!registered || cap.kind !== "query" || cap.domain !== registered.capability.domain || cap.fields.some(field => !registered.capability.fields.includes(field))) return unavailable("此原领域能力");
-        if (!scopes.some(scope => !("source" in scope) && coversConnection(scope, connection.id, "carrier.query", cap.fields))) return fail("denied", "原服务身份未授权准确字段");
+        const operation = cap.operation === "logistics.result.read" ? "carrier.logistics.original" : "carrier.query";
+        if (!scopes.some(scope => !("source" in scope) && coversConnection(scope, connection.id, operation, cap.fields))) return fail("denied", "原服务身份未授权准确字段");
       }
       await selectedIn(context, connection);
     },

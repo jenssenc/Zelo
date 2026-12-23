@@ -14,6 +14,7 @@ import { CancelInsurancePolicy, VerifyInsurancePolicy } from "../../src/exceptio
 import { InsuranceEditor } from "./insurance";
 import { OfferTransportClaim, RegisterClaimDecision } from "../../src/exceptions/claim-contracts";
 import { ClaimEditor, ClaimFinancePanel } from "./claims";
+import { deliveredUnpackingAdminActions } from "../handovers/delivered-unpacking";
 import { claimAccountingAction } from "../settlements/claim-accounting";
 import { CloseEmergency, RegisterEmergencyDecision } from "../../src/exceptions/emergency-contracts";
 import { EmergencyEditor } from "./emergency";
@@ -205,6 +206,11 @@ function Detail() {
   } });
   const disabled = unavailable || editor.busy, back = value ? destination("exceptions-order", { enterpriseId, orderId: value.orderId, side: owner ? "owner" : "supplier" }) : destination("exceptions-enterprise", { enterpriseId });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "签收与异常", slot: "navigation", to: back }];
+  if (record?.kind === "delivery" && can("handovers:read") && !query.error && !query.isPlaceholderData) {
+    for (const item of deliveredUnpackingAdminActions(enterpriseId, record.value)) {
+      if (item.kind === "navigate") actions.push({ ...item, disabled: disabled || editor.dirty || attachmentActivity.busy || attachmentActivity.dirty });
+    }
+  }
   if (returnOrderId && returnWork.data?.pendingUncollectedReturnDispositionIds?.includes(recordId)
     && !returnWork.error && !returnWork.isFetching && can("exceptions:manage") && can("orders:read"))
     actions.push({ id: "return-closeout", kind: "navigate", label: "准备终止本批未履行交付", permissions: [...permit("exceptions:manage"), ...permit("orders:read")],

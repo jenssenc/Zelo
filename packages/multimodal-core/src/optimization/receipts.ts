@@ -1,4 +1,4 @@
-/** 中心按原optimization_result列分派此闭合联合，再回各服务作当前复权。 */
+/** 按优化收据正文分派此闭合联合，再回各服务作当前复权。 */
 import { z } from "zod";
 import { OptimizationReceiptSchema } from "./contracts";
 import { PolicyReceiptSchema } from "./policy-contracts";

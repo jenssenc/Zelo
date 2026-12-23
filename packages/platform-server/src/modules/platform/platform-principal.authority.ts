@@ -112,27 +112,26 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
     };
     validTime();
     const tenantIds = [...new Set([principal.tenantId, tenantId])].sort();
+    const requireTenant = (id: string, rawStatus: string | undefined) => {
+      const status = rawStatus?.toLowerCase();
+      if (status === "active") return;
+      if (id !== principal.tenantId && !enabling && (status === "frozen" || status === "disabled")) return;
+      throw new ForbiddenException("当前管理租户已不可用");
+    };
     if (hasBatchSql && tenantIds.length > 1) {
       const rows = await locked<Array<{ id: string; status: string }>>(
         taggedInQuery('SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" IN (', tenantIds.length, ') ORDER BY "id" FOR UPDATE'),
         ...tenantIds,
       );
-      if (rows.length !== tenantIds.length || rows.some((row, idx) => {
-        const status = row.status.toLowerCase();
-        return row.id !== tenantIds[idx] || !["active", "frozen", "disabled"].includes(status)
-          || (row.id === principal.tenantId || enabling) && status !== "active";
-      })) {
-        throw new ForbiddenException("当前管理租户已不可用");
-      }
+      // 按数据库排序加锁，按原 ID 核对。ICU 排序与 JavaScript 的字符串顺序可能不同。
+      if (rows.length !== tenantIds.length) throw new ForbiddenException("当前管理租户已不可用");
+      const statuses = new Map(rows.map(row => [row.id, row.status]));
+      for (const id of tenantIds) requireTenant(id, statuses.get(id));
     } else {
       for (const id of tenantIds) {
         const rows = await locked<Array<{ id: string; status: string }>>`
           SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${id} FOR UPDATE`;
-        // raw SQL返回PostgreSQL @map枚举值，不能按Prisma客户端大写枚举判断或默认active。
-        const status = rows.length === 1 ? rows[0].status.toLowerCase() : "";
-        if (rows.length !== 1 || !["active", "frozen", "disabled"].includes(status)
-          || (id === principal.tenantId || enabling) && status !== "active")
-          throw new ForbiddenException("当前管理租户已不可用");
+        requireTenant(id, rows.length === 1 ? rows[0].status : undefined);
       }
     }
     const targets = [{ tenantId: principal.tenantId, userId: principal.subjectId },
@@ -178,10 +177,8 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
         permissions.forEach(row => permissionIds.add(row.permissionId));
       }
     }
-    if (shared && this.audience === "operator") await lockPlatformPermissionRowsForRead(permissionIds,
-      (query, ...values) => transaction.$queryRaw(query, ...values));
-    else if (hasBatchSql) await lockPlatformPermissionRows(permissionIds,
-      (query, ...values) => transaction.$queryRaw(query, ...values), false);
+    if (hasBatchSql || (shared && this.audience === "operator")) await lockPlatformPermissionRows(permissionIds,
+      (query, ...values) => transaction.$queryRaw(query, ...values), shared);
     else for (const id of [...permissionIds].sort()) await locked`SELECT "id" FROM "Permission" WHERE "id" = ${id} FOR UPDATE`;
     const read = async () => {
       validTime();
@@ -220,7 +217,8 @@ export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = Pla
 /** 显式公共客户会话在调用方原事务复权；不授Core、客户组织或对象权限。 */
 export class PlatformClientPrincipalAuthority<Tx extends PlatformAuthTransaction = PlatformAuthTransaction>
   extends TenantSessionPrincipalAuthority<Tx, "client"> {
-  constructor(users: { findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined> }, clock: () => number = Date.now) {
-    super("client", users, clock);
+  constructor(users: { findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined> }, clock: () => number = Date.now,
+    currentIdentity?: ConstructorParameters<typeof TenantSessionPrincipalAuthority<Tx, "client">>[3]) {
+    super("client", users, clock, currentIdentity);
   }
 }

@@ -8,7 +8,25 @@ import { decodeIndependentProcurementReceivableReceipt, type ProcurementReceivab
 import { empty, type Sql } from "@prisma/client/runtime/library";
 import { multimodalSql as sql } from "./postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex } from "./operation-index";
+import type { CoreBusinessAuditInput } from "@rental-os/platform-core-host";
+import { createCostPeriodRepository } from "./settlements/cost-periods/operations";
+import { policyInterventionAuditProjection } from "./optimization/policy-intervention-postgres";
+import { PostgresOptimizationRepository } from "./optimization/postgres";
+import { optimizationAuditProjection } from "./optimization/ports";
+import { PostgresRouteSearchRepository } from "./optimization/route-postgres";
+import { routeSearchAuditProjection } from "./optimization/route-ports";
+import { PostgresRoutePreferenceRepository } from "./optimization/route-preference-postgres";
+import { routePreferenceAuditProjection } from "./optimization/route-preference-ports";
+import { PostgresRoutePlanRepository } from "./optimization/route-plan-postgres";
+import { routePlanAuditProjection } from "./optimization/route-plan-ports";
+import { PostgresCapacityForecastRepository } from "./optimization/forecast-postgres";
+import { forecastAuditProjection } from "./optimization/forecast-ports";
+import { PostgresForecastOriginalRepository } from "./optimization/forecast-source-postgres";
+import { PostgresCarrierPolicyRepository } from "./optimization/policy-postgres";
+import { policyAuditProjection } from "./optimization/policy-ports";
+import { PostgresContainerUsageRepository } from "./handovers/container-usage/postgres";
+import { PostgresDeliveredUnpackingRepository } from "./handovers/delivered-unpacking/postgres";
+import { decodeMultimodalOperationIndex, findMultimodalOperationIndex, saveMultimodalOperationIndex } from "./operation-index";
 import { decodeCarrierConnectionScopeReceipt, type CarrierConnectionScopeReceiptRow } from "./subdomains/carrier-connection-scopes-receipts";
 import { decodeIndependentInvoiceRequestSplitReceipt, type InvoiceRequestSplitReceiptRow } from "./invoices/request-splits/operations";
 import { PostgresInvoiceRequestSplitRepository } from "./invoices/request-splits/postgres";
@@ -121,6 +139,16 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
   readonly refundChangeApprovals: RefundChangeApprovalRepository;
   readonly revenueStageApprovals: RevenueStageApprovalRepository;
   readonly quoteNegotiations: PostgresQuoteNegotiationRepository;
+  readonly optimization: PostgresOptimizationRepository;
+  readonly routeSearches: PostgresRouteSearchRepository;
+  readonly routePreferences: PostgresRoutePreferenceRepository;
+  readonly routePlans: PostgresRoutePlanRepository;
+  readonly capacityForecasts: PostgresCapacityForecastRepository;
+  readonly forecastOriginals: PostgresForecastOriginalRepository;
+  readonly carrierPolicies: PostgresCarrierPolicyRepository;
+  readonly containerUsage: PostgresContainerUsageRepository;
+  readonly deliveredUnpacking: PostgresDeliveredUnpackingRepository;
+  readonly costPeriods: ReturnType<typeof createCostPeriodRepository>;
   readonly planEtas: PostgresPlanEtaRepository;
   readonly transportEventDrafts: PostgresTransportEventDraftRepository;
   readonly refundApplications: PostgresRefundApplicationRepository;
@@ -146,8 +174,45 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
   readonly containers: PostgresContainersRepository;
   readonly transportImpacts: ReturnType<typeof createWaybillSafetyImpacts>;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string,
-    private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>, appendPublishing?: (event: PublishingEvent) => Promise<void>) {
+    private readonly audit: (receipt: StoredOperationReceipt) => Promise<void>, private readonly writable: boolean, append?: (event: CommunicationEvent) => Promise<void>, appendPublishing?: (event: PublishingEvent) => Promise<void>,
+    actor?: { id: string; audit(event: CoreBusinessAuditInput): Promise<void> }) {
     repositoryNatives.set(this, tx);
+    const enterprise = (id: string) => this.find(id);
+    const index = { find: findMultimodalOperationIndex, save: saveMultimodalOperationIndex };
+    const record = (event: CoreBusinessAuditInput) => {
+      if (!writable || !actor || actor.id !== event.userId || event.tenantId !== tenantId || event.coreId !== "multimodal")
+        throw new MultimodalError("denied", "本次业务收据缺少原事务的主体或审计");
+      return actor.audit(event);
+    };
+    this.optimization = new PostgresOptimizationRepository(tx, tenantId, writable, { enterprise,
+      audit: value => record(optimizationAuditProjection(value)) });
+    this.routeSearches = new PostgresRouteSearchRepository(tx, tenantId, writable, { enterprise,
+      audit: value => record({ ...routeSearchAuditProjection(value), state: value.action }) });
+    this.routePreferences = new PostgresRoutePreferenceRepository(tx, tenantId, writable, { enterprise,
+      audit: value => record({ ...routePreferenceAuditProjection(value), state: value.action }) });
+    this.routePlans = new PostgresRoutePlanRepository(tx, tenantId, writable, { enterprise,
+      audit: value => record({ ...routePlanAuditProjection(value), state: value.action }) });
+    this.capacityForecasts = new PostgresCapacityForecastRepository(tx, tenantId, writable, { enterprise,
+      audit: value => record(forecastAuditProjection(value)) });
+    this.forecastOriginals = new PostgresForecastOriginalRepository(tx, tenantId);
+    this.carrierPolicies = new PostgresCarrierPolicyRepository(tx, tenantId, writable, { enterprise,
+      audit: value => record(policyAuditProjection(value)),
+      auditIntervention: value => record(policyInterventionAuditProjection(value)),
+      auditUsage: value => {
+        if (!actor) throw new MultimodalError("denied", "政策计量缺少原操作主体");
+        return record({ coreId: "multimodal", tenantId: value.tenantId, userId: actor.id, operationId: value.operationId,
+          fingerprint: value.inputHash, targetType: "multimodal-policy-usage", targetId: value.id, revision: value.revision, state: value.state });
+      }
+    });
+    this.containerUsage = new PostgresContainerUsageRepository(tx, tenantId, writable, { index, enterprise,
+      audit: value => record({ coreId: "multimodal", tenantId: value.tenantId, userId: value.actorId, operationId: value.operationId,
+        fingerprint: value.fingerprint, targetType: "multimodal-container-usage", targetId: value.record.id, revision: value.record.version, state: value.action }) });
+    this.deliveredUnpacking = new PostgresDeliveredUnpackingRepository(tx, tenantId, writable, { index,
+      audit: value => record({ coreId: "multimodal", tenantId: value.tenantId, userId: value.actorId, operationId: value.operationId,
+        fingerprint: value.fingerprint, targetType: "multimodal-delivered-unpacking", targetId: value.record.id, revision: value.record.version, state: value.action }) });
+    this.costPeriods = createCostPeriodRepository(tx, tenantId, writable, receipt => record({ coreId: "multimodal", tenantId: receipt.tenantId,
+      userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, targetType: "multimodal-cost-period",
+      targetId: receipt.value.id, revision: receipt.value.revision, state: "approved" }));
     this.carriers = new PostgresCarrierRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit,
       async assertDomainReceipt() { throw new MultimodalError("state_conflict", "当前尚未登记服务主体的领域写入参加者"); } });
     this.paymentIntegrations = new PostgresPaymentIntegrationRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
@@ -611,8 +676,9 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
 }
 /** 原宿主同事务读取器及事件下游使用同一仓储；未给审计的只读仓储不能保存原收据。 */
 export function createPostgresMultimodalRepository(tx: MultimodalSqlTransaction, tenantId: string, writable = false,
-  original: { audit?(receipt: StoredOperationReceipt): Promise<void>; append?(event: CommunicationEvent): Promise<void>; appendPublishing?(event: PublishingEvent): Promise<void> } = {}) {
-  return new PostgresEnterpriseRepository(tx, tenantId, original.audit ?? (async () => { throw new Error("原审计参加者未装配"); }), writable, original.append, original.appendPublishing);
+  original: { actor?: { id: string; audit(event: CoreBusinessAuditInput): Promise<void> };
+    audit?(receipt: StoredOperationReceipt): Promise<void>; append?(event: CommunicationEvent): Promise<void>; appendPublishing?(event: PublishingEvent): Promise<void> } = {}) {
+  return new PostgresEnterpriseRepository(tx, tenantId, original.audit ?? (async () => { throw new Error("原审计参加者未装配"); }), writable, original.append, original.appendPublishing, original.actor);
 }
 /** 原主体已锁定Tenant后使用；服务身份参加者加入同一Native，不另开事务或升级只读仓储。 */
 export async function lockMultimodalTenant(tx: MultimodalSqlTransaction, tenantId: string, write: boolean): Promise<void> {
@@ -628,6 +694,7 @@ export async function lockMultimodalTenant(tx: MultimodalSqlTransaction, tenantI
 export function createPostgresMultimodalExecution<Tx extends MultimodalSqlTransaction>(database: MultimodalSqlClient<Tx>, authority: {
   authorize(tx: Tx, request: ExecutionRequest): Promise<MultimodalAccess & { revalidate(): Promise<void> }>;
   audit(tx: Tx, receipt: StoredOperationReceipt): Promise<void>;
+  auditBusiness?(tx: Tx, event: CoreBusinessAuditInput): Promise<void>;
   event?(tx: Tx, event: CommunicationEvent): Promise<void>;
   publishingEvent?(tx: Tx, event: PublishingEvent): Promise<void>;
 }): MultimodalExecution {
@@ -637,6 +704,7 @@ export function createPostgresMultimodalExecution<Tx extends MultimodalSqlTransa
       throw new MultimodalError("denied", "原认证主体与同事务业务范围不一致");
     await lockMultimodalTenant(tx, access.tenantId, Boolean(request.write));
     const repository = createPostgresMultimodalRepository(tx, access.tenantId, Boolean(request.write), { audit: receipt => authority.audit(tx, receipt),
+      ...(authority.auditBusiness ? { actor: { id: access.userId, audit: event => authority.auditBusiness!(tx, event) } } : {}),
       ...(authority.event ? { append: event => authority.event!(tx, event) } : {}),
       ...(authority.publishingEvent ? { appendPublishing: event => authority.publishingEvent!(tx, event) } : {}) });
     const current = { ...access, principal: request.principal };

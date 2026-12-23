@@ -12,6 +12,7 @@ import {
   type CoreOpenApiContribution, type CoreServerContribution
 } from "@rental-os/core-contracts";
 import type { CoreTransaction, CoreScopeReference } from "@rental-os/core-contracts";
+import type { CoreAiCapabilityReference, CoreAiContribution, CoreAiConversationBinding } from "@rental-os/core-contracts/ai";
 import { CORE_ARCHIVE_LIMITS, matchesInstalledCoreArchive } from "@rental-os/core-contracts/archive";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
@@ -34,10 +35,15 @@ export interface RentalHostCoreContext {
   resolveTransaction(transaction: CoreTransaction, scope: CoreScopeReference): RentalDatabaseTransaction;
   /** 复用当前业务事务观察部署，避免持锁后另取根连接等待同一锁。 */
   readonly deploymentForTransaction?: (transaction: RentalDatabaseTransaction) => CoreDeploymentAvailability;
+  /** 仅公共 AI 组合。本人在原事务内复核已分配的只读技能，不能用来准入会话或执行写入。 */
+  readonly requireAgentRead?: (transaction: RentalDatabaseTransaction,
+    reference: Pick<CoreAiConversationBinding, "presetId" | "templateVersion" | "templateDigest" | "configurationRevision">,
+    capability: CoreAiCapabilityReference) => Promise<void>;
 }
 
 export interface RentalHostCoreBinding<Binding = unknown> {
   readonly server: CoreServerContribution;
+  readonly ai?: CoreAiContribution;
   readonly binding: Binding;
   /** 保留正式宿主合同的类型；本期租户级组合明确拒绝此接点。 */
   readonly authorizeContainer?: PlatformCoreApplicationInput<RentalDatabaseTransaction>["authorizeContainer"];
@@ -198,12 +204,13 @@ export function prepareRentalAdditionalCores<Binding = unknown>(
         const result = bind(Object.freeze({ database: context.database, users: context.users, audit: context.audit,
           term: context.term, deployment: context.deployment,
           resolveTransaction: context.resolveTransaction,
-          deploymentForTransaction: context.deploymentForTransaction }));
+          deploymentForTransaction: context.deploymentForTransaction, requireAgentRead: context.requireAgentRead }));
         if (!result || !Object.hasOwn(result, "binding") || result.binding == null || result.authorizeContainer !== undefined)
           throw new Error("额外租户 Core 须返回实际 binding，不能提供容器授权或替代 Rental 图");
-        const registered = registerCoreServers([{ manifest, server: result.server }], host);
+        const ai = context.requireAgentRead ? result.ai : undefined;
+        const registered = registerCoreServers([{ manifest, server: result.server, ai }], host);
         if (!registered.ok) throw new Error(registered.issues.map(issue => `${issue.coreId}:${issue.field} ${issue.message}`).join("\n"));
-        return Object.freeze({ server: result.server, binding: result.binding });
+        return Object.freeze({ server: result.server, binding: result.binding, ...(ai ? { ai } : {}) });
       }
     });
   });

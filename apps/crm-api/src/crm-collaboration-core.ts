@@ -8,12 +8,15 @@ import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import type { RentalHostCoreContext, RentalHostCoreSetup } from "@rental-os/rental-api/additional-cores";
 import type { CrmPlatformHost } from "@rental-os/crm-core/platform-host";
+import type { CrmHttpApplication } from "@rental-os/crm-core/nest";
+import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { createCrmServiceCollaboration } from "@rental-os/crm-core/collaboration";
 import type { CrmBinding, CrmHttpFactory, PrepareCrmHost } from "./crm-host-selection";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
 class BoundCrmHost implements CrmBinding {
   readonly coreId = "crm";
+  renewalReview?: CrmHttpApplication["renewalReview"];
   constructor(readonly host: CrmPlatformHost<Tx>) {}
 }
 
@@ -29,6 +32,9 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
   let connection: ReturnType<typeof createCrmServiceCollaboration<Tx>> | undefined;
   let bound: BoundCrmHost | undefined;
   let memberContext: RentalHostCoreContext | undefined;
+  let agent: typeof import("@rental-os/crm-core/ai") | undefined;
+  type Review = NonNullable<CrmHttpApplication["renewalReview"]>;
+  let reviewOn: ((tx: Tx, ...request: Parameters<Review>) => ReturnType<Review>) | undefined;
   const timeline = () => {
     if (!connection) throw new Error("CRM原协作尚未完成静态装配");
     return connection.timelineParticipants;
@@ -39,13 +45,27 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
     bind(context) {
       if (bound || !handoff) throw new Error("CRM业务绑定须使用唯一协作实例和原事件交接");
       const host = adapter.composeCrmPlatformHost<Tx>({ ...context, platformData: createCrmPlatformData<Tx>(), automationManifest: fixed.manifest,
+        async verifyRenewalOn(tx, principal, customerId, check) {
+          if (!reviewOn) throw new core.CrmError("denied", "当前宿主未装配续租依据核对");
+          try { await reviewOn(tx, principal, customerId, check); }
+          catch (error) {
+            // 这里仍在原事务的写入前。只将权威明确拒绝映射为 CRM 确定拒绝，超时仍须核原键。
+            if (error instanceof ForbiddenException || error instanceof NotFoundException)
+              throw new core.CrmError("denied", "原客户、订单或助手当前不可用，请重新核对");
+            throw error;
+          }
+        },
         automationHandoff: handoff, timelineParticipants: {
         confirmSource: (...args) => timeline().confirmSource(...args), confirmFollowUp: (...args) => timeline().confirmFollowUp(...args),
         observeSource: (...args) => timeline().observeSource(...args), committed: (...args) => timeline().committed(...args)
       } });
       memberContext = context;
       bound = new BoundCrmHost(host);
-      return { server: host.server, binding: bound };
+      if (context.requireAgentRead && fixed.manifest.entries.ai && typeof collaboration.projectCrmRenewalReview === "function"
+        && rentalCollaboration.RENTAL_MEMBER_ORDER_PROJECTION_V1) {
+        agent = require("@rental-os/crm-core/ai") as typeof import("@rental-os/crm-core/ai");
+      }
+      return { server: host.server, binding: bound, ai: agent?.createCrmRenewalContribution(fixed.manifest) };
     }
   };
   return { setup,
@@ -75,6 +95,26 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
         },
         revalidateOn: mapping.revalidateOn
       };
+      if (renewalReads && typeof collaboration.projectCrmRenewalReview === "function") {
+        const requireRead = memberContext?.requireAgentRead, selectedAgent = agent;
+        const principals = bound.host.principals;
+        const review: NonNullable<typeof reviewOn> = async (tx, principal, customerId, query) => {
+          if (principal.audience !== "operator") throw new ForbiddenException("当前主体无法读取续租依据");
+          const member = { ...principal, audience: principal.audience };
+          let lease;
+          if (query.configuration) {
+            if (!requireRead || !selectedAgent || query.configuration.templateVersion !== core.CRM_RENEWAL_PRESET.templateVersion)
+              throw new core.CrmError("denied", "当前宿主未装配对应的续租核对技能");
+            lease = await selectedAgent.authorizeCrmAgent(principals, tx, member);
+            await requireRead(tx, { ...query.configuration, presetId: core.CRM_RENEWAL_PRESET.presetId }, core.CRM_RENEWAL_READ);
+          }
+          const observation = await renewalReads.readOn(tx, member, customerId);
+          await lease?.revalidate();
+          return collaboration.projectCrmRenewalReview(observation, customerId, query);
+        };
+        reviewOn = review;
+        bound.renewalReview = (...args) => input.database.$transaction(tx => review(tx, ...args), { isolationLevel: "ReadCommitted" });
+      }
       const { automation, outreachAutomation, segmentAutomation } = bound.host;
       const jobs = automation && outreachAutomation && segmentAutomation ? {
         participants: [automation.cores, outreachAutomation.cores, segmentAutomation.cores],
@@ -90,7 +130,7 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
       return CrmHttpModule.registerFactory({ ...options, useFactory: (host: Host) => {
         const binding = options.useFactory(host);
         if (!(binding instanceof BoundCrmHost)) throw new Error("CRM HTTP缺少由同一适配器创建的原绑定");
-        return binding.host;
+        return binding.renewalReview ? { ...binding.host, renewalReview: binding.renewalReview } : binding.host;
       } });
     }
   };

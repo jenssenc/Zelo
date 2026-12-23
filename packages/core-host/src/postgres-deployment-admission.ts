@@ -59,8 +59,8 @@ function parseReceipt(value: unknown, coreId: string, actor: CorePrincipal, oper
   return { actor: { ...actor }, fingerprint, result };
 }
 function duplicate(error: unknown): boolean {
-  return object(error) && (error.code === "P2002" || error.code === "23505" || error.code === "ER_DUP_ENTRY" || error.code === 1062
-    || error.code === "P2010" && object(error.meta) && (error.meta.code === "23505" || error.meta.code === "1062" || error.meta.code === 1062));
+  return object(error) && (error.code === "P2002" || error.code === "23505"
+    || error.code === "P2010" && object(error.meta) && error.meta.code === "23505");
 }
 
 /** tx 必须为调用方业务原事务；这里不锁平台父 Tenant，也不另开只读事务。 */

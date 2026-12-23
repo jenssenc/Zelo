@@ -56,7 +56,7 @@
 | HTTP和资料 | [准入与OpenAPI组合](src/platform-core-http.ts)、[业务粗准入](src/platform-core-http-access.ts)、[Controller](src/core-management.controller.ts)；政策/字段沿唯一合同，具体对象和提交点仍由所属Core核验 |
 | Core包管理 | [公共装配](src/core-package-assembly.ts)、[提交意图审计](src/core-package-audit.ts)、[接口资料](src/core-packages/openapi.ts)供给发现、固定发行、包预检、候选及原结果读取 |
 | 移除与审计 | [移除预检](src/platform-core-removal.ts)、[审计](src/platform-core-audit.ts)；缺平台依赖读取拒绝移除，原收据的引用同事务保存 |
-| PostgreSQL结构观察 | [不可变SQL预期](src/postgres-structure.ts)、[实际物理读取](src/postgres-physical.ts)；核表/列/默认值/键/CHECK/外键，缺数据保持不可用 |
+| PostgreSQL 17 结构观察 | 从[固定迁移](src/postgres-structure.ts)取得预期，[单次目录读取](src/postgres-physical.ts)核对持久表、列、默认值及时间精度、已声明列的枚举顺序、主键、唯一性、CHECK 与外键。持久表变为 `UNLOGGED` 表或普通列变为标识列、生成列时拒绝就绪。现有迁移使用默认列排序规则。索引核对访问方法、全部键列、默认操作符类与排序规则、排序方向和空值位置。追加表达式键会改变索引，`INCLUDE` 只增加覆盖列。CHECK 按原值比较字符串和带引号的标识符，保留截断或取整的类型转换。每次核对当前验证状态，仅在声明和目录的两份表达式原文都相同时复用上次的匹配结果。 |
 | 直接消费者 | [公共宿主](../../apps/platform-api/src/core-assembly.ts)、[原组合兼容适配](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/core-host/README.md) |
 
 ```ts
@@ -103,6 +103,8 @@ CHECK 元数据从 `pg_catalog.pg_constraint` 按当前 schema 与所选表限�
 部署者在核定标准包并应用所选迁移后，显式调用 `registerPlatformCorePermissions(tx, manifests)`，`tx`须来自同一公共库的Serializable事务。它先核全部清单、重复Core与现存权限归属/类型，再登记 `${coreId}:${resource}:${action}`，供原权限树和角色接口消费；不会创建角色、授予成员、初始化Core或删除历史权限。兼容升级可更新声明名称并保留原权限ID/角色关系。不同模块或原BUTTON占用同码时停止，先核清来源。[工单部署命令](../../apps/example-tickets-api/src/register-permissions.ts)展示实际调用。
 
 所选 Core 可通过第三参数提供固定 `CorePermissionRegistrationParticipant`，每项登记仍须唯一对应已核定清单中的权限声明。Rental 宿主使用 `registerPlatformCorePermissions(tx, manifests, [createRentalPermissionRegistrationParticipant()])`，从原业务声明提供旧码、名称、说明及 ACTION / BUTTON 类型。其他 Core 继续登记规范码。全部清单、参加者、重复码和历史归属在首项写入前核对，已存在的权限 ID 与模块保留。[Rental 参加者](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/src/public-management-compatibility.ts)
+
+登记前先固定参加者声明。支持 `permission.createMany` 的宿主整批新增权限，旧事务接口沿用逐项登记。已登记的名称和说明相同时省略写入，未提供说明时保留原值。登记结果统计本次声明的权限总数。并发占用新码或写入数量不符时，原事务整体回滚。
 
 标准 Nest 宿主通过 `CoreHostModule.register({ permissions: { inject, useFactory } })` 提供同一 `CoreHostPermissionStartup`。启动对象只固定已校验清单与参加者，在 `onModuleInit` 的同一公共库 Serializable 事务登记定义，事务预算30秒。显式 `initialize()` 与 Nest 钩子共用一次 Promise。零 Core 使用空启动对象，权限登记读取为零。独立生命周期宿主在连接后、业务初始化前等待该对象，再恢复和启动作业。停止时 `stop()` 阻止尚未开始的登记，已进入的事务仍须等待原结果。登记失败由宿主排空并释放连接。[标准启动](src/core-host.module.ts) · [Rental 生命周期](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/src/lifecycle.ts) · [单工单接线](../../apps/example-tickets-api/src/app.module.ts)
 

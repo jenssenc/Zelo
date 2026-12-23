@@ -8,7 +8,7 @@ import { CoreIdSchema, TenantCoreGrantSchema, type CorePrincipal } from "@rental
 import { ChangeCoreAiTenantConfigurationSchema, CoreAiPresetReferenceSchema, CoreAiConfigurationOperationQuerySchema,
   CoreAiConversationBindingSchema, CoreAiToolReferenceSchema, type CoreAiConversationBinding,
   recoverableCoreAiCapabilities, resolveCoreAiPreset, type CoreAiPresetReference, type CoreAiContribution, type CoreAiConfigurationObservation,
-  type CoreAiTenantConfiguration } from "@rental-os/core-contracts/ai";
+  type CoreAiCapabilityReference, type CoreAiTenantConfiguration } from "@rental-os/core-contracts/ai";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
@@ -25,14 +25,17 @@ const canManage = (user: SystemUserRow) => user.isSaasAdmin !== true && (user.is
   || user.dataScope === "all" && hasEffectivePermission(user.permissions, "system:user:manage"));
 const recorded = (configuration: CoreAiTenantConfiguration | undefined): CoreAiConfigurationObservation =>
   configuration ? { status: "recorded", configuration } : { status: "unavailable" };
+const capabilityKey = (ref: CoreAiCapabilityReference) => `${ref.id}@${ref.version}`;
+const templateKey = (ref: CoreAiPresetReference) => `${ref.presetId}@${ref.templateVersion}`;
 
 /** The member catalogue carries no per-action scope overrides. Each declared
  * scope must therefore reach its reader without borrowing a wider scope. */
 function recoverableInDeclaredScopes(capabilities: CoreAiContribution["capabilities"]) {
+  const readers = new Map(capabilities.map(capability => [capabilityKey(capability), capability]));
   const compatible = capabilities.filter(item => {
     const ref = item.reconcileRead;
     if (!ref) return true;
-    const reader = capabilities.find(candidate => candidate.id === ref.id && candidate.version === ref.version);
+    const reader = readers.get(capabilityKey(ref));
     return reader && item.scopeKinds.every(kind => reader.scopeKinds.includes(kind));
   });
   // Removing one incompatible reader also retires all of its dependents.
@@ -41,10 +44,23 @@ function recoverableInDeclaredScopes(capabilities: CoreAiContribution["capabilit
 
 /** 同版模板的声明固定摘要；schema与执行函数仍由准确能力/工具版本的原登记负责。 */
 export function coreAiTemplateDigest(contribution: CoreAiContribution, reference: CoreAiPresetReference): string {
-  const { preset, capabilities } = resolveCoreAiPreset(contribution, reference, {});
+  return templateDigest(contribution, resolveCoreAiPreset(contribution, reference, {}));
+}
+
+function templateDigest(contribution: CoreAiContribution, { preset, capabilities }: ReturnType<typeof resolveCoreAiPreset>) {
   return requestFingerprint({ contractVersion: contribution.contractVersion, coreId: contribution.coreId,
     implementationVersion: contribution.implementationVersion, preset,
     capabilities: capabilities.map(({ inputSchema: _input, outputSchema: _output, ...metadata }) => metadata) });
+}
+
+function prepareTemplates(contribution: CoreAiContribution) {
+  const references = contribution.presets.map(({ id, version }) => ({ coreId: contribution.coreId, presetId: id, templateVersion: version }));
+  const templates = new Map(references.map(reference => {
+    const selected = resolveCoreAiPreset(contribution, reference, {});
+    const digest = templateDigest(contribution, selected);
+    return [templateKey(reference), { contribution, preset: selected.preset, capabilities: selected.capabilities, digest }];
+  }));
+  return { references, templates };
 }
 
 export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransaction>(input: {
@@ -59,16 +75,15 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   const access = new PlatformCoreAccess<Tx>(input.term, input.catalogue.availability, input.deploymentForTransaction);
   // 部署目录已校验并冻结AI声明；这里只固定元数据，不缓存任何企业配置或成员权利。
   const contributions = new Map([...input.catalogue.registrations].flatMap(([id, registration]) =>
-    registration.ai ? [[id, registration.ai] as const] : []));
+    registration.ai ? [[id, prepareTemplates(registration.ai)] as const] : []));
   const projection = input.permissionProjection;
   if (projection && (!input.catalogue.registrations.has(projection.coreId) || typeof projection.project !== "function"))
     throw new Error("工作能力权限投影须属于已登记Core的原会话投影");
-  const project = projection?.project.bind(projection);
+  const projectedCoreId = projection?.coreId, project = projection?.project.bind(projection);
   const definition = (reference: CoreAiPresetReference) => {
-    const contribution = contributions.get(reference.coreId);
-    if (!contribution) throw unavailable();
-    try { return { contribution, ...resolveCoreAiPreset(contribution, reference, {}), digest: coreAiTemplateDigest(contribution, reference) }; }
-    catch { throw unavailable(); }
+    const selected = contributions.get(reference.coreId)?.templates.get(templateKey(reference));
+    if (!selected) throw unavailable();
+    return selected;
   };
   const manage = <T>(writing: boolean, work: (transaction: Tx, actor: CorePrincipal) => Promise<T>) => {
     const actor = principals.current();
@@ -97,23 +112,28 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
     const roles = assignees.roles.length ? await transaction.$queryRaw<Array<{ id: string }>>(sql`
       SELECT "id" FROM "Role" WHERE "tenantId"=${tenantId} AND "id" IN (${join(assignees.roles)})
         AND "isActive"=TRUE ORDER BY "id" FOR SHARE`) : [];
-    if (!Array.isArray(users) || !Array.isArray(roles) || users.length !== assignees.users.length
-      || roles.length !== assignees.roles.length || assignees.users.some(id => !users.some(row => row.id === id))
-      || assignees.roles.some(id => !roles.some(row => row.id === id))) throw denied();
+    const matches = (rows: Array<{ id: string }>, ids: string[]) => {
+      if (!Array.isArray(rows) || rows.length !== ids.length) return false;
+      const found = new Set(rows.map(row => row.id));
+      return ids.every(id => found.has(id));
+    };
+    if (!matches(users, assignees.users) || !matches(roles, assignees.roles)) throw denied();
   };
 
   // 员工发现与逐调用限制共用一条身份/权限路径；一个Core目录只读两次原权限和一次启用角色。
   const memberContext = async (transaction: Tx, coreId: string) => {
     if (!transaction || "$transaction" in transaction) throw denied();
     const actor = principals.current(), lease = await principals.lockRead(transaction, actor);
-    if (lease.user.isSaasAdmin) throw denied();
-    const readProjection = async (user: SystemUserRow) => {
-      if (!project || projection?.coreId !== coreId) return undefined;
-      const permissions = await project(transaction, user);
+    // 每次核验独立读取一次权限。经营空间投影只认精确码，通配权限仅适用于公共身份。
+    const readMember = async (user: SystemUserRow) => {
+      if (user.isSaasAdmin) throw denied();
+      const projected = project && projectedCoreId === coreId;
+      const permissions = projected ? await project(transaction, user) : user.permissions;
       if (!Array.isArray(permissions) || permissions.some(code => typeof code !== "string")) throw denied();
-      return new Set(permissions);
+      const granted = new Set(permissions), all = !projected && granted.has("*");
+      return { id: user.id, roleIds: new Set(user.roleIds), permitted: (code: string) => all || granted.has(code) };
     };
-    const initialPermissions = await readProjection(lease.user);
+    const initial = await readMember(lease.user);
     // 与本人 Core 会话保持相同锁序：公共身份 → 经营空间身份 → Core 授权/成员分配。
     await access.requireMemberRead(transaction, lease.user, coreId);
     await access.requireBusinessAdmission(transaction, coreId);
@@ -122,21 +142,20 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
     const roles = lease.user.roleIds.length ? await transaction.$queryRaw<Array<{ id: string }>>(sql`
       SELECT "id" FROM "Role" WHERE "tenantId"=${actor.tenantId} AND "id" IN (${join(lease.user.roleIds)})
         AND "isActive"=TRUE ORDER BY "id" FOR SHARE`) : [];
-    if (!Array.isArray(roles) || roles.some(role => !lease.user.roleIds.includes(role.id))) throw denied();
-    const permitted = (user: SystemUserRow, code: string, projected: ReadonlySet<string> | undefined) =>
-      projection?.coreId === coreId ? projected?.has(code) === true : hasEffectivePermission(user.permissions, code);
-    const assigned = (configuration: CoreAiTenantConfiguration, user: SystemUserRow) => !user.isSaasAdmin
-      && (configuration.assignees.users.includes(user.id) || configuration.assignees.roles.some(id =>
-        user.roleIds.includes(id) && roles.some(role => role.id === id)));
-    return { actor, lease, initialPermissions, readProjection, permitted, assigned };
+    if (!Array.isArray(roles) || roles.some(role => !initial.roleIds.has(role.id))) throw denied();
+    const activeRoles = new Set(roles.map(role => role.id));
+    const assigned = (configuration: CoreAiTenantConfiguration, member: typeof initial) =>
+      configuration.assignees.users.includes(member.id) || configuration.assignees.roles.some(id =>
+        activeRoles.has(id) && member.roleIds.has(id));
+    return { actor, lease, initial, readMember, assigned };
   };
   type MemberContext = Awaited<ReturnType<typeof memberContext>>;
   const memberSelection = (context: MemberContext, reference: CoreAiPresetReference, configuration: CoreAiTenantConfiguration | undefined) => {
-    if (!configuration?.enabled || !context.assigned(configuration, context.lease.user)) return undefined;
+    if (!configuration?.enabled || !context.assigned(configuration, context.initial)) return undefined;
     const selected = definition(reference);
     if (configuration.templateDigest !== selected.digest) return undefined;
     const effective = resolveCoreAiPreset(selected.contribution, reference, configuration.restrictions);
-    const permitted = (code: string) => context.permitted(context.lease.user, code, context.initialPermissions);
+    const { permitted } = context.initial;
     if (!selected.preset.permissions.every(permitted)) return undefined;
     const allowed = effective.capabilities.filter(capability => capability.permissions.every(permitted));
     const available = recoverableInDeclaredScopes(allowed);
@@ -146,10 +165,10 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   };
   type MemberSelection = NonNullable<ReturnType<typeof memberSelection>>;
   const revalidateSelections = async (context: MemberContext, selections: readonly MemberSelection[]) => {
-    const current = await context.lease.revalidate(), projected = await context.readProjection(current);
-    if (current.isSaasAdmin || selections.some(selection => !context.assigned(selection.configuration, current)
-      || !selection.preset.permissions.every(code => context.permitted(current, code, projected))
-      || selection.capabilities.some(capability => !capability.permissions.every(code => context.permitted(current, code, projected))))) throw denied();
+    const current = await context.readMember(await context.lease.revalidate());
+    if (selections.some(selection => !context.assigned(selection.configuration, current)
+      || !selection.preset.permissions.every(current.permitted)
+      || selection.capabilities.some(capability => !capability.permissions.every(current.permitted)))) throw denied();
   };
 
   const memberRestrictions = async (transaction: Tx, reference: CoreAiPresetReference) => {
@@ -178,7 +197,7 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
       const { coreId } = CORE_AI_MEMBER_CAPABILITIES_HTTP.request.parse(value);
       return input.database.$transaction(async transaction => {
         const context = await memberContext(transaction, coreId), contribution = contributions.get(coreId);
-        const references = (contribution?.presets ?? []).map(preset => ({ coreId, presetId: preset.id, templateVersion: preset.version }));
+        const references = contribution?.references ?? [];
         const configurations = await CoreAiConfigurationStore.currentForTemplates(transaction, context.actor, references);
         const selections = references.flatMap(reference => {
           const selection = memberSelection(context, reference, configurations.get(JSON.stringify(reference)));
@@ -186,16 +205,19 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
         });
         await revalidateSelections(context, selections);
         return CORE_AI_MEMBER_CAPABILITIES_HTTP.response.parse({ tenantId: context.actor.tenantId, subjectId: context.actor.subjectId, coreId,
-          capabilities: selections.map(({ preset, capabilities, configuration, limits }) => ({
-            coreId, presetId: preset.id, templateVersion: preset.version, title: preset.title, description: preset.description,
-            goal: preset.goal, requiredPages: preset.requiredPages, permissions: preset.permissions,
-            ...(preset.conversationScene ? { conversationScene: preset.conversationScene } : {}),
-            configurationRevision: configuration.revision, templateDigest: configuration.templateDigest,
-            tools: capabilities.map(({ id, version, effectLevel, approvalPolicy, reconcileRead }) => ({
-              id, version, effectLevel, approvalPolicy, ...(reconcileRead ? { reconcileRead } : {}),
-              requiresApproval: approvalPolicy === "mandatory_proposal" || limits.requireApprovalFor.some(ref => ref.id === id && ref.version === version),
-            })), state: "configured", executionGranted: false,
-          })) });
+          capabilities: selections.map(({ preset, capabilities, configuration, limits }) => {
+            const approvals = new Set(limits.requireApprovalFor.map(capabilityKey));
+            return {
+              coreId, presetId: preset.id, templateVersion: preset.version, title: preset.title, description: preset.description,
+              goal: preset.goal, requiredPages: preset.requiredPages, permissions: preset.permissions,
+              ...(preset.conversationScene ? { conversationScene: preset.conversationScene } : {}),
+              configurationRevision: configuration.revision, templateDigest: configuration.templateDigest,
+              tools: capabilities.map(({ id, version, effectLevel, approvalPolicy, reconcileRead }) => ({
+                id, version, effectLevel, approvalPolicy, ...(reconcileRead ? { reconcileRead } : {}),
+                requiresApproval: approvalPolicy === "mandatory_proposal" || approvals.has(capabilityKey({ id, version })),
+              })), state: "configured", executionGranted: false,
+            };
+          }) });
       }, { isolationLevel: "ReadCommitted" });
     },
     list(value: unknown) {
@@ -207,10 +229,8 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
         await requireGrant(transaction, actor.tenantId, selectedId, false);
         const contribution = contributions.get(selectedId);
         if (!contribution) throw unavailable();
-        return contribution.presets.map(template => {
-          const reference = { coreId: selectedId, presetId: template.id, templateVersion: template.version };
-          const { capabilities } = resolveCoreAiPreset(contribution, reference, {});
-          return { coreId: selectedId, template, templateDigest: coreAiTemplateDigest(contribution, reference),
+        return [...contribution.templates.values()].map(({ preset: template, capabilities, digest }) => {
+          return { coreId: selectedId, template, templateDigest: digest,
             capabilities: capabilities.map(({ id, version, effectLevel, approvalPolicy, reconcileRead }) => ({
               id, version, effectLevel, approvalPolicy, ...(reconcileRead ? { reconcileRead } : {}),
             })) };

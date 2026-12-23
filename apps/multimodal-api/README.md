@@ -2,9 +2,11 @@
 
 薄装配只选择 `@rental-os/multimodal-core`。原公共 API 提供 Auth、Guard、ALS、数据库、账号、租户、Core 授权／成员分配／绑定；行业服务由本 Core 提供。零 Core 的原宿主和其他 Core 不受影响。
 
-当前 Core 数据版本为 `0.2.0`，使用 PostgreSQL 17 的单一初始基线。宿主通过[平台事实适配](src/platform-facts.ts)提供当前租户、原事件、通知和 Webhook 的固定接点，Core 只查询自己的表。默认来源参加同一 Native；独立来源仅开放读取，跨池写入须由正式 Outbox 宿主承担，缺装配保持拒绝。
+当前 Core 数据版本为 `0.2.1`。PostgreSQL 17 新库依次执行 001 基线和 002 业务迁移，已有 `0.2.0` 库按[数据升级说明](../../packages/multimodal-core/README.md#数据和标准包)追加 002。宿主通过[平台事实适配](src/platform-facts.ts)提供当前租户、原事件、通知和 Webhook 的固定接点，Core 只查询自己的表。默认来源参加同一 Native；独立来源仅开放读取，跨池写入须由正式 Outbox 宿主承担，缺装配保持拒绝。
 
 `withMultimodalPlatformFacts(database, source)` 的来源工厂兼容原 Native，也可返回固定版本的 `{ targetVersion, bridge, tenantId? }`。平台节点登记 `createMultimodalPlatformFactHandlers` 的原固定目录；日期参数先成为 ISO UTC 文本，返回的 SQL 日期字段恢复为原 DTO，并复读版本和摘要。按 code 查询租户的 `platform_host.2` 须由原绑定提供准确 tenantId；缺来源、断线、错误摘要或未登记 fact 明确拒绝，不返回空数组。当前三个通知写口在独立来源下仍拒绝，须接入正式 Outbox；签名、实时复权及提交租约由实际平台宿主提供。[读口与写入边界回归](test/platform-facts-bridge.test.cjs)保留原 Native 和独立平台池的断言。
+
+权限目标 `identity.permission_target` 与官网开户准入 `portal.account_tenant`、`portal.account_grant` 依赖原事务持锁。宿主只在同一事务中提供这三个读取接点，独立来源会在查询前被拒绝。事件批量读取按 ID 排序后复核摘要。
 
 先在已授权环境准备原公共数据与本 Core 标准包；[制备入口](src/prepare-deployment.ts)只生成固定部署锁和原 Prisma 迁移组合，不执行迁移。标准包内 `core.manifest.json`、`openapi.json`、迁移和编译资产须与 API 和后台选用的相同固定版本一致。
 

@@ -1,5 +1,6 @@
 /** 当前业务、不可变历史及独立异常收据共用原Native；全域操作号冲突不重放，保存和审计共同提交。 */
 import { empty } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../postgres-errors";
 import { multimodalSql as sql } from "../postgres-sql";
 import { createHash } from "node:crypto";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
@@ -18,7 +19,6 @@ type Indexed = { id: string; kind: ExceptionRecordKind; enterpriseId: string; op
   waybillId: string | null; incidentId: string | null; revision: number | bigint; body: unknown };
 const columns = sql`e.id,e.kind,e.enterprise_id AS "enterpriseId",e.operator_enterprise_id AS "operatorEnterpriseId",e.order_id AS "orderId",e.customer_user_id AS "customerUserId",
   e.waybill_id AS "waybillId",e.incident_id AS "incidentId",v.revision,v.body`;
-const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 function identity(record: ExceptionRecord) {
   return { enterpriseId: record.value.enterpriseId, operatorEnterpriseId: record.value.operatorEnterpriseId, orderId: record.value.orderId, customerUserId: record.value.customerUserId,
     waybillId: "waybillId" in record.value ? record.value.waybillId

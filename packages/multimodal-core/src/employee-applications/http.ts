@@ -18,14 +18,12 @@ const query = (input: unknown) => {
   return StaffQuery.parse({...raw,offset:numeric(raw.offset),limit:numeric(raw.limit)});
 };
 const base = {audience:"operator",purpose:"business",startsNewBusiness:false} as const;
+const detailQuery = StaffHistoryQuery.partial();
+const detailResponse = z.union([StaffView, StaffHistory]);
 export const STAFF_HTTP = {
   operationsStaffRoster:{...base,method:"GET",path:"enterprise-workspaces/profiles/:enterpriseId/members",
     permission:"platform-operations:read",summary:"按运营授权核对企业在岗与离岗关系",params:scope,
     query:OperationsRosterQuery,response:OperationsRoster},
-  staffHistory:{...base,method:"GET",path:"enterprises/:enterpriseId/staff-requests/:requestId/history",
-    permission:"members:manage",params:item,query:StaffHistoryQuery,response:StaffHistory,summary:"查看本企业员工开户办理历史"},
-  staffReviewHistory:{...base,method:"GET",path:"staff-review/:enterpriseId/staff-requests/:requestId/history",
-    permission:"onboarding:activate",params:item,query:StaffHistoryQuery,response:StaffHistory,summary:"核对原员工开通办理历史"},
   staffAccess:{...base,method:"POST",path:"enterprises/:enterpriseId/staff-access",permission:"members:manage",
     summary:"核对本企业在岗员工当前业务准入",params:scope,body:CheckStaffAccess,response:StaffAccess},
   staffMatch:{...base,method:"POST",path:"enterprises/:enterpriseId/staff-match",permission:"members:manage",
@@ -41,13 +39,13 @@ export const STAFF_HTTP = {
   staffReviewList: { ...base, method:"GET", path:"staff-review", permission:"onboarding:activate",
     summary:"读取待核准和已办理的开户申请", query:StaffQuery, response:StaffPage },
   staffDetail: { ...base, method:"GET", path:"enterprises/:enterpriseId/staff-requests/:requestId", permission:"members:manage",
-    summary:"查看本企业申请", params:item, response:StaffView },
+    summary:"查看本企业申请，指定修订与偏移量时返回办理历史", params:item, query:detailQuery, response:detailResponse },
   staffDecision: { ...base, method:"POST", path:"enterprises/:enterpriseId/staff-requests/:requestId/decision", permission:"members:manage",
     summary:"撤回本企业申请或接任离岗管理员的在办申请", params:item, body:enterpriseDecision, response:StaffReceipt },
   staffReceipt: { ...base, method:"GET", path:"enterprises/:enterpriseId/staff-requests/operations/:operationId", permission:"members:manage",
     summary:"核对企业原收据", params:operation, response:StaffLookup },
   staffReviewDetail: { ...base, method:"GET", path:"staff-review/:enterpriseId/staff-requests/:requestId", permission:"onboarding:activate",
-    summary:"核对申请原件", params:item, response:StaffView },
+    summary:"核对申请原件，指定修订与偏移量时返回办理历史", params:item, query:detailQuery, response:detailResponse },
   staffInvitationProgress: { ...base, method:"GET", path:"staff-review/:enterpriseId/staff-requests/:requestId/invitations/:approvalId",
     permission:"onboarding:activate", summary:"核对本次核准的原邀请进度", params:item.extend({approvalId:Id}),
     query:z.object({}).strict(), response:StaffInvitationProgress },
@@ -58,12 +56,16 @@ export const STAFF_HTTP = {
 } as const satisfies Readonly<Record<string,SubdomainHttpRoute>>;
 
 export function staffHandlers(service: StaffApplicationService) {
-  const history=(reviewer:boolean)=>(p:CorePrincipal,params:unknown,input:unknown)=>{
-    const {enterpriseId,requestId}=item.parse(params),q=z.record(z.unknown()).parse(input);
-    return service.history(p,enterpriseId,requestId,reviewer,{...q,revision:numeric(q.revision),offset:numeric(q.offset)});
+  // 同一申请的当前详情与指定修订历史共用读取入口，仍按企业和开通方分别复权。
+  const detail = (reviewer: boolean) => async (p: CorePrincipal, params: unknown, input: unknown = {}) => {
+    const { enterpriseId, requestId } = item.parse(params);
+    const fields = z.record(z.unknown()).parse(input);
+    if (!Object.keys(fields).length) return service.detail(p, enterpriseId, requestId, reviewer);
+    const page = StaffHistoryQuery.parse({ ...fields, revision: numeric(fields.revision), offset: numeric(fields.offset) });
+    return service.history(p, enterpriseId, requestId, reviewer, page);
   };
   return {
-    staffHistory:history(false),staffReviewHistory:history(true),
+    staffDetail: detail(false), staffReviewDetail: detail(true),
     operationsStaffRoster(p:CorePrincipal,params:unknown,input:unknown) {
       const q=z.record(z.unknown()).parse(input);
       return service.operationsRoster(p,scope.parse(params).enterpriseId,
@@ -93,10 +95,6 @@ export function staffHandlers(service: StaffApplicationService) {
     staffReviewList(p: CorePrincipal, input: unknown) {
       return service.page(p, null, query(input));
     },
-    staffDetail(p: CorePrincipal, params: unknown) {
-      const {enterpriseId:ent, requestId} = item.parse(params);
-      return service.detail(p, ent, requestId, false);
-    },
     staffDecision(p: CorePrincipal, params: unknown, input: unknown) {
       const {enterpriseId:ent, requestId} = item.parse(params);
       return service.decide(p, ent, requestId, enterpriseDecision.parse(input), false);
@@ -104,10 +102,6 @@ export function staffHandlers(service: StaffApplicationService) {
     staffReceipt(p: CorePrincipal, params: unknown) {
       const {enterpriseId:ent, operationId} = operation.parse(params);
       return service.lookup(p, ent, operationId, false);
-    },
-    staffReviewDetail(p: CorePrincipal, params: unknown) {
-      const {enterpriseId:ent, requestId} = item.parse(params);
-      return service.detail(p, ent, requestId, true);
     },
     staffReviewDecision(p: CorePrincipal, params: unknown, input: unknown) {
       const {enterpriseId:ent, requestId} = item.parse(params);

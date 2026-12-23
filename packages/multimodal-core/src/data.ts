@@ -43,6 +43,11 @@ export async function readMultimodalRemoval(database: Pick<MultimodalSqlTransact
     (SELECT COUNT(*)::int FROM "multimodal_knowledge_binding_versions" ${scope}) +
     (SELECT COUNT(*)::int FROM "multimodal_knowledge_binding_receipts" ${scope}) +
     (SELECT COUNT(*)::int FROM "multimodal_operation_index" ${scope}) +
+    (SELECT COUNT(*)::int FROM "multimodal_portal_account_requests" ${scope}) +
+    (SELECT COUNT(*)::int FROM "multimodal_container_usage" ${scope}) +
+    (SELECT COUNT(*)::int FROM "multimodal_delivered_unpacking" ${scope}) +
+    (SELECT COUNT(*)::int FROM "multimodal_customer_evaluations" ${scope}) +
+    (SELECT COUNT(*)::int FROM "multimodal_carrier_policies" ${scope}) +
     (SELECT COUNT(*)::int FROM "multimodal_plan_eta_observations" ${scope}) +
     (SELECT COUNT(*)::int FROM "multimodal_plan_eta_receipts" ${scope}) +
     (SELECT COUNT(*)::int FROM "multimodal_quote_negotiations" ${scope}) +

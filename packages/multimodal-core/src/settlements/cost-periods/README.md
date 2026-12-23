@@ -9,7 +9,7 @@
 ## 原宿主装配
 
 - 在原财务执行器下接唯一 [createCostPeriodServices](services.ts) 实例，传原 `execution`、`runner`、`nativeIn(context)` 和 `repositoriesIn(context, native)`。后者返回同一 store、tenant、Native 及 [createCostPeriodRepository](operations.ts) 的 records / operations，沿原宿主写权限和同事务审计。
-- [schema.sql](schema.sql) 是无编号前进候选，增加归属版本和独立原收据两表，引用原费用及统一操作号索引。中心登记新 `cost_period_approval` 存储类型，根原号查询 LEFT JOIN 独立收据并复用 `decodeIndependentCostPeriodReceipt`，公开结果走同 Native `costPeriods.receiptIn`。旧原号及迁移保持原样。
+- [业务前进迁移](../../../migrations/002-postgres-business.sql)增加归属版本和独立原收据两表，引用原费用及统一操作号索引。中心登记新 `cost_period_approval` 存储类型，根原号查询 LEFT JOIN 独立收据并复用 `decodeIndependentCostPeriodReceipt`，公开结果走同 Native `costPeriods.receiptIn`。旧原号及迁移保持原样。
 - [子域贡献](module.ts)登记三条原财务路由及后台 `costPeriodPages`。GET 读依据，POST 以 `settlements:cost` 保存核准，按原操作号 GET 走 `settlements:read`。所有路由为 operator。
 - 将 `createCostPeriodReportingSource({ nativeIn, referenceIn })` 挂到原 `ReportingSources.costPeriods`。`nativeIn` 取原报表事务，`referenceIn` 复用真实当前费用下钻授权。报表本期、同比及企业期间确认使用同一读取器。
 

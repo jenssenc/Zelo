@@ -3,7 +3,7 @@ import { assertLegacyMultimodalOperation, decodeMultimodalOperationIndex, saveMu
 import { MultimodalError } from "../contracts";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
-import { multimodalSql as sql } from "../postgres-sql";
+import { multimodalInstantSql as sql } from "../postgres-sql";
 import { optimizationHash } from "./observe";
 import { carrierPolicyStorageKind, decodeIndependentCarrierPolicyInterventionReceipt, type CarrierPolicyInterventionReceiptRow, type LegacyPolicyOperationRow } from "./policy-operations";
 import type { CarrierPolicy, PolicyLocator } from "./policy-contracts";
@@ -88,7 +88,7 @@ export class PostgresPolicyInterventions {
       r.tenant_id AS "interventionResultTenantId",r.operation_id AS "interventionResultOperationId",r.enterprise_id AS "interventionResultEnterpriseId",
       r.intervention_id AS "interventionResultId",r.revision AS "interventionResultRevision",r.schema_version AS "interventionResultSchemaVersion",r.result AS "interventionResult",
       o.operation_id AS "legacyOperationId",o.actor_id AS "legacyActorId",o.fingerprint AS "legacyFingerprint",o.enterprise_id AS "legacyEnterpriseId",
-      o.result AS "legacyResult",o.optimization_result AS "legacyOptimizationResult"
+      o.result AS "legacyResult",to_jsonb(o) -> 'optimization_result' AS "legacyOptimizationResult"
       FROM "multimodal_operation_index" i LEFT JOIN "multimodal_carrier_policy_intervention_results" r
         ON r.tenant_id=i.tenant_id AND r.operation_id=i.operation_id
       LEFT JOIN "multimodal_operations" o ON o.tenant_id=i.tenant_id AND o.operation_id=i.operation_id

@@ -1,6 +1,6 @@
 /** 票据仓储只使用原租户事务；真实票据及匹配历史只追加，账簿活动版本与申请状态以CAS推进。 */
 import { empty, join, type Sql } from "@prisma/client/runtime/library";
-import { multimodalSql as sql } from "../postgres-sql";
+import { multimodalSql as sql, multimodalInstantSql } from "../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -15,8 +15,16 @@ import { assertVerifiedInvoiceBasis } from "./basis";
 type Value = InvoiceRequest | InvoiceBook | InvoiceMatch | InvoiceEvent | InvoiceCorrection | InvoiceObservation | InvoiceTranscription | VerifiedInvoiceBasis;
 type Row = { id: string; revision: number | bigint; body: unknown };
 type Column = [Sql, string | number | Date | null | Sql];
-const tables = { request: sql`"multimodal_invoice_requests"`, book: sql`"multimodal_invoice_books"`, match: sql`"multimodal_invoice_matches"`, event: sql`"multimodal_invoice_events"`, correction: sql`"multimodal_invoice_corrections"`, observation: sql`"multimodal_invoice_observations"`, transcription: sql`"multimodal_invoice_transcriptions"`, basis: sql`"multimodal_invoice_verified_bases"` };
+const tables = { request: sql`"multimodal_invoice_requests"`, book: sql`"multimodal_invoice_books"`, match: sql`"multimodal_invoice_matches"`, event: sql`"multimodal_invoice_events"`,
+  resolution: sql`"multimodal_invoice_event_resolutions"`, correction: sql`"multimodal_invoice_corrections"`, observation: sql`"multimodal_invoice_observations"`, transcription: sql`"multimodal_invoice_transcriptions"`, basis: sql`"multimodal_invoice_verified_bases"` };
 type Kind = keyof typeof tables;
+// 原始事件和核实结果保留各自的主键、操作时间及审计，查询按相同账簿和原件范围合并。
+const eventHistory = sql`(
+  SELECT tenant_id,enterprise_id,id,book_id,document_id,kind,outcome,occurred_at AT TIME ZONE 'UTC' AS occurred_at,
+    created_at AT TIME ZONE 'UTC' AS created_at,revision,body FROM "multimodal_invoice_events"
+  UNION ALL
+  SELECT tenant_id,enterprise_id,id,book_id,document_id,kind,outcome,occurred_at,created_at,revision,body FROM "multimodal_invoice_event_resolutions"
+)`;
 export class PostgresInvoiceRepository implements InvoiceRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {}
   async verifiedBases(enterpriseId: string, chargeId: string) {
@@ -62,7 +70,8 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     this.assertWrite(value);
     if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "票据修订不连续");
     const fields: Column[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, sql`CAST(${JSON.stringify(value)} AS JSONB)`]];
-    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO ${tables[kind]} (tenant_id,enterprise_id,id,created_at,${join(fields.map(([column]) => column))})
+    const insert = kind === "resolution" ? multimodalInstantSql : sql;
+    if (!expectedRevision) await this.tx.$executeRaw(insert`INSERT INTO ${tables[kind]} (tenant_id,enterprise_id,id,created_at,${join(fields.map(([column]) => column))})
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${new Date(value.createdAt)},${join(fields.map(([, field]) => field))})`);
     else {
       const count = await this.tx.$executeRaw(sql`UPDATE ${tables[kind]} SET ${join(fields.map(([column, field]) => sql`${column}=${field}`))}
@@ -126,9 +135,9 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     return rows[0] ? this.decodeDocument(rows[0]) : undefined;
   }
   async documentVoided(id: string, cutoff?: string) {
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "multimodal_invoice_events" WHERE tenant_id=${this.tenantId}
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM ${eventHistory} ev WHERE tenant_id=${this.tenantId}
       AND document_id=${id} AND kind='legal_void' AND outcome='confirmed'
-      ${cutoff ? sql`AND occurred_at<=${new Date(cutoff)} AND created_at<=${new Date(cutoff)}` : empty} LIMIT 1`);
+      ${cutoff ? multimodalInstantSql`AND occurred_at<=${new Date(cutoff)} AND created_at<=${new Date(cutoff)}` : empty} LIMIT 1`);
     return Boolean(rows[0]);
   }
   async documentHasRed(id: string) {
@@ -214,7 +223,7 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     const rows = await this.tx.$queryRaw<Array<{ id: string; body: unknown }>>(sql`SELECT a.id,a.body FROM "multimodal_invoice_allocations" a INNER JOIN "multimodal_invoice_books" b
       ON b.tenant_id=a.tenant_id AND b.enterprise_id=a.enterprise_id AND b.id=a.book_id AND b.active_match_id=a.match_id
       WHERE a.tenant_id=${this.tenantId} AND a.enterprise_id=${enterpriseId} AND b.state='matched' AND (${filter})
-      AND NOT EXISTS (SELECT 1 FROM "multimodal_invoice_events" ev WHERE ev.tenant_id=a.tenant_id AND ev.document_id=a.document_id AND ev.kind='legal_void' AND ev.outcome='confirmed') ORDER BY a.id`);
+      AND NOT EXISTS (SELECT 1 FROM ${eventHistory} ev WHERE ev.tenant_id=a.tenant_id AND ev.document_id=a.document_id AND ev.kind='legal_void' AND ev.outcome='confirmed') ORDER BY a.id`);
     return rows.map(row => {
       const value = InvoiceAllocationSchema.parse(row.body);
       if (value.id !== row.id || value.tenantId !== this.tenantId || value.enterpriseId !== enterpriseId) throw new Error("票据分配索引范围不符"); return value;
@@ -222,12 +231,19 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
   }
   chargeAllocations(enterpriseId: string, chargeId: string) { return this.allocations(enterpriseId, sql`a.charge_id=${chargeId}`); }
   async allocation(enterpriseId: string, id: string) { return (await this.allocations(enterpriseId, sql`a.id=${id}`))[0]; }
-  events(enterpriseId: string, bookId: string) { return this.list("event", InvoiceEventSchema, enterpriseId, sql`book_id=${bookId}`); }
+  async events(enterpriseId: string, bookId: string) {
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM ${eventHistory} ev
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND book_id=${bookId} ORDER BY created_at,id`);
+    return rows.map(row => this.decode(InvoiceEventSchema, row, enterpriseId));
+  }
   appendEvent(value: InvoiceEvent) {
     InvoiceEventSchema.parse(value);
     const columns: Column[] = [[sql`book_id`, value.bookId], [sql`document_id`, value.documentId], [sql`kind`, value.kind],
       [sql`outcome`, value.outcome], [sql`external_reference`, value.externalReference], [sql`occurred_at`, new Date(value.occurredAt)]];
-    if (value.resolvesEventId) columns.push([sql`source_revision`, 2]);
+    if (value.resolvesEventId) {
+      columns.push([sql`original_id`, value.resolvesEventId]);
+      return this.save("resolution", value, 0, columns);
+    }
     return this.save("event", value, 0, columns);
   }
   corrections(enterpriseId: string, bookId: string) {

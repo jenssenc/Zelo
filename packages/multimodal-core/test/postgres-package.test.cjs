@@ -1,4 +1,4 @@
-/* 标准包完整资产与 PG 单基线验证；平台与 Core 来源均须是显式已核 Git 对象。
+/* 标准包完整资产与 PG 迁移链验证；平台与 Core 来源均须是显式已核 Git 对象。
  * 全包留在内存，未执行安装/迁移/发布，不为缺文件创建兼容占位。 */
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs');
 const path = require('node:path'), cp = require('node:child_process'), crypto = require('node:crypto'), Module = require('node:module');
@@ -10,7 +10,7 @@ Module._resolveFilename = function(...args) {
   if (path.isAbsolute(resolved) && !inside(fs.realpathSync(resolved))) throw new Error('依赖越出本树：' + resolved);
   return resolved;
 };
-test('MM 标准包只声明并携带完整 PG17 初始基线', async () => {
+test('MM 标准包携带固定 PG17 初始基线及业务升级，逐份核对摘要', async () => {
   try {
     const platformSource = process.env.MM_POSTGRES_PLATFORM_SOURCE;
     if (!/^[a-f0-9]{40}$/.test(platformSource ?? '')) throw new Error('须显式提供已核平台 Git 来源 MM_POSTGRES_PLATFORM_SOURCE');
@@ -55,10 +55,14 @@ test('MM 标准包只声明并携带完整 PG17 初始基线', async () => {
     }
     const origin = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/postgres-origin.json'), 'utf8'));
     const migration = 'migrations/001-postgres-baseline.sql', declared = corePackageFiles(packed.manifest);
-    assert.deepEqual(declared.filter(file => file.endsWith('.sql')), [migration]);
-    assert.deepEqual([...archive.files.keys()].filter(file => file.endsWith('.sql')), [migration]);
-    assert.equal(packed.manifest.data.migrations.length, 1);
-    assert.equal(packed.manifest.data.migrations[0].file, migration);
+    const migrations = [migration, 'migrations/002-postgres-business.sql'];
+    assert.deepEqual(declared.filter(file => file.endsWith('.sql')), migrations);
+    assert.deepEqual([...archive.files.keys()].filter(file => file.endsWith('.sql')), migrations);
+    assert.equal(packed.manifest.data.migrations.length, 2);
+    for (const [at, step] of packed.manifest.data.migrations.entries()) {
+      assert.equal(step.file, migrations[at]);
+      assert.equal(crypto.createHash('sha256').update(archive.files.get(step.file)).digest('hex'), step.sha256);
+    }
     assert.equal(origin.sourceSqlAssets.length, 26);
     for (const {file} of origin.sourceSqlAssets) {assert.equal(declared.includes(file), false, file); assert.equal(archive.files.has(file), false, file);}
     assert.deepEqual(Buffer.from(archive.files.get(migration)), fs.readFileSync(path.resolve(__dirname, '..', migration)));
@@ -67,7 +71,7 @@ test('MM 标准包只声明并携带完整 PG17 初始基线', async () => {
     const unpackedBytes = [...archive.files.values()].reduce((total, value) => total + value.byteLength, 0);
     const tarBytes = 1024 + [...archive.files.values()].reduce((total, value) => total + 512 + Math.ceil(value.byteLength / 512) * 512, 0);
     console.log(JSON.stringify({coreSource, platformSource, packageSha256: packed.sha256, archiveBytes: packed.bytes.byteLength, unpackedBytes, tarBytes, files: packed.fileCount,
-      baselineSha256: origin.baselineSha256, registeredMigrations: 1, historicalSourceSqlAssetsExcluded: 26,
+      baselineSha256: origin.baselineSha256, registeredMigrations: migrations.length, historicalSourceSqlAssetsExcluded: 26,
       checkedModules, relativeReferences, npmExportPaths: exported.length, packageInspection: 'passed', publication: 'not_executed'}));
   } finally {Module._resolveFilename = originalResolve;}
 });

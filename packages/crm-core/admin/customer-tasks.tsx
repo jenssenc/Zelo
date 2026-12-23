@@ -3,16 +3,18 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard,
-  useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+  useAgentPreparationReturn, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableStatus, DataTableText, FormSection, ListFilterBar, ListSection, Table } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
-import { CRM_CORE_ID, CrmIdSchema, CrmCustomerSchema, CreateCrmCustomerTaskSchema, ChangeCrmCustomerTaskSchema,
+import { CRM_CORE_ID, CRM_RENEWAL_PRESET, CrmIdSchema, CrmCustomerSchema, CreateCrmCustomerTaskSchema, ChangeCrmCustomerTaskSchema,
+  CreateCrmManualCustomerTaskSchema, CrmRenewalReferenceSchema, type CrmRenewalCheck,
   CrmCustomerTaskPageSchema, CrmCustomerTaskHistorySchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskReceiptLookupSchema,
   CrmLeadSchema, CrmLeadTaskPageSchema, CrmLeadTaskHistorySchema, CrmLeadTaskReceiptSchema, CrmLeadTaskReceiptLookupSchema,
   type CrmCustomerTask, type CrmCustomerTaskVersion, type CrmCustomerTaskReceipt,
   type CrmLeadTask, type CrmLeadTaskVersion, type CrmLeadTaskReceipt } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone, taskWallTime, useCrmTaskSchedule } from "./task-schedule-time";
+import { RenewalReview } from "./renewal-review";
 import "./crm-admin.css";
 
 type Reference = { operationId: string };
@@ -20,7 +22,7 @@ type Values = { title: string; dueAt: string; remindAt: string; reason: string }
 type Task = CrmCustomerTask | CrmLeadTask;
 type Version = CrmCustomerTaskVersion | CrmLeadTaskVersion;
 type Receipt = CrmCustomerTaskReceipt | CrmLeadTaskReceipt;
-type Draft = { action: "create" } | { action: "reschedule" | "complete" | "cancel"; task: Task };
+type Draft = { action: "create"; renewal?: CrmRenewalCheck } | { action: "reschedule" | "complete" | "cancel"; task: Task };
 type State = "all" | Task["state"];
 const permissions = [{ resource: "customer", action: "read" }, { resource: "task", action: "read" }];
 const storage = () => { try { return window.localStorage; } catch { return undefined; } };
@@ -54,6 +56,11 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const at = (value: string) => new Date(value).toLocaleString(locale, { timeZone: schedule.data?.timeZone });
   const isLead = objectType === "lead";
+  const cores = useCoreSession();
+  const origin = useAgentPreparationReturn();
+  const handoff = !isLead && origin?.presetId === CRM_RENEWAL_PRESET.presetId ? origin : undefined;
+  const original = CrmRenewalReferenceSchema.safeParse(handoff?.reference).data;
+  const renewalOperation = useRef<{ operationId: string; check: CrmRenewalCheck } | undefined>(undefined);
   const actionName = (action: Version["action"]) => action === "created" ? text("建立", "Created")
     : action === "rescheduled" ? text("改期", "Rescheduled") : action === "transferred" ? text("交接", "Transferred")
     : action === "reassigned" ? text("转派", "Reassigned") : action === "retained" ? text("保留", "Retained")
@@ -79,7 +86,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
       const value = await request(`/${isLead ? "leads" : "customers"}/${encodeURIComponent(parentId)}`, { signal });
       const parent = isLead ? CrmLeadSchema.parse(value) : CrmCustomerSchema.parse(value);
       if (parent.id !== parentId || parent.tenantId !== tenantId || parent.ownerId !== userId) throw Error("CRM task parent unavailable");
-      return { name: parent.name, archived: parent.archived,
+      return { name: parent.name, archived: parent.archived, revision: parent.revision,
         active: !parent.archived && (!isLead || "state" in parent && ["new", "following"].includes(parent.state)),
         converted: "state" in parent && parent.state === "converted", conversionId: "conversionId" in parent ? parent.conversionId : null };
     } });
@@ -129,12 +136,19 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
     const remindAt = scheduling && values.remindAt ? scheduleTime(values.remindAt, previous?.remindAt) : undefined;
     if (remindAt && dueAt && remindAt > dueAt) throw Error("CRM task reminder is after deadline");
     const reminder = remindAt === undefined ? {} : { remindAt };
-    const command = draft.action === "create" ? CreateCrmCustomerTaskSchema.parse({ operationId: reference.operationId, title: values.title, dueAt, ...reminder })
+    if (draft.action === "create" && draft.renewal?.configuration && !handoff) throw Error("Renewal skill changed");
+    const createSchema = isLead ? CreateCrmCustomerTaskSchema : CreateCrmManualCustomerTaskSchema;
+    const command = draft.action === "create" ? createSchema.parse({ operationId: reference.operationId, title: values.title, dueAt, ...reminder,
+      ...(draft.renewal ? { renewal: draft.renewal } : {}) })
       : ChangeCrmCustomerTaskSchema.parse({ operationId: reference.operationId, expectedRevision: draft.task.revision,
         action: draft.action, reason: values.reason, ...(scheduling ? { title: values.title, dueAt, ...reminder } : {}) });
     const path = draft.action === "create" ? base : `${base}/records/${encodeURIComponent(draft.task.id)}/${draft.action === "reschedule" ? "change" : "resolve"}`;
     const expectedAction = draft.action === "create" ? "created" : draft.action === "reschedule" ? "rescheduled" : draft.action === "complete" ? "completed" : "cancelled";
-    retainSettingsReference(storage(), journalKey, reference); setJournal(readJournal()); setConfirmed(undefined);
+    retainSettingsReference(storage(), journalKey, reference);
+    const saved = readJournal(); setJournal(saved); setConfirmed(undefined);
+    if (saved.blocked || saved.pending?.operationId !== reference.operationId) throw Error("CRM task journal unavailable");
+    renewalOperation.current = draft.action === "create" && draft.renewal?.configuration
+      ? { operationId: reference.operationId, check: draft.renewal } : undefined;
     let result: Receipt;
     try {
       result = receiptSchema.parse(await request(path, { method: "post", data: command, retryAuthentication: false }));
@@ -143,28 +157,49 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
     return confirm(result, reference);
   });
   const disabled = busy || journal.blocked || Boolean(journal.pending) || !parent.data || parent.isError || parent.isFetching || query.isError || parent.data.archived;
+  const renewal = draft?.action === "create" && draft.renewal;
+  const renewalChanged = Boolean(renewal && (parent.data?.revision !== renewal.expectedRevision || !cores.canAccess("rental", [])
+    || !host.canAccess(CRM_CORE_ID, [{ resource: "customer-field-name", action: "read" }]) || renewal.configuration && !handoff));
   const draftPermission = draft?.action === "create" ? "create" : draft?.action === "reschedule" ? "update" : "process";
-  const editor = useCoreForm({ form, onSave: save, permissions: [{ resource: "task", action: draftPermission }], disabled });
+  const editor = useCoreForm({ form, onSave: save, permissions: [{ resource: "task", action: draftPermission }], disabled: disabled || renewalChanged });
   useEffect(() => { if (confirmed && !draft && !editor.busy) { form.resetFields(); editor.markClean(); } }, [confirmed, draft, editor.busy, form]);
-  const begin = (value: Draft) => {
+  const begin = (value: Draft, title = "") => {
     const zone = schedule.data?.timeZone;
     if ((value.action === "create" || value.action === "reschedule") && (!zone || schedule.isError)) return;
     setDraftZone(zone);
     setConfirmed(undefined); setFailure(false); form.resetFields(); setDraft(value);
-    form.setFieldsValue(value.action === "create" ? { title: "", dueAt: "", remindAt: "", reason: "" }
+    form.setFieldsValue(value.action === "create" ? { title, dueAt: "", remindAt: "", reason: "" }
       : { title: value.task.title, dueAt: zone ? taskWallTime(value.task.dueAt, zone) : "",
         remindAt: zone && value.task.remindAt ? taskWallTime(value.task.remindAt, zone) : "", reason: "" });
     editor.markClean();
   };
   const reload = async () => { setJournal(readJournal()); await schedule.refetch(); await parent.refetch(); await query.refetch(); if (selected) await history.refetch(); };
+  const readReceipt = async (reference: Reference, signal?: AbortSignal) => {
+    const value = await request(`${base}/operations/${encodeURIComponent(reference.operationId)}`, { signal, retryAuthentication: false });
+    const result = isLead ? CrmLeadTaskReceiptLookupSchema.parse(value) : CrmCustomerTaskReceiptLookupSchema.parse(value);
+    if (result.status !== "recorded" || result.receipt.operationId !== reference.operationId || !inScope(result.receipt))
+      throw Error("CRM original task result unavailable");
+    return result.receipt;
+  };
   const reconcile = () => withLock(async () => {
     const reference = readJournal().pending;
     if (!reference) throw Error("CRM original task reference unavailable");
-    const value = await request(`${base}/operations/${encodeURIComponent(reference.operationId)}`, { retryAuthentication: false });
-    const result = isLead ? CrmLeadTaskReceiptLookupSchema.parse(value) : CrmCustomerTaskReceiptLookupSchema.parse(value);
-    if (result.status !== "recorded") throw Error("CRM original task result unavailable");
-    return confirm(result.receipt, reference);
+    return confirm(await readReceipt(reference), reference);
   });
+  // 从助手回看已确认的办理，只定位原历史，不清除本页可能另有的待核操作。
+  const originalOperation = original?.customerId === parentId ? original.operationId : undefined;
+  const originalReceipt = useQuery({ queryKey: [...pageKey, "renewal-receipt", originalOperation],
+    enabled: !!originalOperation && parent.isSuccess, retry: false, gcTime: 0, meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      const receipt = await readReceipt({ operationId: CrmIdSchema.parse(originalOperation) }, signal);
+      if (receipt.action !== "created") throw Error("CRM task creation unavailable");
+      return receipt;
+    } });
+  useEffect(() => {
+    if (originalOperation && originalReceipt.isSuccess && originalReceipt.data.operationId === originalOperation) {
+      setSelected(originalReceipt.data.taskId); setHistoryBefore(undefined);
+    }
+  }, [originalOperation, originalReceipt.isSuccess, originalReceipt.data]);
   const actions: CoreAdminPageAction<Values>[] = [
     { id: "back", kind: "navigate", label: isLead ? text("线索资料", "Lead") : text("客户资料", "Customer"),
       to: { coreId: CRM_CORE_ID, pageId: isLead ? "lead-detail" : "customer-detail", params: isLead ? { leadId: parentId } : { customerId: parentId } } },
@@ -176,7 +211,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   else if (draft) {
     actions.push({ id: "save", kind: "save", emphasis: "primary", label: draft.action === "create" ? text("保存待办", "Save task")
       : draft.action === "reschedule" ? text("保存改期", "Save changes") : draft.action === "complete" ? text("记录已完成", "Record completion") : text("确认取消", "Confirm cancellation"),
-      form, onSave: editor.submit, disabled: disabled || editor.busy });
+      form, onSave: editor.submit, disabled: disabled || renewalChanged || editor.busy });
     actions.push({ id: "cancel", kind: "command", intent: "review", label: text("取消编辑", "Cancel editing"), disabled: busy || editor.busy,
       confirmation: editor.dirty ? text("放弃未保存的修改？", "Discard unsaved changes?") : undefined,
       execute: async () => { setDraft(undefined); form.resetFields(); editor.markClean(); } });
@@ -186,17 +221,50 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(journal.pending)} busy={busy || editor.busy} />
     <CorePage<Values> summary={!parent.error && !parent.isFetching ? parent.data?.name : undefined} actions={actions}>
+      {handoff && original?.customerId === parentId && !draft && <ListFilterBar>
+        <Button disabled={busy || Boolean(journal.pending)} onClick={() => {
+          const submitted = renewalOperation.current;
+          if (submitted && confirmed?.action === "created" && confirmed.operationId === submitted.operationId) {
+            const { expectedRevision, selection } = submitted.check;
+            handoff.back(confirmed.operationId, { customerId: parentId, expectedRevision, selection });
+          } else handoff.back();
+        }}>{text("返回销售助手", "Return to sales assistant")}</Button>
+        {parent.isSuccess && parent.data.revision !== original.expectedRevision && <span role="status">
+          {text("客户版本已变化，请重新选择订单。", "The customer changed. Select orders again.")}</span>}
+      </ListFilterBar>}
+      {originalOperation && parent.isSuccess && <QueryState loading={originalReceipt.isPending} error={originalReceipt.error} onRetry={() => originalReceipt.refetch()}>
+        {originalReceipt.isSuccess && <span>{text("销售助手关联的原待办", "Original follow-up")} · {originalReceipt.data.taskId}</span>}
+      </QueryState>}
+      {renewal && <Alert type={renewalChanged ? "warning" : "info"} title={renewalChanged
+        ? text("续租依据已变化，请取消编辑并重新核对。", "Renewal access changed. Cancel editing and check the records again.")
+        : text("本人手动创建待办，保存时将复核所选订单。", "You are creating a manual task. Orders will be verified on save.")}
+        description={text("客户版本", "Customer revision") + " " + renewal.expectedRevision + " · " + text("所选订单", "Selected orders") + " " + renewal.selection.orders.length} />}
+      {renewal && draftZone && !renewalChanged && !disabled && !editor.busy &&
+        <RenewalReview customerId={parentId} revision={renewal.expectedRevision} timeZone={draftZone} fixedSelection={renewal.selection}
+          read={(data, signal) => request(`/customers/${encodeURIComponent(parentId)}/renewal-review`, {
+            method: "post", data: { ...data, configuration: renewal.configuration }, signal })} />}
       {schedule.isError && <Alert type="warning" title={text("排期时区暂不可用", "Scheduling time zone is unavailable")} />}
       {journal.blocked && <Alert type="error" title={text("无法保存原操作编号，已暂停提交", "Operation reference storage is unavailable; submission is paused")} />}
       {journal.pending && <Alert type="warning" title={text("待办结果待核对", "Task result needs confirmation")} description={journal.pending.operationId} />}
       {(failure || Boolean(editor.error)) && <Alert type="warning" title={text("操作未确认，请检查输入、权限或核对原操作", "Check input, access or the original operation")} />}
-      {confirmed && <Alert type="success" title={`${actionName(confirmed.action)}${text("已确认", " confirmed")}`} />}
+      {confirmed && <Alert type="success" title={`${actionName(confirmed.action)}${text("已确认", " confirmed")}`}
+        description={text("待办编号", "Task") + " · " + confirmed.taskId + " · " + text("原操作", "Operation") + " · " + confirmed.operationId} />}
       <QueryState loading={parent.isPending} error={parent.error} onRetry={reload}>
         {parent.data?.archived && <Alert type="info" title={text("对象已归档，待办只读", "Archived record tasks are read-only")} />}
         {isLead && parent.data?.converted && <Alert type="info" title={text("线索已转化，仅可处置明确保留的原待办；新的跟进在目标对象安排", "The lead is converted. Resolve retained tasks here and plan new follow-up on the target.")} />}
         {parent.data?.archived && <Button disabled={busy || Boolean(draft) || includeArchived} onClick={() => { setIncludeArchived(true); setAfter(undefined); }}>
           {text("读取归档待办", "Read archived tasks")}</Button>}
         <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
+          {!isLead && !draft && !disabled && parent.data?.active && schedule.isSuccess && !schedule.isFetching
+            && cores.canAccess("rental", []) && host.canAccess(CRM_CORE_ID, [{ resource: "customer-field-name", action: "read" }]) &&
+            <RenewalReview key={JSON.stringify([parent.data.revision, schedule.data.timeZone, cores.data?.cores.find(item => item.core.id === "rental")])}
+              customerId={parentId} revision={parent.data.revision} timeZone={schedule.data.timeZone}
+              resume={original?.customerId === parentId && original.expectedRevision === parent.data.revision ? original.selection : undefined}
+              read={(data, signal) => request(`/customers/${encodeURIComponent(parentId)}/renewal-review`, {
+                method: "post", data: { ...data, configuration: handoff?.configuration }, signal })}
+              onManualFollowup={can("create") && can("process") ? selection => begin({ action: "create", renewal: {
+                expectedRevision: parent.data.revision, selection, configuration: handoff?.configuration,
+              } }, text("续租回访", "Renewal follow-up")) : undefined} />}
           <ListSection title={isLead ? text("线索待办", "Lead tasks") : text("客户待办", "Customer tasks")}>
             <ListFilterBar><Select<State> aria-label={text("待办状态", "Task status")} value={state} disabled={busy || Boolean(draft)}
               options={[{ value: "all", label: text("全部待办", "All tasks") }, { value: "pending", label: text("待处理", "Pending") },

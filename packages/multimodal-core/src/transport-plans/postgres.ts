@@ -1,6 +1,7 @@
 /** 计划和货物位置使用原SQL事务、连续修订与不可变历史；原收据和全域操作号索引同次保存。 */
 import { createHash } from "node:crypto";
 import { empty, join } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../postgres-errors";
 import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -15,7 +16,6 @@ type Indexed = { id: string; kind: PlanRecordKind; enterpriseId: string; orderId
 export interface PlansOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; plansResult: unknown }
 const columns = sql`c.id,c.kind,c.enterprise_id AS "enterpriseId",c.order_id AS "orderId",c.supplier_enterprise_id AS "supplierEnterpriseId",c.revision,v.body`;
 const reverseColumns = (kind: PlanRecordKind) => kind === "reverse_plan" ? sql`,c.reverse_pickup_id AS "reversePickupId",c.reverse_plan_version AS "reversePlanVersion"` : empty;
-const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 export function decodePlansReceipt(tenantId: string, operationId: string, row: PlansOperationRow): StoredPlansReceipt | undefined {
   if (row.plansResult === null || isProjectPlansReceipt(row.plansResult)) return undefined;
   const receipt = PlansReceiptSchema.parse(row.plansResult), enterprise = EnterpriseSchema.parse(row.result);
@@ -44,7 +44,7 @@ export class PostgresTransportPlansRepository implements TransportPlansRepositor
     return rows[0] ? this.decode(rows[0]).value as PlanRecordOf<Kind> : undefined;
   }
   async version<Kind extends PlanRecordKind>(kind: Kind, id: string, revision: number): Promise<PlanRecordOf<Kind> | undefined> {
-    const rows = await this.tx.$queryRaw<Array<Omit<Indexed, "supplierEnterpriseId">>>(sql`SELECT c.id,c.kind,c.enterprise_id AS "enterpriseId",c.order_id AS "orderId",v.revision,v."body${reverseColumns(kind)}"
+    const rows = await this.tx.$queryRaw<Array<Omit<Indexed, "supplierEnterpriseId">>>(sql`SELECT c.id,c.kind,c.enterprise_id AS "enterpriseId",c.order_id AS "orderId",v.revision,v."body"${reverseColumns(kind)}
       FROM "multimodal_plan_records" c JOIN "multimodal_plan_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind
       WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind} AND v.revision=${revision} AND c.project_id IS NULL`);
     if (!rows[0]) return undefined;

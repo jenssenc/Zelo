@@ -9,14 +9,15 @@ import { CORE_AI_MEMBER_CAPABILITIES_HTTP as route } from "@rental-os/core-contr
 import { CorePageDescriptorSchema, corePageKey, corePermissionCode, type CoreRegisteredPage } from "@rental-os/core-contracts";
 import { useAdminRuntime, useAdminSession, isTransientRefreshError } from "../../runtime";
 import { useCoreSession } from "../../core/useCoreSession";
+import { AgentPreparationNavigation } from "../../core/AgentPreparationNavigation";
 import { agentCapabilityKey, visibleAgentCapabilities, type AgentCapabilityPreset } from "./agent-capabilities";
 import { AgentCapabilityDirectory, useAgentCapabilityDirectory, type AgentCapabilityDirectoryValue, type AgentDirectoryAvailability } from "./agent-capability-context";
 
 export interface AgentCapabilitiesSourceOptions {
   enabled: boolean;
   preview: boolean;
-  acceptsConversation?: (preset: AgentCapabilityPreset) => boolean;
-  hasConversationSource?: (coreId: string) => boolean;
+  acceptsCapability?: (preset: AgentCapabilityPreset) => boolean;
+  hasCapabilitySource?: (coreId: string) => boolean;
   presets?: readonly AgentCapabilityPreset[];
   pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>;
 }
@@ -41,11 +42,13 @@ function directoryFailure(error: unknown) {
 
 export function AgentCapabilityDirectoryProvider({ children, ...options }: AgentCapabilitiesSourceOptions & { children: ReactNode }) {
   const directory = useAgentCapabilities(options);
-  return <AgentCapabilityDirectory.Provider value={directory}>{children}</AgentCapabilityDirectory.Provider>;
+  return <AgentCapabilityDirectory.Provider value={directory}>
+    <AgentPreparationNavigation>{children}</AgentPreparationNavigation>
+  </AgentCapabilityDirectory.Provider>;
 }
 export { useAgentCapabilityDirectory, type AgentCapabilityDirectoryValue };
 
-export function useAgentCapabilities({ enabled, preview, presets = [], pages, acceptsConversation, hasConversationSource }: AgentCapabilitiesSourceOptions) {
+export function useAgentCapabilities({ enabled, preview, presets = [], pages, acceptsCapability, hasCapabilitySource }: AgentCapabilitiesSourceOptions) {
   const runtime = useAdminRuntime(), client = useQueryClient(), session = useAdminSession(), cores = useCoreSession();
   const epoch = runtime.currentSessionEpoch(), tenantId = session.tenant?.tenantId, subjectId = session.user?.id;
   const current = () => {
@@ -56,7 +59,7 @@ export function useAgentCapabilities({ enabled, preview, presets = [], pages, ac
   const previewCores = preview ? new Set(presets.map(item => item.coreId)) : undefined;
   const sources = current() ? (cores.data?.cores ?? []).filter(entry => previewCores
     ? previewCores.has(entry.core.id)
-    : !hasConversationSource || hasConversationSource(entry.core.id)) : [];
+    : !hasCapabilitySource || hasCapabilitySource(entry.core.id)) : [];
   const byCore = new Map(sources.map(entry => [entry.core.id, entry]));
   const unknown = sources.filter(entry => entry.admission.state === "unknown");
   const admissionError = new Error("业务准入状态暂时无法核实");
@@ -106,7 +109,7 @@ export function useAgentCapabilities({ enabled, preview, presets = [], pages, ac
     },
   })) });
   // Do not advertise another Core's renderer. Original Task reads remain independent.
-  const supported = (preset: AgentCapabilityPreset) => !acceptsConversation || acceptsConversation(preset);
+  const supported = (preset: AgentCapabilityPreset) => !acceptsCapability || acceptsCapability(preset);
   // Cache only positions. Validate against the live query on every use, including
   // a refresh that reorders the catalogue before React receives the new render.
   const positions = new Map<string, number>();

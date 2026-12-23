@@ -4,6 +4,7 @@ import { customerLinkRoutes } from "../portal/account-applications/link-client";
 import { relationships } from "../portal/account-applications/organization-client";
 import { MyTransferOptions, OrganizationPageQuery } from "../portal/account-applications/organization-contracts";
 import { createVerificationClient, verificationHome } from "../customer-verification/client";
+export { createVerificationClient, verificationForm } from "../customer-verification/client";
 import { closureImpactRoutes, impactHome } from "./closure-impact";
 import { ClientError, type ClientAction, type ClientActionField, type ClientItem, type ClientLifetime, type ClientOperationReference,
   type ClientOperationResult, type ClientPageRequest, type ClientRoute, type ClientScope, type ClientSessionPort } from "@rental-os/platform-client-contracts";

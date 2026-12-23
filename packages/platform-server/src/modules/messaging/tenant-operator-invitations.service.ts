@@ -116,7 +116,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
   /** 仅供服务端继续原邀请办理。接受后只能绑定原事务创建的账号，不能按邮箱反查猜测。 */
   async readBindingByKey(key: string) {
     const { tenantId } = await this.requireManager();
-    const [row] = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations
+    const [row] = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM "tenant_operator_invitations"
       WHERE "tenantId" = ${tenantId} AND "idempotencyKey" = ${key} LIMIT 1`);
     if (!row) throw new NotFoundException("未取得原邀请，请保留原键核对");
     if (row.status === "accepted") this.assertAccepted(row);

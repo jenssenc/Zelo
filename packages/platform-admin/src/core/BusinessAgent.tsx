@@ -337,7 +337,7 @@ export function BusinessAgentPanel({ context, pageTitle, roles, transfer, close,
         : unique.length > 0 && <Button type="primary" disabled={context.changed || matches.length > 1 || !selected || !question} onClick={() => {
         if (context.changed || matches.length > 1 || !selected || !question || !usable(selected.skill) || selection && !selection.current()) return;
         if (!transfer(selected.skill, question, target)) warn(t("该技能已有草稿或当前范围已变更。问题已保留，请先核对。", "A draft exists or access changed. Your question is still here."));
-      }}>{selected?.skill.configuration ? t("带到对话核对", "Review in chat") : t("带到目标草稿", "Review draft")}</Button>}
+      }}>{selected?.skill.conversationScene ? t("带到对话核对", "Review in chat") : t("带到目标草稿", "Review draft")}</Button>}
     </footer>}
   </section>;
 }

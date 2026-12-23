@@ -1,5 +1,6 @@
 /** 项目事实与版本参加原订单仓储；没有卖方字段或新操作表，不把协同对象变成虚构销售主体。 */
 import { empty, join } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../postgres-errors";
 import { multimodalSql as sql } from "../postgres-sql";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -7,7 +8,6 @@ import { TransportProjectSchema, type TransportProject } from "./project-contrac
 import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 type Row = { id: string; demandId: string; sourceShareId: string; requesterUserId: string; revision: number | bigint; body: unknown };
 const columns = sql`p.id,p.demand_id AS "demandId",p.source_share_id AS "sourceShareId",p.requester_user_id AS "requesterUserId",v.revision,v.body`;
-const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 export class OrderProjectsPostgres {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {}
   private decode(row: Row) {

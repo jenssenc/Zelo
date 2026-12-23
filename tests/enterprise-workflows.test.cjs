@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
-const { Prisma } = require('@prisma/client');
+const { prismaRuntime: Prisma } = require('@rental-os/platform-server/prisma-runtime');
 const root = path.resolve(__dirname, '..');
 assert.equal(process.env.DATABASE_URL, 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline');
 assert.equal(path.resolve(process.env.AI_OFFLINE_WRITE_ROOT), path.join(root, 'output', '.tmp', 'enterprise-workflows'));
@@ -53,6 +53,7 @@ function load(relative, deps = {}) {
     if (name.startsWith('node:')) return require(name);
     if (name === '@rental-os/platform-server/request-identity' && '../../common/request-identity' in deps) return deps['../../common/request-identity'];
     if (name === '@rental-os/platform-server/request-identity') return identity;
+    if (name === '@rental-os/platform-server/prisma-runtime' || name === '@prisma/client/runtime/library') return require(name);
     if (name === '@rental-os/platform-server/operation-log') return load('packages/platform-server/src/common/operation-log.service.ts', { './request-identity': identity });
     // Keep the existing absent-runtime fixture on the service's new contract import.
     if (name === './enterprise-transfer-decision' && '@rental-os/shared' in deps) return deps['@rental-os/shared'];
@@ -134,7 +135,7 @@ function sqlParts(strings, values) {
   if (!Array.isArray(strings)) { values = strings.values; strings = strings.strings; }
   let i = 0;
   const sql = strings.reduce((out, part, index) => out + (index ? `$${i++}` : '') + part, '').replace(/\s+/g, ' ');
-  const bound = text => Object.fromEntries([...text.matchAll(/(?:\b\w+\.)?(\w+)=\$(\d+)/g)].map(m => [m[1], values[Number(m[2])]]));
+  const bound = text => Object.fromEntries([...text.replace(/"([A-Za-z_][A-Za-z_0-9]*)"/gu, '$1').matchAll(/(?:\b\w+\.)?(\w+)=\$(\d+)/g)].map(m => [m[1], values[Number(m[2])]]));
   return { sql, values, bound };
 }
 function fixture() {
@@ -582,7 +583,7 @@ test('own employee policy messages smoke: retained original target, scalar metad
 
 test('own corporate status messages smoke: original captured recipient only, missing source unavailable, bounded and live personal credential', async () => {
  const shared=require('@rental-os/shared'),f=fixture(),ctx={...context('p1'),workspaceId:'w1',workspaceCode:'s1'},as=fn=>identity.runWithRequestIdentity({tenantId:'t1',workspaceId:'w1',userId:'p1',isSaasAdmin:false},fn),service=new EnterpriseTaskCenterService(f.db,f.commands),original=f.db.$queryRaw,time='2026-11-01T00:00:00.000Z',base={tenantId:'t1',recipientCustomerId:'p1',historyId:'event-a',sourceHistoryId:'event-a',corporateCustomerId:'company',sourceCompanyId:'company',scope:'membership',membershipId:'original-member',membershipUpdatedAt:new ClockDate(time),capturedAt:new ClockDate(time),at:new ClockDate(time),action:'suspend',fromStatus:'active',toStatus:'suspended',internalReason:'private'};let rows=[base],after,missing=false;
- f.db.$queryRaw=async(strings,...values)=>{const sql=strings.join('?');if(!sql.includes('FROM enterprise_corporate_status_recipients r'))return original(strings,...values);assert.deepEqual(values,['t1','p1']);assert(sql.includes('LIMIT 201'));for(const key of ['customer_corporate_memberships','enterprise_portal_grants','h.reason','h.operator','h.approver'])assert(!sql.includes(key));if(missing)throw new Prisma.PrismaClientKnownRequestError('Synthetic missing table',{code:'P2010',clientVersion:'fixture',meta:{code:'1146'}});const result=rows.map(r=>({...r}));after?.();return result;};
+ f.db.$queryRaw=async(strings,...values)=>{const sql=strings.join('?');if(!sql.includes('FROM enterprise_corporate_status_recipients r'))return original(strings,...values);assert.deepEqual(values,['t1','p1']);assert(sql.includes('LIMIT 201'));for(const key of ['customer_corporate_memberships','enterprise_portal_grants','h.reason','h.operator','h.approver'])assert(!sql.includes(key));if(missing)throw new Prisma.PrismaClientKnownRequestError('Synthetic missing table',{code:'P2010',clientVersion:'fixture',meta:{code:'42P01'}});const result=rows.map(r=>({...r}));after?.();return result;};
  const writes=f.counts.writes,value=await as(()=>service.corporateStatusMessages(ctx));assert.equal(value.items.length,1);assert.equal(value.items[0].toStatus,'suspended');assert.equal(value.items[0].membershipUpdatedAt,time);assert(!JSON.stringify(value).includes('internalReason'));assert.equal(value.unavailable[0],'uncaptured_corporate_status_history');assert(shared.enterpriseOwnCorporateStatusMessagesSnapshot(value,'merchant','p1'));assert.equal(shared.enterpriseOwnCorporateStatusMessagesSnapshot({...value,unavailable:[]},'merchant','p1'),undefined);
  rows=[{...base,recipientCustomerId:'p2'}];await rejectsStatus(as(()=>service.corporateStatusMessages(ctx)),409);rows=[{...base,sourceCompanyId:'other'}];await rejectsStatus(as(()=>service.corporateStatusMessages(ctx)),409);rows=[{...base,scope:'account'}];await rejectsStatus(as(()=>service.corporateStatusMessages(ctx)),409);rows=[{...base,toStatus:'made-up'}];await rejectsStatus(as(()=>service.corporateStatusMessages(ctx)),409);rows=Array.from({length:201},(_,n)=>({...base,historyId:'overflow-'+n,sourceHistoryId:'overflow-'+n}));await rejectsStatus(as(()=>service.corporateStatusMessages(ctx)),409);rows=[base,base];await rejectsStatus(as(()=>service.corporateStatusMessages(ctx)),409);rows=[base];missing=true;await rejectsStatus(as(()=>service.corporateStatusMessages(ctx)),503);missing=false;f.state.grants=[];f.state.profiles.find(p=>p.id==='p1').membership.status='suspended';assert.equal((await as(()=>service.corporateStatusMessages(ctx))).items.length,1);after=()=>{f.state.sessions.find(s=>s.customerId==='p1').revokedAt=new ClockDate();};await rejectsStatus(as(()=>service.corporateStatusMessages(ctx)),403);assert.equal(f.counts.writes,writes);
 });

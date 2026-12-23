@@ -98,7 +98,7 @@ export class PostgresBenefitsRepository implements BenefitsRepository {
       throw new MultimodalError("state_conflict", "积分兑换原来源或扣分快照不完整");
     if (expectedRevision) this.unchanged(await this.previous("coupon", CouponIssueSchema, value, expectedRevision), value, ["state", "reservationId", "budgetAmount", "returnBlocked", "evidence"]);
     await this.save("coupon", value, expectedRevision, [[sql`rule_id`, value.ruleId], [sql`rule_code`, value.ruleCode], [sql`customer_id`, value.customerId],
-      [sql`recipient_id`, value.recipientId], [sql`state`, value.state], [sql`valid_until`, new Date(value.validUntil)], [sql`budget_amount`, value.budgetAmount],
+      [sql`recipient_id`, value.recipientId], [sql`state`, value.state], [sql`valid_until`, new Date(value.validUntil)], [sql`budget_amount`, sql`CAST(${value.budgetAmount} AS NUMERIC)`],
       [sql`reservation_id`, value.reservationId], [sql`source`, value.source], [sql`source_id`, value.sourceId]]);
   }
   async couponUsage(enterpriseId: string, ruleCode: string, customerId: string | null, at: string) {
@@ -129,7 +129,7 @@ export class PostgresBenefitsRepository implements BenefitsRepository {
       || BigInt(value.recoverable) > BigInt(value.spent)) throw new MultimodalError("state_conflict", "积分流水守恒不符");
     if (expectedRevision) this.unchanged(await this.previous("grant", PointsGrantSchema, value, expectedRevision), value, ["available", "spent", "expired", "revoked", "recoverable", "state"]);
     await this.save("grant", value, expectedRevision, [[sql`rule_id`, value.ruleId], [sql`rule_code`, value.ruleCode], [sql`customer_id`, value.customerId],
-      [sql`user_id`, value.userId], [sql`suggestion_id`, value.suggestionId], [sql`granted`, value.granted], [sql`state`, value.state],
+      [sql`user_id`, value.userId], [sql`suggestion_id`, value.suggestionId], [sql`granted`, sql`CAST(${value.granted} AS NUMERIC)`], [sql`state`, value.state],
       [sql`valid_until`, value.validUntil ? new Date(value.validUntil) : null]]);
   }
   async awardedPoints(enterpriseId: string, ruleCode: string) {

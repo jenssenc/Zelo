@@ -64,8 +64,15 @@ export const reportRow = (key: string, label: string, value: string | null, unit
   facts: ReportRow["facts"] = []): ReportRow => ({ key, label, value, unit, references: [reference], at, region, facts });
 const count = (rows: ReportRow[]) => String(rows.length);
 const sumDecimal = (rows: ReportRow[], scale = 6) => rows.some(row => row.value === null) ? null : fixed(rows.reduce((total, row) => add(total, decimal(row.value!)), exact(0n)), scale, "half_up");
-export const coverageMissing = (dataset: ReportingDataset, key: keyof ReportingDataset["coverage"]) => dataset.coverage[key] === "complete" ? []
-  : [`${{ businesses: "业务订单", freight: "货物事件", segments: "实际运输段", capacities: "资源容量", transfers: "中转作业", performance: "绩效", trips: "共享趟次" }[key]}原事实${dataset.coverage[key] === "unavailable" ? "尚未接入" : "不完整"}`];
+type CoverageKey = keyof ReportingDataset["coverage"];
+const coverageLabels: Record<CoverageKey, string> = { businesses: "业务订单", contracts: "合同生效时间", completions: "履约完成时间",
+  firstReceipts: "首接货量", publications: "货源发布", freight: "发布及采用事件", segments: "实际运输段", capacities: "资源容量", transfers: "中转作业", performance: "绩效", trips: "共享趟次" };
+export function coverageMissing(dataset: ReportingDataset, key: CoverageKey) {
+  const status = dataset.coverage[key];
+  return status === "complete" ? [] : [coverageLabels[key] + (status === "unavailable" ? "原事实尚未接入" : "原事实不完整")];
+}
+export const contractCoverage = (dataset: ReportingDataset): CoverageKey =>
+  dataset.coverage.contracts && dataset.coverage.businesses === "complete" ? "contracts" : "businesses";
 export function operationalMetrics(dataset: ReportingDataset, query: ReportQuery): ReportMetric[] {
   const businesses = dataset.businesses.filter(value => value.customerMaster && value.business.kind === "transport" && matchesBusiness(value, query));
   const rowFor = (value: ReportingBusinessFact, amount = "1", at: string | null = value.createdAt) => reportRow(businessKey(value.enterpriseId, value.business), value.business.id, amount, "单",
@@ -92,28 +99,39 @@ export function operationalMetrics(dataset: ReportingDataset, query: ReportQuery
   const deals = accepted.map(value => ({ ...rowFor(value, value.transactionGross ?? "0.00", value.effectiveAt), value: value.transactionGross, unit: "CNY",
     facts: [...rowFor(value).facts, { label: "在线成交订单数", value: "1" }] }));
   const candidates = new Map(dataset.businesses.map(value => [businessKey(value.enterpriseId, value.business), value]));
-  const freight = dataset.freight.filter(value => inside(value.at, query) && matchesBusiness(candidates.get(businessKey(value.reference.enterpriseId, value.business)), query));
+  const matchedDemands = new Set(businesses.filter(value => value.demandId).map(value => JSON.stringify([value.enterpriseId, value.demandId])));
+  const freight = dataset.freight.filter(value => {
+    if (!inside(value.at, query)) return false;
+    if (value.business) return matchesBusiness(candidates.get(businessKey(value.reference.enterpriseId, value.business)), query);
+    const { customerId, mode, region, routeId } = query.filter;
+    if (customerId || mode) return matchedDemands.has(JSON.stringify([value.reference.enterpriseId, value.publication.demandId]));
+    return (!region || region === value.region || region === value.publication.destinationRegion) && (!routeId || routeId === value.publication.routeId);
+  });
   const firstReceipts = uniqueFirstReceipts(freight), weights = firstReceipts.rows,
     publications = uniqueOperationalEvents(freight, "published"), adoptions = uniqueOperationalEvents(freight, "route_adopted");
+  const publicationCoverage = dataset.coverage.publications ? "publications" : "freight";
   const completeFreight = dataset.coverage.freight === "complete";
-  const firstWeight = completeFreight && !firstReceipts.missing.length ? sumDecimal(weights) : null;
+  const weightCoverage = dataset.coverage.firstReceipts ? "firstReceipts" : "freight";
+  const completionCoverage = dataset.coverage.completions && dataset.coverage.businesses === "complete" ? "completions" : "businesses";
+  const firstWeight = dataset.coverage[weightCoverage] === "complete" && !firstReceipts.missing.length ? sumDecimal(weights) : null;
   const current = (state: "hasInTransit" | "hasWaiting") => businesses.filter(value => value[state]).map(value => rowFor(value));
   return [
     createdMetric("orders_created", "期间创建订单", "单", created, count(created), "businesses", "订单创建时间；主订单去重"),
-    createdMetric("orders_completed", "期间履约完成订单", "单", completed, count(completed), "businesses", "实际履约完成时间"),
+    createdMetric("orders_completed", "期间履约完成订单", "单", completed, count(completed), completionCoverage, "实际履约完成时间"),
     createdMetric("orders_in_transit", "截止时在途订单", "单", current("hasInTransit"), businesses.some(value => value.hasInTransit === null) ? null : count(current("hasInTransit")), "businesses", "数据截止时实际货物在途状态", businesses.some(value => value.hasInTransit === null) ? ["部分订单货物状态待核"] : []),
     createdMetric("orders_waiting", "截止时待运订单", "单", current("hasWaiting"), businesses.some(value => value.hasWaiting === null) ? null : count(current("hasWaiting")), "businesses", "数据截止时未开始运输的实际剩余货物", businesses.some(value => value.hasWaiting === null) ? ["部分订单待运数量待核"] : []),
     createdMetric("duration_trend", "运输时长趋势", "小时", durations, elapsed.length && !elapsed.includes(null)
-      ? signedFixed(exact(elapsed.reduce<bigint>((sum, value) => sum + value!, 0n), BigInt(elapsed.length) * 3600000n)) : null, "businesses", "完成时间分组；实际首发至最终完成"),
+      ? signedFixed(exact(elapsed.reduce<bigint>((sum, value) => sum + value!, 0n), BigInt(elapsed.length) * 3600000n)) : null, completionCoverage, "完成时间分组；实际首发至最终完成"),
     createdMetric("region_ranking", "省市订单排行", "单", created, count(created), "businesses", "期间创建；按授权起点区域汇总", created.some(row => row.region === null) ? ["部分起点区域缺失"] : []),
     createdMetric("order_map", "授权订单区域地图", "单", created, count(created), "businesses", "期间创建；原起讫区域，无虚构定位", businesses.some(value => value.originRegion === null || value.destinationRegion === null) ? ["部分起讫区域待核"] : []),
     createdMetric("orders_trend", "近期订单趋势", "单", created, count(created), "businesses", "创建时间按业务时区分组"),
     createdMetric("latest_orders", "期间最新订单", "单", [...created].sort((left, right) => (right.at ?? "").localeCompare(left.at ?? "")).slice(0, 20), count(created), "businesses", "创建时间倒序，明细显示前20条"),
-    createdMetric("first_received_weight", "去重首接重量", "吨", weights, firstWeight, "freight", "实际首接时间；项目货物及原首接键去重，不跨合同或段重复", firstReceipts.missing),
-    createdMetric("freight_publications", "货源发布次数", "次", publications.rows, completeFreight && !publications.missing.length ? count(publications.rows) : null, "freight", "真实发布事件时间；分享企业不增次数", publications.missing),
+    createdMetric("first_received_weight", "去重首接重量", "吨", weights, firstWeight, weightCoverage, "实际首接时间；项目货物及原首接键去重，不跨合同或段重复", firstReceipts.missing),
+    createdMetric("freight_publications", "货源发布次数", "次", publications.rows, !publications.missing.length ? count(publications.rows) : null, publicationCoverage, "截止时获邀企业范围，按原需求提交时间去重；客户和实际方式筛选按关联合同", publications.missing),
     createdMetric("route_adoptions", "实际采用优化次数", "次", adoptions.rows, completeFreight && !adoptions.missing.length ? count(adoptions.rows) : null, "freight", "实际采用方案事件时间", adoptions.missing),
-    createdMetric("online_deals", "在线对客合同及金额", "CNY", deals, dataset.coverage.businesses !== "complete" || deals.some(row => row.value === null) ? null : signedMoney(deals.reduce((sum, row) => sum + signedCents(row.value!), 0n)), "businesses", "逐对客合同生效时间；取消和终止另列，付款总单不计成交"),
-    createdMetric("regional_weight", "区域首接重量", "吨", weights, firstWeight, "freight", "唯一首接时间与实际首接区域", firstReceipts.missing)
+    createdMetric("online_deals", "在线对客合同及金额", "CNY", deals, dataset.coverage.businesses !== "complete" || deals.some(row => row.value === null) ? null : signedMoney(deals.reduce((sum, row) => sum + signedCents(row.value!), 0n)), contractCoverage(dataset), "逐对客合同生效时间；取消和终止另列，付款总单不计成交"),
+    createdMetric("regional_weight", "区域首接重量", "吨", weights, firstWeight, weightCoverage, "唯一首接时间与实际首接区域",
+      [...firstReceipts.missing, ...(weights.some(row => !row.region) ? ["部分首接位置缺少原区域，已单列待核"] : [])])
   ];
 }
 export function resourceReports(dataset: ReportingDataset, query: ReportQuery, policies?: ReadonlyMap<string, PerformancePolicy>): Pick<ReportOutput, "capacities" | "modeRows" | "transferRows" | "performance"> {

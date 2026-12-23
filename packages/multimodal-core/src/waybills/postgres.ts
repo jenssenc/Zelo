@@ -1,6 +1,7 @@
 /** 四类运单、趟次与资源占用使用同一租户原事务；全域操作号索引与原收据共同防跨模块重做。 */
 import { createHash } from "node:crypto";
 import { empty, join, type Sql } from "@prisma/client/runtime/library";
+import { isMultimodalUniqueViolation as duplicate } from "../postgres-errors";
 import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, Id, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -14,7 +15,6 @@ type Indexed = { id: string; kind: WaybillRecordKind; enterpriseId: string; oper
 export interface WaybillOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; waybillResult: unknown }
 const basisColumns = sql`c.order_id AS "orderId",c.plan_id AS "planId",c.commission_id AS "commissionId",c.project_id AS "projectId",c.execution_basis AS "executionBasis"`;
 const columns = sql`c.id,c.kind,c.enterprise_id AS "enterpriseId",c.operator_enterprise_id AS "operatorEnterpriseId",c.revision,v.body,${basisColumns}`;
-const duplicate = (error: unknown) => { const value = error as { code?: string; meta?: { code?: string } }; return value.code === "P2002" || value.code === "P2010" && value.meta?.code === "1062"; };
 export function decodeWaybillReceipt(tenantId: string, operationId: string, row: WaybillOperationRow): StoredWaybillReceipt | undefined {
   if (row.waybillResult === null) return undefined;
   const receipt = WaybillReceiptSchema.parse(row.waybillResult), enterprise = EnterpriseSchema.parse(row.result);
@@ -54,7 +54,7 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
       FROM "multimodal_waybill_records" c JOIN "multimodal_waybill_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND c.state<>'deleted'
         AND (c.operator_enterprise_id=${enterpriseId} OR c.kind='waybill' AND c.enterprise_id=${enterpriseId} AND c.state<>'draft')
-         ${query.bookingType ? sql`AND c.kind='booking' AND ((v.body #> '{value,railwayRequest}') IS NOT NULL)=${query.bookingType === "railway_bulk" ? 1 : 0}` : empty}
+         ${query.bookingType ? sql`AND c.kind='booking' AND ((v.body #> '{value,railwayRequest}') IS NOT NULL)=${query.bookingType === "railway_bulk"}` : empty}
         ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty} ${query.tripId ? sql`AND c.trip_id=${query.tripId}` : empty}
         ${query.commissionId ? sql`AND c.commission_id=${query.commissionId}` : empty} ${query.mode ? sql`AND c.mode=${query.mode}` : empty}
         ${query.state ? sql`AND c.state=${query.state}` : empty} ${query.from ? sql`AND c.updated_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND c.updated_at<${new Date(query.until)}` : empty}
@@ -62,7 +62,7 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
           OR c.kind='booking' AND (COALESCE((v.body #>> '{value,requestedSchedule,code}'), jsonb_typeof((v.body #> '{value,requestedSchedule,code}'))) LIKE ${`%${search}%`} OR COALESCE((v.body #>> '{value,contactName}'), jsonb_typeof((v.body #> '{value,contactName}'))) LIKE ${`%${search}%`})
           OR c.kind='waybill' AND EXISTS (SELECT 1 FROM "multimodal_waybill_records" d JOIN "multimodal_waybill_versions" dv
             ON dv.tenant_id=d.tenant_id AND dv.id=d.id AND dv.revision=d.revision WHERE d.tenant_id=c.tenant_id AND d.kind='document'
-            AND d.document_number LIKE ${`%${search}%`} AND ((dv.body #> '{value,allocations}') @> CAST(jsonb_build_object('waybillId', c.id) AS JSONB))))` : empty})
+            AND d.document_number LIKE ${`%${search}%`} AND ((dv.body #> '{value,allocations}') @> jsonb_build_array(jsonb_build_object('waybillId', c.id)))))` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*)::int AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY "updatedAt" DESC NULLS LAST,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page."updatedAt" DESC NULLS LAST,page.id DESC`);
     if (!rows.length) throw new Error("运输分页缺少总数观察"); return { rows: rows.filter(value => value.id).map(row => this.decode(row)), total: Number(rows[0].total) };
@@ -91,7 +91,7 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS "updatedAt"
       FROM "multimodal_waybill_records" c JOIN "multimodal_waybill_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind='booking' AND c.requester_user_id=${userId} ${query.state ? sql`AND c.state=${query.state}` : empty}
-        ${query.bookingType ? sql`AND ((v.body #> '{value,railwayRequest}') IS NOT NULL)=${query.bookingType === "railway_bulk" ? 1 : 0}` : empty}
+        ${query.bookingType ? sql`AND ((v.body #> '{value,railwayRequest}') IS NOT NULL)=${query.bookingType === "railway_bulk"}` : empty}
         ${query.orderId ? sql`AND (COALESCE((v.body #>> '{value,railwayRequest,source,orderId}'), jsonb_typeof((v.body #> '{value,railwayRequest,source,orderId}')))=${query.orderId}
           OR COALESCE((v.body #>> '{value,contractSource,orderId}'), jsonb_typeof((v.body #> '{value,contractSource,orderId}')))=${query.orderId})` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*)::int AS total FROM visible) totals LEFT JOIN
@@ -101,7 +101,7 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
   }
   documents(filter: { waybillId?: string; parentDocumentId?: string }) {
     if (!filter.waybillId && !filter.parentDocumentId) throw new Error("原单查询须指定已授权运单或主单范围");
-    return this.related("document", sql`1=1 ${filter.waybillId ? sql`AND ((v.body #> '{value,allocations}') @> CAST(jsonb_build_object('waybillId', CAST(${filter.waybillId} AS TEXT)) AS JSONB))` : empty}
+    return this.related("document", sql`1=1 ${filter.waybillId ? sql`AND ((v.body #> '{value,allocations}') @> CAST(${JSON.stringify([{ waybillId: filter.waybillId }])} AS JSONB))` : empty}
       ${filter.parentDocumentId ? sql`AND COALESCE((v.body #>> '{value,parentDocumentId}'), jsonb_typeof((v.body #> '{value,parentDocumentId}')))=${filter.parentDocumentId}` : empty}`);
   }
   async lockResources(ids: readonly string[]) {

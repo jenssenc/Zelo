@@ -2,7 +2,7 @@
 import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
-import { CRM_CORE_ID, CrmError, CrmMemberIdSchema } from "./contracts";
+import { CRM_CORE_ID, CrmError, CrmMemberIdSchema, type CrmRenewalCheck } from "./contracts";
 import { PostgresCrmCustomerRepository } from "./customer-postgres";
 import { isCrmCustomerOrigin, resolveCrmCustomerId } from "./customer-merge-location";
 import { CrmCustomerTaskSchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskVersionSchema,
@@ -14,7 +14,8 @@ type TaskRow = { id: string; assigneeId: string; state: string; revision: number
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 class PostgresCrmCustomerTasks implements CrmCustomerTaskUnit {
   constructor(private readonly tx: CoreHostSqlTransaction, private readonly tenantId: string,
-    private readonly customerId: string, private readonly userId: string, private readonly audit: (value: CrmOriginalCustomerTask) => Promise<void>) {}
+    private readonly customerId: string, private readonly userId: string, private readonly audit: (value: CrmOriginalCustomerTask) => Promise<void>,
+    readonly verifyRenewal?: CrmCustomerTaskUnit["verifyRenewal"]) {}
   private checked(input: unknown) {
     const task = CrmCustomerTaskSchema.parse(json(input));
     if (task.customerId !== this.customerId || task.state === "pending" && task.assigneeId !== this.userId)
@@ -110,6 +111,7 @@ export function readCrmCustomerTaskContext(tx: CoreHostSqlTransaction, tenantId:
 
 export interface CrmCustomerTaskPostgresAuthority<Tx extends PlatformCoreTransaction> {
   audit: PlatformCoreBusinessAudit<Tx>;
+  verifyRenewalOn?(tx: Tx, principal: CrmCustomerTaskRequest["principal"], customerId: string, check: CrmRenewalCheck): Promise<void>;
   authorize(tx: Tx, request: CrmCustomerTaskRequest): Promise<{ tenantId: string; userId: string; revalidate(): Promise<void> }>;
 }
 /** 与普通HTTP共用同一事务体；加入者不能跳过原CRM授权、本人客户、收据和审计。 */
@@ -127,10 +129,12 @@ async function runCustomerTaskOn<Tx extends PlatformCoreTransaction, T>(input: C
       .customer(currentId, lease.userId);
     if (!customer || customer.id !== currentId || (customer.archived && (mutation || !request.includeArchived)))
       throw new CrmError("not_found", "当前客户不可访问或不允许写入待办");
+    const verify = input.verifyRenewalOn;
     const store = new PostgresCrmCustomerTasks(tx, lease.tenantId, currentId, lease.userId, ({ actorId, fingerprint, receipt }) =>
       input.audit.recordCoreBusinessReceipt(tx, { tenantId: lease.tenantId, userId: actorId, coreId: CRM_CORE_ID,
         targetType: "crm-customer-task", targetId: receipt.taskId, operationId: receipt.operationId,
-        revision: receipt.revision, fingerprint, state: receipt.action }));
+        revision: receipt.revision, fingerprint, state: receipt.action }),
+      verify && request.action === "create" ? check => verify(tx, request.principal, currentId, check) : undefined);
     const result = await work(store);
     await lease.revalidate();
     return result;

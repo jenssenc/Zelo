@@ -14,9 +14,9 @@ import { agentTaskContainerKeyForCore, agentTaskSourceIsInitiatorOnly, canReadAg
 import { isPermanentHistoryDenial } from "./history-denial";
 
 /** Default entry only. History is checked through the original read port when
- * no configured conversation entry is available. This never checks execution. */
+ * no configured skill is available. This never checks execution. */
 export function SharedAgentLanding({ fallback }: { fallback: string }) {
-  const { pages, agentWorkspaceChat, agentTaskSources, getCoreContainer } = usePlatformApplication();
+  const { pages, agentWorkspaceChat, agentTaskSources, preparationFor, getCoreContainer } = usePlatformApplication();
   const runtime = useAdminRuntime(), { tenant, user } = useAdminSession(), cores = useCoreSession();
   const directory = useAgentCapabilityDirectory(), client = useQueryClient();
   const navigate = useNavigate(), { locale } = useLocale();
@@ -26,9 +26,9 @@ export function SharedAgentLanding({ fallback }: { fallback: string }) {
     return Boolean(tenantId && subjectId && runtime.currentSessionEpoch() === epoch && current.sessionVerified
       && current.tenant?.tenantId === tenantId && current.user?.id === subjectId && !current.user.isSaasAdmin && !current.user.mustChangePassword);
   };
-  const hasConversationEntry = () => Boolean(agentWorkspaceChat && directory.availability().state === "configured"
-    && directory.data.some(preset => preset.configuration && preset.conversationScene && directory.isCurrent(preset)));
-  const directoryState = agentWorkspaceChat ? directory.availability() : { state: "inactive" as const };
+  const hasSkill = () => directory.availability().state === "configured" && directory.data.some(preset =>
+    preset.configuration && (preset.conversationScene ? agentWorkspaceChat : preparationFor?.(preset)) && directory.isCurrent(preset));
+  const directoryState = agentWorkspaceChat || preparationFor ? directory.availability() : { state: "inactive" as const };
   const waitingForDirectory = directoryState.state === "loading";
   const directoryFailed = directoryState.state === "failed";
   const registeredSources = agentTaskSources ?? [];
@@ -42,7 +42,7 @@ export function SharedAgentLanding({ fallback }: { fallback: string }) {
       return readPage.definition.permissions.every(permission =>
         entry.permissions.includes(`${source.coreId}:${permission.resource}:${permission.action}`));
     }));
-  const sources = currentMember() && !hasConversationEntry()
+  const sources = currentMember() && !hasSkill()
     ? visibleAgentTaskSources(registeredSources, pages ?? new Map(), cores.canAccess, "*", cores.canReadPage) : [];
   const [, refreshScopes] = useState(0);
   const mounted = useRef(false);
@@ -105,7 +105,7 @@ export function SharedAgentLanding({ fallback }: { fallback: string }) {
     const result = client.getQueryState<boolean>(key);
     return result?.status === "success" && result.data === true && current();
   });
-  const available = hasConversationEntry() || hasHistoryEntry();
+  const available = hasSkill() || hasHistoryEntry();
   const failed = entries.filter(
     ({ id }, index) => lifetime.failed.has(id) || (history[index].isError && !isPermanentHistoryDenial(history[index].error)),
   );
@@ -116,7 +116,7 @@ export function SharedAgentLanding({ fallback }: { fallback: string }) {
   const coreDirectoryLabel = locale === "en-US" ? "Business directory" : "业务目录";
   useEffect(() => {
     if (!currentMember()) return;
-    if (hasConversationEntry() || hasHistoryEntry()) navigate("/agent", { replace: true });
+    if (hasSkill() || hasHistoryEntry()) navigate("/agent", { replace: true });
     else if (!waiting && !showRetry && !entries.some(({ id }) => lifetime.failed.has(id))) navigate(fallback, { replace: true });
   });
   return waiting || showRetry ? <>{waiting && <LoadingState />}

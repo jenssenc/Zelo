@@ -7,6 +7,7 @@ import { InvoiceId, SaveInvoiceCorrectionRequest, SaveInvoiceRequest } from "../
 import { SubmitCustomerInvoice } from "../../src/invoices/customer-contracts";
 import { MetricId, ReportQuery } from "../../src/reporting/contracts";
 import { NotificationSource, PreviewView, SaveNotificationDraft, SendNotification } from "../../src/communications/publishing/contracts";
+import { FinanceDraftReference, FinanceSupportReplyInput } from "../../src/communications/support-drafts/contracts";
 import { OperationsAnalysisInput } from "../../src/reporting/operations/contracts";
 import { PrepareInvoiceDraftSubmission } from "../../src/invoices/submission-contracts";
 import { PrepareRefundApplication } from "../../src/settlements/refund-applications/contracts";
@@ -40,14 +41,11 @@ const contentDraft = z.object({ operationId: InvoiceId, source: FinanceSourceRef
   text: z.string().trim().min(1).max(5000), evidence: BillingEvidence }).strict();
 /** 分类、受众、来源许可与有效期只取获权原内容版本；工具仅编辑文案，不用模型补齐发布依据。 */
 export const ContentDraftInput = z.discriminatedUnion("category", [contentDraft.extend({ category: z.literal("news") }),
-  contentDraft.extend({ category: z.literal("notice") }), z.object({ category: z.literal("support_reply"), operationId: InvoiceId,
-    enterpriseId: InvoiceId.nullable(), source: FinanceSourceReference.extend({ kind: z.literal("support") }),
-    text: z.string().trim().min(1).max(2000), evidence: BillingEvidence, visibility: z.enum(["shared", "internal"]) }).strict()]);
+  contentDraft.extend({ category: z.literal("notice") }), FinanceSupportReplyInput]);
 /** 原业务通知不允许模型以手写公告替换业务来源；公共来源沿原合同允许 enterpriseId=null。 */
 export const NotificationDraftInput = SaveNotificationDraft.omit({ content: true }).extend({ source: NotificationSource }).strict();
 export const NotificationSendInput = SendNotification;
-export const FinanceDraftReference = z.object({ operationId: InvoiceId, recordId: InvoiceId, revision: z.number().int().min(1),
-  state: z.literal("draft"), sourceVersion: z.string().min(1), receiptReference: z.string().min(1).max(191) }).strict();
+export { FinanceDraftReference };
 export const FinanceNotificationDraft = FinanceDraftReference.extend({ preview: PreviewView }).strict();
 export const ReconciliationProposal = z.object({ operationId: InvoiceId, recordId: InvoiceId, revision: z.number().int().min(1), state: z.literal("draft"),
   movementId: InvoiceId, movementRevision: z.number().int().min(1), movementState: MoneyMovementSchema.shape.state, currency: z.literal("CNY"), availableAmount: BillingMoney.nullable(),

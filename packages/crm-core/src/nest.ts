@@ -3,7 +3,7 @@ import { Body, Controller, Get, HttpCode, HttpException, Inject, Module, Param, 
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { z } from "zod";
-import { CrmError } from "./contracts";
+import { CrmError, type CrmRenewalReview } from "./contracts";
 import { CRM_HTTP, CRM_HTTP_BASE } from "./http";
 import { CrmSettingsService } from "./service";
 import { CrmCustomerService } from "./customer-service";
@@ -49,6 +49,7 @@ import { CrmSegmentService } from "./segment-service";
 import { CrmMaintenanceService } from "./maintenance-service";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
+  renewalReview?(principal: CorePrincipal, customerId: string, query: z.infer<typeof CRM_HTTP.customerRenewalReview.body>): Promise<CrmRenewalReview>;
   contactPoints?: CrmContactPointService;
   attachments?: CrmAttachmentRuntime;
   customerAccess?: CrmCustomerAccessService;
@@ -90,6 +91,7 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
   timeline: Pick<CrmTimelineService<never>, "list" | "recordService" | "createFollowUp" | "receipt">; principals: CrmPrincipalAccessor }
 const principalToken = Symbol("crm.principal"), applicationToken = Symbol("crm.application"), attachmentToken = Symbol("crm.attachments");
 const customerAccessToken = Symbol("crm.customerAccess");
+const renewalReviewToken = Symbol("crm.renewalReview");
 const reminderInboxToken = Symbol("crm.reminderInbox");
 const importToken = Symbol("crm.imports");
 const exportToken = Symbol("crm.exports");
@@ -144,7 +146,8 @@ export class CrmController {
     @Inject(CrmLeadOutreachRunService) private readonly leadOutreachRuns: CrmHttpApplication["leadOutreachRuns"] | null = null,
     @Inject(CrmSegmentService) private readonly segments: CrmHttpApplication["segments"] | null = null,
     @Inject(CrmMaintenanceService) private readonly maintenance: CrmHttpApplication["maintenance"] | null = null,
-    @Inject(CrmAgentGoalService) private readonly agentGoals: CrmHttpApplication["agentGoals"] | null = null) {}
+    @Inject(CrmAgentGoalService) private readonly agentGoals: CrmHttpApplication["agentGoals"] | null = null,
+    @Inject(renewalReviewToken) private readonly renewalReview: CrmHttpApplication["renewalReview"] | null = null) {}
   private agentGoalRuntime() {
     if (!this.agentGoals) throw new ServiceUnavailableException("当前宿主尚未接入CRM Agent目标草稿"); return this.agentGoals;
   }
@@ -1321,6 +1324,15 @@ export class CrmController {
   customerList(@Body() body: unknown) { return this.invoke(who => this.customers.list(who, body)); }
   @Get(CRM_HTTP.customerOptions.path)
   customerOptions() { return this.invoke(who => this.customers.options(who)); }
+  @Post(CRM_HTTP.customerRenewalReview.path) @HttpCode(200)
+  customerRenewalReview(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => {
+      if (!this.renewalReview) throw new ServiceUnavailableException("当前宿主未装配续租依据读取");
+      if (who.audience !== "operator") throw new CrmError("denied", "仅限获权成员核对续租依据");
+      const route = CRM_HTTP.customerRenewalReview;
+      return this.renewalReview(who, route.params.parse(params).customerId, route.body.parse(body));
+    });
+  }
   @Get(CRM_HTTP.customerRead.path)
   customerRead(@Param() params: unknown) {
     return this.invoke(who => this.customers.read(who, CRM_HTTP.customerRead.params.parse(params).customerId));
@@ -1606,7 +1618,8 @@ export class CrmHttpModule {
       { provide: CrmAcquisitionDiscoveryService, useValue: acquisitionDiscovery ?? null },
       { provide: CrmSegmentService, useValue: segments ?? null },
       { provide: CrmMaintenanceService, useValue: maintenance ?? null },
-      { provide: CrmAgentGoalService, useValue: agentGoals ?? null }
+      { provide: CrmAgentGoalService, useValue: agentGoals ?? null },
+      { provide: renewalReviewToken, useValue: null }
     ] };
   }
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<CrmHttpApplication>, "inject" | "useFactory">): DynamicModule {
@@ -1650,6 +1663,7 @@ export class CrmHttpModule {
       { provide: CrmSegmentService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.segments ?? null },
       { provide: CrmMaintenanceService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.maintenance ?? null },
       { provide: CrmAgentGoalService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.agentGoals ?? null },
+      { provide: renewalReviewToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.renewalReview ?? null },
       { provide: reminderInboxToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.reminderInbox ?? null },
       { provide: CrmTimelineService, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.timeline },
       { provide: principalToken, inject: [applicationToken], useFactory: (app: CrmHttpApplication) => app.principals }

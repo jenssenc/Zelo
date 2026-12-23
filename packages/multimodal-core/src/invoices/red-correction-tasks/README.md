@@ -27,9 +27,15 @@
 
 中心现已在 [services.ts](services.ts) 绑定同 Native 仓储、原动作观察及结单来源包装。[changes.ts](changes.ts) 从原结果和更正前后关联穷尽受影响费用，再核当前已确认销售费用；原 `InvoiceChangeParticipant` 和 `SettlementSources.changedIn` 只在新动作执行分支调用，复权后的历史收据不再次观察。中心的 `invoiceCloseout` 沿原结单来源调用上述包装，正式财务结清仍复核本项阻断。
 
+新销售费用调减确实入账后，同一原事务先退回受影响且尚未外发的已提交、已批准蓝票申请，再核当前红冲阻断。合并申请退回整份，保留原申请的逐行价税和修订历史；以后按最新费用与开票依据重新提交。原草稿本来可改，继续按原规则复核。已有外发号、外部受理引用、真实账簿或票面差异的申请不自动释放；原办理的退回／撤回也不能绕过已有真实票据依据。每份自动退回沿原票据收据及审计留痕，关联原调减与财务操作号。重复读取或已经入账的原来源不再退回后来的申请。
+
+人工退回、撤回、原申请改版与自动退回共用[原外部证据核对](../requests.ts)。旧已审核记录仅留下官方引用时，可沿同一引用登记原结果待核，保留旧金额和占用；后续只有真实票匹配或核定失败才处理占用。登记待核不启动外发，也不表示已成功开票。审核、退回和撤回表单不附带新的官方受理或结果引用。
+
 中心装配原 [SettlementSources.closeout](../../settlements/ports.ts) 时可直接用同一实例的 `wrapCloseoutSource(originalSource, contextIn)`。`contextIn`须返回原 store、原 access 和准确 enterprise 的 `InvoiceContext`，仍由原 Native 绑定核验。包装仅把原 `financialSourceComplete` 与本票据检查完整／无阻断条件相交，追加原因及确定性来源版本；复制本次 details 的来源版本，不改原对象。原完整性为 false 或原来源缺失时不会改成完整。原 `invoicesComplete`、履约和单证状态保留。
 
-正式确认路径是原 [closeout.create](../../settlements/closeout.ts) 的 `confirmFinancialSettlement` 分支，仍保留原账单、资金、退款及付款分配门槛。可在该分支追加 `assertFinancialSettlementIn(originalInvoiceContext, business)`取得准确红冲阻断原因；普通报告读取／保存不因存在待办而被禁止。`financialCloseoutIn`检查的是现有已确认销售费用，不能替代原完整义务生产者，也不能借空费用列表放行受托采购或预收余款。
+正式确认路径是原 [closeout.create](../../settlements/closeout.ts) 的 `confirmFinancialSettlement` 分支，仍保留原账单、资金、退款及付款分配门槛。原 `assertFinancialSettlementIn` 复核该分支，普通报告读取／保存不因存在待办而被禁止。
+
+[结单票据核对](assessment.ts)还读取本企业已确认应付费用所关联的供应商红票，以及原已匹配来票的依法作废结果。迟来的更正会改变当前结单来源版本；供应商红票尚在待核账簿时，保留阶段报告并暂停正式财务结清，待原匹配或纠错办理后再确认。日常来票核验、交付等事件不作为红字更正，历史结单报告、原应付及原履约状态不变。该检查不生成采购方红冲待办、不返回票面或认定抵扣；缺原完整义务来源仍不能结清。
 
 ## HTTP、后台和持久化
 

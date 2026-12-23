@@ -4,6 +4,7 @@ import type { PlatformManagementService } from "@rental-os/platform-server/manag
 import type { CoreAccessService } from "@rental-os/core-host";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
+import { readMultimodalPlatformFact } from "../platform-facts";
 import type { EnterpriseAccountContext } from "./assembly";
 import type { StaffRole } from "./contracts";
 import type { StaffPlatform } from "./platform";
@@ -13,18 +14,6 @@ type AccountHost=Omit<EnterpriseAccountContext,"execution"|"communications"|"dir
 type Transaction=PlatformCoreTransaction;
 type OrganizationUnitProjection={tenantId:string;id:string;code:string;name:string;status:string};
 type Dependencies<Tx extends Transaction>={
-  /** 宿主用原生成客户端分别执行两个固定投影，不要求 Prisma 泛型 delegate 实现自定义重载。 */
-  staff(tx:Tx,input:{
-    where:{tenantId:string;isSaasAdmin:false} & ({id:{in:string[]}} | {account:string;displayName:string;organizationId:string;
-      isActive:true;mustChangePassword:false;isPlatformAdmin:false});
-    select:{tenantId:true;id:true;displayName:true;isActive:true;mustChangePassword:true;isSaasAdmin:true};
-  }):PromiseLike<Awaited<ReturnType<AccountHost["staffIn"]>>>;
-  customers(tx:Tx,input:{
-    where:{tenantId:string;id:{in:string[]};isSaasAdmin:false};
-    select:{tenantId:true;id:true;displayName:true;account:true;phone:true;createdAt:true;isActive:true;mustChangePassword:true;isSaasAdmin:true};
-  }):PromiseLike<Awaited<ReturnType<AccountHost["customersIn"]>>>;
-  /** 宿主在原事务内按窄投影核对启用组织，不让 Core 直接持有平台表委托。 */
-  findOrganizationUnit(tx:Tx,input:{where:{id:string;tenantId:string}}):PromiseLike<OrganizationUnitProjection|null>;
   /** 必须返回传入 Native 本身，不能另开事务。 */
   transaction(native:MultimodalSqlTransaction):Tx;
   users:PlatformCoreUsers<Tx>;
@@ -47,27 +36,29 @@ export function createEnterpriseAccountHost<Tx extends Transaction>(input:Depend
     userIn:(native,id)=>input.users.findUserById(id,transaction(native)),
     async customersIn(native,tenantId,ids) {
       if(!ids.length || ids.length>100) throw new MultimodalError("denied","仅可核对本企业已关联的客户账号");
-      return input.customers(transaction(native),{where:{tenantId,id:{in:ids},isSaasAdmin:false},
-        select:{tenantId:true,id:true,displayName:true,account:true,phone:true,createdAt:true,isActive:true,mustChangePassword:true,isSaasAdmin:true}});
+      return readMultimodalPlatformFact<Awaited<ReturnType<AccountHost["customersIn"]>>>(
+        transaction(native), "accounts.customers_by_ids", [tenantId, ids]);
     },
-    async staffIn(native,tenantId,ids) {
-      if(!Array.isArray(ids)){
-        if(!ids.account.trim() || !ids.displayName.trim() || !ids.organizationId)
-          throw new MultimodalError("denied","须核对本组织与原账号");
-        return input.staff(transaction(native),{where:{tenantId,isSaasAdmin:false,isPlatformAdmin:false,isActive:true,
-          mustChangePassword:false,organizationId:ids.organizationId,account:ids.account,displayName:ids.displayName},
-          select:{tenantId:true,id:true,displayName:true,isActive:true,mustChangePassword:true,isSaasAdmin:true}});
+    async staffIn(native, tenantId, ids) {
+      type StaffRows = Awaited<ReturnType<AccountHost["staffIn"]>>;
+      const tx = transaction(native);
+      if (!Array.isArray(ids)) {
+        if (!ids.account.trim() || !ids.displayName.trim() || !ids.organizationId)
+          throw new MultimodalError("denied", "须核对本组织与原账号");
+        return readMultimodalPlatformFact<StaffRows>(tx, "accounts.staff_match",
+          [tenantId, ids.organizationId, ids.account, ids.displayName]);
       }
-      if(!ids.length || ids.length>100) throw new MultimodalError("denied","仅可核对本企业在岗人员");
-      return input.staff(transaction(native),{where:{tenantId,id:{in:ids},isSaasAdmin:false},
-        select:{tenantId:true,id:true,displayName:true,isActive:true,mustChangePassword:true,isSaasAdmin:true}});
+      if (!ids.length || ids.length > 100) throw new MultimodalError("denied", "仅可核对本企业在岗人员");
+      return readMultimodalPlatformFact<StaffRows>(tx, "accounts.staff_by_ids", [tenantId, ids]);
     },
     auditIn:(native,event)=>input.audit.recordCoreBusinessReceipt(transaction(native),event),
     auditSiteIn:(native,event)=>input.auditSiteIn(transaction(native),event),
     units(native) {
       const tx=transaction(native);
       return {async findFirst({where:{id,tenantId}}) {
-        const unit=await input.findOrganizationUnit(tx,{where:{id,tenantId}});
+        const rows = await readMultimodalPlatformFact<OrganizationUnitProjection[]>(tx, "accounts.organization", [tenantId, id]);
+        if (rows.length !== 1) return null;
+        const [unit] = rows;
         if(!unit || unit.status!=="enabled" || unit.tenantId!==tenantId || unit.id!==id) return null;
         return {tenantId,id,code:unit.code,name:unit.name,status:unit.status};
       }};

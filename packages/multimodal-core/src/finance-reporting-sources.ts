@@ -1,13 +1,13 @@
 /** 报表从原订单、计划和运单版本读取；当前权限与历史截止分别核对，不复制经营事实或猜测缺失计量。 */
 import { createHash } from "node:crypto";
 import { MultimodalError } from "./contracts";
-import type { MultimodalService } from "./service";
+import { publicationsIn, publicationPrefix, publicationReferenceIn } from "./reporting/freight-publications";
+import { contractEffectiveAt, firstReceiptsIn, fulfillmentAt, loadedTonnes, receiptReferenceIn, tripConsumption, type ReportServices } from "./reporting/transport-facts";
 import { financeContext } from "./finance-sources";
 import { financialProjectSnapshot } from "./finance-payment-sources";
 import { ReportingDataset, type ReportingBusinessFact } from "./reporting/sources";
 import type { ReportingSources } from "./reporting/ports";
-import { knownBy, reportReference } from "./reporting/rules";
-import type { Order } from "./orders/contracts";
+import { knownBy, reportReference, reportingConflict } from "./reporting/rules";
 import type { Waybill } from "./waybills/contracts";
 import { assertOperationsObject, requirePlatformOperations } from "./operations-sources";
 
@@ -21,36 +21,75 @@ async function atCutoff<T extends { revision: number; createdAt: string; updated
   }
   throw new MultimodalError("state_conflict", "原业务创建时间与历史版本不一致");
 }
-export function createMultimodalReportingSources(services: () => Pick<MultimodalService, "orders" | "transportPlans" | "waybills">): Partial<ReportingSources> {
+/** 确认全范围后才允许输出订单数、营业额和空账。分页漂移、缺页或重复对象都拒绝本次汇总。 */
+async function* pages<T>(read: (offset: number, limit: number) => Promise<{ rows: T[]; total: number }>, identity: (row: T) => string) {
+  const seen = new Set<string>(), limit = 100;
+  let total: number | undefined;
+  for (let offset = 0; ; offset += limit) {
+    const page = await read(offset, limit);
+    if (!Number.isSafeInteger(page.total) || page.total < 0 || total !== undefined && page.total !== total
+      || page.rows.length !== Math.min(limit, page.total - offset)) return reportingConflict("报表原对象分页缺失或总数已变化");
+    total = page.total;
+    for (const row of page.rows) {
+      const id = identity(row);
+      if (seen.has(id)) return reportingConflict("报表来源分页含重复对象");
+      seen.add(id);
+    }
+    yield page.rows;
+    if (seen.size === total) return;
+  }
+}
+
+export function createMultimodalReportingSources(services: () => ReportServices): Partial<ReportingSources> {
   return {
     async supervisionEnterprises(store, access) {
       if (!access.supervisionRead || access.dataScope !== "all") throw new MultimodalError("denied", "政府汇总须有当前全平台监管权限");
       const ids: string[] = [];
-      for (let offset = 0; ; offset += 100) {
-        const page = await store.page({ offset, limit: 100 }, access); ids.push(...page.rows.map(value => value.id));
-        if (offset + page.rows.length >= page.total) return ids;
-        if (!page.rows.length) throw new MultimodalError("state_conflict", "企业范围分页不完整");
+      for await (const rows of pages((offset, limit) => store.page({ offset, limit }, access), row => row.id)) {
+        for (const row of rows) {
+          if (row.tenantId !== access.tenantId) throw new MultimodalError("denied", "监管企业不属于当前租户");
+          ids.push(row.id);
+        }
       }
+      return ids;
     },
     async dataset(store, access, enterpriseIds, query) {
       const context = financeContext(store, access), service = services();
       const businesses: ReportingBusinessFact[] = [], segments: ReportingDataset["segments"] = [], trips: ReportingDataset["trips"] = [];
-      const businessOrders = new Map<string, Order>(), versions: string[] = [];
+      const freight: ReportingDataset["freight"] = [], versions: string[] = [];
+      const coverage: ReportingDataset["coverage"] = { businesses: "complete", contracts: "complete", completions: "complete",
+        firstReceipts: "complete", publications: "complete", segments: "incomplete", trips: "complete", freight: "unavailable", capacities: "unavailable", transfers: "unavailable", performance: "unavailable" };
       for (const enterpriseId of enterpriseIds) {
         if (context.access.operationsRead) {
           const enterprise = await store.find(enterpriseId);
           if (!enterprise) throw new MultimodalError("denied", "当前运营企业已不可见");
           assertOperationsObject(context.access, enterpriseId, { tenantId: enterprise.tenantId, enterpriseId: enterprise.id });
         } else await service.orders.workflow.enterprise(context, enterpriseId, "orders:read");
-        for (let offset = 0; ; offset += 100) {
-          const page = await context.store.orders.page({ kind: "order", enterpriseId, offset, limit: 100 }, { kind: "enterprise", enterpriseId });
-          for (const document of page.rows) {
+        const readInvitations = async (offset: number, limit: number) => {
+          const page = await context.store.orders.page({ kind: "inquiry", enterpriseId, offset, limit }, { kind: "enterprise", enterpriseId });
+          return { total: page.total, rows: page.rows.map(document => {
+            if (document.kind !== "inquiry") return reportingConflict("原询价分页返回了其他业务类型");
+            return document.value;
+          }) };
+        };
+        const publications = await publicationsIn(context, service, enterpriseId, query.cutoff, pages(readInvitations, row => row.id));
+        if (!publications.complete) coverage.publications = "incomplete";
+        for (const row of publications.rows) {
+          freight.push(row);
+          versions.push(JSON.stringify(["publication", enterpriseId, row.eventKey, row.reference.version]));
+        }
+        const businessOrders = new Set<string>();
+        const readOrders = (offset: number, limit: number) => context.store.orders.page({ kind: "order", enterpriseId, offset, limit }, { kind: "enterprise", enterpriseId });
+        for await (const rows of pages(readOrders, row => row.value.id)) {
+          for (const document of rows) {
             if (document.kind !== "order") throw new MultimodalError("state_conflict", "原合同分页返回了其他业务类型");
             if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, document.value);
             else await service.orders.assertReadIn(context, document, "enterprise", enterpriseId);
             const order = await atCutoff(document.value, query.cutoff, revision => context.store.orders.version("order", document.value.id, revision));
             if (!order) continue;
-            businessOrders.set(order.id, order); versions.push(`order:${order.id}:${order.revision}`);
+            if (order.tenantId !== access.tenantId || order.enterpriseId !== enterpriseId || order.id !== document.value.id)
+              throw new MultimodalError("denied", "报表合同历史版本与原企业或租户不符");
+            businessOrders.add(order.id); versions.push(`order:${order.id}:${order.revision}`);
             const bills: Waybill[] = [];
             for (const current of await context.store.waybills.waybills({ orderId: order.id })) {
               if (current.state === "draft" || current.state === "deleted") continue;
@@ -60,70 +99,101 @@ export function createMultimodalReportingSources(services: () => Pick<Multimodal
               if (!bill || ["draft", "deleted", "cancelled"].includes(bill.state)) continue;
               bills.push(bill); versions.push(`waybill:${bill.id}:${bill.revision}`);
               segments.push({ reference: reportReference(enterpriseId, "waybill", bill.id, bill.revision), business: { kind: order.kind, id: order.id }, mode: bill.mode,
-                departedAt: bill.departedAt, arrivedAt: bill.arrivedAt, actualTonnes: null, actualDistanceKm: null, fuelQuantity: null, fuelUnit: null, empty: null });
+                departedAt: bill.departedAt, arrivedAt: bill.arrivedAt, actualTonnes: loadedTonnes(bill), actualDistanceKm: null, fuelQuantity: null, fuelUnit: null, empty: null });
             }
-            const plans = [];
-            for (const current of await context.store.transportPlans.records(order.id, "plan")) {
+            const plannedModes = new Set<Waybill["mode"]>();
+            if (order.projectScope && order.acceptedAt) {
+              const { projectId } = order.projectScope;
+              if (!context.access.operationsRead) await service.transportPlans.workflow.enterprise(context, enterpriseId, "plans:read");
+              const repository = context.store.transportPlans.projects;
+              for (const current of await repository.records(projectId, "plan")) {
+                const plan = await atCutoff(current, query.cutoff, revision => repository.version("plan", current.id, revision));
+                if (plan?.state !== "confirmed") continue;
+                const own = new Set(plan.bindings.filter(binding => binding.orderId === order.id).flatMap(binding => binding.flowIds));
+                const segmentIds = new Set(plan.flows.filter(flow => own.has(flow.id)).map(flow => flow.segmentId));
+                for (const segment of plan.segments) if (segmentIds.has(segment.id)) plannedModes.add(segment.mode);
+                if (segmentIds.size) versions.push("project-plan:" + plan.id + ":" + plan.revision);
+              }
+            } else for (const current of await context.store.transportPlans.records(order.id, "plan")) {
               if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, current);
               else await service.transportPlans.assertReadIn(context, { kind: "plan", value: current }, enterpriseId, "owner");
               const plan = await atCutoff(current, query.cutoff, revision => context.store.transportPlans.version("plan", current.id, revision));
-              if (plan?.state === "confirmed") { plans.push(plan); versions.push(`plan:${plan.id}:${plan.revision}`); }
+              if (plan?.state !== "confirmed") continue;
+              for (const segment of plan.segments) plannedModes.add(segment.mode);
+              versions.push("plan:" + plan.id + ":" + plan.revision);
             }
             const departed = bills.flatMap(value => value.departedAt ? [value.departedAt] : []).sort();
             const quote = order.acceptedQuote, payload = order.payload, project = financialProjectSnapshot(order);
-            businesses.push({ enterpriseId, business: { kind: order.kind, id: order.id }, customerId: order.customerId,
+            const effectiveAt = contractEffectiveAt(order, query.cutoff);
+            if (effectiveAt === undefined) coverage.contracts = "incomplete";
+            const receipts = await firstReceiptsIn(context, service, order, query.cutoff);
+            if (!receipts.complete) coverage.firstReceipts = "incomplete";
+            for (const row of receipts.rows) {
+              freight.push(row);
+              versions.push("receipt:" + row.reference.id + ":" + row.reference.version);
+            }
+            const fulfillment = await fulfillmentAt(context, service, order, query.cutoff);
+            if (!fulfillment.complete) coverage.completions = "incomplete";
+            businesses.push({ enterpriseId, demandId: order.demandId, business: { kind: order.kind, id: order.id }, customerId: order.customerId,
               routeId: payload.kind === "transport" ? payload.serviceRoute?.id ?? null : null,
               originRegion: payload.kind === "transport" ? payload.origin.region : payload.contact.region,
               destinationRegion: payload.kind === "transport" ? payload.destination.region : payload.contact.region,
-              plannedModes: [...new Set(plans.flatMap(value => value.segments.map(segment => segment.mode)))], actualModes: [...new Set(bills.filter(value => value.departedAt).map(value => value.mode))],
-              sourceVersion: String(order.revision), createdAt: order.createdAt, effectiveAt: null, departedAt: departed[0] ?? null, completedAt: null,
-              state: order.state === "cancelled" ? "cancelled" : "active", hasInTransit: bills.some(value => value.state === "departed"),
-              hasWaiting: order.kind === "transport" ? null : false, customerMaster: true, onlineAccepted: Boolean(order.acceptedAt && order.acceptedBy),
+              plannedModes: [...plannedModes], actualModes: [...new Set(bills.filter(value => value.departedAt).map(value => value.mode))],
+              sourceVersion: String(order.revision), createdAt: order.createdAt, effectiveAt: effectiveAt ?? null, departedAt: departed[0] ?? null, completedAt: fulfillment.completedAt,
+              state: order.state === "cancelled" ? "cancelled" : fulfillment.completedAt ? "completed" : "active", hasInTransit: bills.some(value => value.state === "departed"),
+              hasWaiting: bills.some(value => value.state === "loaded") || fulfillment.hasWaiting, customerMaster: true, onlineAccepted: Boolean(order.acceptedAt && order.acceptedBy),
               transactionGross: order.benefitReservation?.snapshot.discounted.gross ?? quote?.calculation?.totals?.gross ?? null,
               costComplete: null, incomeCostBasisCompatible: null,
               project: project ? { projectId: project.projectId, transactionMode: project.mode, contractOrderId: order.id,
                 serviceScopeId: project.scopeId, sourceVersion: String(order.revision), sourceUpdatedAt: order.updatedAt } : null,
               contractOrigin: order.acceptedAt && order.acceptedBy ? "online" : null });
           }
-          if (offset + page.rows.length >= page.total) break;
-          if (!page.rows.length) throw new MultimodalError("state_conflict", "原订单分页不完整");
         }
         // 趟次按承运企业原对象只计一次；不能按每张运单复制一份趟次。
-        for (let offset = 0; ; offset += 100) {
-          const page = await context.store.waybills.page(enterpriseId, { kind: "trip", offset, limit: 100 });
-          for (const record of page.rows) {
+        const readTrips = (offset: number, limit: number) => context.store.waybills.page(enterpriseId, { kind: "trip", offset, limit });
+        for await (const rows of pages(readTrips, row => row.value.id)) {
+          for (const record of rows) {
             if (record.kind !== "trip") throw new MultimodalError("state_conflict", "原趟次分页返回类型不符");
             if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, record.value);
             else await service.waybills.assertReadIn(context, enterpriseId, record);
             const trip = await atCutoff(record.value, query.cutoff, revision => context.store.waybills.version("trip", record.value.id, revision));
-            if (!trip || trip.state !== "completed" || !trip.actualArrivalAt) continue;
+            if (!trip || trip.state !== "completed") continue;
+            if (!trip.actualArrivalAt || !trip.actualDepartureAt) { coverage.trips = "incomplete"; continue; }
+            const loaded: Waybill[] = [];
             const linked: ReportingDataset["trips"][number]["businesses"] = [];
             for (const bill of await context.store.waybills.waybills({ tripId: trip.id })) {
-              if (!businessOrders.has(bill.orderId)) continue;
+              if (bill.operatorEnterpriseId !== enterpriseId || bill.tenantId !== access.tenantId) throw new MultimodalError("denied", "趟次关联运单超出原承运企业");
+              if (["cancelled", "deleted"].includes(bill.state)) continue;
               if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, bill);
               else await service.waybills.assertReadIn(context, enterpriseId, { kind: "waybill", value: bill });
               const original = await atCutoff(bill, query.cutoff, revision => context.store.waybills.version("waybill", bill.id, revision));
-              if (original?.tripId === trip.id && original.departedAt && !linked.some(value => value.id === bill.orderId))
+              if (original?.tripId !== trip.id || !original.departedAt) continue;
+              if (original.mode !== trip.assignment.mode) return reportingConflict("趟次与实际发运方式不符");
+              loaded.push(original);
+              if (businessOrders.has(bill.orderId) && !linked.some(value => value.id === bill.orderId))
                 linked.push({ kind: "transport", id: bill.orderId });
             }
             versions.push(`trip:${trip.id}:${trip.revision}`);
+            const verified = loaded.length > 0 && loaded.every(bill => loadedTonnes(bill) !== null);
             trips.push({ reference: reportReference(enterpriseId, "trip", trip.id, trip.revision), mode: trip.assignment.mode, businesses: linked,
-              completedAt: trip.actualArrivalAt, loadingVerified: false, emptyThroughout: null, emptyDistanceKm: null, consumption: [] });
+              completedAt: trip.actualArrivalAt, loadingVerified: verified, emptyThroughout: verified ? false : null,
+              emptyDistanceKm: null, consumption: tripConsumption(trip, loaded) });
           }
-          if (offset + page.rows.length >= page.total) break;
-          if (!page.rows.length) throw new MultimodalError("state_conflict", "原趟次分页不完整");
         }
       }
       return ReportingDataset.parse({ tenantId: access.tenantId, enterpriseIds: [...enterpriseIds], cutoff: query.cutoff,
         sourceVersion: createHash("sha256").update(JSON.stringify(versions.sort())).digest("hex"), businesses, segments, trips,
-        freight: [], capacities: [], transfers: [], performance: [], weights: null,
-        coverage: { businesses: "incomplete", segments: "incomplete", trips: "incomplete", freight: "unavailable", capacities: "unavailable", transfers: "unavailable", performance: "unavailable" },
-        missing: ["合同生效及最终履约时间尚未形成完整历史事实", "实测里程、能耗、空载和完整成本依据待核", "首接货量、场站、资源和绩效尚待原领域参加者"] });
+        freight, coverage, capacities: [], transfers: [], performance: [], weights: null,
+        missing: ["实测里程、能耗和完整成本依据待核", "优化采用、场站、资源和绩效尚待原领域参加者"] });
     },
     async reference(store, access, reference) {
       const context = financeContext(store, access), revision = Number(reference.version);
       if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== reference.version) return undefined;
       let value: { id: string; revision: number; tenantId: string } | undefined;
+      if (reference.kind === "freight") {
+        if (reference.id.startsWith(publicationPrefix)) return publicationReferenceIn(context, services(), reference);
+        return receiptReferenceIn(context, services(), reference.enterpriseId, reference.id, revision);
+      }
       if (reference.kind === "order") {
         const current = await context.store.orders.get("order", reference.id); if (!current) return undefined;
         if (context.access.operationsRead) assertOperationsObject(context.access, reference.enterpriseId, current);

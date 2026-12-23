@@ -8,7 +8,14 @@ import type { AutomationTransaction } from "@rental-os/platform-server/automatio
 import { multimodalSql as mmSql, multimodalSqlArguments as mmSqlArguments } from "./postgres-sql";
 
 
-export const MultimodalOperationStorage = z.enum(["legacy", "sms_delivery", "knowledge_binding", "statement_dispute", "exceptions", "claim_accounting", "transport_event_draft", "carrier_connection_scope", "invoice_request_split", "direct_cost_basis", "refund_followup", "procurement_receivable", "additional_charge_basis", "refund_change_approval", "quote_negotiation", "revenue_stage_approval", "plan_eta"]);
+export const MultimodalOperationStorage = z.enum([
+  "legacy", "sms_delivery", "knowledge_binding", "statement_dispute", "exceptions", "claim_accounting", "transport_event_draft",
+  "carrier_connection_scope", "invoice_request_split", "direct_cost_basis", "refund_followup", "procurement_receivable",
+  "additional_charge_basis", "refund_change_approval", "quote_negotiation", "revenue_stage_approval", "plan_eta",
+  "portal_application", "customer_link", "customer_verification", "staff_request", "enterprise_organization",
+  "service_evaluation", "cost_period_approval", "container_usage", "delivered_unpacking",
+  "optimization", "carrier_policy", "carrier_policy_intervention"
+]);
 export type MultimodalOperationStorage = z.infer<typeof MultimodalOperationStorage>;
 const Fingerprint = z.string().regex(/^[a-f0-9]{64}$/u);
 const IndexSchema = z.object({ operationTenantId: PlatformId, operationId: Id, actorId: PlatformId,

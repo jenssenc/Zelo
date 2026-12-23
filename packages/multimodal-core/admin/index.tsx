@@ -1,12 +1,14 @@
 /** 多式联运后台页面贡献；后台企业登记沿原核验和管理员绑定，官网申请单独受理。 */
 import { AppliedListSearch, useMultimodalListState } from "./transport-resources/shared";
-import { useEffect, type ComponentType } from "react";
+import { useEffect, useRef, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Phone, User } from "lucide-react";
-import { corePageKey, resolveCorePageLocation, type CoreAdminContribution } from "@rental-os/core-contracts";
+import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
+import type { PlatformCoreAdminContribution } from "@rental-os/platform-admin/application";
 import { Alert, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard,
   useCoreBinding, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Tabs, CardFacts, CardSection, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
+import { AdministratorPicker, OnboardingReview, type AdministratorSelection } from "./enterprise-accounts";
+import { CardFacts, CardSection, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import {
   CardDividerRow,
@@ -24,6 +26,7 @@ import {
   withMultimodalPageShell,
 } from "./list-ui";
 import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Enterprise } from "@rental-os/multimodal-core/contracts";
+import { createMultimodalAgentPreview } from "./agent-preview";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
 import { groupMultimodalAdminPages } from "./navigation";
@@ -65,17 +68,6 @@ function useNavigation() {
     host.navigate(resolveCorePageLocation(host.pages, page(pageId, id)));
   };
 }
-// 官网申请必须由正式来源标识。后台企业资料和客户草稿都不是官网申请。
-function OnboardingReview() {
-  const { queryKey } = useCoreRequest();
-  const [kind, select] = useMultimodalListState<string>(queryKey, "application-kind", "customer");
-  return <CorePage view={<Tabs className="uxd-section-tabs" activeKey={kind} onChange={select} items={[
-    { key: "customer", label: "客户开户" }, { key: "enterprise", label: "物流企业入驻" }
-  ]} />}>
-    <Alert type="info" title={kind === "customer" ? "官网客户开户申请尚未接入" : "官网物流企业入驻申请尚未接入"} />
-  </CorePage>;
-}
-
 // 监管查统计维度，企业档案和准入材料另按管理职责开放。
 function useStatisticsOnly() {
   const { can } = useDirectoryNavigation();
@@ -171,7 +163,9 @@ function EnterpriseRecord() {
     actions.push({ id: "qualifications", kind: "navigate", label: "企业资质", permissions: permissions("qualifications:read"), to: enterpriseQualifications(id) });
     if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "核验登记资料", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
     if (value.state === "rejected" && value.createdBy === session.data?.subjectId) actions.push({ id: "resubmit", kind: "navigate", label: "补充资料并重提", emphasis: "primary", permissions: permissions("enterprise:submit"), to: page("resubmit", id) });
-    if (value.state === "approved") actions.push({ id: "activate", kind: "navigate", label: "开通物流企业", emphasis: "primary", permissions: permissions("onboarding:activate"), to: page("activate", id) });
+    if (value.state === "approved" || value.state === "active" || value.state === "suspended")
+      actions.push({ id: "organization", kind: "navigate", label: "核定任职组织", permissions: permissions("onboarding:activate"), to: page("enterprise-organization", id) });
+    if (value.state === "approved" && value.organizationId) actions.push({ id: "activate", kind: "navigate", label: "开通物流企业", emphasis: "primary", permissions: permissions("onboarding:activate"), to: page("activate", id) });
     if (["active", "suspended"].includes(value.state)) actions.push({ id: "availability", kind: "navigate", label: value.state === "active" ? "停用新增业务" : "恢复新增业务",
       permissions: permissions("onboarding:suspend"), to: page("availability", id) });
   }
@@ -205,12 +199,19 @@ function EnterpriseRecord() {
 type EditKind = "submit" | "resubmit" | "review" | "activate" | "availability";
 function EnterpriseForm({ kind }: { kind: EditKind }) {
   const host = useCorePageHost(), id = host.params?.enterpriseId, { request, queryKey } = useCoreRequest();
+  const administrator = useRef<AdministratorSelection | undefined>(undefined);
   const definition = HTTP[kind], operation = useEnterpriseOperation(id), [form] = Form.useForm<Record<string, string>>();
   const query = useQuery({ queryKey: [...queryKey, "enterprise-basis", id], enabled: kind !== "submit" && Boolean(id),
     queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(path(HTTP.get.path, id), { signal })), meta: { liveRefresh: false } });
   const unavailable = kind !== "submit" && (!query.data || query.isFetching || Boolean(query.error));
   const save = async (values: Record<string, string>) => {
     if (kind !== "submit" && (!query.data || unavailable)) throw new Error("请先读取当前企业资料");
+    if (kind === "activate") {
+      const selected = administrator.current;
+      if (!selected || selected.enterpriseId !== id || selected.revision !== query.data?.revision
+        || selected.userId !== values.administratorId || await selected.verify() !== selected.userId)
+        throw new Error("请重新核对首位管理员与企业组织");
+    }
     const body = kind === "submit" ? values : { ...values, expectedRevision: query.data!.revision,
       ...(kind === "availability" ? { enabled: query.data!.state === "suspended" } : {}) };
     // 使用同一HTTP schema在本地检查；服务端仍独立解析和复权。
@@ -263,7 +264,9 @@ function EnterpriseForm({ kind }: { kind: EditKind }) {
       </FormSection>}
       {kind === "activate" && <FormSection title="原账号授权核对">
         <Alert type="info" title="先完成原账号准备" description="账号创建、首次改密及多式联运成员分配由原公共账号管理人员办理。这里仅绑定企业关系。" />
-        <Form.Item name="administratorId" label="已授权管理员账号编号" rules={[{ required: true }]}><Input disabled={disabled} /></Form.Item>
+        {query.data && <Form.Item name="administratorId" label="首位管理员" rules={[{ required: true, message: "请核对并选择首位管理员" }]}>
+          <AdministratorPicker key={query.data.id} enterprise={query.data} disabled={disabled} selection={administrator} />
+        </Form.Item>}
         <Form.Item name="evidence" label="企业管理员委托依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={disabled} /></Form.Item>
       </FormSection>}
       {kind === "availability" && <FormSection title={label}>
@@ -289,11 +292,13 @@ function SetupPage() {
   </QueryState>{setting.original && <Alert type="warning" title="原设置结果待核对" description={setting.original.operationId} />}
     {setting.failure === "rejected" && <Alert type="error" title="设置未获准，请核对当前授权" />}</CorePage>;
 }
-export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles; reporting?: ReportingAdminContext } = {}): CoreAdminContribution<ComponentType> {
+export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles; reporting?: ReportingAdminContext } = {}):
+  PlatformCoreAdminContribution<ComponentType> {
   const reporting: ReportingAdminContext = { timeZone: "Asia/Shanghai", ...input.reporting,
     renderSupervisionSupplement: value => <OriginalEventWorkItems origin={{ kind: "supervision", enterpriseId: value.enterpriseId,
       caseId: value.caseId, revision: value.revision }} disabled={value.disabled} /> };
-  return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION, pages: groupMultimodalAdminPages<ComponentType>([
+  return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION,
+    agentPreview: createMultimodalAgentPreview, pages: groupMultimodalAdminPages<ComponentType>([
     ...carrierPages(),
     ...createMultimodalSubdomainPages(),
     ...directoryPages(EnterprisesPage), ...paymentIntegrationPages(), ...merchantVerificationPages(),

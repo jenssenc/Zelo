@@ -201,6 +201,10 @@ export class MultimodalExceptionsService {
   }
   /** 供原结单/财务调用；调用者须已核原对象读权，返回真实数量及未完事项，不推定单证或账务完成。 */
   async fulfillmentIn(context: ExceptionsContext, orderId: string): Promise<FulfillmentStatus> {
+    return (await this.fulfillmentObservationIn(context, orderId)).status;
+  }
+  /** 报表核对截止时间时只消费本次判定的版本时间，避免用截止后才解决的异常回填历史。 */
+  async fulfillmentObservationIn(context: ExceptionsContext, orderId: string) {
     this.workflow.context(context.principal, context); const order = await this.workflow.order(context, orderId), facts = await this.cargo.facts(context, order),
       incidents = await context.store.exceptions.records(orderId, "incident"), deliveries = await context.store.exceptions.records(orderId, "delivery"), dispositions = await context.store.exceptions.records(orderId, "disposition"),
       changes = await context.store.exceptions.records(orderId, "change_request"), claims = await context.store.exceptions.records(orderId, "claim"), emergencies = await context.store.exceptions.records(orderId, "emergency");
@@ -259,12 +263,17 @@ export class MultimodalExceptionsService {
       && !pendingDispositionIds.length && !pendingChanges.length && !claims.some(value => ["submitted", "offered"].includes(value.state)) && !pendingEmergencyIds.length;
     const freeOfCustodyCommitments = !facts.holds.some(value => value.state === "frozen") && !facts.reservations.some(value => value.state === "reserved"),
       releaseClear = transportClear && (!releasedContract || appliedReleases.has(releasedContract.requestId)) && freeOfCustodyCommitments;
-    return FulfillmentStatusSchema.parse({ orderId, quantitySettled,
+    const status = FulfillmentStatusSchema.parse({ orderId, quantitySettled,
       fulfillmentComplete: !completedReturns.size && !facts.projectRelease && order.state === "customer_confirmed" && transportClear,
       ...(completedReturns.size ? { deliveryTerminationStatus: transportClear && freeOfCustodyCommitments ? "transport_cleared" : "pending_transport" } : {}),
       ...(facts.projectRelease ? { projectReleaseStatus: releaseClear ? "cleared" : "pending_transport" } : {}),
       ...(facts.project ? { projectId: facts.project.id } : {}), pendingOriginReturnDispositionIds,
       ...(pendingUncollectedReturnDispositionIds.length ? { pendingUncollectedReturnDispositionIds } : {}), openIncidentIds, pendingDeliveryIds, pendingDispositionIds, pendingChangeRequestIds, pendingClaimIds, pendingEmergencyIds, balances });
+    const observed: { updatedAt: string }[] = [order, ...facts.allPositions, ...facts.movements, ...facts.holds, ...facts.reservations,
+      ...incidents, ...deliveries, ...dispositions, ...changes, ...claims, ...emergencies];
+    if (facts.project) observed.push(facts.project);
+    const updatedAt = observed.reduce((last, item) => Date.parse(item.updatedAt) > Date.parse(last) ? item.updatedAt : last, order.updatedAt);
+    return { status, updatedAt };
   }
   fulfillment(principal: CorePrincipal, enterpriseId: string | null, orderId: string) {
     const permission = enterpriseId ? "exceptions:read" : "orders:self";

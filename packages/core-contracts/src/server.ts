@@ -99,6 +99,7 @@ export function registerCoreServers(
 ): CoreRegistrationResult {
   const issues: CoreRegistrationIssue[] = checkCoreCombination(registrations.map(item => item.manifest), host).issues;
   const checked: CoreServerRegistration[] = [];
+  const assistantOwners = new Map<string, string>();
   for (const registration of registrations) {
     const { manifest, server, ai } = registration;
     const add = (code: CoreRegistrationIssue["code"], field: string, message: string) =>
@@ -120,6 +121,12 @@ export function registerCoreServers(
     if (ai !== undefined) {
       try { parsedAi = parseCoreAiContribution(manifest, ai); }
       catch { add("ai_contract", "ai", "AI贡献的版本、命名空间、权限、检查点或恢复声明不符合本Core合同"); }
+      // 宿主按岗位 ID 定位助手，技能则始终按 Core 和技能 ID 分别查找。
+      parsedAi?.agentDirectory?.assistants.forEach(({ id }, index) => {
+        const owner = assistantOwners.get(id);
+        if (owner) add("ai_contract", `ai.agentDirectory.assistants.${index}.id`, `岗位 ${id} 已由 Core ${owner} 登记`);
+        else assistantOwners.set(id, manifest.id);
+      });
     }
     checked.push(ai === undefined ? registration : { ...registration, ai: parsedAi });
   }

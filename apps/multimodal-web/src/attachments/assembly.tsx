@@ -8,6 +8,8 @@ import { PORTAL_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-portal";
 import { CUSTOMER_COMMUNICATION_ROUTES } from "@rental-os/multimodal-core/client-communications";
 import { CustomerCooperationAttachments, CustomerInvoiceAttachments, cooperationMaterialLine } from "./scenes";
 import { CustomerAttachmentPanel } from "./panel";
+import { verificationForm } from "@rental-os/multimodal-core/client-profile";
+import { VerificationMaterials } from "../profile/verification-materials";
 import { ATTACHMENT_CLIENT_ROUTES } from "./routes";
 import { customerAttachmentLocator, type CustomerAttachmentConnection, type CustomerAttachmentServices } from "./runtime";
 
@@ -158,6 +160,12 @@ function SupportAttachmentField({ context, services }: { context: ClientActionFi
 }
 export function createCustomerAttachmentSlots(services: CustomerAttachmentServices): Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> {
   return { renderActionField(context) {
+    if (name(context.routeId) === verificationForm && context.action.id === "submit-verification" && context.field.name === "documents") {
+      return services.verification
+        ? <VerificationMaterials key={JSON.stringify([context.generation, context.page.actionBasis])}
+            context={context} verification={services.verification} inPage={inPage} />
+        : <p role="status">认证材料上传暂不可用。</p>;
+    }
     if (context.field.name === "files" && (name(context.routeId) === PORTAL_CLIENT_ROUTES.application && context.action.id === "submit-cooperation"
       || name(context.routeId) === PORTAL_CLIENT_ROUTES.cooperation && context.action.id === "supplement-cooperation")) return <CooperationField context={context} services={services} />;
     if (context.field.name === "attachments" && (name(context.routeId) === CUSTOMER_COMMUNICATION_ROUTES.reply && context.action.id === "reply"

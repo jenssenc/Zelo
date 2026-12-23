@@ -41,6 +41,12 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import type { SystemUserRow, TenantAppearanceProfile } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
+import { OPTIMIZATION_PERMISSIONS } from "./optimization/contracts";
+import { POLICY_PERMISSIONS } from "./optimization/policy-contracts";
+import { createEnterpriseAccountHost } from "./employee-applications/host";
+export { createEnterpriseAccountHost };
+import { customerEvaluationAuditProjection } from "./communications/customer/evaluation-postgres";
+import { customerAvailable } from "./portal/account-applications/customer-accounts";
 import { createPostgresMultimodalExecution, createPostgresMultimodalRepository, multimodalNative, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./postgres";
 import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, isStatementDisputeOperationReceipt, isClaimAccountingOperationReceipt, isTransportEventDraftOperationReceipt, isCarrierConnectionScopeOperationReceipt, isInvoiceRequestSplitOperationReceipt, type MultimodalAccess } from "./service";
 import { transportEventDraftAuditProjection } from "./waybills/event-drafts/postgres";
@@ -129,7 +135,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     globalRead: false, supervisionRead: false, operationsRead: false, operationsPermissions: [], enterpriseRead: false, membersRead: false, directoryPermissions: [],
     settlementPermissions: permitted(user, "settlements:self") ? ["settlements:self"] : [],
     invoicePermissions: permitted(user, "invoices:self") ? ["invoices:self"] : [], reportingPermissions: [],
-    transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [], handoverPermissions: [], exceptionPermissions: [], optimizationPermissions: [],
+    transportPermissions: [], billingPermissions: [], resourceSafetyPermissions: [], planPermissions: [], handoverPermissions: [], exceptionPermissions: [], optimizationPermissions: [], policyPermissions: [],
     communicationPermissions: COMMUNICATION_PERMISSIONS.filter(permission => clientPermissions.includes(permission) && permitted(user, permission)),
     benefitsPermissions: permitted(user, "benefits:self") ? ["benefits:self"] : [],
     orderPermissions: permitted(user, "orders:self") ? ["orders:self"] : [],
@@ -159,7 +165,8 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     planPermissions: PLAN_PERMISSIONS.filter(permission => permitted(user, permission)),
     handoverPermissions: HANDOVERS_PERMISSIONS.filter(permission => permitted(user, permission)),
     exceptionPermissions: EXCEPTION_PERMISSIONS.filter(permission => permitted(user, permission)),
-    optimizationPermissions: (["optimization:read", "optimization:manage"] as const).filter(permission => permitted(user, permission)),
+    optimizationPermissions: OPTIMIZATION_PERMISSIONS.filter(permission => permitted(user, permission)),
+    policyPermissions: POLICY_PERMISSIONS.filter(permission => permitted(user, permission)),
     waybillPermissions: WAYBILL_PERMISSIONS.filter(permission => permitted(user, permission)),
     enterpriseRead: permitted(user, "enterprise:read"), membersRead: permitted(user, "members:read") };
 }
@@ -182,6 +189,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   serviceIdentityHttp?: () => MultimodalServiceIdentityHost<Tx>;
   integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction; reader?: import("@rental-os/platform-server/integration-store").TenantIntegrationReadPort<Tx> };
   communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
+  accounts?: import("./service").MultimodalBusinessHost["accounts"];
   files?: MultimodalFileHost;
   prepaid?: PrepaidFinalBasisHost;
   sms?: SmsDeliveryHost;
@@ -200,6 +208,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     findUserByIdInPostgresTransaction: (id, native) => input.users.findUserById(id, native)
   };
   const executionAuthority: Parameters<typeof createPostgresMultimodalExecution<Tx>>[1] = {
+    auditBusiness: (tx, event) => input.audit.recordCoreBusinessReceipt(tx, event),
     async authorize(tx, request) {
       const client = request.principal.audience === "client";
       if (client && (!clientPermissions.includes(request.permission) || request.administratorId))
@@ -271,6 +280,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       };
       const user = await authorize();
       return { ...projectUser(user, client ? "client" : "operator"),
+        customerAvailable: async id => customerAvailable(user.tenantId, id, await input.users.findUserById(id, tx),
+          target => clientPermissions.some(permission => permitted(target, permission)), async target => {
+            await access.requireMember(tx, target, MULTIMODAL_CORE_ID);
+            return true;
+          }),
         authorizedAdministratorId: request.administratorId, administratorScope, revalidate: async () => { await authorize(); } };
     },
     publishingEvent: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原发布消息交接未装配"); await communicationPlatform.appendPublishing(tx, event); },
@@ -441,6 +455,12 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     return user;
   } };
   const readAppearance = input.websiteAppearanceIn;
+  // 组合宿主可能只具备原账号和审计。未提供的人员目录、站点和邀请能力只在使用时拒绝。
+  const unavailable = (): never => { throw new MultimodalError("state_conflict", "当前宿主未接入所需的人员或站点服务"); };
+  const accounts = input.accounts ?? createEnterpriseAccountHost<Tx>({ users: input.users, audit: input.audit,
+    transaction: native => native as Tx,
+    personnel: unavailable, invitations: unavailable, management: unavailable, memberAssignment: unavailable,
+    roleId: unavailable, auditSiteIn: unavailable });
   const service: MultimodalService = new MultimodalService(execution, undefined, {
     assignee: (context, enterpriseId, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
       const tx = native as Tx, user = await input.users.findUserById(userId, tx);
@@ -532,7 +552,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (!input.serviceIdentityHttp?.().registered("POST", "/integrations/services/multimodal/carrier.query/v1"))
         throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
     }
-  }, input.prepaid, input.sms, input.knowledge);
+  }, input.prepaid, input.sms, input.knowledge, {
+    accounts,
+    evaluations: { auditIn: ({ store }, receipt) => input.audit.recordCoreBusinessReceipt(
+      multimodalNative(store) as Tx, customerEvaluationAuditProjection(receipt)) }
+  });
   const carrierConnectionScopes = service.connectCarrierConnectionScopes<Tx>({ principals,
     authentication: { findUserByIdInPostgresTransaction: (id, native) => input.users.findUserById(id, native as Tx) },
     nativeForStore: store => multimodalNative(store) as Tx,

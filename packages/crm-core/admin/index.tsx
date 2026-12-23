@@ -2,7 +2,7 @@
  * 浏览器仅持久化原操作编号，身份/范围变化后旧请求不得更新新页，未知结果只读核对。 */
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CoreAdminContribution } from "@rental-os/core-contracts";
+import type { PlatformCoreAdminContribution } from "@rental-os/platform-admin/application";
 import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard,
   useCoreBinding, useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
@@ -46,6 +46,7 @@ import { crmOutreachFeedbackPages } from "./outreach-feedback";
 import { crmOutreachPendingPages } from "./outreach-feedback-pending";
 import { crmAcquisitionPages } from "./acquisition";
 import { crmAgentGoalPages } from "./agent-goals";
+import { createCrmAgentPreparation, createCrmAgentPreview } from "./agent-preview";
 import { crmSegmentPages } from "./segments";
 import { crmMaintenancePages } from "./maintenance";
 import { crmMaintenanceDatePages } from "./maintenance-dates";
@@ -269,8 +270,9 @@ function CrmSettingsPage({ tenantId, userId }: { tenantId: string; userId: strin
   </Form>;
 }
 
-export function createCrmAdmin(): CoreAdminContribution<ComponentType> {
-  return { coreId: CRM_CORE_ID, implementationVersion: CRM_CORE_VERSION, pages: [
+export function createCrmAdmin(): PlatformCoreAdminContribution<ComponentType> {
+  return { coreId: CRM_CORE_ID, implementationVersion: CRM_CORE_VERSION,
+    agentPreview: createCrmAgentPreview, agentPreparation: createCrmAgentPreparation, pages: [
     { id: "settings", path: "/settings", title: { default: "CRM 设置", translations: { "en-US": "CRM settings" } },
       purpose: "configuration", menu: { order: 10 }, permissions: [], component: CrmSetupPage },
     { id: "pipeline-settings", path: "/settings/pipeline", title: { default: "销售流程", translations: { "en-US": "Sales pipeline" } },
