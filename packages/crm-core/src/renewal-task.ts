@@ -21,6 +21,17 @@ export function createCrmRenewalTaskParticipant<Tx extends PlatformCoreTransacti
     authority.authorize(tx, { principal: request.principal, action: request.action === "process" ? "update" : request.action,
       purpose: request.purpose, mutation: request.action !== "read" }, "task", request.action === "create" ? ["crm:task:process"] : []) });
   return Object.freeze({
+    verifyAssignmentOn(tx: Tx, principal: CorePrincipal, customerId: string) {
+      return participant.join(tx, tasks => tasks.verifyAssignment(structuredClone(principal), customerId));
+    },
+    verifyCreationOn(tx: Tx, principal: CorePrincipal, customerId: string, command: unknown) {
+      return participant.join(tx, tasks => tasks.verifyCreation(structuredClone(principal), customerId, command));
+    },
+    /** 已由本人接管的 GUI 保存，与助手共用原业务键，始终由 CRM 本人权限裁定。 */
+    createManualOn(tx: Tx, principal: CorePrincipal, customerId: string, value: unknown) {
+      const command = CreateCrmCustomerTaskSchema.parse(value);
+      return participant.join(tx, tasks => tasks.create(structuredClone(principal), CrmIdSchema.parse(customerId), command));
+    },
     receiptOn(tx: Tx, principal: CorePrincipal, customerId: string, operationId: string) {
       principal = structuredClone(principal);
       return participant.join(tx, tasks => tasks.receipt(principal, customerId, operationId));

@@ -101,13 +101,14 @@ export class TaskStepRegistrationRepository {
     }
   }
 
-  async register(value: unknown, existingOnly = false) {
+  async register(value: unknown, existingOnly = false, native?: Prisma.TransactionClient) {
     const parsed = commandSchema.safeParse(value);
     if (!parsed.success) throw new AiTaskRepositoryError("AI_INVALID_INPUT");
-    const input = parsed.data, initial = await this.resolve(input, existingOnly);
+    if (native && (!this.nativeScope || existingOnly || '$transaction' in native)) throw denied();
+    const input = parsed.data, initial = await this.resolve(input, existingOnly, native);
     const authorizeReplay = async (receipt: { stepId: string; stepRevision: number; taskRevision: number }, runRevision: number) => {
       const context = await this.readAuthority!.resolve({ ...input, expectedTaskRevision: receipt.taskRevision,
-        lease: { ...input.lease, revision: runRevision }, stepId: receipt.stepId, expectedStepRevision: receipt.stepRevision });
+        lease: { ...input.lease, revision: runRevision }, stepId: receipt.stepId, expectedStepRevision: receipt.stepRevision }, native);
       if (!isAiStepExecutionContext(context)
         || aiTaskAccessFromContext(context, input.taskId, this.clock()).bindingKey !== initial.access.bindingKey) throw denied();
     };
@@ -120,8 +121,8 @@ export class TaskStepRegistrationRepository {
     };
     let writeAttempted = false, callbackCompleted = false;
     try {
-      const result = await this.db.$transaction(async tx => {
-const originalWork = async () => {
+      const registerOn = async (tx: Prisma.TransactionClient) => {
+        const originalWork = async () => {
         const task = await tx.aiTask.findFirst({ where: initial.access.where, select: taskSelect });
         if (!task) throw new AiTaskRepositoryError("AI_RESOURCE_UNAVAILABLE");
         if (task.id !== input.taskId || task.contractVersion !== AI_TASK_DRAFT_VERSION) throw new AiTaskRepositoryError("AI_INVALID_INPUT");
@@ -187,11 +188,14 @@ const originalWork = async () => {
         return { stepId, runId: lease.runId, sequence, stepRevision: 1, taskRevision: task.revision + 1,
           replayed: false as const, event, runRevision: lease.revision + 1 };
 
-};
-return !existingOnly || this.nativeScope
-  ? this.transactions.withAiTaskTransaction(tx, { kind: existingOnly ? 'task_control' : 'task', taskId: input.taskId }, originalWork)
-  : originalWork();
-}, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
+        };
+        return !existingOnly || this.nativeScope
+          ? this.transactions.withAiTaskTransaction(tx, { kind: existingOnly ? 'task_control' : 'task', taskId: input.taskId }, originalWork)
+          : originalWork();
+      };
+      // A pending proposal and its Step share the caller's original commit point.
+      const result = native ? await registerOn(native) : await this.db.$transaction(registerOn,
+        { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
       if (this.nativeScope) {
         // The committed insert advanced both revisions. Deliver its identity
         // only through the independent original replay authority.
@@ -204,7 +208,7 @@ return !existingOnly || this.nativeScope
       }
       return result;
     } catch (error) {
-      if (writeAttempted && callbackCompleted) throw new AiStepRegistrationCommitUnknownError();
+      if (!native && writeAttempted && callbackCompleted) throw new AiStepRegistrationCommitUnknownError();
       if (error instanceof AiTaskRepositoryError) throw error;
       // Even a uniqueness race never retries a write; an explicit caller replay reads the existing action.
       if (error instanceof prismaRuntime.PrismaClientKnownRequestError && error.code === "P2002") throw conflict();

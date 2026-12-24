@@ -62,61 +62,11 @@ export function createPublicAiCollaborationModelBudget(input: {
         throw unavailable();
       const totalLimit = quantityAtoms(limits.total), professionalLimit = quantityAtoms(limits.professionals);
       if (totalLimit <= 0n || professionalLimit < 0n || professionalLimit >= totalLimit) throw unavailable();
-      const runs = await tx.aiRun.findMany({ where: { scopeId: target.scopeId, taskId: { in: [...taskIds] } },
-        select: { id: true, scopeId: true, taskId: true }, take: 801 });
-      if (runs.length > 800 || runs.some(run => run.scopeId !== target.scopeId || !taskIds.includes(run.taskId))) throw unavailable();
-      const reservations = await tx.aiBudgetReservation.findMany({ where: { OR: [
-        { runId: { in: runs.map(run => run.id) } },
-        { accountingReceipts: { some: { scopeId: target.scopeId, taskId: { in: [...taskIds] } } } }
-      ] }, take: limits.maximumReservations + 1 });
-      if (reservations.length > limits.maximumReservations) throw unavailable();
-      let total = 0n, professionals = 0n;
-      for (const row of reservations) {
-        const run = runs.find(run => run.id === row.runId);
-        const invocation = await tx.aiGatewayInvocation.findUnique({ where: { scopeId_callId: { scopeId: row.scopeId, callId: row.callId } } });
-        if (!run || row.scopeId !== target.scopeId || row.scopeKind !== 'TENANT' || row.workspaceId !== null
-          || target.association.scope.kind !== 'tenant' || row.tenantId !== target.association.scope.tenantId
-          || row.actorId !== root.ownerId || !invocation || invocation.taskId !== run.taskId || invocation.runId !== run.id
-          || invocation.scopeId !== row.scopeId || invocation.actorId !== row.actorId || invocation.stepId !== row.stepId
-          || invocation.actionId !== row.actionId || invocation.callId !== row.requestId || invocation.callId !== row.idempotencyKey
-          || invocation.sceneCode !== root.templateId || row.sceneCode !== root.templateId
-          || invocation.configurationHash !== row.configurationHash
-          || invocation.configurationHash !== requestFingerprint(invocation.configuration)
-          || invocation.priceVersion !== row.priceVersion) throw unavailable();
-        let measured: AiUsageQuantityDraft;
-        if (row.status === 'released' || row.status === 'settled') {
-          const events = await tx.aiBudgetLedgerEntry.findMany({ where: { reservationId: row.id,
-            kind: { in: ['release', 'settle', 'reconcile'] } }, take: 2 });
-          const event = events[0];
-          if (events.length !== 1 || event.scopeId !== row.scopeId || event.scopeKind !== row.scopeKind
-            || event.tenantId !== row.tenantId) throw unavailable();
-          if (row.status === 'released') {
-            if (event.kind !== 'release' || row.dispatchState !== 'not_dispatched' || row.actualTokens !== null
-              || row.actualCalls !== null || row.actualMoney !== null || event.inputTokens !== null || event.calls !== null
-              || event.moneyAmount !== null || event.moneyCurrency !== null || event.evidenceHash !== null
-              || event.outputTokens !== null) throw unavailable();
-            continue;
-          }
-          if (!['settle','reconcile'].includes(event.kind) || row.dispatchState !== 'completed' || !event.evidenceHash
-            || event.inputTokens !== row.actualTokens || event.calls !== row.actualCalls
-            || (event.moneyAmount?.toString() ?? null) !== (row.actualMoney?.toString() ?? null)
-            || event.moneyCurrency !== row.moneyCurrency
-            || event.outputTokens !== null) throw unavailable();
-          measured = storedQuantity(row, true);
-        } else {
-          if (row.status !== 'reserved' && row.status !== 'pending_reconciliation'
-            || row.status === 'reserved' && !['not_dispatched', 'dispatched'].includes(row.dispatchState)
-            || row.status === 'pending_reconciliation' && row.dispatchState !== 'unknown'
-            || row.actualTokens !== null || row.actualCalls !== null || row.actualMoney !== null) throw unavailable();
-          measured = storedQuantity(row, false);
-        }
-        if (!sameUnit(measured, quantity)) throw unavailable();
-        const used = quantityAtoms(measured);
-        total += used;
-        if (run.taskId !== root.rootTaskId) professionals += used;
-      }
+      if (target.association.scope.kind !== 'tenant' || target.scopeId !== root.scopeId) throw unavailable();
+      const { usage, count } = await readOriginalUsage(tx, root, taskIds, target.association.scope.tenantId, quantity, limits.maximumReservations);
+      let { total, professionals } = usage;
       if (phase === 'reserve') {
-        if (reservations.length >= limits.maximumReservations) throw new BudgetError('EXHAUSTED');
+        if (count >= limits.maximumReservations) throw new BudgetError('EXHAUSTED');
         const add = quantityAtoms(quantity); total += add;
         if (target.taskId !== root.rootTaskId) professionals += add;
       }
@@ -126,6 +76,95 @@ export function createPublicAiCollaborationModelBudget(input: {
   const token = Object.freeze({});
   registered.set(token, { db: input.db, boundary: input.transactions, participant });
   return token;
+}
+
+type Root = Prisma.AiCollaborationGetPayload<{}>;
+
+/** Admission and the member's view use the same original reservation and settlement evidence. */
+async function readOriginalUsage(tx: Tx, root: Root, taskIds: readonly string[], tenantId: string,
+  quantity: AiUsageQuantityDraft, maximumReservations: number) {
+  const runs = await tx.aiRun.findMany({ where: { scopeId: root.scopeId, taskId: { in: [...taskIds] } },
+    select: { id: true, scopeId: true, taskId: true }, take: 801 });
+  if (runs.length > 800 || runs.some(run => run.scopeId !== root.scopeId || !taskIds.includes(run.taskId))
+    || taskIds.some(id => !runs.some(run => run.taskId === id))) throw unavailable();
+  const reservations = await tx.aiBudgetReservation.findMany({ where: { OR: [
+    { runId: { in: runs.map(run => run.id) } },
+    { accountingReceipts: { some: { scopeId: root.scopeId, taskId: { in: [...taskIds] } } } }
+  ] }, take: maximumReservations + 1 });
+  if (reservations.length > maximumReservations) throw unavailable();
+  let total = 0n, professionals = 0n, consumed = 0n, reserved = 0n, pending = 0n;
+  for (const row of reservations) {
+    const run = runs.find(run => run.id === row.runId);
+    const invocation = await tx.aiGatewayInvocation.findUnique({ where: { scopeId_callId: { scopeId: row.scopeId, callId: row.callId } } });
+    if (!run || row.scopeId !== root.scopeId || row.scopeKind !== 'TENANT' || row.workspaceId !== null
+      || row.tenantId !== tenantId
+      || row.actorId !== root.ownerId || !invocation || invocation.taskId !== run.taskId || invocation.runId !== run.id
+      || invocation.scopeId !== row.scopeId || invocation.actorId !== row.actorId || invocation.stepId !== row.stepId
+      || invocation.actionId !== row.actionId || invocation.callId !== row.requestId || invocation.callId !== row.idempotencyKey
+      || invocation.sceneCode !== root.templateId || row.sceneCode !== root.templateId
+      || invocation.configurationHash !== row.configurationHash
+      || invocation.configurationHash !== requestFingerprint(invocation.configuration)
+      || invocation.priceVersion !== row.priceVersion) throw unavailable();
+    let measured: AiUsageQuantityDraft;
+    if (row.status === 'released' || row.status === 'settled') {
+      const events = await tx.aiBudgetLedgerEntry.findMany({ where: { reservationId: row.id,
+        kind: { in: ['release', 'settle', 'reconcile'] } }, take: 2 });
+      const event = events[0];
+      if (events.length !== 1 || event.scopeId !== row.scopeId || event.scopeKind !== row.scopeKind
+        || event.tenantId !== row.tenantId) throw unavailable();
+      if (row.status === 'released') {
+        if (event.kind !== 'release' || row.dispatchState !== 'not_dispatched' || row.actualTokens !== null
+          || row.actualCalls !== null || row.actualMoney !== null || event.inputTokens !== null || event.calls !== null
+          || event.moneyAmount !== null || event.moneyCurrency !== null || event.evidenceHash !== null
+          || event.outputTokens !== null) throw unavailable();
+        continue;
+      }
+      if (!['settle','reconcile'].includes(event.kind) || row.dispatchState !== 'completed' || !event.evidenceHash
+        || event.inputTokens !== row.actualTokens || event.calls !== row.actualCalls
+        || (event.moneyAmount?.toString() ?? null) !== (row.actualMoney?.toString() ?? null)
+        || event.moneyCurrency !== row.moneyCurrency
+        || event.outputTokens !== null) throw unavailable();
+      measured = storedQuantity(row, true);
+    } else {
+      if (row.status !== 'reserved' && row.status !== 'pending_reconciliation'
+        || row.status === 'reserved' && !['not_dispatched', 'dispatched'].includes(row.dispatchState)
+        || row.status === 'pending_reconciliation' && row.dispatchState !== 'unknown'
+        || row.actualTokens !== null || row.actualCalls !== null || row.actualMoney !== null) throw unavailable();
+      measured = storedQuantity(row, false);
+    }
+    if (!sameUnit(measured, quantity)) throw unavailable();
+    const used = quantityAtoms(measured);
+    total += used;
+    if (row.status === 'settled') consumed += used;
+    else if (row.status === 'reserved') reserved += used;
+    else pending += used;
+    if (run.taskId !== root.rootTaskId) professionals += used;
+  }
+  return { count: reservations.length, usage: { total, professionals, consumed, reserved, pending },
+    calls: new Set(reservations.map(row => row.callId)) };
+}
+
+/** Called by an authorized root reader with the complete membership from the same transaction. */
+export async function readAiCollaborationModelUsage(tx: Tx, root: Root, taskIds: readonly string[], tenantId: string,
+  limits: { total: AiUsageQuantityDraft; maximumReservations: number }) {
+  if (!taskIds.includes(root.rootTaskId) || taskIds.length > 7 || limits.maximumReservations > 256) throw unavailable();
+  const { usage, calls } = await readOriginalUsage(tx, root, taskIds, tenantId, limits.total, limits.maximumReservations);
+  // An invocation may have started before a ledger row became observable. Never report that gap as zero use.
+  const invocations = await tx.aiGatewayInvocation.findMany({ where: { scopeId: root.scopeId, taskId: { in: [...taskIds] } },
+    select: { callId: true }, take: limits.maximumReservations + 1 });
+  if (invocations.length !== calls.size || invocations.some(row => !calls.has(row.callId))) return null;
+  const format = (atoms: bigint): AiUsageQuantityDraft => {
+    if (atoms < 0n) throw unavailable();
+    if (limits.total.unit === 'money') {
+      const amount = (atoms / 1000000n).toString() + '.' + (atoms % 1000000n).toString().padStart(6, '0');
+      return { ...limits.total, amount };
+    }
+    if (atoms > BigInt(Number.MAX_SAFE_INTEGER)) throw unavailable();
+    return { unit: limits.total.unit, value: Number(atoms) };
+  };
+  const limit = quantityAtoms(limits.total);
+  return { consumed: format(usage.consumed), reserved: format(usage.reserved), pending: format(usage.pending),
+    remaining: format(limit > usage.total ? limit - usage.total : 0n), limit: limits.total };
 }
 
 function storedQuantity(row: Prisma.AiBudgetReservationGetPayload<{}>, actual: boolean): AiUsageQuantityDraft {

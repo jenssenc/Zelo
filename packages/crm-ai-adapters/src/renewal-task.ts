@@ -1,5 +1,6 @@
 /** 负责人唯一CRM写动作。原批准消费与CRM收据同Native；这里不发模型、不认证worker、不开始事务。 */
 import type { Prisma } from '@prisma/client';
+import { createPrismaGuiFenceStore } from '@rental-os/ai-native-server/runtime/gui-takeover-fence';
 import { z } from 'zod';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import type { AiProposalPayloadDraft } from '@rental-os/platform-contracts';
@@ -7,24 +8,31 @@ import type { AiExecutionContext } from '@rental-os/platform-contracts/ai-gatewa
 import { createPublicAiApprovalPersistence, createAiProposalBinding, AiApprovalConsumptionRepositoryError,
   type HeldApprovalConsumptionInput } from '@rental-os/ai-native-server/approval-persistence';
 import { identifyAiCollaborationCustomerTaskIntent } from '@rental-os/ai-native-server/collaboration-plan';
+import { aiPersistenceScopeColumns, aiStepActionId } from '@rental-os/ai-native-server/task-steps';
+import { withRequiredHeldAiTaskTransaction } from '@rental-os/ai-native-server/task-transactions';
 import { createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
-import { CreateCrmCustomerTaskSchema, CrmIdSchema, CrmMemberIdSchema } from '@rental-os/crm-core/contracts';
+import { CRM_RENEWAL_PROPOSAL_TARGET, CRM_FOLLOWUP_TOOL, CreateCrmCustomerTaskSchema, CrmIdSchema, CrmMemberIdSchema } from '@rental-os/crm-core/contracts';
 
 type Tx = Prisma.TransactionClient;
-export const CRM_RENEWAL_AI_TOOL = Object.freeze({ code: 'crm.customer-task.create-self', version: '1' });
-/** 原Task内固定责任动作；更换客户、计划或持有者不能生成第二个批准消费槽位。 */
+export const CRM_RENEWAL_AI_TOOL = CRM_FOLLOWUP_TOOL;
+/** 旧提案的字面动作号仅用于核对历史。新 Step 用它作唯一登记引用。 */
 export const CRM_RENEWAL_AI_ACTION_ID = 'crm-renewal-followup';
+export const CRM_RENEWAL_REGISTRATION_REF = CRM_RENEWAL_AI_ACTION_ID;
 const locator = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/u);
 const hash = z.string().regex(/^[a-f0-9]{64}$(?![\s\S])/u);
 export const CrmRenewalAiActionSchema = z.object({
   contractVersion: z.literal('crm-renewal-task-action-v1'), tenantId: locator, ownerId: CrmMemberIdSchema,
   collaborationId: locator.max(36), planRevision: z.number().int().min(1).max(8),
   planHash: hash, goalHash: hash, sourcesHash: hash, customerId: CrmIdSchema,
-  customerRevision: z.string().min(1).max(191), command: CreateCrmCustomerTaskSchema
+  customerRevision: z.string().min(1).max(191), resultId: locator.max(36).optional(), command: CreateCrmCustomerTaskSchema
 }).strict();
 export type CrmRenewalAiAction = z.infer<typeof CrmRenewalAiActionSchema>;
 const denied = () => new AiApprovalConsumptionRepositoryError('INVALID_BINDING');
-const operationId = (value: Pick<CrmRenewalAiAction, 'tenantId' | 'ownerId' | 'collaborationId' | 'customerId'>) =>
+export function renewalActionId(value: Pick<CrmRenewalAiAction, 'tenantId' | 'collaborationId'>) {
+  const scope = aiPersistenceScopeColumns({ kind: 'tenant', tenantId: value.tenantId });
+  return aiStepActionId(scope, value.collaborationId, CRM_RENEWAL_REGISTRATION_REF);
+}
+export const renewalOperationId = (value: Pick<CrmRenewalAiAction, 'tenantId' | 'ownerId' | 'collaborationId' | 'customerId'>) =>
   identifyAiCollaborationCustomerTaskIntent({ tenantId: value.tenantId, ownerId: value.ownerId,
     collaborationId: value.collaborationId, customerId: value.customerId,
     crmContainerId: value.tenantId, originalIntentId: 'renewal-followup' });
@@ -33,20 +41,21 @@ const operationId = (value: Pick<CrmRenewalAiAction, 'tenantId' | 'ownerId' | 'c
 export function prepareCrmRenewalAiAction(input: Omit<CrmRenewalAiAction, 'command'> & {
   command: Omit<CrmRenewalAiAction['command'], 'operationId'>
 }) {
-  const value = CrmRenewalAiActionSchema.parse({ ...input, command: { ...input.command, operationId: operationId(input) } });
+  const value = CrmRenewalAiActionSchema.parse({ ...input, command: { ...input.command, operationId: renewalOperationId(input) } });
+  if (value.command.remindAt && value.command.remindAt > value.command.dueAt) throw denied();
   const fingerprint = requestFingerprint(value), snapshot = { recordId: value.command.operationId,
     revision: value.planRevision, contentHash: fingerprint };
-  return { value, fingerprint, proposalAction: { actionId: CRM_RENEWAL_AI_ACTION_ID,
+  return { value, fingerprint, proposalAction: { actionId: renewalActionId(value),
     toolCode: CRM_RENEWAL_AI_TOOL.code, toolVersion: CRM_RENEWAL_AI_TOOL.version,
     input: snapshot, preview: { ...snapshot },
-    target: { resourceType: 'crm.customer', resourceId: value.customerId, version: value.customerRevision } } };
+    target: { resourceType: CRM_RENEWAL_PROPOSAL_TARGET, resourceId: value.customerId, version: value.customerRevision } } };
 }
 
 export interface CrmRenewalAiAuthority {
   /** 原Task当前权威；replay只核原结果资格，不要求已失效的执行委托重新有效。 */
   resolveOn(tx: Tx, input: Readonly<HeldApprovalConsumptionInput>, action: 'execute' | 'replay'): Promise<AiExecutionContext>;
   /** 原来源/知识参加者核完整依赖与版本；不得只信模型引用或此schema。 */
-  revalidateSourcesOn(tx: Tx, action: Readonly<CrmRenewalAiAction>): Promise<void>;
+  revalidateSourcesOn(tx: Tx, action: Readonly<CrmRenewalAiAction>, scopeId: string): Promise<void>;
 }
 
 export function createCrmRenewalAiParticipant(input: {
@@ -63,10 +72,11 @@ export function createCrmRenewalAiParticipant(input: {
   function bind(held: HeldApprovalConsumptionInput, value: unknown) {
     held = structuredClone(held);
     const action = CrmRenewalAiActionSchema.parse(value), actor = held.context.actor, scope = held.context.scope;
+    const legacy = held.actionId === CRM_RENEWAL_AI_ACTION_ID;
     if (actor.kind !== 'user' || scope.kind !== 'tenant' || held.context.audience !== 'operator'
       || actor.userId !== action.ownerId || scope.tenantId !== action.tenantId || held.taskId !== action.collaborationId
-      || held.businessIdempotencyKey !== operationId(action) || action.command.operationId !== held.businessIdempotencyKey
-      || held.actionId !== CRM_RENEWAL_AI_ACTION_ID
+      || held.businessIdempotencyKey !== renewalOperationId(action) || action.command.operationId !== held.businessIdempotencyKey
+      || !legacy && held.actionId !== renewalActionId(action)
       || held.actionFingerprint !== requestFingerprint(action)) throw denied();
     const receiptOn = (tx: Tx) => tasks.creationReceiptOn(tx, principal(action), action.customerId, action.command);
     const effect = approvals.attachEffect(held, CRM_RENEWAL_AI_TOOL.code, {
@@ -91,13 +101,20 @@ export function createCrmRenewalAiParticipant(input: {
           || payload.audience !== 'operator' || payload.scope.kind !== 'tenant' || payload.scope.tenantId !== action.tenantId
           || payload.atomicity !== 'single_action' || payload.actions.length !== 1 || proposed.actionId !== held.actionId
           || proposed.toolCode !== CRM_RENEWAL_AI_TOOL.code || proposed.toolVersion !== CRM_RENEWAL_AI_TOOL.version
-          || proposed.target.resourceType !== 'crm.customer' || proposed.target.resourceId !== action.customerId
+          || proposed.target.resourceType !== (legacy ? 'crm.customer' : CRM_RENEWAL_PROPOSAL_TARGET)
+          || proposed.target.resourceId !== action.customerId
           || proposed.target.version !== action.customerRevision || proposed.input.recordId !== action.command.operationId
           || proposed.input.revision !== action.planRevision || proposed.input.contentHash !== held.actionFingerprint
           || requestFingerprint(proposed.preview) !== requestFingerprint(proposed.input)) throw denied();
         if (purpose === 'execute') {
-          if (root.cancelRequestedAt || root.expiresAt <= clock() || root.planRevision !== action.planRevision) throw denied();
-          await input.authority.revalidateSourcesOn(tx, structuredClone(action));
+          const fence = await createPrismaGuiFenceStore({ db: tx, clock }).get(action.tenantId, held.taskId);
+          if (fence && (fence.controlState !== 'active' || fence.activeOwnerSubjectId !== action.ownerId)) throw denied();
+          if (legacy || !action.resultId || root.cancelRequestedAt || root.expiresAt <= clock() || root.planRevision !== action.planRevision) throw denied();
+          // 旧槽位可能已开始但尚无收据。升级不能给同一责任动作再发一把执行钥匙。
+          const previous = await tx.aiStep.findFirst({ where: { scopeId: held.scopeId, taskId: held.taskId,
+            actionId: CRM_RENEWAL_AI_ACTION_ID }, select: { id: true } });
+          if (previous) throw denied();
+          await input.authority.revalidateSourcesOn(tx, structuredClone(action), held.scopeId);
         }
         return context;
       },
@@ -111,7 +128,7 @@ export function createCrmRenewalAiParticipant(input: {
   return Object.freeze({
     async executeOn(native: Tx, original: HeldApprovalConsumptionInput, value: unknown) {
       const { held, action, effect } = bind(original, value);
-      return transactions.withHeldAiTaskTransaction(native, { kind: 'task_control', taskId: held.taskId }, async () => {
+      return withRequiredHeldAiTaskTransaction(transactions, native, { kind: 'task_control', taskId: held.taskId }, async () => {
         // 先读消费并固定根锁。RESERVED/unknown拒绝，null本身不构成重发许可。
         const recorded = await effect.recoverOn(native, action);
         if (recorded === null) await effect.authorizeOn(native, action);
@@ -125,7 +142,7 @@ export function createCrmRenewalAiParticipant(input: {
     },
     async recoverOn(native: Tx, original: HeldApprovalConsumptionInput, value: unknown) {
       const { held, action, effect, receiptOn } = bind(original, value);
-      return transactions.withHeldAiTaskTransaction(native, { kind: 'task_control', taskId: held.taskId }, async () => {
+      return withRequiredHeldAiTaskTransaction(transactions, native, { kind: 'task_control', taskId: held.taskId }, async () => {
         const resultRef = await effect.recoverOn(native, action), original = await receiptOn(native);
         if (resultRef === null && original.status === 'unavailable') return { status: 'unavailable' as const };
         if (original.status !== 'recorded' || original.receipt.taskId !== resultRef) throw denied();

@@ -7,6 +7,9 @@ import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard,
   useCoreBinding, useCoreForm, useCorePageHost, useCoreRequest, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
+import { canManagePublicResource } from "@rental-os/platform-admin/access/permissions";
+import { RenewalPolicySettings } from "./renewal-policy";
+import { renewalTaskPages } from "./renewal-task-record";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { CRM_CORE_ID, CRM_CORE_VERSION, CrmConfigurationSchema, CrmCurrencySchema, CrmIdSchema,
   CrmReceiptLookupSchema, CrmSettingsInputSchema, CrmSettingsReceiptSchema, CrmTimeZoneSchema,
@@ -46,7 +49,7 @@ import { crmOutreachFeedbackPages } from "./outreach-feedback";
 import { crmOutreachPendingPages } from "./outreach-feedback-pending";
 import { crmAcquisitionPages } from "./acquisition";
 import { crmAgentGoalPages } from "./agent-goals";
-import { createCrmAgentPreparation, createCrmAgentPreview } from "./agent-preview";
+import { createCrmAgentPreparation, createCrmAgentPreview, createCrmAgentTaskSources } from "./agent-preview";
 import { crmSegmentPages } from "./segments";
 import { crmMaintenancePages } from "./maintenance";
 import { crmMaintenanceDatePages } from "./maintenance-dates";
@@ -83,13 +86,15 @@ function SettingsFields({ disabled }: { disabled: boolean }) {
   </>;
 }
 
-export function CrmSetupPage() {
+export function CrmSetupPage({ renewalPolicy = false }: { renewalPolicy?: boolean } = {}) {
   const host = useCorePageHost(), { tenant, user } = useAdminSession();
   // 仅身份/已登记页面代次变化才重置；输入、查询刷新及语言切换不重挂表单。
-  return <CrmSetupContent key={JSON.stringify([host.lifetimeKey, tenant?.tenantId, user?.id])} tenantId={tenant?.tenantId} userId={user?.id} />;
+  return <CrmSetupContent key={JSON.stringify([host.lifetimeKey, tenant?.tenantId, user?.id])} tenantId={tenant?.tenantId} userId={user?.id}
+    renewalPolicy={renewalPolicy && canManagePublicResource(user, "tenant", "system:params:manage")} />;
 }
 
-function CrmSetupContent({ tenantId, userId }: { tenantId?: string; userId?: string }) {
+function CrmSetupContent({ tenantId, userId, renewalPolicy }: { tenantId?: string; userId?: string; renewalPolicy: boolean }) {
+  const [policy, setPolicy] = useState<string>();
   const binding = useCoreBinding(CRM_CORE_ID), host = useCorePageHost(), { locale } = useLocale();
   const [form] = Form.useForm<CrmSettingsInput>();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
@@ -100,7 +105,8 @@ function CrmSetupContent({ tenantId, userId }: { tenantId?: string; userId?: str
       title={text("CRM 首次设置已完成", "CRM setup is complete")}
       description={text("日常配置需要 CRM 配置管理权限。", "CRM settings management permission is required to edit configuration.")} /></CorePage>;
     if (!tenantId || !userId) return <CorePage><Alert type="error" title={text("当前身份尚未确认", "The current identity is unavailable")} /></CorePage>;
-    return <CrmSettingsPage tenantId={tenantId} userId={userId} />;
+    if (renewalPolicy && policy) return <RenewalPolicySettings timeZone={policy} close={() => setPolicy(undefined)} />;
+    return <CrmSettingsPage tenantId={tenantId} userId={userId} openPolicy={renewalPolicy ? setPolicy : undefined} />;
   }
   const actions: CoreAdminPageAction<CrmSettingsInput>[] = [];
   if (binding.original && binding.canManage) actions.push({ id: "reconcile-setup", kind: "command", intent: "review",
@@ -128,7 +134,7 @@ function CrmSetupContent({ tenantId, userId }: { tenantId?: string; userId?: str
   </Form>;
 }
 
-function CrmSettingsPage({ tenantId, userId }: { tenantId: string; userId: string }) {
+function CrmSettingsPage({ tenantId, userId, openPolicy }: { tenantId: string; userId: string; openPolicy?: (zone: string) => void }) {
   const { request, queryKey } = useCoreRequest(), client = useQueryClient(), { locale } = useLocale();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const [form] = Form.useForm<CrmSettingsInput>();
@@ -239,6 +245,10 @@ function CrmSettingsPage({ tenantId, userId }: { tenantId: string; userId: strin
     execute: reload }];
   actions.push({ id: "pipeline", kind: "navigate", label: text("销售流程版本", "Sales pipeline versions"), permissions: manage,
     to: { coreId: CRM_CORE_ID, pageId: "pipeline-settings" } });
+  const zone = query.data?.settings.timeZone;
+  if (openPolicy && zone) actions.push({ id: "renewal-policy", kind: "command", intent: "review", permissions: manage,
+    label: text("续租协作", "Renewal policy"), disabled: editor.dirty || editor.busy || blocked || reconciling,
+    execute: async () => openPolicy(zone) });
   if (journal.pending) actions.push({ id: "reconcile", kind: "command", intent: "review", permissions: manage, emphasis: "primary",
     label: text("核对原提交", "Read original submission"), disabled: editor.busy || reconciling, execute: reconcile });
   else actions.push({ id: "save", kind: "save", emphasis: "primary", permissions: manage, form, onSave: editor.submit,
@@ -270,14 +280,14 @@ function CrmSettingsPage({ tenantId, userId }: { tenantId: string; userId: strin
   </Form>;
 }
 
-export function createCrmAdmin(): PlatformCoreAdminContribution<ComponentType> {
+export function createCrmAdmin({ renewalPolicy = false }: { renewalPolicy?: boolean } = {}): PlatformCoreAdminContribution<ComponentType> {
   return { coreId: CRM_CORE_ID, implementationVersion: CRM_CORE_VERSION,
-    agentPreview: createCrmAgentPreview, agentPreparation: createCrmAgentPreparation, pages: [
+    agentPreview: createCrmAgentPreview, agentPreparation: createCrmAgentPreparation, agentTaskSources: createCrmAgentTaskSources, pages: [
     { id: "settings", path: "/settings", title: { default: "CRM 设置", translations: { "en-US": "CRM settings" } },
-      purpose: "configuration", menu: { order: 10 }, permissions: [], component: CrmSetupPage },
+      purpose: "configuration", menu: { order: 10 }, permissions: [], component: renewalPolicy ? () => <CrmSetupPage renewalPolicy /> : CrmSetupPage },
     { id: "pipeline-settings", path: "/settings/pipeline", title: { default: "销售流程", translations: { "en-US": "Sales pipeline" } },
       permissions: manage, component: CrmPipelineSettingsPage },
-    ...crmCustomerPages(), ...crmCustomerArchivePages(),
+    ...crmCustomerPages(), ...crmCustomerArchivePages(), ...(renewalPolicy ? renewalTaskPages() : []),
     { id: "customer-access", path: "/customers/:customerId/access", title: { default: "客户共享", translations: { "en-US": "Customer sharing" } },
       permissions: customerAccessPermissions, component: CrmCustomerAccessPage },
     { id: "opportunity-board", path: "/opportunities", title: { default: "商机", translations: { "en-US": "Opportunities" } },

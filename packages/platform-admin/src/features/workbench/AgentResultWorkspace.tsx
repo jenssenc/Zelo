@@ -6,6 +6,7 @@ import { Tabs } from "../../components/ui";
 import { FileTextOutlined, SafetyCertificateOutlined, CalendarOutlined, HistoryOutlined } from "../../components/ui/icons";
 import type { AgentDemoController } from "./AgentDemo";
 import type { PlatformAgentDraftContext, PlatformAgentDraftHandoff } from "../../application-context";
+import { PlatformApplicationContext } from "../../application-context";
 import type { AssistantProfile, AgentCapabilityPreset } from "./agent-capabilities";
 
 export type AgentWorkspaceAttention = 'results' | 'plan' | 'reviews' | 'activity';
@@ -149,20 +150,35 @@ export type AssistantWorkFilter = {
   term?: string;
 };
 export const AssistantWorkScope = createContext<AssistantWorkFilter>({});
+export function useAssistantTaskScene() {
+  const sources = useContext(PlatformApplicationContext)?.agentTaskSources;
+  return (skill: AgentCapabilityPreset) => {
+    if (!skill.configuration) return;
+    if (skill.conversationScene) return skill.conversationScene;
+    const matches = sources?.filter(source => source.coreId === skill.coreId && source.taskBinding?.presetId === skill.id
+      && source.taskBinding.templateVersion === skill.configuration?.templateVersion);
+    return matches?.length === 1 ? matches[0].taskBinding?.scene : undefined;
+  };
+}
 export function useAssistantWork() {
   const filter = useContext(AssistantWorkScope);
+  const taskScene = useAssistantTaskScene();
   const { assistants = [] } = useAgentWorkspaceControls();
   const matches = (role: AssistantProfile, coreId: string, task: { sceneCode: string; sceneVersion: string }) =>
-    role.skills.some(skill => skill.coreId === coreId && skill.configuration && skill.conversationScene?.code === task.sceneCode
-      && skill.conversationScene.version === task.sceneVersion);
+    role.skills.some(skill => {
+      const scene = taskScene(skill);
+      return skill.coreId === coreId && scene?.code === task.sceneCode && scene.version === task.sceneVersion;
+    });
   const profile = (coreId: string, task: { sceneCode: string; sceneVersion: string }) => {
     const candidates = assistants.filter(role => matches(role, coreId, task));
     return candidates.length === 1 ? candidates[0] : undefined;
   };
   return { ...filter, profile,
     scene: (coreId: string) => {
-      const codes = new Set(filter.role?.skills.flatMap(skill => skill.coreId === coreId && skill.configuration && skill.conversationScene
-        ? [skill.conversationScene.code] : []));
+      const codes = new Set(filter.role?.skills.flatMap(skill => {
+        const scene = taskScene(skill);
+        return skill.coreId === coreId && scene ? [scene.code] : [];
+      }));
       return codes.size === 1 ? [...codes][0] : undefined;
     },
     includes: (coreId: string, task: { sceneCode: string; sceneVersion: string }) =>

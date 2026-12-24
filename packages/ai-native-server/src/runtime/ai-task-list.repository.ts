@@ -54,6 +54,8 @@ type MetadataObservationOptions = {
 };
 
 export interface AiTaskListAuthority extends MetadataObservationOptions {
+  /** A collaboration inbox pages goals, not individual executions. Set by the host only. */
+  collaborationRootsOnly?: true;
   /** Resolve a fresh server identity for the list action; caller scope is not authority. */
   resolveList(input: { status?: string; sceneCode?: string }): Promise<AiExecutionContext>;
   /** A composition may require the existing per-task metadata action policy as well. */
@@ -122,8 +124,12 @@ export class AiTaskListRepository {
     const access = aiTaskAccessFromContext(context, 'list-placeholder', readStarted);
     const identity = contextKey(context);
     if (input.initiatorId !== undefined && input.initiatorId !== access.actorId) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
-    const { id: _ignored, ...ownerScopeWhere } = access.where;
-    const binding = requestFingerprint(['owner-task-list', access.bindingKey, filterHash]);
+    const { id: _ignored, ...owner } = access.where;
+    const roots = this.authority.collaborationRootsOnly;
+    const ownerScopeWhere: Prisma.AiTaskWhereInput = roots ? { ...owner,
+      rootCollaborations: { some: { scopeKind: 'TENANT', ownerId: access.actorId } } } : owner;
+    const binding = requestFingerprint([roots ? 'owner-collaboration-list' : 'owner-task-list', access.bindingKey, filterHash]);
+    if (roots && cursor && !cursor.binding) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
     if (cursor?.binding !== undefined && cursor.binding !== binding)
       throw new AiTaskRepositoryError('AI_INVALID_INPUT');
     const authorizeMetadata = async (id: string) => {

@@ -32,7 +32,7 @@ import type { createRentalHostModule, RentalAiHostModule } from "@rental-os/rent
 import type { createRentalHostHttpPolicy } from "@rental-os/rental-api/http-policy";
 import type { createRentalHostOpenApi } from "@rental-os/rental-api/openapi";
 import { createRentalServiceCompletion, RentalServiceCompletionReadSchema } from "@rental-os/rental-core/collaboration";
-import { prepareSelectedCrmHost, type CrmBinding } from "./crm-host-selection";
+import { prepareSelectedCrmHost, type CrmBinding, type PrepareCrmHost } from "./crm-host-selection";
 import { prepareSelectedMultimodalHost, type MultimodalBinding } from "./multimodal-host-selection";
 import { createRentalAutomationParticipants } from "./rental-automation";
 
@@ -59,6 +59,7 @@ export interface RentalCrmModuleOptions {
 /** 只由静态宿主提供同一编译出口的一组工厂与令牌；不接受请求、环境或包清单中的代码。 */
 export interface RentalCrmHostDriver<Binding> {
   readonly assemblyToken: symbol;
+  readonly prepareCrm?: PrepareCrmHost;
   select(lock: CoreDeploymentLock): CoreDeploymentLock;
   compose(input: Omit<Parameters<typeof composeRentalApplication<Binding, RentalCrmAdditionalBinding>>[0],
     "aiMode" | "ai" | "legacy">): RentalHostAssembly<Binding, RentalCrmAdditionalBinding>;
@@ -72,9 +73,10 @@ export interface RentalCrmHostDriver<Binding> {
 /** 固定包与原数据计划可在启用前核查；仅完整运行装配才提供绑定所需的真实参加者。 */
 export function prepareRentalCrmCollaborationCores(value: CoreDeploymentLock, options: {
   handoff?: Parameters<typeof prepareSelectedCrmHost>[1];
+  prepareCrm?: PrepareCrmHost;
 } = {}) {
   const { lock } = selectCorePackages(value);
-  const crmSetup = prepareSelectedCrmHost(lock, options.handoff);
+  const crmSetup = (options.prepareCrm ?? prepareSelectedCrmHost)(lock, options.handoff);
   const multimodalSetup = prepareSelectedMultimodalHost(lock, options.handoff);
   const setups = lock.cores.filter(pin => pin.manifest.id !== "rental").map((pin): RentalHostCoreSetup<RentalCrmAdditionalBinding> => {
     const setup = pin.manifest.id === "crm" ? crmSetup?.setup : multimodalSetup?.setup;
@@ -107,7 +109,8 @@ export function createRentalCrmCollaborationHost<Binding>(driver: RentalCrmHostD
     let automation: PlatformAutomationRuntime<Tx> | undefined;
     const requireHandoff = () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; };
     let collaboration: PlatformCollaborationRuntime<Tx> | undefined;
-    const { crmSetup, multimodalSetup, setups } = prepareRentalCrmCollaborationCores(lock, { handoff: requireHandoff });
+    const { crmSetup, multimodalSetup, setups } = prepareRentalCrmCollaborationCores(lock, {
+      handoff: requireHandoff, prepareCrm: driver.prepareCrm });
     const host = driver.compose({ ...input, lock, additionalCores: setups,
       authSessionExtension: input.federation?.sessions,
       receiptCommitted: (tx, receipt) => {
@@ -151,7 +154,7 @@ export function createRentalCrmCollaborationHost<Binding>(driver: RentalCrmHostD
         tx => host.coreReadSources.catalogueForTransaction(tx).availability), handoff: requireHandoff });
     const connection = crmSetup && crmBinding?.coreId === "crm" ? crmSetup.connect(crmBinding, {
       database: input.database, identities: host.rental.authSource, source
-    }) : undefined;
+    }, driver.prepareCrm ? host.rental.secrets : undefined) : undefined;
     const rentalAutomation = connection?.cores ?? createRentalAutomationParticipants(source);
     const retention = createCollaborationRetention<Tx>();
     automation = createPlatformAutomation<Tx>({ database: input.database, identities: host.rental.authSource,

@@ -7,20 +7,31 @@ import { coreDeploymentHostVersions, coreOpenApiSchema } from "@rental-os/core-c
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import type { RentalHostCoreContext, RentalHostCoreSetup } from "@rental-os/rental-api/additional-cores";
+import type { CoreAiContribution } from "@rental-os/core-contracts/ai";
+import type { CoreManifest, CorePrincipal } from "@rental-os/core-contracts";
 import type { CrmPlatformHost } from "@rental-os/crm-core/platform-host";
 import type { CrmHttpApplication } from "@rental-os/crm-core/nest";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { createCrmServiceCollaboration } from "@rental-os/crm-core/collaboration";
-import type { CrmBinding, CrmHttpFactory, PrepareCrmHost } from "./crm-host-selection";
+import type { CrmBinding, CrmHostConnection, CrmHostSelection, CrmHttpFactory, PrepareCrmHost } from "./crm-host-selection";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
 class BoundCrmHost implements CrmBinding {
   readonly coreId = "crm";
   renewalReview?: CrmHttpApplication["renewalReview"];
+  renewalTasks?: CrmHttpApplication["renewalTasks"];
   constructor(readonly host: CrmPlatformHost<Tx>) {}
 }
 
-export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
+type AgentBinding = {
+  contribution: CoreAiContribution;
+  authorize(tx: Tx, principal: CorePrincipal): Promise<{ revalidate(): Promise<void> }>;
+  tasks?(mapping: NonNullable<CrmHostConnection["renewalReads"]>,
+    cipher: NonNullable<Parameters<CrmHostSelection["connect"]>[2]>): CrmHttpApplication["renewalTasks"];
+};
+export function prepareCrmHost(lock: Parameters<PrepareCrmHost>[0], handoff: Parameters<PrepareCrmHost>[1],
+  bindAgent?: (context: RentalHostCoreContext, host: CrmPlatformHost<Tx>, manifest: CoreManifest) => AgentBinding
+): ReturnType<PrepareCrmHost> {
   const pin = lock.cores.find(value => value.manifest.id === "crm");
   if (!pin) throw new Error("固定部署锁未选择CRM");
   const entry = require.resolve("@rental-os/crm-core");
@@ -32,7 +43,7 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
   let connection: ReturnType<typeof createCrmServiceCollaboration<Tx>> | undefined;
   let bound: BoundCrmHost | undefined;
   let memberContext: RentalHostCoreContext | undefined;
-  let agent: typeof import("@rental-os/crm-core/ai") | undefined;
+  let agent: AgentBinding | undefined;
   type Review = NonNullable<CrmHttpApplication["renewalReview"]>;
   let reviewOn: ((tx: Tx, ...request: Parameters<Review>) => ReturnType<Review>) | undefined;
   const timeline = () => {
@@ -61,15 +72,15 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
       } });
       memberContext = context;
       bound = new BoundCrmHost(host);
-      if (context.requireAgentRead && fixed.manifest.entries.ai && typeof collaboration.projectCrmRenewalReview === "function"
+      if (bindAgent && context.requireAgentRead && fixed.manifest.entries.ai && typeof collaboration.projectCrmRenewalReview === "function"
         && rentalCollaboration.RENTAL_MEMBER_ORDER_PROJECTION_V1) {
-        agent = require("@rental-os/crm-core/ai") as typeof import("@rental-os/crm-core/ai");
+        agent = bindAgent(context, host, fixed.manifest);
       }
-      return { server: host.server, binding: bound, ai: agent?.createCrmRenewalContribution(fixed.manifest) };
+      return { server: host.server, binding: bound, ai: agent?.contribution };
     }
   };
   return { setup,
-    connect(binding, input) {
+    connect(binding, input, aiCipher) {
       if (!handoff || !bound || binding !== bound || connection) throw new Error("CRM协作须连接同宿主唯一原绑定");
       connection = collaboration.createCrmServiceCollaboration<Tx>({ ...input, manifest: fixed.manifest, handoff,
         object: bound.host.collaborationObjects, timeline: bound.host.timeline, serviceReads: bound.host.serviceReads });
@@ -97,20 +108,23 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
       };
       if (renewalReads && typeof collaboration.projectCrmRenewalReview === "function") {
         const requireRead = memberContext?.requireAgentRead, selectedAgent = agent;
-        const principals = bound.host.principals;
+        if (aiCipher && selectedAgent?.tasks) bound.renewalTasks = selectedAgent.tasks(renewalReads, aiCipher);
         const review: NonNullable<typeof reviewOn> = async (tx, principal, customerId, query) => {
           if (principal.audience !== "operator") throw new ForbiddenException("当前主体无法读取续租依据");
           const member = { ...principal, audience: principal.audience };
           let lease;
+          const { presetId, ...review } = query;
+          if (presetId && !query.configuration) throw new core.CrmError("denied", "请重新核对跟进计划版本");
           if (query.configuration) {
-            if (!requireRead || !selectedAgent || query.configuration.templateVersion !== core.CRM_RENEWAL_PRESET.templateVersion)
+            const preset = presetId ? core.CRM_FOLLOWUP_PRESET : core.CRM_RENEWAL_PRESET;
+            if (!requireRead || !selectedAgent || query.configuration.templateVersion !== preset.templateVersion)
               throw new core.CrmError("denied", "当前宿主未装配对应的续租核对技能");
-            lease = await selectedAgent.authorizeCrmAgent(principals, tx, member);
-            await requireRead(tx, { ...query.configuration, presetId: core.CRM_RENEWAL_PRESET.presetId }, core.CRM_RENEWAL_READ);
+            lease = await selectedAgent.authorize(tx, member);
+            await requireRead(tx, { ...query.configuration, presetId: preset.presetId }, core.CRM_RENEWAL_READ);
           }
           const observation = await renewalReads.readOn(tx, member, customerId);
           await lease?.revalidate();
-          return collaboration.projectCrmRenewalReview(observation, customerId, query);
+          return collaboration.projectCrmRenewalReview(observation, customerId, review);
         };
         reviewOn = review;
         bound.renewalReview = (...args) => input.database.$transaction(tx => review(tx, ...args), { isolationLevel: "ReadCommitted" });
@@ -130,8 +144,8 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
       return CrmHttpModule.registerFactory({ ...options, useFactory: (host: Host) => {
         const binding = options.useFactory(host);
         if (!(binding instanceof BoundCrmHost)) throw new Error("CRM HTTP缺少由同一适配器创建的原绑定");
-        return binding.renewalReview ? { ...binding.host, renewalReview: binding.renewalReview } : binding.host;
+        return { ...binding.host, renewalReview: binding.renewalReview, renewalTasks: binding.renewalTasks };
       } });
     }
   };
-};
+}

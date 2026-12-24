@@ -90,7 +90,7 @@ if (preview) {
   const entry = crm.contribution.agentPreparation(pages);
   if (entry.coreId !== crm.manifest.id || !entry.preparations?.length || entry.conversation || entry.taskSources || entry.previewGoals)
     throw new Error("客户资料核对必须绑定已装配的 CRM 只读技能");
-  agentContributions.push(entry);
+  agentContributions.push({ ...entry, taskSources: crm.contribution.agentTaskSources?.(session.runtime) });
 }
 const navigation = createRentalNavigation(pages, session);
 const profileApi = createRentalOrderApi(session.request);
