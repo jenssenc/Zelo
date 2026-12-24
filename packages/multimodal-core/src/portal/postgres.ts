@@ -5,12 +5,23 @@ import type { MultimodalSqlTransaction } from "../postgres";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import { TransportRecordSchema, type TransportQuery } from "../transport-resources/contracts";
-import { PortalReceipt, PortalRecord, type PortalPageQuery, type PortalRecordOf } from "./contracts";
-import type { PortalRepository, PortalScope, StoredPortalReceipt } from "./ports";
+import { PORTAL_PUBLIC_ARRAY_LIMIT, PortalReceipt, PortalRecord, type PortalPageQuery, type PortalRecordOf } from "./contracts";
+import type { PortalReader, PortalRepository, PortalScope, StoredPortalReceipt } from "./ports";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 type Row = { id: string; tenantId: string; kind: string; revision: number | bigint; ownerId: string; enterpriseId: string | null; state: string; categoryId: string | null; contentKind: string | null; body: unknown };
 type OperationRow = { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; portalResult: unknown };
 const columns = sql`v.id,v.tenant_id AS "tenantId",v.kind,v.revision,v.owner_id AS "ownerId",v.enterprise_id AS "enterpriseId",v.state,v.category_id AS "categoryId",v.content_kind AS "contentKind",v.body`;
+// 列表和评论的原发布版本都以当前有效的客户关系判定受众。
+function visibleAudience(body: ReturnType<typeof sql>, reader: PortalReader) {
+  const kind = sql`${body} #>> '{audience,kind}'`;
+  if (!reader.client) return sql`${kind}='public'`;
+  const general = sql`${kind} IN ('public','clients')`;
+  if (!reader.customerIds.length) return general;
+  return sql`(${general} OR (${kind}='customers' AND EXISTS (
+    SELECT 1 FROM jsonb_to_recordset(CAST(${JSON.stringify(reader.customerIds)} AS JSONB)) AS member("enterpriseId" text, "customerId" text)
+    WHERE member."enterpriseId"=${body} #>> '{audience,enterpriseId}'
+      AND (${body} #> '{audience,customerIds}') @> to_jsonb(member."customerId"))))`;
+}
 export function decodePortalReceipt(tenantId: string, operationId: string, row: OperationRow): StoredPortalReceipt | undefined {
   if (row.portalResult === null) return undefined;
   const value = PortalReceipt.parse(row.portalResult);
@@ -57,10 +68,7 @@ export class PostgresPortalRepository implements PortalRepository {
       if (kind === "category") predicate = sql`AND (v.body #> '{active}') = 'true'::jsonb`;
       else if (kind !== "content") throw new MultimodalError("denied", "公开列表不支持该对象");
       else {
-        let audience = sql`COALESCE((v.body #>> '{audience,kind}'), jsonb_typeof((v.body #> '{audience,kind}')))='public'`;
-        if (scope.client) audience = sql`(${audience} OR COALESCE((v.body #>> '{audience,kind}'), jsonb_typeof((v.body #> '{audience,kind}')))='clients')`;
-        for (const pair of scope.customerIds) audience = sql`(${audience} OR (COALESCE((v.body #>> '{audience,kind}'), jsonb_typeof((v.body #> '{audience,kind}')))='customers'
-          AND COALESCE((v.body #>> '{audience,enterpriseId}'), jsonb_typeof((v.body #> '{audience,enterpriseId}')))=${pair.enterpriseId} AND ((v.body #> '{audience,customerIds}') @> CAST(CAST(${JSON.stringify(pair.customerId)} AS JSONB) AS JSONB))))`;
+        const audience = visibleAudience(sql`v.body`, scope);
         predicate = sql`AND ${audience} AND v.state='published' AND v.publish_at<=${new Date(scope.at)}
           AND ${query.archive ? sql`c.availability IN ('live','archived') AND (v.body #> '{archiveReadable}') = 'true'::jsonb` : sql`c.availability='live' AND (v.expires_at IS NULL OR v.expires_at>${new Date(scope.at)})`}
           AND EXISTS (SELECT 1 FROM "multimodal_portal_records" cc JOIN "multimodal_portal_versions" cv ON cv.tenant_id=cc.tenant_id AND cv.id=cc.id AND cv.revision=cc.revision
@@ -143,10 +151,20 @@ export class PostgresPortalRepository implements PortalRepository {
     const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT c.id FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.published_revision
       WHERE c.tenant_id=${this.tenantId} AND c.id<>${exceptId} AND c.availability='live' AND v.content_kind='download' AND COALESCE((v.body #>> '{data,operatingSystem}'), jsonb_typeof((v.body #> '{data,operatingSystem}')))=${os} LIMIT 1`); return rows.length > 0;
   }
-  async comments(contentId: string, userId?: string) {
+  async comments(contentId: string, reader: PortalReader, userId?: string, target?: Pick<PortalRecordOf<"comment">, "id" | "parentId">) {
+    // 受限稿转为公开稿时，原客户讨论仍属于原受众。撤回前的讨论也不能随重新发布恢复。
+    const visibility = userId && reader.client ? sql`(v.state='approved' OR v.owner_id=${userId})` : sql`v.state='approved'`;
+    const audience = visibleAudience(sql`origin.body`, reader);
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
-      WHERE c.tenant_id=${this.tenantId} AND c.kind='comment' AND COALESCE((v.body #>> '{contentId}'), jsonb_typeof((v.body #> '{contentId}')))=${contentId}
-        AND (v.state='approved' ${userId ? sql`OR v.owner_id=${userId}` : empty}) ORDER BY v.updated_at ASC,v.id ASC`);
+      WHERE c.tenant_id=${this.tenantId} AND c.kind='comment' AND v.body ->> 'contentId'=${contentId}
+        AND ${visibility} ${target ? sql`AND v.id IN (${target.id}, ${target.parentId})` : empty}
+        AND EXISTS (SELECT 1 FROM "multimodal_portal_versions" origin
+          JOIN "multimodal_portal_records" article ON article.tenant_id=origin.tenant_id AND article.id=origin.id
+          WHERE origin.tenant_id=v.tenant_id AND origin.id=${contentId} AND origin.kind='content' AND origin.state='published'
+            AND origin.revision=CAST(v.body ->> 'contentRevision' AS BIGINT)
+            AND origin.revision BETWEEN article.publication_floor_revision AND article.published_revision AND ${audience})
+      ORDER BY v.updated_at ASC,v.id ASC ${reader.client ? empty : sql`LIMIT ${PORTAL_PUBLIC_ARRAY_LIMIT + 1}`}`);
+    if (!reader.client && rows.length > PORTAL_PUBLIC_ARRAY_LIMIT) throw new Error("公开评论超出传输范围");
     return rows.map(row => this.decode(row) as PortalRecordOf<"comment">);
   }
   async recordRead(contentId: string, readerKey: string, at: string) {

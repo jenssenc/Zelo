@@ -20,6 +20,7 @@ import { MultimodalHttpModule, isWebsiteChannelRead } from "@rental-os/multimoda
 import { createMultimodalOpenApi, createMultimodalServiceOpenApi } from "@rental-os/multimodal-core";
 import { composeMultimodalApplication, type MultimodalClientAiData } from "./assembly";
 import { MultimodalApplicationLifecycle } from "./lifecycle";
+import { addWebsiteContentOpenApi, isWebsiteContentRead, WEBSITE_CONTENT, WebsiteContentController } from "./website-content";
 import { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 export interface MultimodalClientTaskExtension {
   readonly routes: readonly CoreHttpRoute[];
@@ -32,6 +33,9 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
   if (clientTasks && !clientAi) throw new Error("货主任务须通过已核的选装数据入口登记");
   const lock = CoreDeploymentLockSchema.parse(input), token = Symbol("multimodal.host");
   type Assembly = ReturnType<typeof composeMultimodalApplication>;
+  // 现行底座公共受众合同落地前，单站适配仅用于开发联调和独占库验证。
+  const site = process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test"
+    ? process.env.MULTIMODAL_WEB_TENANT_CODE?.trim() : undefined;
   @Module({ imports: [PlatformDatabaseModule], providers: [{ provide: token, inject: [PlatformDatabaseClient, ModuleRef],
     useFactory: (database: PlatformDatabaseClient, modules: ModuleRef) => composeMultimodalApplication(database, lock,
       () => modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }),
@@ -64,13 +68,14 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
   }
   const publicDocument = createPlatformCoreOpenApi(createPlatformOpenApi(), [{ manifest: lock.cores[0].manifest, contribution: openApi }]);
   const operatorDocument = clientTasks?.operatorOpenApi?.(publicDocument) ?? publicDocument;
+  if (site) addWebsiteContentOpenApi(operatorDocument);
   const platform = PlatformServerModule.register({ imports: [PlatformDatabaseModule, core, Lifecycle, Dependencies], inject: [PlatformDatabaseClient],
     useFactory: (database: PlatformDatabaseClient) => database,
     commerce: { allowSelfService: false, allowLocalHttp: false, serviceIdentityAuthorities: [serviceIdentityCommerceAuthority()] },
     guardProvider: { provide: "multimodal.guard", inject: [PlatformAuthGuard, MultimodalApplicationLifecycle, ModuleRef, token],
       useFactory: (guard: PlatformAuthGuard, lifecycle: MultimodalApplicationLifecycle, modules: ModuleRef, value: Assembly) => ({
         canActivate: (context: ExecutionContext) => lifecycle.runRequest(async () => {
-          if (isWebsiteChannelRead(context)) return true;
+          if (isWebsiteChannelRead(context) || site && isWebsiteContentRead(context)) return true;
           const ordinary = withPlatformClientGuard(guard, modules.get(PlatformClientAuthService, { strict: false }), value.clientHttp);
           return withWebhookGuard(withServiceIdentityGuard(ordinary,
             modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }))).canActivate(context);
@@ -96,7 +101,10 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
         createPlatformWebhooks({ database, authentication, services: services.management, secrets,
           connectors: [value.multimodal.carrierWebhookConnector] }) } });
   const tasks = clientTasks ? [clientTasks.register({ imports: [PlatformDatabaseModule, platform, clientIdentity, Dependencies], assembly: token })] : [];
-  @Module({ imports: [Lifecycle, platform, clientIdentity, serviceIdentity, webhooks, business, ...tasks], providers: [{ provide: APP_INTERCEPTOR, useExisting: MultimodalApplicationLifecycle }] })
+  @Module({ imports: [Lifecycle, platform, clientIdentity, serviceIdentity, webhooks, business, ...tasks, Dependencies],
+    controllers: site ? [WebsiteContentController] : [],
+    providers: [{ provide: APP_INTERCEPTOR, useExisting: MultimodalApplicationLifecycle },
+      ...(site ? [{ provide: WEBSITE_CONTENT, inject: [token], useFactory: (value: Assembly) => ({ code: site, read: value.multimodal.websiteContent }) }] : [])] })
   class MultimodalApplicationModule {}
   return MultimodalApplicationModule;
 }

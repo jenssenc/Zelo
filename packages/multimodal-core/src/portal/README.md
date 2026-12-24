@@ -38,7 +38,7 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 2. 原操作表新增 `portal_result`，根原收据联合、解码、HTTP/OpenAPI和 `assertReceipt` 分派识别 `domain: "portal"`。不能根据同名 `records` 字段把它当订单。事件只暂存本次事务，`saveReceipt` 后经既有 `flushCommunications` 确认原收据并提交；审计、版本、收据、事件一起成功或回滚。
 3. 原后台页面数组加入 `portalPages()`。根路由详情 `/operations/:operationId` 需能回读 PortalReceipt，页面继续使用原公共原操作 Hook，unknown 只查原号。
 4. 正式包出口为 `./client-portal` → `dist/portal/client.js` / `.d.ts`，`./portal-contracts` → `dist/portal/contracts.js` / `.d.ts`。官网只导入这两个出口，不以跨包源码深导入或临时 paths 补齐。客户总贡献合并 `portalClientRoutes(createPortalClientPort(http))`。
-5. 公共 HTTP 与普通 client HTTP 分开装配：`MULTIMODAL_PORTAL_HTTP` 为原身份接口；`MULTIMODAL_PORTAL_PUBLIC_HTTP` / `createPortalPublicHandlers` 接宿主已核站点绑定的只读原事务 `PortalReadContext`，不从 URL/body 接 tenantId，不伪装 operator。除下述官网渠道外，当前 Core 宿主尚未选择其余匿名门户 SDK 及真实站点／Core 准入，不能将匿名访问改成client身份；宿主核齐绑定后才能挂载。
+5. 公共 HTTP 与普通 client HTTP 分开装配：`MULTIMODAL_PORTAL_HTTP` 为原身份接口；`MULTIMODAL_PORTAL_PUBLIC_HTTP` / `createPortalPublicHandlers` 接宿主已核站点绑定的只读原事务 `PortalReadContext`，不从 URL/body 接 tenantId，不伪装 operator。独立 API 在开发或测试环境配置单站租户后，经[官网控制器](../../../../apps/multimodal-api/src/website-content.ts)读取公开内容、分类、评论、核准目标和班期。评论同时受当前文章和评论所对应发布版本的受众约束。撤回后重新发布时，从新的发布版本开始展示讨论。正式环境的公开受众与媒体流仍待宿主接入。
 6. 官网只读内容组件 `MultimodalPublicPortal` 接现有公共 Shell/Router/主题区域和 `PortalPublicHost`：提供公共 HTTP、固定 HTTPS `siteOrigin`、登记导航/分享/下载/媒体路径、公共二维码渲染及进入真实客户区的入口。下载按钮和二维码使用同一个精确 `{id,revision}` 的本源绝对地址。没有核准目标时不显示有效下载或外链。二维码能力未注入时不得以空图宣称可扫码。
 7. 所有公开正文、文件、目标响应采用 `no-store`；媒体定义 `MULTIMODAL_PORTAL_MEDIA_HTTP` 的结果只供原文件流适配，`internalFilePath` 不得序列化为公共 JSON、302到私有地址或缓存为持久下载地址。客户媒体沿 `MULTIMODAL_PORTAL_CLIENT_MEDIA_HTTP` / `createPortalClientMediaHandler` 进入原 client Guard 和当前本人受众；不能借公开流提供私有内容。真实文件ACL负责版本绑定、许可、原用户与对象可见性。页面恢复前台清除旧展示再读取。
 

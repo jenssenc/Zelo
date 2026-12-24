@@ -54,9 +54,10 @@ import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
 import { confirmPublishingEvent, readPublishingEvent } from "./communications/publishing/events";
 import { PORTAL_PERMISSIONS } from "./portal/contracts";
-import { portalAuditProjection } from "./portal/ports";
+import { portalAuditProjection, type PortalReadContext } from "./portal/ports";
 import { consumeRateLimitBucket, PLATFORM_API_RATE_LIMIT_TABLE } from "@rental-os/platform-server/public-rate-limit";
 import { publishedWebsiteIn } from "./portal/channel";
+import { readWebsiteContentIn, type WebsiteContentRead } from "./portal/http";
 import { createPortalEventSource } from "./portal-communications";
 import { PROFILE_PERMISSIONS } from "./customer-profile/contracts";
 import { profileAuditProjection } from "./customer-profile/ports";
@@ -725,28 +726,33 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const operatorTransportNative = createOperatorTransportNativeSource({ principals, services: service,
     authorize: executionAuthority.authorize, withNativeIn: reportNativeSource.withNativeIn });
   // 单站绑定来自宿主，公开读取不构造后台成员或客户身份。
-  const readChannel = (tenantCode: string) => input.database.$transaction(async tx => {
+  const readWebsite = async <Result>(tenantCode: string, address: string,
+    readIn: (context: PortalReadContext, code: string, native: Tx) => Promise<Result>) => {
     if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
-    const tenants = await readMultimodalPlatformFact<Array<{ id: string; code: string; status: string }>>(tx, "platform_host.2", [tenantCode]);
-    if (tenants.length !== 1 || tenants[0].code.toLowerCase() !== tenantCode.toLowerCase() || tenants[0].status.toLowerCase() !== "active")
-      throw new MultimodalError("denied", "官网站点未启用");
-    const tenantId = tenants[0].id, coreId = MULTIMODAL_CORE_ID;
-    const grants = await readMultimodalPlatformFact<Array<{ state: string }>>(tx, "platform_host.3", [tenantId, coreId]);
-    if (grants.length !== 1 || grants[0].state !== "enabled") throw new MultimodalError("denied", "官网渠道未授权");
-    await input.deploymentForTransaction(tx).requireAvailable(coreId, tenantId);
-    await access.requireBusinessAdmission(tx, coreId);
-    const binding = await access.binding(tx, { tenantId, coreId });
-    if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
-      throw new MultimodalError("denied", "官网渠道版本不可用");
-    return publishedWebsiteIn({ tenantId, store: createPostgresMultimodalRepository(tx, tenantId, false) },
-      readAppearance && (async () => ({ tenantCode: tenants[0].code, appearance: await readAppearance(tx, tenantId) })));
-  }, { isolationLevel: "ReadCommitted" });
-  const websiteChannel = async (tenantCode: string, address: string) => {
     const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },
       { code: "multimodal_website_channel", windowSeconds: 60 }, tenantCode + ":" + address, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
-    return count > 120 ? null : readChannel(tenantCode);
+    if (count > 120) return null;
+    return input.database.$transaction(async tx => {
+      const tenants = await readMultimodalPlatformFact<Array<{ id: string; code: string; status: string }>>(tx, "platform_host.2", [tenantCode]);
+      if (tenants.length !== 1 || tenants[0].code.toLowerCase() !== tenantCode.toLowerCase() || tenants[0].status.toLowerCase() !== "active")
+        throw new MultimodalError("denied", "官网站点未启用");
+      const tenantId = tenants[0].id, coreId = MULTIMODAL_CORE_ID;
+      const grants = await readMultimodalPlatformFact<Array<{ state: string }>>(tx, "platform_host.3", [tenantId, coreId]);
+      if (grants.length !== 1 || grants[0].state !== "enabled") throw new MultimodalError("denied", "官网渠道未授权");
+      await input.deploymentForTransaction(tx).requireAvailable(coreId, tenantId);
+      await access.requireBusinessAdmission(tx, coreId);
+      const binding = await access.binding(tx, { tenantId, coreId });
+      if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
+        throw new MultimodalError("denied", "官网渠道版本不可用");
+      await lockMultimodalTenant(tx, tenantId, false);
+      return readIn({ tenantId, store: createPostgresMultimodalRepository(tx, tenantId, false) }, tenants[0].code, tx);
+    }, { isolationLevel: "ReadCommitted" });
   };
-  return { websiteChannel, service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
+  const websiteChannel = (tenantCode: string, address: string) => readWebsite(tenantCode, address, (context, code, tx) =>
+    publishedWebsiteIn(context, readAppearance && (async () => ({ tenantCode: code, appearance: await readAppearance(tx, context.tenantId) }))));
+  const websiteContent = (tenantCode: string, address: string, operation: WebsiteContentRead, params: unknown, query: unknown) =>
+    readWebsite(tenantCode, address, context => readWebsiteContentIn(service.portal, context, operation, params, query));
+  return { websiteChannel, websiteContent, service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
     operatorTransportDraftReceipts, operatorTransportNative,
     customerProjectExplanationIn, authorizeCustomerProjectExplanationIn,
     customerProjectTransportIn, authorizeCustomerProjectTransportIn,

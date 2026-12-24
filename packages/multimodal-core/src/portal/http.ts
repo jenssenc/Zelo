@@ -128,3 +128,21 @@ export function createPortalPublicHandlers(service: MultimodalPortalService) {
     media: (ctx: PortalReadContext, params: unknown) => { const parsed = MULTIMODAL_PORTAL_MEDIA_HTTP.params.parse(params); return service.publicContent.mediaIn(ctx, parsed.id, parsed.revision, parsed.index); },
     schedules: (ctx: PortalReadContext, query: unknown) => service.publicContent.schedulesIn(ctx, portalHttpQuery(query)) };
 }
+
+export type WebsiteContentRead = Exclude<keyof typeof MULTIMODAL_PORTAL_PUBLIC_HTTP, "channel">;
+
+/** 站点只读六项内容投影。不得传入客户身份或通过动态方法名取得内部媒体路径。 */
+export function readWebsiteContentIn(service: MultimodalPortalService, context: PortalReadContext,
+  operation: WebsiteContentRead, params: unknown, query: unknown): Promise<unknown> {
+  if (context.actor) throw new Error("官网公开读取不能携带业务身份");
+  const handlers = createPortalPublicHandlers(service);
+  switch (operation) {
+    case "page": return handlers.page(context, query);
+    case "detail": return handlers.detail(context, params, query);
+    case "categories": return handlers.categories(context);
+    case "comments": return handlers.comments(context, params);
+    case "target": return handlers.target(context, params);
+    case "schedules": return handlers.schedules(context, query);
+    default: throw new Error("官网公开读取未登记");
+  }
+}
