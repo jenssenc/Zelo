@@ -1,6 +1,7 @@
 /** 子域页面只静态聚合公开浏览器贡献；不加载服务端模块或建立第二套Shell与会话。 */
 import { enterpriseWorkspacePages } from "./enterprise-workspace";
-import { planEtaPages } from "./optimization/eta-pages";
+import { optimizationModulePages } from "./optimization/module";
+import { supervisionSubmissionPages } from "./reporting/supervision-submissions";
 import { costPeriodPages } from "./settlements/cost-periods";
 import { containerUsagePages } from "./handovers/container-usage";
 import { deliveredUnpackingPages } from "./handovers/delivered-unpacking";
@@ -32,7 +33,8 @@ import { quoteNegotiationEnterpriseAction, quoteNegotiationPages } from "./quote
 
 export const MULTIMODAL_SUBDOMAIN_ADMIN = [
   { id: "enterprise-workspace", createPages: enterpriseWorkspacePages },
-  { id: "plan-eta", createPages: planEtaPages },
+  { id: "optimization", createPages: optimizationModulePages },
+  { id: "reporting-supervision-submissions", createPages: supervisionSubmissionPages },
   { id: "finance-cost-periods", createPages: costPeriodPages },
   { id: "container-usage", createPages: containerUsagePages },
   { id: "delivered-unpacking", createPages: deliveredUnpackingPages },

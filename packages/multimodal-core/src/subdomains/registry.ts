@@ -52,7 +52,8 @@ import { pickupHandoversModule } from "../handovers/pickup-module";
 import { directTransferModule } from "../handovers/direct-transfer-module";
 
 import { enterpriseWorkspaceModule } from "../enterprise-workspace/module";
-import { planEtaModule } from "../optimization/eta-module";
+import { optimizationModule } from "../optimization/module";
+import { supervisionSubmissionModule } from "../reporting/supervision-submissions/module";
 import { costPeriodModule } from "../settlements/cost-periods/module";
 import { customerEvaluationModule } from "../communications/customer/evaluation-module";
 import { containerUsageModule } from "../handovers/container-usage/module";
@@ -65,11 +66,11 @@ import { revenueStageApprovalModule } from "../settlements/revenue-stage-approva
 import { quoteNegotiationModule } from "../quote-negotiation/module";
 
 export const MULTIMODAL_SUBDOMAIN_MODULES: readonly [
-  typeof enterpriseWorkspaceModule, typeof planEtaModule, typeof costPeriodModule, typeof customerEvaluationModule, typeof containerUsageModule, typeof customerContainerUsageModule, typeof deliveredUnpackingModule, ...typeof enterpriseAccountModules,
+  typeof enterpriseWorkspaceModule, typeof optimizationModule, typeof supervisionSubmissionModule, typeof costPeriodModule, typeof customerEvaluationModule, typeof containerUsageModule, typeof customerContainerUsageModule, typeof deliveredUnpackingModule, ...typeof enterpriseAccountModules,
   typeof orderAcceptanceModule, typeof revenuePerformanceModule, typeof revenueStageApprovalModule, typeof quoteNegotiationModule, typeof refundChangeApprovalModule, typeof projectBatchesModule, typeof procurementReceivableModule, typeof additionalChargeModule, typeof notificationReviewModule, typeof pickupHandoversModule, typeof directTransferModule,
   typeof refundFollowupModule, typeof directCostBasisModule, typeof costReversalModule, typeof weighingAttachmentModule, typeof supportAttachmentModule, typeof handoverWeighingModule, typeof projectQualityModule, typeof railwayRequestsModule, typeof carrierWebhookReadsModule, typeof invoiceRequestSplitModule, typeof carrierConnectionScopesModule, typeof settlementMovementImportModule, typeof settlementChargeImportModule, typeof settlementMovementFundingModule, typeof transportEventDraftModule, typeof claimAccountingModule, typeof deliveryAttachmentModule, typeof exceptionsModule, typeof carrierLogisticsModule, typeof refundApplicationModule, typeof invoiceRedCorrectionModule,
   typeof prepaidBalanceModule, typeof publishingReadModule, typeof smsDeliveryModule, typeof supportReplyDraftModule, typeof knowledgeBindingsModule, typeof reportJobsModule, typeof eventWorkItemsModule, typeof statementDisputeModule, typeof invoiceCustomerMaintenanceModule, typeof trunkFailureModule, typeof carrierWebhooksModule, typeof customerBenefitReturnModule, typeof portalSchedulingModule, typeof benefitCustomerReadModule
-] = [enterpriseWorkspaceModule, planEtaModule, costPeriodModule, customerEvaluationModule, containerUsageModule, customerContainerUsageModule, deliveredUnpackingModule, ...enterpriseAccountModules,
+] = [enterpriseWorkspaceModule, optimizationModule, supervisionSubmissionModule, costPeriodModule, customerEvaluationModule, containerUsageModule, customerContainerUsageModule, deliveredUnpackingModule, ...enterpriseAccountModules,
   orderAcceptanceModule, revenuePerformanceModule, revenueStageApprovalModule, quoteNegotiationModule, refundChangeApprovalModule, projectBatchesModule, procurementReceivableModule, additionalChargeModule, notificationReviewModule, pickupHandoversModule, directTransferModule, refundFollowupModule, directCostBasisModule, costReversalModule, weighingAttachmentModule, supportAttachmentModule, handoverWeighingModule, projectQualityModule, railwayRequestsModule, carrierWebhookReadsModule, invoiceRequestSplitModule, carrierConnectionScopesModule, settlementMovementImportModule, settlementChargeImportModule, settlementMovementFundingModule, transportEventDraftModule, claimAccountingModule, deliveryAttachmentModule, exceptionsModule, carrierLogisticsModule, refundApplicationModule, invoiceRedCorrectionModule, prepaidBalanceModule, publishingReadModule, smsDeliveryModule, supportReplyDraftModule, knowledgeBindingsModule, reportJobsModule, eventWorkItemsModule, statementDisputeModule, invoiceCustomerMaintenanceModule, trunkFailureModule, carrierWebhooksModule, customerBenefitReturnModule, portalSchedulingModule, benefitCustomerReadModule];
 export { MULTIMODAL_SUBDOMAIN_HTTP } from "./http";
 export const MULTIMODAL_SUBDOMAIN_PERMISSIONS = MULTIMODAL_SUBDOMAIN_MODULES.flatMap(module => module.permissions);

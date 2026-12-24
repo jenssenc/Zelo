@@ -38,6 +38,9 @@ export class MultimodalRoutePlanService {
     });
   }
   get(principal: CorePrincipal, enterpriseId: string, id: string) { return this.read(principal, enterpriseId, context => this.readLink(context, enterpriseId, id)); }
+  assertReadIn(context: RoutePlanContext, enterpriseId: string, id: string) {
+    return this.readLink(context, enterpriseId, id);
+  }
   list(principal: CorePrincipal, enterpriseId: string, id: string) {
     return this.read(principal, enterpriseId, async context => { await this.observation(context, enterpriseId, id);
       const rows = await context.store.routePlans.forSearch(enterpriseId, id);

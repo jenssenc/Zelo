@@ -1,7 +1,14 @@
 export { bindMultimodalPlatformFacts, type MultimodalPlatformFact, type MultimodalPlatformFacts } from "./platform-facts";
 import { readMultimodalPlatformFact } from "./platform-facts";
 import { planEtaAuditProjection } from "./optimization/eta-ports";
-import { isPlanEtaOperationReceipt, isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isAdditionalChargeOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
+import { optimizationAuditProjection } from "./optimization/ports";
+import { policyAuditProjection } from "./optimization/policy-ports";
+import { policyInterventionAuditProjection } from "./optimization/policy-intervention-postgres";
+import { forecastAuditProjection } from "./optimization/forecast-ports";
+import { routeSearchAuditProjection } from "./optimization/route-ports";
+import { routePlanAuditProjection } from "./optimization/route-plan-ports";
+import { routePreferenceAuditProjection } from "./optimization/route-preference-ports";
+import { isPlanEtaOperationReceipt, isOptimizationOperationReceipt, isPolicyOperationReceipt, isPolicyInterventionOperationReceipt, isCapacityForecastOperationReceipt, isRouteSearchOperationReceipt, isRoutePlanOperationReceipt, isRoutePreferenceOperationReceipt, isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isAdditionalChargeOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -103,6 +110,7 @@ import { WAYBILL_PERMISSIONS } from "./waybills/contracts";
 import { waybillAuditProjection } from "./waybills/ports";
 import { createWaybillEventSource } from "./waybill-communications";
 import { createProjectEventSource } from "./project-communications";
+import { createRoutePlanEventSource } from "./route-plan-communications";
 import { isProjectPlansOperationReceipt } from "./service";
 import { projectPlansAuditProjection } from "./transport-plans/project-ports";
 import { HANDOVERS_PERMISSIONS } from "./handovers/contracts";
@@ -292,6 +300,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: async (tx, receipt) => {
       if (isPlanEtaOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, planEtaAuditProjection(receipt));
+      if (isOptimizationOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, optimizationAuditProjection(receipt));
+      if (isPolicyOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, policyAuditProjection(receipt));
+      if (isPolicyInterventionOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, policyInterventionAuditProjection(receipt));
+      if (isCapacityForecastOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, forecastAuditProjection(receipt));
+      if (isRouteSearchOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { ...routeSearchAuditProjection(receipt), state: receipt.action });
+      if (isRoutePlanOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { ...routePlanAuditProjection(receipt), state: receipt.action });
+      if (isRoutePreferenceOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { ...routePreferenceAuditProjection(receipt), state: receipt.action });
       if ("domain" in receipt && receipt.domain === "quote_negotiation") return input.audit.recordCoreBusinessReceipt(tx, {
         coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
         fingerprint: receipt.fingerprint, targetType: "multimodal-quote-negotiation", targetId: receipt.negotiationId,
@@ -571,7 +586,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const carrierServiceIdentities = carrierWebhooks.participants;
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createPostgresMultimodalRepository(tx, tenantId) };
-    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput), exceptionSource = createExceptionEventSource(sourceInput);
+    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), routePlanSource = createRoutePlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput), exceptionSource = createExceptionEventSource(sourceInput);
     const invoiceSplitSource = createInvoiceSplitEventSource<Tx>({ version: sourceInput.version,
       repository: (tx, tenantId) => createPostgresMultimodalRepository(tx, tenantId, false),
       nativeIn: store => multimodalNative(store as import("./service").MultimodalRepository) as Tx,
@@ -579,7 +594,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     const eventSource = (kind: string) => ["notification", "report-subscription"].includes(kind) ? {
       confirm: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope, reference: string) => confirmPublishingEvent(sourceInput.repository(tx, event.tenantId).publishing, event, reference).then(() => undefined),
       recipients: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope) => service.publishing.eventRecipientsIn(sourceInput.repository(tx, event.tenantId).publishing, readPublishingEvent(event)!)
-    } : kind === "invoice-request-split" ? invoiceSplitSource : kind === "project-plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : isExceptionEventKind(kind) ? exceptionSource : ["handover", "pickup-handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "reverse-plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    } : kind === "invoice-request-split" ? invoiceSplitSource : kind === "project-plan" ? projectSource : kind === "route-plan" ? routePlanSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : isExceptionEventKind(kind) ? exceptionSource : ["handover", "pickup-handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "reverse-plan", "commission"].includes(kind) ? plansSource : ordersSource;
     if (!communicationCatalog || !reportServices || !reportAccess || !reportDelegation || !portalScheduling) throw new MultimodalError("state_conflict", "原报告、内容发布作业及目录未完成根装配");
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       catalog: communicationCatalog, reporting: { participant: reportServices.participant, access: reportAccess, delegation: reportDelegation },
