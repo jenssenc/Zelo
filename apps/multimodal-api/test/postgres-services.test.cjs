@@ -532,6 +532,31 @@ async function verifySettlement(input, shipment, deliveryId) {
   return fee;
 }
 
+async function verifyCustomerEvaluation({service, business, customer, other}, {customerCall, orderId, contract}, deliveryId) {
+  const original = await customerCall(() => service.exceptions.get(customer.principal, null, 'delivery', deliveryId));
+  const source = {kind: 'transport', orderId, orderRevision: contract.value.revision,
+    deliveryId, deliveryRevision: original.value.revision};
+  const preparation = await customerCall(() => service.customerEvaluations.prepare(customer.principal, source));
+  assert.equal(preparation.userId, customer.user.id);
+  const command = {operationId: id(), source, scores: {cargoCondition: 9, delivery: 8, packaging: null, service: 9},
+    explanation: '对原第二批已交付货物评价，包装维度不适用'};
+  const submitted = await customerCall(() => service.customerEvaluations.submit(customer.principal, command));
+  assert.deepEqual(await customerCall(() => service.customerEvaluations.submit(customer.principal, command)), submitted);
+  const observed = await customerCall(() => service.customerEvaluations.receipt(customer.principal, command.operationId));
+  assert.equal(observed.status, 'recorded');
+  assert.deepEqual(observed.receipt, submitted);
+  const value = await customerCall(() => service.customerEvaluations.get(customer.principal, submitted.evaluationId));
+  assert.equal(value.scores.packaging, null);
+  assert.equal(value.deliveredAt, original.value.signature.signedAt);
+  const history = await customerCall(() => service.customerEvaluations.history(customer.principal,
+    {kind: source.kind, orderId, deliveryId}));
+  assert.equal(history.total, 1);
+  assert.deepEqual(history.rows[0], value);
+  await assert.rejects(other.run(() => service.customerEvaluations.get(other.principal, submitted.evaluationId)), {code: 'denied'});
+  await assert.rejects(business.run(() => service.customerEvaluations.submit(business.principal, command)), {code: 'denied'});
+  await assert.rejects(customerCall(() => service.customerEvaluations.submit(customer.principal, {...command, explanation: '改动原号内容'})), {code: 'operation_conflict'});
+}
+
 async function verifyInvoiceQuota({service, business, customer, other}, {call, customerCall, enterpriseId, partyId}, fee) {
   const {invoices} = service, {principal} = business;
   const basis = await call(() => invoices.basis.prepare(principal, enterpriseId, fee.id));
@@ -765,6 +790,7 @@ async function businessFlow(input) {
     partyId: party.party.id, accountId: account.account.id, originNode, destinationNode, destination, limits, iso, past, due};
   const trip = await roadTransport(input, shipment);
   const delivery = await signDeliveries(input, shipment, trip);
+  await step('原 client 身份评价、真实审计、跨账号拒绝与同号恢复', () => verifyCustomerEvaluation(input, shipment, delivery));
   const fee = await verifySettlement(input, shipment, delivery);
   await step('两份蓝票申请并发核准防超额、未知结果保留原占用', () => verifyInvoiceQuota(input, shipment, fee));
   await step('履约与财务分列、未开票余额及原结单版本回查', () => verifyCloseout(input, shipment, fee));
