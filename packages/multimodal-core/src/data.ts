@@ -11,12 +11,16 @@ import { PlatformId } from "./enterprise-contracts";
 import { MULTIMODAL_DATA_VERSION } from "./data-contracts";
 import { MULTIMODAL_MIGRATIONS } from "./migrations";
 /** 当前 PG17 基线来自固定完整业务版本；摘要与实际结构同时核定，不回放历史业务操作。 */
+let cachedMultimodalStructure: Readonly<ReturnType<typeof postgresStructureFromMigrations>> | undefined;
 export function multimodalStructure() {
-  return postgresStructureFromMigrations(MULTIMODAL_MIGRATIONS.map(migration => {
-    const bytes = readFileSync(resolve(__dirname, "..", migration.file));
-    if (createHash("sha256").update(bytes).digest("hex") !== migration.sha256) throw new Error("多式联运迁移原文摘要不符");
-    return bytes.toString("utf8");
-  }));
+  if (!cachedMultimodalStructure) {
+    cachedMultimodalStructure = Object.freeze(postgresStructureFromMigrations(MULTIMODAL_MIGRATIONS.map(migration => {
+      const bytes = readFileSync(resolve(__dirname, "..", migration.file));
+      if (createHash("sha256").update(bytes).digest("hex") !== migration.sha256) throw new Error("多式联运迁移原文摘要不符");
+      return bytes.toString("utf8");
+    })));
+  }
+  return cachedMultimodalStructure;
 }
 export function readMultimodalPhysicalData(database: Pick<MultimodalSqlTransaction, "$queryRaw">) {
   return readPostgresPhysicalData(database, multimodalStructure(), MULTIMODAL_DATA_VERSION);
