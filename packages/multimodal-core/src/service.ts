@@ -784,6 +784,19 @@ export class MultimodalService {
     this.customerBenefitPointsLedger = customerBenefitReads.customerBenefitPointsLedger;
     this.customerSuggestionRewards = customerBenefitReads.customerSuggestionRewards;
     this.orders = new MultimodalOrdersService(execution, { billing: this.billing, benefits: this.benefits.transactions, addresses: this.customerProfile,
+      serviceContent: { lockIn: async (context, reference) => {
+        const store = context.store as MultimodalRepository;
+        if (!store.portal.lockServiceContent) throw new MultimodalError("state_conflict", "官网服务目录的原事务锁尚未装配");
+        await store.portal.lockServiceContent(reference.id);
+      }, readIn: async (context, reference) => {
+        const store = context.store as MultimodalRepository;
+        const actor = { ...context, store, access: context.access as MultimodalAccess };
+        const { content } = await this.portal.publicContent.currentIn({ tenantId: context.access.tenantId, store, actor }, reference.id);
+        if (content.revision !== reference.revision || content.data.kind !== "service"
+          || content.enterpriseId !== content.data.enterpriseId) throw new MultimodalError("state_conflict", "原服务目录版本或提供企业已变化");
+        return { id: content.id, revision: content.revision, enterpriseId: content.data.enterpriseId, title: content.title,
+          kind: content.data.serviceType === "transport" ? "transport" : "service" };
+      } },
       trunkFailures: createTrunkFailureReleaseParticipant(() => this.waybills, () => this.transportPlans,
         context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }),
         createOriginReturnReleaseParticipant(() => this.exceptions, context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }))),

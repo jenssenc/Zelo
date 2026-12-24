@@ -42,6 +42,21 @@ export class PostgresPortalRepository implements PortalRepository {
     return rows;
   }
   private write(tenantId = this.tenantId) { if (!this.writable || tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能维护官网资料"); }
+  async lockServiceContent(id: string) {
+    this.write();
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`
+      SELECT "content"."id" FROM "multimodal_portal_records" AS "content"
+      JOIN "multimodal_portal_versions" AS "version" ON "version"."tenant_id"="content"."tenant_id"
+        AND "version"."id"="content"."id" AND "version"."revision"="content"."published_revision"
+      JOIN "multimodal_portal_records" AS "category" ON "category"."tenant_id"="content"."tenant_id"
+        AND "category"."id"="version"."category_id" AND "category"."kind"='category'
+      JOIN "multimodal_enterprises" AS "enterprise" ON "enterprise"."tenant_id"="content"."tenant_id"
+        AND "enterprise"."id"="version"."enterprise_id"
+      WHERE "content"."tenant_id"=${this.tenantId} AND "content"."id"=${id}
+        AND "content"."kind"='content' AND "version"."content_kind"='service'
+      FOR SHARE OF "content", "category", "enterprise"`);
+    if (rows.length !== 1) throw new MultimodalError("not_found", "原服务目录或提供企业当前不可用");
+  }
   private decode(row: Row) {
     const value = PortalRecord.parse(row.body);
     if (value.id !== row.id || value.tenantId !== this.tenantId || row.tenantId !== this.tenantId || value.kind !== row.kind || value.revision !== Number(row.revision)) throw new Error("官网索引与原版本不一致");

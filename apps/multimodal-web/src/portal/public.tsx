@@ -119,7 +119,9 @@ function Article({ content, comments, host }: { content: PublicContent; comments
       {target && <section><h2>{content.target === "download" ? "安装此版本" : "访问已核准网站"}</h2><p>打开后将核对当前发布状态。版本 {content.revision}</p><a href={target} referrerPolicy="no-referrer" rel="noreferrer">{content.target === "download" ? "下载或前往应用商店" : "继续访问"}</a>{host.renderQr(target)}</section>}
       {content.target && !target && <p>{content.target === "download" ? "此系统下载尚未提供或已经下架" : "外部服务当前不可用"}</p>}
       {content.opportunity && !content.archived && <button disabled={Date.parse(content.opportunity.deadline) <= Date.now()} onClick={() => host.enterClient({ routeId: "portal-cooperation-request", params: { id: content.id, revision: String(content.revision) } })}>{Date.parse(content.opportunity.deadline) <= Date.now() ? "新申请已截止" : "登录并申请合作"}</button>}
-      {content.serviceRequest && <button onClick={() => host.enterClient({ routeId: content.serviceRequest!.routeId, params: { enterpriseId: content.serviceRequest!.enterpriseId } })}>填写服务需求</button>}
+      {content.serviceRequest && <button onClick={() => host.enterClient({ routeId: content.serviceRequest!.routeId, params: {
+        targetEnterpriseId: content.serviceRequest!.enterpriseId, contentId: content.id, contentRevision: String(content.revision),
+      } })}>填写服务需求</button>}
       {content.contentKind === "enterprise" && content.enterpriseId && <button onClick={() => host.navigate({ section: "service", search: undefined, enterpriseId: content.enterpriseId! })}>查看该企业已发布服务</button>}
       <button onClick={() => host.enterClient({ routeId: "message-news-subscription", params: { categoryId: content.categoryId } })}>分类订阅与渠道状态</button>
       <button onClick={() => host.enterClient({ routeId: "portal-preferences" })}>管理兴趣与公共排序</button>

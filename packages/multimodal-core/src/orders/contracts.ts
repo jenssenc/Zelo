@@ -37,9 +37,16 @@ export type DemandPayload = z.infer<typeof DemandPayload>;
 export const DemandDraftInput = z.discriminatedUnion("kind", [TransportDemandPayload.extend({ origin: DemandAddress.optional(), destination: DemandAddress.optional() }).strict(),
   ServiceDemandPayload.extend({ contact: DemandAddress.optional() }).strict()]);
 const DemandOrderSource = z.object({ id: Id, revision: TransportRevision }).strict();
+export const DemandServiceContentReference = z.object({ id: Id, revision: TransportRevision }).strict();
+export const DemandServiceContentSource = DemandServiceContentReference.extend({
+  enterpriseId: Id, title, kind: z.enum(["transport", "service"])
+}).strict();
+export type DemandServiceContentReference = z.infer<typeof DemandServiceContentReference>;
+export type DemandServiceContentSource = z.infer<typeof DemandServiceContentSource>;
 export const DemandSchema = z.object({ ...stamp, requesterUserId: PlatformId, state: z.enum(["draft", "submitted", "assigned", "partially_accepted", "accepted", "withdrawn"]),
   payload: DemandPayload, addressSnapshots: DemandAddressSnapshots.optional(), sourceDemandId: Id.nullable(), recurringTemplateId: Id.nullable(), recurringBatch: z.number().int().min(1).nullable(),
   sourceOrder: DemandOrderSource.optional(), recurringTargetEnterpriseId: Id.optional(),
+  targetEnterpriseId: Id.optional(), serviceContent: DemandServiceContentSource.optional(),
   evidence: TransportEvidence, submittedAt: At.nullable() }).strict();
 export type Demand = z.infer<typeof DemandSchema>;
 export const DemandAllocation = z.object({ lineId: Id, unit: z.string().trim().min(1).max(40), quantity: TransportQuantity }).strict();
@@ -59,6 +66,7 @@ export const InquiryTargetSchema = z.object({ ...stamp, demandId: Id, shareId: I
   customerPartyId: Id.nullable(), inquiryEvidence: TransportEvidence }).strict();
 export type InquiryTarget = z.infer<typeof InquiryTargetSchema>;
 export const SaveDemand = z.object({ operationId: Id, id: Id.optional(), expectedRevision: z.number().int().min(0), sourceDemandId: Id.optional(), payload: DemandDraftInput,
+  targetEnterpriseId: Id.nullable().optional(), serviceContent: DemandServiceContentReference.nullable().optional(),
   addressSelections: DemandAddressSelections.optional(), evidence: TransportEvidence }).strict();
 const RepeatOrderPayload = z.object({ kind: z.literal("repeat_order"), orderId: Id, expectedOrderRevision: TransportRevision,
   window: z.discriminatedUnion("kind", [TransportDemandPayload.pick({ kind: true, readyFrom: true, readyUntil: true, requestedArrivalAt: true }).strict(),

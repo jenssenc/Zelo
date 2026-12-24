@@ -17,6 +17,8 @@ export type PortalScope = { kind: "admin"; enterpriseId: string | null } | { kin
 export type PortalReader = Pick<Extract<PortalScope, { kind: "public" }>, "client" | "customerIds">;
 export interface PortalRepository {
   customerCandidates(userId: string): Promise<Array<{ enterpriseId: string; customerId: string }>>;
+  /** 原服务目录的发布指针、分类及提供企业在需求写入期间保持同一来源。 */
+  lockServiceContent?(id: string): Promise<void>;
   get<K extends PortalRecord["kind"]>(kind: K, id: string): Promise<PortalRecordOf<K> | undefined>;
   version<K extends PortalRecord["kind"]>(kind: K, id: string, revision: number): Promise<PortalRecordOf<K> | undefined>;
   page(kind: PortalRecord["kind"], query: PortalPageQuery, scope: PortalScope): Promise<{ rows: PortalRecord[]; total: number; reads?: Record<string, number> }>;

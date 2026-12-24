@@ -731,7 +731,9 @@ export function PortalDirectoryPage({
                       type="button"
                       variant="primary"
                       size="sm"
-                      onClick={() => host.enterClient({ routeId: content.serviceRequest!.routeId, params: { enterpriseId: content.serviceRequest!.enterpriseId } })}
+                      onClick={() => host.enterClient({ routeId: content.serviceRequest!.routeId, params: {
+                        targetEnterpriseId: content.serviceRequest!.enterpriseId, contentId: content.id, contentRevision: String(content.revision),
+                      } })}
                     >
                       登录后提交定制需求
                     </Button>
