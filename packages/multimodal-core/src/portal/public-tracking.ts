@@ -124,7 +124,7 @@ export async function readPublicTrackingIn(context: PortalReadContext, raw: unkn
       JOIN "multimodal_waybill_versions" v
         ON v.tenant_id = r.tenant_id AND v.id = r.id AND v.revision = r.revision
       WHERE r.tenant_id = ${tenantId} AND r.kind = 'waybill'
-        AND r.state <> 'deleted' AND r.live_number = ${query.orderNo}
+        AND r.state NOT IN ('draft', 'deleted') AND r.live_number = ${query.orderNo}
       ORDER BY r.updated_at DESC
       LIMIT 1
     `);
@@ -150,7 +150,7 @@ export async function readPublicTrackingIn(context: PortalReadContext, raw: unkn
     JOIN "multimodal_waybill_versions" v
       ON v.tenant_id = r.tenant_id AND v.id = r.id AND v.revision = r.revision
     WHERE r.tenant_id = ${tenantId} AND r.kind = 'waybill'
-      AND r.state <> 'deleted' AND r.order_id = ${orderId}
+      AND r.state NOT IN ('draft', 'deleted') AND r.order_id = ${orderId}
     ORDER BY r.updated_at DESC
     LIMIT 50
   `);
