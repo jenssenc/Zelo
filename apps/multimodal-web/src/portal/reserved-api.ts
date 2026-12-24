@@ -59,6 +59,19 @@ export async function fetchPublicTracking(
       signal,
     });
     if (response.status === 404 || response.status === 501) {
+      let payload: { message?: unknown; code?: unknown } | null = null;
+      try {
+        payload = (await response.json()) as { message?: unknown; code?: unknown };
+      } catch {
+        payload = null;
+      }
+      const message = typeof payload?.message === "string" ? payload.message : "";
+      if (response.status === 404 && payload && (payload.code === "not_found" || (message.length > 0 && !message.startsWith("Cannot ")))) {
+        return {
+          status: "not_found",
+          message: message || "未查询到匹配的运踪记录，或当前查询码未获授权，请核对单号与验证码后重试。",
+        };
+      }
       return {
         status: "endpoint_reserved",
         endpoint: "GET /api/cores/multimodal/public/portal/tracking",
