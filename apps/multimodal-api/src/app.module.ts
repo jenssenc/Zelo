@@ -104,7 +104,12 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
   @Module({ imports: [Lifecycle, platform, clientIdentity, serviceIdentity, webhooks, business, ...tasks, Dependencies],
     controllers: site ? [WebsiteContentController] : [],
     providers: [{ provide: APP_INTERCEPTOR, useExisting: MultimodalApplicationLifecycle },
-      ...(site ? [{ provide: WEBSITE_CONTENT, inject: [token], useFactory: (value: Assembly) => ({ code: site, read: value.multimodal.websiteContent }) }] : [])] })
+      ...(site ? [{ provide: WEBSITE_CONTENT, inject: [token], useFactory: (value: Assembly) => ({
+        code: site,
+        read: value.multimodal.websiteContent,
+        tracking: value.multimodal.websiteTracking,
+        media: value.multimodal.websiteMedia
+      }) }] : [])] })
   class MultimodalApplicationModule {}
   return MultimodalApplicationModule;
 }

@@ -7,8 +7,8 @@ import { CargoLimits, ScheduleData, TransportCapacity, TransportQuantity, Transp
 import { PORTAL_PUBLIC_ARRAY_LIMIT, PublicWebsiteChannel, PortalCategory, PortalContentData, PortalContentFields, PortalPageQuery, PortalReference, PortalRevision,
   PublicPortalCategory, PublicPortalCategoryPage, PublicPortalComments, PublicPortalContent, PublicPortalPage,
   PublicPortalSchedule, PublicPortalSchedules } from "./contracts";
-import { MULTIMODAL_PORTAL_PUBLIC_HTTP } from "./http";
-export { MULTIMODAL_PORTAL_PUBLIC_HTTP, portalHttpQuery } from "./http";
+import { MULTIMODAL_PORTAL_PUBLIC_HTTP, PublicTrackingOutput, PublicTrackingQueryInput } from "./http";
+export { MULTIMODAL_PORTAL_MEDIA_HTTP, MULTIMODAL_PORTAL_PUBLIC_HTTP, PublicTrackingOutput, PublicTrackingQueryInput, readPublicTrackingIn, portalHttpQuery } from "./http";
 
 // 固定 SDK：assertPublicJsonSchema 的数组／文本上限；不是分类、评论或文本的领域配额。
 const wireArrayMax = PORTAL_PUBLIC_ARRAY_LIMIT, wireTextMax = 100_000;
@@ -129,7 +129,8 @@ export const PORTAL_PUBLIC_HANDLER_CONTRACTS = {
   categories: { input: PortalPublicCategoriesInput, output: PortalPublicCategoriesOutput },
   comments: { input: PortalPublicCommentsInput, output: PortalPublicCommentsOutput },
   target: { input: PortalPublicTargetInput, output: PortalPublicTargetOutput },
-  schedules: { input: PortalPublicSchedulesInput, output: PortalPublicSchedulesOutput }
+  schedules: { input: PortalPublicSchedulesInput, output: PortalPublicSchedulesOutput },
+  tracking: { input: PublicTrackingQueryInput, output: PublicTrackingOutput }
 } as const;
 
 /** 有界声明通过不代表下列来源已具备领域门槛或宿主交付条件；根不得据此截断或补零。 */

@@ -63,8 +63,9 @@ import { confirmPublishingEvent, readPublishingEvent } from "./communications/pu
 import { PORTAL_PERMISSIONS } from "./portal/contracts";
 import { portalAuditProjection, type PortalReadContext } from "./portal/ports";
 import { consumeRateLimitBucket, PLATFORM_API_RATE_LIMIT_TABLE } from "@rental-os/platform-server/public-rate-limit";
+import { FileContentReader, readStoredFileAsset } from "@rental-os/platform-server/files";
 import { publishedWebsiteIn } from "./portal/channel";
-import { readWebsiteContentIn, type WebsiteContentRead } from "./portal/http";
+import { MULTIMODAL_PORTAL_MEDIA_HTTP, readPublicTrackingIn, readWebsiteContentIn, type WebsiteContentRead } from "./portal/http";
 import { createPortalEventSource } from "./portal-communications";
 import { PROFILE_PERMISSIONS } from "./customer-profile/contracts";
 import { profileAuditProjection } from "./customer-profile/ports";
@@ -741,12 +742,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const operatorTransportNative = createOperatorTransportNativeSource({ principals, services: service,
     authorize: executionAuthority.authorize, withNativeIn: reportNativeSource.withNativeIn });
   // 单站绑定来自宿主，公开读取不构造后台成员或客户身份。
-  const readWebsite = async <Result>(tenantCode: string, address: string,
+  const readWebsiteTransaction = async <Result>(tenantCode: string,
     readIn: (context: PortalReadContext, code: string, native: Tx) => Promise<Result>) => {
     if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
-    const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },
-      { code: "multimodal_website_channel", windowSeconds: 60 }, tenantCode + ":" + address, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
-    if (count > 120) return null;
     return input.database.$transaction(async tx => {
       const tenants = await readMultimodalPlatformFact<Array<{ id: string; code: string; status: string }>>(tx, "platform_host.2", [tenantCode]);
       if (tenants.length !== 1 || tenants[0].code.toLowerCase() !== tenantCode.toLowerCase() || tenants[0].status.toLowerCase() !== "active")
@@ -763,11 +761,51 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return readIn({ tenantId, store: createPostgresMultimodalRepository(tx, tenantId, false) }, tenants[0].code, tx);
     }, { isolationLevel: "ReadCommitted" });
   };
+  const readWebsite = async <Result>(tenantCode: string, address: string,
+    readIn: (context: PortalReadContext, code: string, native: Tx) => Promise<Result>,
+    rateLimit: { code: string; limit: number } = { code: "multimodal_website_channel", limit: 120 }) => {
+    if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
+    const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },
+      { code: rateLimit.code, windowSeconds: 60 }, tenantCode + ":" + address, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
+    if (count > rateLimit.limit) return null;
+    return readWebsiteTransaction(tenantCode, readIn);
+  };
   const websiteChannel = (tenantCode: string, address: string) => readWebsite(tenantCode, address, (context, code, tx) =>
     publishedWebsiteIn(context, readAppearance && (async () => ({ tenantCode: code, appearance: await readAppearance(tx, context.tenantId) }))));
   const websiteContent = (tenantCode: string, address: string, operation: WebsiteContentRead, params: unknown, query: unknown) =>
     readWebsite(tenantCode, address, context => readWebsiteContentIn(service.portal, context, operation, params, query));
-  return { websiteChannel, websiteContent, service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
+  const websiteTracking = (tenantCode: string, address: string, query: unknown) =>
+    readWebsite(tenantCode, address, context => readPublicTrackingIn(context, query), { code: "multimodal_website_tracking", limit: 30 });
+  const publicMediaReader = new FileContentReader();
+  const websiteMedia = async (tenantCode: string, address: string, rawParams: unknown) => {
+    if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
+    const params = MULTIMODAL_PORTAL_MEDIA_HTTP.params.parse(rawParams);
+    const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },
+      { code: "multimodal_website_media", windowSeconds: 60 }, tenantCode + ":" + address, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
+    if (count > 120) return null;
+    if (!attachments || !input.files) throw new MultimodalError("state_conflict", "官网匿名媒体存储尚未装配");
+    const fileHost = input.files;
+    return publicMediaReader.read({
+      recordAudit: audit => fileHost.recordAudit(audit),
+      snapshot: () => readWebsiteTransaction(tenantCode, async (context, _code, tx) => {
+        const store = context.store as ReturnType<typeof createPostgresMultimodalRepository>;
+        const proof = await attachments.publicMedia.readProofIn({ native: tx, read: { tenantId: context.tenantId, store } },
+          { id: params.id, revision: params.revision, index: params.index });
+        const fileTx = fileHost.transaction(tx);
+        const asset = fileHost.readFileAssetIn
+          ? await fileHost.readFileAssetIn(tx, context.tenantId, proof.fileId)
+          : await readStoredFileAsset(fileTx, { tenantId: context.tenantId, id: proof.fileId });
+        if (!asset || asset.id !== proof.fileId || asset.tenantId !== context.tenantId)
+          throw new MultimodalError("not_found", "公开媒体原文件不可用");
+        const config = await fileHost.runtimeConfig(context.tenantId, asset.storageProvider, { requireLiveTest: false });
+        if (!config) throw new MultimodalError("state_conflict", "公开媒体存储配置不可用");
+        await fileHost.assertEnabled(fileTx, context.tenantId, config);
+        return { asset, config, authorityKey: requestFingerprint({ tenantId: context.tenantId, contentId: params.id,
+          revision: params.revision, index: params.index, fileId: proof.fileId, version: proof.version }) };
+      })
+    });
+  };
+  return { websiteChannel, websiteContent, websiteTracking, websiteMedia, service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
     operatorTransportDraftReceipts, operatorTransportNative,
     customerProjectExplanationIn, authorizeCustomerProjectExplanationIn,
     customerProjectTransportIn, authorizeCustomerProjectTransportIn,

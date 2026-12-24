@@ -10,6 +10,8 @@ import { ChangeCooperation, ContentDecision, ModeratePortalComment, PortalCooper
 import { TransportQuery } from "../transport-resources/contracts";
 import type { PortalReadContext } from "./ports";
 import type { MultimodalPortalService } from "./service";
+import { PublicTrackingOutput, PublicTrackingQueryInput, readPublicTrackingIn } from "./public-tracking";
+export { PublicTrackingOutput, PublicTrackingQueryInput, readPublicTrackingIn } from "./public-tracking";
 const id = z.object({ id: Id }).strict(), record = id.extend({ kind: PortalRecordKind }), operation = z.object({ operationId: Id }).strict();
 const detailQuery = z.object({ archive: z.boolean().default(false), revision: PortalRevision.optional() }).strict();
 // HTTP 仅归一数字字符串；空值／布尔值不转成零版本，范围继续由唯一领域合同校验。
@@ -105,7 +107,8 @@ export const MULTIMODAL_PORTAL_PUBLIC_HTTP = {
   categories: { method: "GET", path: "public/portal/categories", response: z.object({ rows: z.array(PublicPortalCategory), total: z.number() }) },
   comments: { method: "GET", path: "public/portal/content/:id/comments", params: id, response: PublicPortalComments },
   target: { method: "GET", path: "public/portal/content/:id/versions/:revision/target", params: version, response: targetResponse },
-  schedules: { method: "GET", path: "public/portal/schedules", query: TransportQuery.omit({ kind: true, state: true }), response: PublicPortalSchedules }
+  schedules: { method: "GET", path: "public/portal/schedules", query: TransportQuery.omit({ kind: true, state: true }), response: PublicPortalSchedules },
+  tracking: { method: "GET", path: "public/portal/tracking", query: PublicTrackingQueryInput, response: PublicTrackingOutput }
 } as const;
 export const MULTIMODAL_PORTAL_MEDIA_HTTP = { method: "GET", path: "public/portal/content/:id/versions/:revision/media/:index", cacheControl: "private, no-store",
   params: version.extend({ index: z.coerce.number().int().min(0).max(29) }), delivery: "host_file_stream" } as const;
@@ -126,10 +129,11 @@ export function createPortalPublicHandlers(service: MultimodalPortalService) {
     categories: (ctx: PortalReadContext) => service.publicContent.categoriesIn(ctx), comments: (ctx: PortalReadContext, params: unknown) => service.publicContent.commentsIn(ctx, id.parse(params).id),
     target: (ctx: PortalReadContext, params: unknown) => { const parsed = version.parse(params); return service.publicContent.targetIn(ctx, parsed.id, parsed.revision); },
     media: (ctx: PortalReadContext, params: unknown) => { const parsed = MULTIMODAL_PORTAL_MEDIA_HTTP.params.parse(params); return service.publicContent.mediaIn(ctx, parsed.id, parsed.revision, parsed.index); },
-    schedules: (ctx: PortalReadContext, query: unknown) => service.publicContent.schedulesIn(ctx, portalHttpQuery(query)) };
+    schedules: (ctx: PortalReadContext, query: unknown) => service.publicContent.schedulesIn(ctx, portalHttpQuery(query)),
+    tracking: (ctx: PortalReadContext, query: unknown) => readPublicTrackingIn(ctx, portalHttpQuery(query)) };
 }
 
-export type WebsiteContentRead = Exclude<keyof typeof MULTIMODAL_PORTAL_PUBLIC_HTTP, "channel">;
+export type WebsiteContentRead = Exclude<keyof typeof MULTIMODAL_PORTAL_PUBLIC_HTTP, "channel" | "tracking">;
 
 /** 站点只读六项内容投影。不得传入客户身份或通过动态方法名取得内部媒体路径。 */
 export function readWebsiteContentIn(service: MultimodalPortalService, context: PortalReadContext,
