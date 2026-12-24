@@ -173,8 +173,8 @@ const WORKFLOW_STAGES = [
   {
     id: "track",
     tabLabel: "03 在途运踪与签收",
-    title: "在途动态随时可查，现场签收免安装即办",
-    desc: "收发货方凭单号和验证码即可查看最新在途动态；收货人通过手机短信验证码即可完成现场清点与电子签收。",
+    title: "核对在途动态与原批次签收",
+    desc: "凭单号与查询码核对公开运踪，登录货主中心查看本人待签收批次和原签收回执。",
     ctaLabel: "前往物流查询",
     action: "tracking" as const,
   },
@@ -316,7 +316,7 @@ export function PortalHomePage({
                       完整运踪查询
                     </button>
                     <button type="button" className="mm-text-link" onClick={onOpenQuickSign}>
-                      <ClipboardCheck size={14} /> 收货人快捷签收
+                      <ClipboardCheck size={14} /> 收货人现场签收
                     </button>
                   </div>
                 </div>
@@ -395,8 +395,8 @@ export function PortalHomePage({
               {
                 icon: <ClipboardCheck size={24} strokeWidth={1.65} />,
                 code: "quicksign",
-                title: "现场快捷签收",
-                desc: "收货人免安装客户端，凭手机验证码在线清点与电子签收。",
+                title: "现场签收",
+                desc: "在货主中心核对原批次并办理签收，短信通道显示当前接入状态。",
                 onClick: onOpenQuickSign,
               },
               {
