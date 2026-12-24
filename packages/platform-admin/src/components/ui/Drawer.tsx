@@ -68,8 +68,9 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation; 
   }
   // Preserve keep-alive drawers and special shell/loading/custom-container behavior rather than silently changing it.
   if (!props.destroyOnHidden || props.closable === false || props.mask === false || props.forceRender || props.loading || props.getContainer !== undefined || props.afterOpenChange || props.closeIcon || props.zIndex || props.rootStyle || props.classNames || typeof styles === "function" || styles?.header || styles?.mask || styles?.wrapper || styles?.root || typeof title !== "string") {
-    const { presentation: _presentation, headerDescription: _description, headerIcon: _icon, ...nativeProps } = props;
-    return <AntDrawer {...nativeProps} title={decoratedTitle} />;
+    const { presentation: _presentation, headerDescription: _description, headerIcon: _icon, width: _width, height: _height, size: _size, ...nativeProps } = props;
+    const nativeSize = size ?? (placement === "top" || placement === "bottom" ? height : width);
+    return <AntDrawer {...nativeProps} size={nativeSize} title={decoratedTitle} />;
   }
   const dimension = typeof size === "number" ? size : size === "large" ? 736 : width ?? 480;
   return <ArcDrawer open={Boolean(open)} onOpenChange={next => { if (!next) onClose?.({} as Parameters<NonNullable<DrawerProps["onClose"]>>[0]); }}>

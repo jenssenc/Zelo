@@ -15,7 +15,7 @@ import { canManagePublicResource } from "./application-access";
 import ui from "./components/platform/PlatformConsole.module.css";
 import grantStyles from "./components/settings/MemberCoreGrants.module.css";
 
-type Target = { id: string; name: string; account?: string; roleText?: string; label: string; status: "active" | "frozen" | "disabled" };
+type Target = { id: string; name: string; tenantCode?: string; account?: string; roleText?: string; label: string; status: "active" | "frozen" | "disabled" };
 
 function CoreSymbol({ coreId }: { coreId: string }) {
   if (/multimodal|freight|logistics/i.test(coreId)) return <span className="uxd-symbol" aria-hidden="true"><Truck size={17} /></span>;
@@ -295,7 +295,7 @@ function TenantDirectory() {
     session.runtime.request<PlatformTenantSummary[]>("/platform/tenants", { signal }), meta: { liveRefresh: false } });
   const cores = useQuery({ queryKey: [...key, "registered"], queryFn: ({ signal }) => api.registered(signal), meta: { liveRefresh: false } });
   return <AccessDirectory audience="saas" cores={cores.data ?? []} targets={(tenants.data ?? []).filter(item => item.tenantCode !== "platform")
-    .map(item => ({ id: item.tenantId, name: item.tenantName, label: `${item.tenantName} (${item.tenantCode})`, status: item.tenantStatus }))}
+    .map(item => ({ id: item.tenantId, tenantCode: item.tenantCode, name: item.tenantName, label: `${item.tenantName} (${item.tenantCode})`, status: item.tenantStatus }))}
     loading={tenants.isPending || cores.isPending} error={tenants.error || cores.error}
     retry={() => Promise.all([tenants.refetch(), cores.refetch()])} />;
 }

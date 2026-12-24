@@ -69,6 +69,7 @@ export type { ListBatchAction, ListCard } from "./data-table/ListCapabilities";
 export { ListSection } from "./ListSection";
 export { ListFilters } from "./ListFilters";
 export { ListFilterBar, ListFilterItem } from "./ListFilterBar";
+export { useCompactList } from "./data-table/useCompactList";
 export { useListFilter } from "./useListFilter";
 export { AnimatedTable } from "./AnimatedTable";
 export { DataTable, DataTableColumnHeader, DataTableViewOptions } from "./data-table/DataTable";

@@ -61,11 +61,32 @@ export function OnceSecret({ id, value, onClose }: { id: string; value: string; 
       <Button onClick={onClose}>{text("已保存，关闭显示", "Saved, close display")}</Button></div>
   </section>;
 }
-export function ExpiryField({ name, label, maxDays, optional = false }: { name: string; label: string; maxDays: number; optional?: boolean }) {
+export function ExpiryField({ name, label, maxDays, maxDate, maxDateMessage, optional = false }: {
+  name: string;
+  label: string;
+  maxDays: number;
+  maxDate?: string;
+  maxDateMessage?: string;
+  optional?: boolean;
+}) {
   const text = useExternalText();
-  return <Form.Item name={name} label={label} rules={optional ? [] : [{ required: true, message: text("请选择有效期", "Choose an expiry") }]}
+  const maxByDays = dayjs().add(maxDays, "day");
+  const parsedMaxDate = maxDate ? dayjs(maxDate) : undefined;
+  const effectiveMax = parsedMaxDate && parsedMaxDate.isValid() && parsedMaxDate.isBefore(maxByDays) ? parsedMaxDate : maxByDays;
+  return <Form.Item name={name} label={label} rules={[
+    ...(optional ? [] : [{ required: true, message: text("请选择有效期", "Choose an expiry") }]),
+    {
+      validator: async (_, value) => {
+        if (!value) return;
+        const selected = dayjs(value);
+        if (selected.isValid() && selected.isAfter(effectiveMax)) {
+          throw new Error(maxDateMessage ?? text("有效期不能晚于允许上限", "Expiry cannot exceed the allowed limit"));
+        }
+      },
+    },
+  ]}
     getValueProps={value => ({ value: value ? dayjs(value) : null })} normalize={value => value?.toISOString() ?? null}>
-    <DatePicker showTime allowClear={optional} minDate={dayjs()} maxDate={dayjs().add(maxDays, "day")} /></Form.Item>;
+    <DatePicker showTime allowClear={optional} minDate={dayjs()} maxDate={effectiveMax} /></Form.Item>;
 }
 export function NumericField({ name, label, min, max }: { name: string; label: string; min: number; max: number }) {
   return <Form.Item name={name} label={label} rules={[{ required: true, type: "integer", min, max }]}

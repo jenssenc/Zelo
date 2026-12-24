@@ -12,7 +12,7 @@ import { reasonLabels, useAutomationText } from "./labels";
 import { ExecutionBadge, localTime, RuleList, RunView } from "./AutomationViews";
 import type { AutomationExecutionSummary, AutomationWorkerResult } from "@rental-os/platform-contracts/automation";
 import type { PlatformEventSummary } from "@rental-os/platform-contracts/events";
-import { AUTOMATION_REQUEST_SCHEMAS, AutomationExecutionIdSchema } from "@rental-os/core-contracts/automation/http";
+import { AUTOMATION_REQUEST_SCHEMAS, AutomationExecutionIdSchema, AutomationRuleIdSchema } from "@rental-os/core-contracts/automation/http";
 import styles from "./Automation.module.css";
 
 function useAutomationCommand() {
@@ -149,37 +149,44 @@ function RuleEditor({ id }: { id?: string }) {
     if (!id) setCreated(result);
   };
   const current = id ? rule.data : created;
-  return <div className={styles.stack}><div className={styles.actions}><Button onClick={() => navigate(AUTOMATION_PAGE_PATH)}>{text("返回规则列表", "Back to rules")}</Button>
+  const back = <Button type="text" icon={<ArrowLeft size={16} />} onClick={() => navigate(AUTOMATION_PAGE_PATH)}>{text("返回规则列表", "Back to rules")}</Button>;
+  const controls = <div className={styles.actions}>{back}
     {current?.enabled && <ConfirmAction label={text("停用规则", "Disable rule")} disabled={command.busy}
       onConfirm={() => command.run(() => api.disable(current), async () => {
         if (id) await rule.refetch({ throwOnError: true });
         else { setCreated(undefined); navigate(AUTOMATION_PAGE_PATH); }
         await cache.invalidateQueries({ queryKey: ["automation", epoch, "rules"] });
-      })} />}</div>
-    {current && <p className={styles.note}>{text("草稿修订", "Draft revision")} {current.revision} · {text("已发布版本", "Published version")} {current.publishedVersion ?? "—"}
-      · {current.enabled ? text("已启用", "Enabled") : text("已停用", "Disabled")}</p>}
+      })} />}</div>;
+  const loading = catalog.isPending || Boolean(id && rule.isPending);
+  return <div className={styles.stack}>
+    {(loading || catalog.error || rule.error) && back}
     {command.error && <Alert type="error" title={command.error} />}
-    <QueryState loading={catalog.isPending || Boolean(id && rule.isPending)} error={catalog.error ?? rule.error}
+    <QueryState loading={loading} error={catalog.error ?? rule.error}
       onRetry={async () => { await catalog.refetch({ throwOnError: true }); if (id) await rule.refetch({ throwOnError: true }); }}>
-      {catalog.data && (!id || rule.data) && <AutomationRuleForm key={`${current?.id ?? "new"}:${current?.revision ?? 0}`} rule={current} catalog={catalog.data} onSaved={onSaved} />}
+      {catalog.data && (!id || rule.data) && <AutomationRuleForm key={`${current?.id ?? "new"}:${current?.revision ?? 0}`}
+        navigation={catalog.error || rule.error ? null : controls} rule={current} catalog={catalog.data} onSaved={onSaved}
+        onViewRuns={() => navigate(`${AUTOMATION_PAGE_PATH}?view=executions${current ? `&ruleId=${encodeURIComponent(current.id)}` : ""}`)} />}
     </QueryState></div>;
 }
 
 function Overview() {
   const api = useAutomationApi(), runtime = useAdminRuntime(), text = useAutomationText(), location = useLocation(), navigate = useNavigate();
   const epoch = runtime.currentSessionEpoch(), command = useAutomationCommand(), cache = useQueryClient();
-  const requested = new URLSearchParams(location.search).get("view"), view = ["rules", "executions", "events", "inbox"].includes(requested ?? "") ? requested! : "rules";
-  const [cursors, setCursors] = useState<Record<string, string[]>>({}), cursor = cursors[view]?.at(-1);
+  const params = new URLSearchParams(location.search);
+  const requested = params.get("view"), view = ["rules", "executions", "events", "inbox"].includes(requested ?? "") ? requested! : "rules";
+  const ruleId = view === "executions" ? AutomationRuleIdSchema.safeParse(params.get("ruleId")).data : undefined;
+  const cursorKey = ruleId ? `executions:${ruleId}` : view;
+  const [cursors, setCursors] = useState<Record<string, string[]>>({}), cursor = cursors[cursorKey]?.at(-1);
   const [advance, setAdvance] = useState<AutomationWorkerResult>();
   const state = useQuery({ queryKey: ["automation", epoch, "state"], queryFn: ({ signal }) => api.state(signal), meta: { liveRefresh: false } });
   const rules = useQuery({ queryKey: ["automation", epoch, "rules", cursor], enabled: view === "rules", queryFn: ({ signal }) => api.rules(cursor, signal) });
-  const executions = useQuery({ queryKey: ["automation", epoch, "executions", cursor], enabled: view === "executions", queryFn: ({ signal }) => api.executions(cursor, undefined, signal) });
+  const executions = useQuery({ queryKey: ["automation", epoch, "executions", cursor, ruleId], enabled: view === "executions", queryFn: ({ signal }) => api.executions(cursor, ruleId, signal) });
   const events = useQuery({ queryKey: ["automation", epoch, "events", cursor], enabled: view === "events", queryFn: ({ signal }) => api.events(cursor, signal) });
   const inbox = useQuery({ queryKey: ["automation", epoch, "inbox", cursor], enabled: view === "inbox", queryFn: ({ signal }) => api.inbox(cursor, signal) });
   const selected = view === "rules" ? rules : view === "executions" ? executions : view === "events" ? events : inbox;
   const refresh = async () => { await cache.invalidateQueries({ queryKey: ["automation", epoch] }, { throwOnError: true }); };
-  const pager = <div className={styles.actions}><Button disabled={!cursor} onClick={() => setCursors(value => ({ ...value, [view]: value[view]?.slice(0, -1) ?? [] }))}>{text("上一页", "Previous")}</Button>
-    <Button disabled={!selected.data?.nextCursor || selected.isFetching} onClick={() => setCursors(value => ({ ...value, [view]: [...(value[view] ?? []), selected.data!.nextCursor!] }))}>{text("下一页", "Next")}</Button></div>;
+  const pager = <div className={styles.actions}><Button disabled={!cursor} onClick={() => setCursors(value => ({ ...value, [cursorKey]: value[cursorKey]?.slice(0, -1) ?? [] }))}>{text("上一页", "Previous")}</Button>
+    <Button disabled={!selected.data?.nextCursor || selected.isFetching} onClick={() => setCursors(value => ({ ...value, [cursorKey]: [...(value[cursorKey] ?? []), selected.data!.nextCursor!] }))}>{text("下一页", "Next")}</Button></div>;
   return <div className={styles.stack}>
     <div className={`${styles.overviewBar} page-toolbar-view`}>
     <Tabs className="uxd-section-tabs" activeKey={view} onChange={key => navigate(`${AUTOMATION_PAGE_PATH}?view=${key}`)} items={[
@@ -202,7 +209,7 @@ function Overview() {
     {command.error && <Alert type="error" title={command.error} />}
     {advance && <p className={styles.note}>{text("本轮已领取", "Claimed this cycle")} {advance.claimed} · {text("原结果核对", "Result checks")} {advance.reconciled}
       · {text("已确认成功", "Confirmed success")} {advance.succeeded} · {text("待后续处理", "Deferred")} {advance.deferred}</p>}
-    <ContentTransition value={view}>
+    <ContentTransition value={cursorKey}>
     <QueryState loading={selected.isPending} error={selected.error} onRetry={() => selected.refetch()}>
       {view === "rules" && <RuleList rows={rules.data?.rows ?? []} partial={Boolean(cursor || rules.data?.nextCursor)}
         refresh={refresh} refreshing={rules.isFetching}
@@ -213,7 +220,14 @@ function Overview() {
             onConfirm={() => command.run(() => api.disable(row), refresh)} />}
         </>} />}
       {view === "executions" && <>
-        <div className={styles.sectionHead}><h2>{text("执行记录", "Runs")}</h2><small>{text("本地时间", "Local time")}</small></div>
+        <div className={styles.sectionHead}>
+          <h2>{ruleId ? text("本规则的执行记录", "Runs for this rule") : text("执行记录", "Runs")}</h2>
+          <small>{text("本地时间", "Local time")}</small>
+          {ruleId && <>
+            <Button type="link" onClick={() => navigate(rulePath(ruleId))}>{text("返回规则", "Back to rule")}</Button>
+            <Button type="link" onClick={() => navigate(`${AUTOMATION_PAGE_PATH}?view=executions`)}>{text("全部执行记录", "All runs")}</Button>
+          </>}
+        </div>
         <Table<ExecutionRow> rowKey="id" dataSource={executions.data?.rows ?? []} pagination={false} onRefresh={refresh} refreshing={executions.isFetching} sorting={false}
           locale={{ emptyText: <EmptyScene scene="empty" title={text("暂无执行记录", "No runs")} description={text("规则触发并登记后，执行实例与原结果状态会显示在此。", "Triggered automation runs and outcomes will appear here.")} /> }}
           columns={[

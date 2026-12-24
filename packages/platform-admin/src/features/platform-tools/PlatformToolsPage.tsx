@@ -15,9 +15,11 @@ import {
 } from "lucide-react";
 import { useLocale } from "../../app/locale";
 import { resolveAdminBrandName } from "../../app/branding";
+import { canManagePublicResource } from "../../application-access";
 import { useServerFormSync } from "../../app/useServerFormSync";
 import { PageHeading } from "../../components/PageHeading";
 import { QueryState } from "../../components/QueryState";
+import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
 import {
   App, Button, DataTableStatus, DataTableText, Drawer, EmptyScene, Form, Input, ListFilters, ListSection,
   Modal, Result, SaveButton, Select, Switch, Table, Tabs, useListFilter, type DataTableStatusTone
@@ -27,6 +29,7 @@ import { PlayCircleOutlined, PlusOutlined } from "../../components/ui/icons";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { usePlatformToolsApi } from "./client";
 import { DictionaryWorkspace } from "./DictionaryWorkspace";
+import { canReadSecurityBaseline } from "../platform-settings/platformSettingsAccess";
 import { canManagePlatformDictionaries, canManagePlatformNumberRules, canManagePlatformTools,
   canManagePlatformInfrastructure, canManagePlatformFilterPresets } from "./platformToolsAccess";
 import styles from "./PlatformTools.module.css";
@@ -83,6 +86,8 @@ export function usePlatformToolsTabs() {
   const [editor, setEditor] = useState<Editor>();
   const [open, setOpen] = useState(false);
   const [confirmGenerate, setConfirmGenerate] = useState<PlatformNumberRule>();
+  const [numberDirty, setNumberDirty] = useState(false);
+  const [discardNumber, setDiscardNumber] = useState(false);
   const [form] = Form.useForm<Record<string, unknown>>();
   const pending = useRef<Promise<PlatformNumberRule> | null>(null);
   const generating = useRef<Promise<GeneratePlatformNumberResult> | null>(null);
@@ -94,7 +99,7 @@ export function usePlatformToolsTabs() {
   const numberDrawerOpen = open && canNumber;
   const isCurrent = useServerFormSync(form, numberDrawerOpen ? source : undefined, () => { if (source) form.setFieldsValue({ ...source }); }, `${epoch}:${open}:${editor?.code ?? "new"}`, numberDrawerOpen);
 
-  useEffect(() => { setOpen(false); setEditor(undefined); setConfirmGenerate(undefined); }, [epoch]);
+  useEffect(() => { setOpen(false); setEditor(undefined); setConfirmGenerate(undefined); setNumberDirty(false); }, [epoch]);
 
   function authorize() {
     const current = runtime.getSession();
@@ -118,6 +123,7 @@ export function usePlatformToolsTabs() {
     },
     onSuccess: async () => {
       if (runtime.currentSessionEpoch() !== epoch) return;
+      setNumberDirty(false);
       setOpen(false);
       message.success(t("编号规则已保存"));
       try { await refresh("platform-number-rules"); }
@@ -162,8 +168,25 @@ export function usePlatformToolsTabs() {
 
   function edit(next: Editor) {
     save.reset();
+    setNumberDirty(false);
+    setDiscardNumber(false);
     setEditor(next);
     setOpen(true);
+  }
+
+  function closeNumberEditor() {
+    if (save.isPending) return;
+    if (numberDirty) {
+      setDiscardNumber(true);
+      return;
+    }
+    setOpen(false);
+  }
+
+  function discardNumberEditor() {
+    setDiscardNumber(false);
+    setNumberDirty(false);
+    setOpen(false);
   }
 
   const brandName = resolveAdminBrandName(tenant, user);
@@ -213,6 +236,7 @@ export function usePlatformToolsTabs() {
 
   const canEdit = canNumber;
   const overlay = <>
+    <UnsavedChangesGuard dirty={numberDirty && open && !save.isPending} busy={save.isPending} />
     <Drawer
       presentation="side"
       title={editor?.code ? t("编辑编号规则") : t("新增编号规则")}
@@ -223,13 +247,15 @@ export function usePlatformToolsTabs() {
       destroyOnHidden
       keyboard={!save.isPending}
       maskClosable={!save.isPending}
-      onClose={() => { if (!save.isPending) setOpen(false); }}
+      onClose={closeNumberEditor}
       footer={<div className={styles.drawerFooter}>
-        <Button disabled={save.isPending} onClick={() => setOpen(false)}>{t("取消")}</Button>
+        <Button disabled={save.isPending} onClick={closeNumberEditor}>{t("取消")}</Button>
         <SaveButton form={form} formId={numberFormId} label={t("保存")} pending={save.isPending} disabled={!canEdit || !source} onSave={submit} />
       </div>}
     >
-      <Form id={numberFormId} form={form} layout="vertical" disabled={!canEdit || save.isPending} onFinish={values => { void submit(values).catch(() => undefined); }}>
+      <Form id={numberFormId} form={form} layout="vertical" disabled={!canEdit || save.isPending}
+        onValuesChange={() => setNumberDirty(true)}
+        onFinish={values => { void submit(values).catch(() => undefined); }}>
         {editor && <>
           <Row gutter={12}>
             <Col xs={24} sm={12}>
@@ -254,6 +280,11 @@ export function usePlatformToolsTabs() {
         </>}
       </Form>
     </Drawer>
+
+    <Modal open={discardNumber} title={t("放弃这次修改？")} okText={t("放弃并关闭")} cancelText={t("继续编辑")}
+      onCancel={() => setDiscardNumber(false)} onOk={discardNumberEditor}>
+      <p>{t("关闭后未保存的编号规则输入将丢失。")}</p>
+    </Modal>
 
     <Modal
       open={Boolean(confirmGenerate)}
@@ -345,6 +376,7 @@ function useToolMutation<Values, Result>({ authority, mutationFn, success, failu
 function SaasPlatformToolsBoundary() {
   const { t } = useLocale();
   const navigate = useNavigate();
+  const { user } = useAdminSession();
   const tenantTools = [
     { key: "dictionaries", title: "数据字典", desc: "按租户独立维护的业务枚举与选项项定义。", icon: BookOpen },
     { key: "numbers", title: "编号规则", desc: "订单、工单等单据前缀、日期格式与独立流水序号。", icon: Hash },
@@ -354,11 +386,11 @@ function SaasPlatformToolsBoundary() {
     { key: "jobs", title: "异步任务与通知", desc: "租户域内的定时任务、执行队列与通知投递日志。", icon: Workflow },
   ] as const;
   const platformShortcuts = [
-    { key: "system", title: "平台参数", desc: "全平台登录限流、密码策略与脱敏基线", path: "/platform/system", icon: SlidersHorizontal },
-    { key: "calendars", title: "公共官方日历", desc: "登记跨租户引用的法定节假日来源与年度版本", path: "/platform/official-calendars", icon: Calendar },
-    { key: "core-packages", title: "Core 包管理", desc: "查看已注册 Core、版本兼容与部署候选包", path: "/platform/core-packages", icon: Cpu },
-    { key: "core-access", title: "租户 Core 授权", desc: "管理部署新业务准入与各租户 Core 开通状态", path: "/platform/core-access", icon: Shield },
-  ] as const;
+    { key: "system", title: "平台参数", desc: "全平台登录限流、密码策略与脱敏基线", path: "/platform/system", icon: SlidersHorizontal, visible: Boolean(user?.isSaasAdmin && canReadSecurityBaseline(user)) },
+    { key: "calendars", title: "公共官方日历", desc: "登记跨租户引用的法定节假日来源与年度版本", path: "/platform/official-calendars", icon: Calendar, visible: canManagePublicResource(user, "saas", "system:calendar-source:manage") },
+    { key: "core-packages", title: "Core 包管理", desc: "查看已注册 Core、版本兼容与部署候选包", path: "/platform/core-packages", icon: Cpu, visible: canManagePublicResource(user, "saas", "system:tenant:manage") },
+    { key: "core-access", title: "租户 Core 授权", desc: "管理部署新业务准入与各租户 Core 开通状态", path: "/platform/core-access", icon: Shield, visible: canManagePublicResource(user, "saas", "system:tenant:manage") },
+  ].filter(item => item.visible);
   return <div className={ui.root}>
     <section className={ui.heroCard} aria-label={t("平台工具访问边界")}>
       <div className={ui.heroTop}>
@@ -401,7 +433,7 @@ function SaasPlatformToolsBoundary() {
       </div>
     </section>
 
-    <section className={ui.panelCard} aria-label={t("平台级治理入口")}>
+    {platformShortcuts.length > 0 && <section className={ui.panelCard} aria-label={t("平台级治理入口")}>
       <div className={ui.panelHeader}>
         <div className={ui.panelTitleBlock}>
           <div className={ui.panelTitleGroup}>
@@ -425,7 +457,7 @@ function SaasPlatformToolsBoundary() {
           })}
         </div>
       </div>
-    </section>
+    </section>}
   </div>;
 }
 
@@ -456,6 +488,8 @@ function TenantToolsWorkspace() {
   const [confirmDeletePreset, setConfirmDeletePreset] = useState<PlatformFilterPreset>();
   const [open, setOpen] = useState(false);
   const [pendingValues, setPendingValues] = useState<Record<string, unknown>>();
+  const [extendedDirty, setExtendedDirty] = useState(false);
+  const [discardExtended, setDiscardExtended] = useState(false);
   const [form] = Form.useForm<Record<string, unknown>>();
   const owner = useRef({ active: true, generation: 0 });
   const editorGeneration = owner.current.generation;
@@ -475,8 +509,16 @@ function TenantToolsWorkspace() {
     queryFn: ({ signal }) => platformOpsApi.notificationLogs(signal) });
   const jobs = useQuery({ queryKey: ["async-jobs", epoch, "platform-tools"], enabled: canInfrastructure,
     queryFn: ({ signal }) => platformOpsApi.asyncJobs(signal) });
-  const closeEditor = () => { if (isCurrentEditor() && !saving.current) { owner.current.generation += 1; setOpen(false); } };
-  const savedEditor = () => { owner.current.generation += 1; setOpen(false); };
+  const closeEditor = () => {
+    if (!isCurrentEditor() || saving.current) return;
+    if (extendedDirty) {
+      setDiscardExtended(true);
+      return;
+    }
+    owner.current.generation += 1;
+    setOpen(false);
+  };
+  const savedEditor = () => { setExtendedDirty(false); setDiscardExtended(false); owner.current.generation += 1; setOpen(false); };
   const savePreset = useToolMutation({ authority: "preset",
     mutationFn: (values: SavePlatformFilterPresetRequest & { filtersText?: string }, operator) =>
       platformOpsApi.saveFilterPreset({ ...values, id: editingPreset?.id, filters: JSON.parse(values.filtersText || "{}"), operator }),
@@ -503,6 +545,8 @@ function TenantToolsWorkspace() {
       setEditor(undefined);
       setEditingPreset(undefined);
       setPendingValues(undefined);
+      setExtendedDirty(false);
+      setDiscardExtended(false);
     }
   }, [open]);
 
@@ -536,6 +580,8 @@ function TenantToolsWorkspace() {
   function openEditor(kind: ExtendedEditor, values: Record<string, unknown>, preset?: PlatformFilterPreset) {
     if (!isCurrentEditor() || saving.current) return;
     owner.current.generation += 1;
+    setExtendedDirty(false);
+    setDiscardExtended(false);
     setPendingValues(values);
     setEditingPreset(preset); setEditor(kind); setOpen(true);
   }
@@ -772,6 +818,8 @@ function TenantToolsWorkspace() {
 
     {dictionaryNumbers.overlay}
 
+    <UnsavedChangesGuard dirty={extendedDirty && open && !busy} busy={busy} />
+
     <Drawer
       presentation={isDialogEditor ? "dialog" : "side"}
       title={drawerMeta.title}
@@ -789,7 +837,8 @@ function TenantToolsWorkspace() {
         {drawerSaveButton}
       </div>}
     >
-      <Form id={extendedFormId} form={form} layout="vertical" disabled={busy} onSubmitCapture={event => {
+      <Form id={extendedFormId} form={form} layout="vertical" disabled={busy}
+        onValuesChange={() => setExtendedDirty(true)} onSubmitCapture={event => {
         event.preventDefault();
         event.stopPropagation();
         void boundForm.validateFields().then(saveEditor).catch(() => undefined);
@@ -844,6 +893,16 @@ function TenantToolsWorkspace() {
         </>}
       </Form>
     </Drawer>
+
+    <Modal open={discardExtended} title={t("放弃这次修改？")} okText={t("放弃并关闭")} cancelText={t("继续编辑")}
+      onCancel={() => setDiscardExtended(false)} onOk={() => {
+        setDiscardExtended(false);
+        setExtendedDirty(false);
+        owner.current.generation += 1;
+        setOpen(false);
+      }}>
+      <p>{t("关闭后未保存的工具输入将丢失。")}</p>
+    </Modal>
 
     <Modal
       open={Boolean(confirmDeletePreset)}
