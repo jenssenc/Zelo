@@ -482,38 +482,3 @@ export async function submitQuickSignConfirmation(
     };
   }
 }
-
-/**
- * 预留接口：Q03.04 / Q04.06 公开评论举报
- */
-export async function submitPublicCommentReport(
-  input: { contentId: string; commentId: string; reason: string; detail?: string },
-  signal?: AbortSignal,
-): Promise<ClientSmsActionResult> {
-  try {
-    const response = await fetch("/api/cores/multimodal/public/portal/comment-reports", {
-      method: "POST",
-      credentials: "omit",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(input),
-      signal,
-    });
-    if (response.status === 404 || response.status === 501) {
-      return {
-        status: "endpoint_reserved",
-        message: "公开举报受理接口正在接入中，您也可登录货主中心通过「投诉与建议」提交反馈。",
-      };
-    }
-    if (!response.ok) {
-      return { status: "error", message: "举报提交未成功，请稍后重试。" };
-    }
-    return { status: "ok", message: "举报已提交，公共运营审核人员将尽快核实处理。" };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
-    return {
-      status: "endpoint_reserved",
-      message: "举报服务暂未连通，您可登录货主中心提交投诉反馈。",
-    };
-  }
-}

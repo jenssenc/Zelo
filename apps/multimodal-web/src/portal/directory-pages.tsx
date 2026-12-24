@@ -31,7 +31,6 @@ import { SearchField } from "@/registry/components/search-field/search-field";
 import SegmentedControl from "@/registry/components/segmented-control/segmented-control";
 import { Select } from "@/registry/components/select/select";
 import { Skeleton } from "@/registry/components/skeleton/skeleton";
-import { Textarea } from "@/registry/components/textarea/textarea";
 import {
   ContentKind,
   PortalPageQuery,
@@ -47,7 +46,6 @@ import {
 import { parseClientRichText, type ClientRichTextNode } from "@rental-os/multimodal-core/client-portal";
 import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import type { PortalPublicHost, PortalSection } from "./public";
-import { submitPublicCommentReport } from "./reserved-api";
 
 type PublicContent = ReturnType<typeof PublicPortalContent.parse>;
 type PublicPage = ReturnType<typeof PublicPortalPage.parse>;
@@ -167,11 +165,6 @@ export function PortalDirectoryPage({
   const [toNodeDraft, setToNodeDraft] = useState(location.toNodeId ?? "");
 
   const [qrOpen, setQrOpen] = useState(false);
-  const [reportingComment, setReportingComment] = useState<{ id: string; author: string } | null>(null);
-  const [reportReason, setReportReason] = useState("inaccurate");
-  const [reportDetail, setReportDetail] = useState("");
-  const [reportBusy, setReportBusy] = useState(false);
-  const [reportNotice, setReportNotice] = useState<string | undefined>();
 
   useEffect(() => {
     setSearchDraft(location.search ?? "");
@@ -283,23 +276,6 @@ export function PortalDirectoryPage({
       });
     } else {
       host.navigate({ ...location, offset: 0, search: searchDraft.trim() || undefined });
-    }
-  };
-
-  const handleReportSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!content || !reportingComment) return;
-    setReportBusy(true);
-    try {
-      const res = await submitPublicCommentReport({
-        contentId: content.id,
-        commentId: reportingComment.id,
-        reason: reportReason,
-        detail: reportDetail.trim() || undefined,
-      });
-      setReportNotice(res.message);
-    } finally {
-      setReportBusy(false);
     }
   };
 
@@ -831,13 +807,12 @@ export function PortalDirectoryPage({
                               <button
                                 type="button"
                                 className="mm-text-link"
-                                onClick={() => {
-                                  setReportingComment({ id: comment.id, author: comment.author });
-                                  setReportDetail("");
-                                  setReportNotice(undefined);
-                                }}
+                                onClick={() => host.enterClient({
+                                  routeId: "portal-comment",
+                                  params: { id: content.id, commentId: comment.id },
+                                })}
                               >
-                                <Flag size={12} /> 举报
+                                <Flag size={12} /> 登录后举报
                               </button>
                             </div>
                             <p style={{ margin: 0, color: "var(--foreground)" }}>{comment.body}</p>
@@ -848,47 +823,6 @@ export function PortalDirectoryPage({
                   </div>
                 )}
 
-                <Dialog open={Boolean(reportingComment)} onOpenChange={open => !open && setReportingComment(null)}>
-                  <DialogContent
-                    {...overlayProps}
-                    title="举报不当评论"
-                    description={reportingComment ? `针对 ${reportingComment.author} 的公开评论提交审核核查。` : undefined}
-                  >
-                    <form className="mm-form-stack" onSubmit={handleReportSubmit} style={{ paddingTop: 8 }}>
-                      <Select
-                        label="举报原因"
-                        value={reportReason}
-                        onValueChange={setReportReason}
-                        options={[
-                          { value: "inaccurate", label: "虚假或误导性业务信息" },
-                          { value: "spam", label: "违规广告或无关推广" },
-                          { value: "infringement", label: "侵犯企业或个人合法权益" },
-                          { value: "other", label: "其他违规内容" },
-                        ]}
-                      />
-                      <Textarea
-                        label="补充说明（选填）"
-                        placeholder="可简要说明需运营核查的具体问题"
-                        rows={3}
-                        value={reportDetail}
-                        onChange={e => setReportDetail(e.target.value)}
-                      />
-                      {reportNotice && (
-                        <Alert tone="info" title="反馈提示">
-                          {reportNotice}
-                        </Alert>
-                      )}
-                      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                        <Button type="button" variant="secondary" size="sm" onClick={() => setReportingComment(null)}>
-                          关闭
-                        </Button>
-                        <Button type="submit" variant="primary" size="sm" loading={reportBusy}>
-                          提交举报
-                        </Button>
-                      </div>
-                    </form>
-                  </DialogContent>
-                </Dialog>
               </article>
             );
           })()}
