@@ -14,7 +14,7 @@ const toISO = (input: unknown) => typeof input === "string" && input ? new Date(
 export function PortalEditorPage() {
   const { params, can } = usePortalNavigation(), { queryKey } = useCoreRequest();
   const editor = <Editor key={JSON.stringify([queryKey, params.id])} id={params.id ?? "new"} />;
-  if (params.id !== "new" || !can("portal-enterprise:manage")) return editor;
+  if (params.id !== "new" || can("portal:manage") || !can("portal-enterprise:manage")) return editor;
   return <EnterpriseBusinessEntry pageId="portal-edit" render={(_, workplace) =>
     <Editor key={workplace.enterpriseId} id="new" workplace={workplace} />}>{editor}</EnterpriseBusinessEntry>;
 }
