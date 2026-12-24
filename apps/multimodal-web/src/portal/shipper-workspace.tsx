@@ -70,6 +70,7 @@ import {
   type ClientView,
 } from "@rental-os/platform-client-contracts";
 import { bindClientBrowser, clientHash } from "@rental-os/platform-client-web";
+import { PORTAL_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-portal";
 import type {
   ClientActionFieldContext,
   ClientEditorActivity,
@@ -191,7 +192,7 @@ const NAV_GROUPS: NavGroupSpec[] = [
         matchPrefixes: ["profile-address", "transport-address"],
       },
       {
-        shortId: "portal-applications",
+        shortId: PORTAL_CLIENT_ROUTES.applications,
         label: "合作申请",
         icon: <Handshake size={16} />,
         matchPrefixes: ["portal-"],
@@ -206,12 +207,20 @@ const SECONDARY_SUB_TABS: Record<string, { shortId: string; label: string }[]> =
     { shortId: "message-report-subscriptions", label: "周期报告订阅" },
     { shortId: "message-news-subscriptions", label: "新闻分类订阅" },
   ],
-  "portal-applications": [
-    { shortId: "portal-applications", label: "合作申请" },
-    { shortId: "portal-my-comments", label: "我的评论" },
-    { shortId: "portal-reports", label: "我的举报" },
-    { shortId: "portal-preferences", label: "资讯偏好" },
+  [PORTAL_CLIENT_ROUTES.applications]: [
+    { shortId: PORTAL_CLIENT_ROUTES.applications, label: "合作申请" },
+    { shortId: PORTAL_CLIENT_ROUTES.myComments, label: "我的评论" },
+    { shortId: PORTAL_CLIENT_ROUTES.reports, label: "我的举报" },
+    { shortId: PORTAL_CLIENT_ROUTES.preferences, label: "资讯偏好" },
   ],
+};
+const PORTAL_PARENT_ROUTES: Readonly<Record<string, string>> = {
+  [PORTAL_CLIENT_ROUTES.comments]: PORTAL_CLIENT_ROUTES.myComments,
+  [PORTAL_CLIENT_ROUTES.comment]: PORTAL_CLIENT_ROUTES.myComments,
+  [PORTAL_CLIENT_ROUTES.ownComment]: PORTAL_CLIENT_ROUTES.myComments,
+  [PORTAL_CLIENT_ROUTES.application]: PORTAL_CLIENT_ROUTES.applications,
+  [PORTAL_CLIENT_ROUTES.cooperation]: PORTAL_CLIENT_ROUTES.applications,
+  [PORTAL_CLIENT_ROUTES.task]: PORTAL_CLIENT_ROUTES.applications,
 };
 
 function stripNamespace(routeId: string | undefined): string {
@@ -665,6 +674,9 @@ export function MultimodalShipperWorkspace({
   }, [state.page.data?.items, currentShortId]);
 
   const subTabs = activeNavMatch ? SECONDARY_SUB_TABS[activeNavMatch.item.shortId] : undefined;
+  const currentSectionRoute = PORTAL_PARENT_ROUTES[currentShortId] ?? currentShortId;
+  const parentNavItem = subTabs?.find(tab => tab.shortId === currentSectionRoute) ?? activeNavMatch?.item;
+  const parentNavLabel = parentNavItem?.label ?? activeNavMatch?.group.title ?? "当前栏目";
 
   const renderSidebarContent = () => (
     <div className="mm-ws-nav-inner">
@@ -785,12 +797,12 @@ export function MultimodalShipperWorkspace({
               items={
                 showOverview || !state.destination
                   ? [{ label: "货主中心" }, { label: "工作台" }]
-                  : activeNavMatch && activeNavMatch.item.shortId !== currentShortId
+                  : parentNavItem && parentNavItem.shortId !== currentShortId
                     ? [
                         { label: "工作台", onClick: () => go(undefined) },
                         {
-                          label: activeNavMatch.item.label ?? activeNavMatch.group.title,
-                          onClick: () => goShort(activeNavMatch.item.shortId),
+                          label: parentNavLabel,
+                          onClick: () => goShort(parentNavItem.shortId),
                         },
                         { label: state.page.data?.title ?? currentRoute?.label[locale] ?? "详情" },
                       ]
@@ -1026,8 +1038,8 @@ export function MultimodalShipperWorkspace({
                 <div className="mm-scroll-x">
                   <SegmentedControl
                     value={
-                      subTabs.some(t => t.shortId === currentShortId)
-                        ? currentShortId
+                      subTabs.some(t => t.shortId === currentSectionRoute)
+                        ? currentSectionRoute
                         : subTabs[0].shortId
                     }
                     onValueChange={val => goShort(val)}
@@ -1039,14 +1051,14 @@ export function MultimodalShipperWorkspace({
               <div className="mm-ws-page-head">
                 <div style={{ minWidth: 0, flex: "1 1 320px" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    {activeNavMatch && activeNavMatch.item.shortId !== currentShortId && (
+                    {parentNavItem && parentNavItem.shortId !== currentShortId && (
                       <Button
                         type="button"
                         variant="secondary"
                         size="sm"
-                        onClick={() => goShort(activeNavMatch.item.shortId)}
+                        onClick={() => goShort(parentNavItem.shortId)}
                       >
-                        <MoveLeftIcon size={15} /> 返回{activeNavMatch.item.label}
+                        <MoveLeftIcon size={15} /> 返回{parentNavLabel}
                       </Button>
                     )}
                     <h1 style={{ margin: 0, fontSize: "clamp(20px, 2.4vw, 26px)", fontWeight: 650, letterSpacing: "-0.02em" }}>

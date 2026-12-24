@@ -1,5 +1,6 @@
 /** 同源双区独立官网外壳沿 UIArc 公共区块，衔接原认证货主中心与现场签收入口。 */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { QRCodeCanvas } from "@rc-component/qrcode";
 import {
   Building2,
   ClipboardCheck,
@@ -9,7 +10,6 @@ import {
   Megaphone,
   Newspaper,
   Plane,
-  QrCode,
   Ship,
   Train,
   Truck,
@@ -347,18 +347,17 @@ function WebsiteBody({
             <div style={{ display: "grid", gap: 10, justifyItems: "center", padding: "8px 0" }}>
               <div
                 style={{
-                  width: 112,
-                  height: 112,
+                  padding: 8,
                   borderRadius: 14,
                   border: "1px solid var(--border)",
-                  background: "var(--surface)",
+                  background: "#ffffff",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  color: "var(--foreground)",
                 }}
               >
-                <QrCode size={52} strokeWidth={1.5} />
+                <QRCodeCanvas value={url} size={192} level="M" marginSize={4} bgColor="#ffffff" fgColor="#000000"
+                  role="img" aria-label="当前发布版本二维码" />
               </div>
               <div className="mm-tabular" style={{ fontSize: 12, color: "var(--text-secondary)", wordBreak: "break-all" }}>
                 {url}
