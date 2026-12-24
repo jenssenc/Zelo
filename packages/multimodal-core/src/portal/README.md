@@ -17,7 +17,8 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 - [community.ts](community.ts)：本人阅读、兴趣、评论／回复／举报及审核。
 - [cooperation.ts](cooperation.ts)：原申请补件、面谈、协议、任务／培训、反馈及进展汇总。
 - [postgres.ts](postgres.ts) → [正式迁移](../../migrations/001-postgres-baseline.sql)：原 Native PostgreSQL 事务内追加版本及当前指针；收据写唯一 `multimodal_operations.portal_result`。迁移只由原数据管理入口执行。
-- [http.ts](http.ts)：请求、响应、权限及处理器；由原 Nest/Guard/OpenAPI 注册。
+- [http-contracts.ts](http-contracts.ts) 提供浏览器与宿主共用的请求、响应和权限声明，根 HTTP 及后台使用同一份 schema。
+- [http.ts](http.ts) 复用静态声明并提供原业务处理器，由原 Nest/Guard/OpenAPI 注册，公开读取继续进入宿主已绑定站点的原事务。
 - [后台贡献](../../admin/portal/index.tsx) → 公共 CorePage/CoreList/useCoreForm/RecordDetailLayout 和原操作恢复；[客户适配](client.ts) → [官网贡献](../../../../apps/multimodal-web/src/portal/index.ts) → 原 CustomerWebsite / ClientSessionPort / ClientAccessPort。
 
 ## 发布和读取约束
