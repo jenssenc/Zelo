@@ -30,7 +30,7 @@ export type CoreHttpRoute = z.infer<typeof CoreHttpRouteSchema>;
 export const CoreHttpContributionSchema = z.object({
   coreId: CoreIdSchema,
   implementationVersion: CoreReleaseVersionSchema,
-  routes: z.array(CoreHttpRouteSchema).max(1000)
+  routes: z.array(CoreHttpRouteSchema).max(2000)
 }).strict();
 export type CoreHttpContribution = z.infer<typeof CoreHttpContributionSchema>;
 export interface CoreHttpPolicy extends CoreHttpRoute { coreId: string; key: string; fullPath: string; permissionCodes: string[] }
