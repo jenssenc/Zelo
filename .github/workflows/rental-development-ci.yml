@@ -68,7 +68,9 @@ jobs:
           node --test --test-concurrency=1 packages/rental-core/test/*.test.cjs \
             tests/rental-return-charge-race.test.cjs tests/rental-cancel-lock-order.test.cjs \
             tests/rental-order-transaction-order.test.cjs tests/rental-extension-funding.test.cjs \
-            tests/stripe-payment.test.cjs tests/payment-provider-currency.test.cjs tests/rental-fee-review-permission.test.cjs
+            tests/stripe-payment.test.cjs tests/payment-provider-currency.test.cjs tests/rental-fee-review-permission.test.cjs \
+            tests/rental-discount-selection.test.cjs tests/rental-service-catalog.test.cjs tests/rental-rule-version-chain.test.cjs \
+            tests/rental-business-v1.test.cjs tests/rental-quote-recovery-review.test.cjs tests/rental-order-exchange-controller.test.cjs
       - name: 核 CRM、多式联运包与独占 PG17 并发读取
         env:
           MM_POSTGRES_PLATFORM_SOURCE: ${{ github.sha }}

@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { RentalCoreConfigRepository } = require('../../apps/api/src/modules/rental-core/rental-core-config.repository');
+const { resolveScopeWorkspaceId } = require('../../packages/rental-core/dist/postgres-workspace-scope.js');
+const { RentalCoreConfigRepository } = require('../../packages/rental-core/dist/postgres-core-configuration.js');
 
 /** Explicit configuration facts for offline tests, not a PostgreSQL emulator. The
  * actual repository/gate read the supplied rows; SQL locking is only recorded. */
@@ -29,7 +30,7 @@ function fulfillmentAdmissionFixture(tenantId, workspaceId, source, beforeQuery)
       throw Error('Unexpected configuration query');
     }
   };
-  const repository = new RentalCoreConfigRepository({ ...tx, $transaction: async work => work(tx) });
+  const repository = new RentalCoreConfigRepository({ ...tx, $transaction: async work => work(tx) }, { resolveWorkspaceId: resolveScopeWorkspaceId });
   return { tx, trace, read: repository.readFulfillmentAdmission.bind(repository) };
 }
 function bindFulfillmentAdmission(services, tenantId, workspaceId, source) {

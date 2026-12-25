@@ -1,11 +1,6 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
-const { RentalCoreController } = require("../apps/api/src/modules/rental-core/rental-core.controller");
+const { RentalCoreController } = require("../packages/rental-core/dist/http-core.controller.js");
 
 function fixture(overrides = {}) {
   const order = {

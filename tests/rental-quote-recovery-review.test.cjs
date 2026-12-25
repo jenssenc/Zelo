@@ -1,15 +1,15 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { RentalBusinessService } = require('../apps/api/src/modules/rental-core/rental-business.service');
-const { RentalBusinessController } = require('../apps/api/src/modules/rental-core/rental-business.controller');
-const { RentalCoreConfigRepository } = require('../apps/api/src/modules/rental-core/rental-core-config.repository');
-const { resolveScopeWorkspaceId } = require('../apps/api/src/modules/rental-core/workspace-scope');
+const { RentalBusinessService } = require('../packages/rental-core/dist/postgres-business-runtime.js');
+const { RentalBusinessController } = require('../packages/rental-core/dist/http-business.controller.js');
+const { RentalCoreConfigRepository } = require('../packages/rental-core/dist/postgres-core-configuration.js');
+const { resolveScopeWorkspaceId } = require('../packages/rental-core/dist/postgres-workspace-scope.js');
 const { RENTAL_CATEGORY_DEFINITIONS } = require('@rental-os/rental-core/contracts');
 const { RentalBusinessFactRepository, createRentalQuoteConfigurationReader } = require('@rental-os/rental-core/postgres-business-facts');
-const { captureQuoteConfigurationBasis } = require('../packages/rental-core/src/quote-configuration');
-const { RentalOrderConfirmationService } = require('../apps/api/src/modules/rental-core/rental-order-confirmation.service');
-const { currentQuoteSource, assertQuoteReadAccess } = require('../apps/api/src/modules/rental-core/rental-quote-access');
-const { runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
+const { captureQuoteConfigurationBasis } = require('../packages/rental-core/dist/quote-configuration.js');
+const { RentalOrderConfirmationService } = require('../packages/rental-core/dist/postgres-order-confirmation.js');
+const { currentQuoteSource, assertQuoteReadAccess } = require('../packages/rental-core/dist/server-quote-access.js');
+const { runWithRequestIdentity } = require('@rental-os/platform-server/request-identity');
 const stores = require('./helpers/absorbing-config-store.cjs');
 const scope = { tenantId: 't', workspaceId: 'w', userId: 'operator', isSaasAdmin: false, audience: 'operator', dataScope: 'all' };
 const quote = () => ({ id: 'q', tenantId: 't', quoteNo: 'RQ', categoryCode: 'camera',
@@ -98,7 +98,7 @@ test('manual order creation uses durable quote before any prepare/write and reje
 });
 
 test('actual quote repository round-trips source/address/rental allocation and refuses provenance changes', async () => {
-  const { Prisma } = require('@prisma/client');
+  const { Prisma } = require('../apps/rental-api/generated/client');
   let row;
   const item = { id: 'group', tenantId: 't', workspaceId: 'w', categoryCode: 'CAMERA', code: 'GROUP', name: 'Fixture group',
     inventoryMode: 'QUANTITY', unit: '件', status: 'enabled', createdAt: new Date('2026-10-30'), updatedAt: new Date('2026-10-30') };
@@ -140,14 +140,14 @@ test('actual quote repository round-trips source/address/rental allocation and r
   } }, $queryRaw: async query => {
     if (query.sql.includes('SELECT * FROM rental_item_groups')) {
       assert.deepEqual(query.values, ['t', 'w', 'group', 2]);
-      assert.match(query.sql, /LOCK IN SHARE MODE/);
+      assert.match(query.sql, /FOR SHARE/);
       return [{ ...item }];
     }
     if (query.sql.includes('FROM rental_bundle_components')) {
       assert.deepEqual(query.values, ['group']);
       return [];
     }
-    if (query.sql.includes('SELECT categoryVersionId, categoryAdoptionRevision FROM business_workspaces')) {
+    if (query.sql.includes('SELECT "categoryVersionId", "categoryAdoptionRevision" FROM business_workspaces')) {
       assert.deepEqual(query.values, ['w', 't']);
       return [{ categoryVersionId: binding.categoryVersionId, categoryAdoptionRevision: binding.adoptionRevision }];
     }
@@ -166,7 +166,7 @@ test('actual quote repository round-trips source/address/rental allocation and r
   const repo = new RentalBusinessFactRepository(db, {
     resolveWorkspaceId: resolveScopeWorkspaceId,
     orderVisibilityWhere: () => { throw Error('unexpected order visibility read'); },
-    quoteConfiguration: new RentalCoreConfigRepository(db),
+    quoteConfiguration: new RentalCoreConfigRepository(db, { resolveWorkspaceId: resolveScopeWorkspaceId }),
     quoteConfigurationBasis: reader
   });
   const q = { ...original, request: { ...original.request, lines: [{ itemGroupId: 'group', quantity: 1 }] },

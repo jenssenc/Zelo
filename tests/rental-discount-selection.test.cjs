@@ -1,11 +1,6 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: true,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
-const { selectDiscountPlans } = require("../apps/api/src/modules/rental-core/rental-discount-selection");
+const { selectDiscountPlans } = require("../packages/rental-core/dist/discount-selection.js");
 
 /**
  * MKT-01A 专项：自动优惠方案的资格、互斥取舍与叠加（需求 4.4.10）。
