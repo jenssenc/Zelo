@@ -6,13 +6,16 @@ import { registerCoreEvents } from "@rental-os/core-contracts/events";
 import { registerCoreAutomationActions, type AutomationActionInvocation, type AutomationObservationPurpose } from "@rental-os/core-contracts/automation";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { PlatformAutomationManagementAuthority, type AutomationIdentityTransaction } from "../automation/authority";
-import { AUTOMATION_TRANSACTION_OPTIONS, parseAutomationJson, readAutomationExecution, readAutomationVersion,
+import { AUTOMATION_TRANSACTION_OPTIONS, parseAutomationJson, readAutomationVersion,
   type AutomationDatabase, type StoredAutomationExecution } from "../automation/store";
 import type { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
 import type { PlatformAutomationRuntime } from "../automation/runtime";
 import { CollaborationMappings } from "./mappings";
 import { CollaborationObjects } from "./objects";
 import { CollaborationRuns } from "./runs";
+
+type StepExecution = Pick<StoredAutomationExecution,
+  "id" | "actionKey" | "dispatchedAt" | "reason" | "status" | "result" | "ruleId" | "ruleVersion" | "attempt"> & { stepId: string };
 
 export interface CollaborationCoreParticipants<Tx extends AutomationIdentityTransaction> {
   registry: CollaborationRegistry;
@@ -31,19 +34,30 @@ export function createPlatformCollaboration<Tx extends AutomationIdentityTransac
   const run = <T>(work: (transaction: Tx, user: SystemUserRow) => Promise<T>) => options.database.$transaction(transaction =>
     authority.withCurrent(transaction, user => work(transaction, user)), AUTOMATION_TRANSACTION_OPTIONS);
   const actor = (user: SystemUserRow) => ({ tenantId: user.tenantId, userId: user.id, audience: "operator" as const });
-  const visible = async <T>(transaction: Tx, user: SystemUserRow, value: CollaborationRun, work: () => Promise<T>) => {
+  const visible = async <T>(transaction: Tx, user: SystemUserRow, value: CollaborationRun, dispatched: boolean,
+    work: (definition: CollaborationDefinition) => Promise<T>) => {
     const definition = registry.resolve(value.definitionId, value.definitionVersion);
     if (!definition || !options.cores || value.tenantId !== user.tenantId) throw new ForbiddenException("协作版本或租户范围不可用");
-    const rows = await transaction.$queryRaw<Array<{ automationExecutionId: string }>>`SELECT "automationExecutionId" FROM collaboration_steps
-      WHERE "tenantId" = ${user.tenantId} AND "runId" = ${value.id}`;
-    let dispatched = false;
-    for (const row of rows) dispatched ||= Boolean((await readAutomationExecution(transaction, user.tenantId, row.automationExecutionId))?.dispatchedAt);
     const purpose = dispatched ? "original_receipt" : "business";
     await options.cores.assertDefinition(transaction, user, definition, purpose);
-    return value.mapping ? objects.withPair(transaction, definition, actor(user), { source: value.source, target: value.mapping.target }, purpose, "read", work)
-      : objects.withObject(transaction, definition.source, { actor: actor(user), reference: value.source, purpose, intent: "read", fields: [] }, work);
+    const observe = () => work(definition);
+    return value.mapping ? objects.withPair(transaction, definition, actor(user), { source: value.source, target: value.mapping.target }, purpose, "read", observe)
+      : objects.withObject(transaction, definition.source, { actor: actor(user), reference: value.source, purpose, intent: "read", fields: [] }, observe);
   };
-  const stepSummary = (stepId: string, execution: StoredAutomationExecution | null) => {
+  // 读锁定协作的同一份步骤快照，派发用途和返回状态必须一致。写入仍经 selectMapping 复核原执行。
+  const withSteps = async <T>(transaction: Tx, user: SystemUserRow, value: CollaborationRun,
+    work: (definition: CollaborationDefinition, executions: ReadonlyMap<string, StepExecution>) => Promise<T>) => {
+    const rows = await transaction.$queryRaw<StepExecution[]>`
+      SELECT s."stepId", e."id", e."actionKey", e."dispatchedAt", e."reason", e."ruleId", e."ruleVersion",
+             j."status", j."attempt", j."result"
+      FROM collaboration_steps s
+      JOIN automation_executions e ON e."tenantId" = s."tenantId" AND e."id" = s."automationExecutionId"
+      JOIN "AsyncJob" j ON j."tenantId" = e."tenantId" AND j."id" = e."id" AND j."jobType" = 'automation.execute'
+      WHERE s."tenantId" = ${user.tenantId} AND s."runId" = ${value.id}`;
+    return visible(transaction, user, value, rows.some(row => row.dispatchedAt !== null),
+      definition => work(definition, new Map(rows.map(row => [row.stepId, row]))));
+  };
+  const stepSummary = (stepId: string, execution: StepExecution | undefined) => {
     const result = execution ? parseAutomationJson<{ originalResult?: unknown; reference?: unknown }>(execution.result ?? {}) : null;
     const candidate = result?.reference ?? result?.originalResult;
     const reference = candidate && typeof candidate === "object" && "type" in candidate && "id" in candidate
@@ -55,12 +69,8 @@ export function createPlatformCollaboration<Tx extends AutomationIdentityTransac
   const detail = (id: string) => run(async (transaction, user) => {
     const value = await runs.read(transaction, user.tenantId, CollaborationIdSchema.parse(id));
     if (!value) throw new NotFoundException("协作不存在或不可读");
-    return visible(transaction, user, value, async () => {
-      const definition = mappings.definition(value.definitionId, value.definitionVersion), steps = [];
-      for (const step of definition.steps) {
-        const link = await runs.step(transaction, value, step.id);
-        steps.push(stepSummary(step.id, link && await readAutomationExecution(transaction, value.tenantId, link.automationExecutionId)));
-      }
+    return withSteps(transaction, user, value, async (definition, executions) => {
+      const steps = definition.steps.map(step => stepSummary(step.id, executions.get(step.id)));
       const state = steps.some(step => step.state === "unknown") ? "unknown" : steps.every(step => step.state === "success") ? "succeeded"
         : steps.some(step => step.state === "success") ? "partial" : value.status === "linked" ? "pending" : value.status;
       return { run: value, steps, state };
@@ -84,23 +94,31 @@ export function createPlatformCollaboration<Tx extends AutomationIdentityTransac
     list: (cursor = "") => run(async (transaction, user) => {
       if (cursor) CollaborationIdSchema.parse(cursor);
       if (!registry.entries.length) return { rows: [] as CollaborationRun[], nextCursor: null };
-      const candidates = await transaction.$queryRaw<Array<{ value: unknown }>>`SELECT "value" FROM collaboration_runs
-        WHERE "tenantId" = ${user.tenantId} AND "id" > ${cursor} ORDER BY "id" LIMIT 31`;
+      // 只取本页原派发标志。每行仍须逐项核验定义、双方对象及当前权限。
+      const candidates = await transaction.$queryRaw<Array<{ id: string; value: unknown; dispatched: boolean }>>`
+        SELECT r."id", r."value", EXISTS (
+          SELECT 1 FROM collaboration_steps s
+          JOIN automation_executions e ON e."tenantId" = s."tenantId" AND e."id" = s."automationExecutionId"
+          JOIN "AsyncJob" j ON j."tenantId" = e."tenantId" AND j."id" = e."id" AND j."jobType" = 'automation.execute'
+          WHERE s."tenantId" = r."tenantId" AND s."runId" = r."id" AND e."dispatchedAt" IS NOT NULL
+        ) AS "dispatched"
+        FROM collaboration_runs r WHERE r."tenantId" = ${user.tenantId} AND r."id" > ${cursor}
+        ORDER BY r."id" LIMIT 31`;
       const rows: CollaborationRun[] = [];
       for (const candidate of candidates.slice(0, 30)) {
         const value = CollaborationRunSchema.parse(parseAutomationJson(candidate.value));
-        try { rows.push(await visible(transaction, user, value, async () => value)); }
+        if (value.id !== candidate.id) throw new ForbiddenException("协作记录与原标识不一致");
+        try { rows.push(await visible(transaction, user, value, candidate.dispatched, async () => value)); }
         catch (error) { if (!(error instanceof ForbiddenException || error instanceof NotFoundException)) throw error; }
       }
-      return { rows, nextCursor: candidates.length > 30 ? CollaborationRunSchema.parse(parseAutomationJson(candidates[29].value)).id : null };
+      return { rows, nextCursor: candidates.length > 30 ? candidates[29].id : null };
     }),
     detail, stepControl,
     selectMapping: (id: string, input: { revision: number; mappingId: string; mappingRevision: number }) => run(async (transaction, user) => {
       const value = await runs.read(transaction, user.tenantId, CollaborationIdSchema.parse(id));
       if (!value || value.revision !== input.revision) throw new ForbiddenException("协作版本已变化");
-      return visible(transaction, user, value, async () => {
-        const first = mappings.definition(value.definitionId, value.definitionVersion).steps[0], link = await runs.step(transaction, value, first.id);
-        const execution = link && await readAutomationExecution(transaction, user.tenantId, link.automationExecutionId);
+      return withSteps(transaction, user, value, async (definition, executions) => {
+        const first = definition.steps[0], execution = executions.get(first.id);
         if (!execution) throw new NotFoundException("缺少原自动化执行");
         const version = await readAutomationVersion(transaction, user.tenantId, execution.ruleId, execution.ruleVersion);
         const invocation: AutomationActionInvocation = { actor: actor(user), actionKey: execution.actionKey, executionId: execution.id,

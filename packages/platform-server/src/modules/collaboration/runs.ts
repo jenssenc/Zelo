@@ -26,6 +26,7 @@ export class CollaborationRuns<Tx extends AutomationTransaction> {
       SELECT "value" FROM collaboration_runs WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`;
     const value = rows[0] ? CollaborationRunSchema.parse(parseAutomationJson(rows[0].value)) : null;
     if (value && value.tenantId !== tenantId) throw new ForbiddenException("协作不属于当前租户");
+    if (value && value.id !== id) throw new ForbiddenException("协作记录与原标识不一致");
     return value;
   }
   private async put(transaction: Tx, run: CollaborationRun, originalRevision: number) {
