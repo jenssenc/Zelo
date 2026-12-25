@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CoreIdSchema, corePermissionCode, type CoreManifest } from "./manifest";
 import { CoreReleaseVersionSchema } from "./version";
 import { PlatformEventSourceSchema } from "./platform-events";
+import { indexedDefinitions } from "./event-registry";
 import { CoreEventFieldSchema, CoreEventNameSchema, CoreEventValueSchema, CoreEventFieldNameSchema,
   CoreEventPermissionSchema, assertCoreEventFields, type CoreEventValue, type CoreEventEnvelope } from "./events";
 
@@ -27,7 +28,7 @@ export interface CoreAutomationRegistry {
 }
 export function registerCoreAutomationActions(sources: readonly { manifest: CoreManifest; contribution: CoreAutomationContribution }[]): CoreAutomationRegistry {
   if (sources.length > 100) throw new Error("automation_core_limit");
-  const entries: RegisteredCoreAutomationAction[] = [], cores = new Set<string>(), keys = new Set<string>();
+  const definitions = new Map<string, RegisteredCoreAutomationAction>(), cores = new Set<string>();
   for (const source of sources) {
     const contribution = CoreAutomationContributionSchema.parse(source.contribution);
     if (contribution.coreId !== source.manifest.id || contribution.implementationVersion !== source.manifest.version
@@ -38,16 +39,11 @@ export function registerCoreAutomationActions(sources: readonly { manifest: Core
       assertCoreEventFields(action.input);
       const key = `${contribution.coreId}:${action.id}:${action.version}`;
       const permissionCodes = action.permissions.map(value => corePermissionCode(contribution.coreId, value));
-      if (keys.has(key) || permissionCodes.some(value => !permissions.has(value))) throw new Error("automation_contribution_registration_invalid");
-      keys.add(key);
-      entries.push({ ...action, coreId: contribution.coreId, implementationVersion: contribution.implementationVersion, permissionCodes });
+      if (definitions.has(key) || permissionCodes.some(value => !permissions.has(value))) throw new Error("automation_contribution_registration_invalid");
+      definitions.set(key, { ...action, coreId: contribution.coreId, implementationVersion: contribution.implementationVersion, permissionCodes });
     }
   }
-  return Object.freeze({ get entries() { return structuredClone(entries); },
-    resolve(coreId: string, actionId: string, version: number) {
-      const found = entries.find(value => value.coreId === coreId && value.id === actionId && value.version === version);
-      return found && structuredClone(found);
-    } });
+  return indexedDefinitions(definitions);
 }
 
 export const AutomationScheduleSchema = z.object({

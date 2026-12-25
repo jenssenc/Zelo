@@ -221,6 +221,38 @@ test("HTTP 路径索引按受众匹配完整后缀，双向拦截参数重叠并
   assert.deepEqual(again.permissionCodes, ["support:ticket:read"]);
 });
 
+test("自动化按单条原事件核对来源及版本，交接不读取整册，目录副本相互隔离", () => {
+  const { CORE_EVENT_FORMAT, registerCoreEvents, parseRegisteredCoreEvent } = require(path.join(dist, "events.js"));
+  const { PLATFORM_EVENT_FORMAT, registerPlatformEvents, combineAutomationEvents, parseRegisteredAutomationEvent } = require(path.join(dist, "platform-events.js"));
+  const core = manifest(), tenantId = "tenant", source = "system";
+  const definition = { type: "ticket.opened", version: 1, objectType: "ticket", title: "创建工单", ordering: "object_sequence",
+    fields: [{ id: "state", type: "text", required: true, nullable: false, choices: ["open"] }] };
+  const cores = registerCoreEvents([{ manifest: core, contribution: { coreId: core.id, implementationVersion: core.version,
+    events: [{ ...definition, readPermissions: [{ resource: "ticket", action: "read" }] }] } }]);
+  const platform = registerPlatformEvents([{ source, implementationVersion: core.version,
+    events: [{ ...definition, readPermissions: ["ticket:read"] }] }]);
+  const registry = combineAutomationEvents(cores, platform);
+  const object = { tenantId, objectType: "ticket", objectId: "t", revision: "1", sequence: 1 };
+  const body = { id: "e", tenantId, type: definition.type, version: 1, occurredAt: "2026-01-01T00:00:00.000Z",
+    rootEventId: "e", causeEventId: null, depth: 0, payload: { state: "open" } };
+  const business = { ...body, format: CORE_EVENT_FORMAT, coreId: core.id, coreVersion: core.version, object: { ...object, coreId: core.id } };
+  const common = { ...body, format: PLATFORM_EVENT_FORMAT, source, sourceVersion: core.version, object: { ...object, source } };
+  const single = { get entries() { assert.fail("交接读取了完整目录"); }, resolve: registry.resolve };
+  assert.equal(JSON.stringify(parseRegisteredAutomationEvent(single, business)), JSON.stringify(parseRegisteredCoreEvent(cores, business)));
+  for (const [event, key] of [[business, core.id], [common, "platform:system"]]) {
+    registry.resolve(key, event.type, 1).fields[0].choices.length = 0;
+    assert.deepEqual(parseRegisteredAutomationEvent(single, event), event);
+    assert.equal(registry.resolve(key, event.type, "1"), undefined);
+    for (const invalid of [{ type: "another" }, { version: 2 }, event === business ? { coreId: "other" } : { source: "other" }]) {
+      const wrong = { resolve: () => ({ ...registry.resolve(key, event.type, 1), ...invalid }) };
+      assert.throws(() => parseRegisteredAutomationEvent(wrong, event), /event_version_not_registered/);
+    }
+    assert.throws(() => parseRegisteredAutomationEvent(single, { ...event, payload: { state: "closed" } }), /event_field_not_allowed/);
+    assert.throws(() => parseRegisteredAutomationEvent(single, { ...event, depth: 1 }), /event_causation_invalid/);
+    assert.throws(() => parseRegisteredAutomationEvent(single, { ...event, object: { ...event.object, sequence: null } }), /event_sequence_policy_invalid/);
+  }
+});
+
 test("对象定位隔离 Core、租户与容器，不拼接有歧义的字符串", () => {
   const ref = { coreId: "tickets", tenantId: "tenant-a", objectType: "ticket", objectId: "1" };
   const keys = [coreObjectKey(ref), coreObjectKey({ ...ref, coreId: "rental" }),
