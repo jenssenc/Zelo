@@ -22,9 +22,10 @@ export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(t
   const customer = new PostgresCrmCustomerRepository(tx, access.tenantId, async () => { throw new Error("CSV 预览不能写客户收据"); });
   const sourceIds = new Set((await readCrmImportSources(tx, access.tenantId)).map(value => value.id));
   const byKey = new Map(rows.filter(row => row.rowKey && !row.issues.length).map(row => [row.rowKey!, row]));
-  const declarations = new Map<string, CrmImportStoredRow[]>();
-  for (let index = 0; index < rows.length; ++index) if (cells[index].recordType === "contact" && cells[index].personKey && cells[index].personName) {
-    const key = cells[index].personKey!; declarations.set(key, [...declarations.get(key) ?? [], rows[index]]);
+  const declarations = new Map<string, CrmImportStoredRow | null>();
+  for (const [index, cell] of cells.entries()) {
+    if (cell.recordType === "contact" && cell.personKey && cell.personName)
+      declarations.set(cell.personKey, declarations.has(cell.personKey) ? null : rows[index]);
   }
   const add = (row: CrmImportStoredRow, code: CrmImportStoredRow["issues"][number]["code"], message: string, field?: CrmImportStoredRow["issues"][number]["field"]) => {
     if (row.issues.length < 12) row.issues.push({ code, field, message });
@@ -98,6 +99,11 @@ export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(t
     }
   }
   const relationKeys = new Map<string, CrmImportStoredRow[]>();
+  const registerRelation = (key: string, row: CrmImportStoredRow) => {
+    const group = relationKeys.get(key);
+    if (group) group.push(row);
+    else relationKeys.set(key, [row]);
+  };
   for (let index = 0; index < rows.length; ++index) {
     const row = rows[index], cell = cells[index]; if (row.recordType !== "contact" || !access.canCreate.contact || !access.canRead.contact) continue;
     if (!included(row)) {
@@ -107,7 +113,7 @@ export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(t
         const targetKey = intent.target.kind === "existing" ? `id:${intent.target.customerId}`
           : parent?.kind === "customer-reference" ? `id:${parent.customerId}` : `key:${intent.target.rowKey}`;
         const key = JSON.stringify([targetKey, intent.identity.kind === "existing" ? `id:${intent.identity.personId}` : `key:${intent.identity.personKey}`]);
-        relationKeys.set(key, [...relationKeys.get(key) ?? [], row]);
+        registerRelation(key, row);
       }
       continue;
     }
@@ -137,8 +143,8 @@ export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(t
       identity = await personAnchor(cell.personId);
       if (!identity) add(row, "target_unavailable", "自然人没有当前本人可引用的有效客户或联系人依据", "personId");
     } else if (cell.personKey) {
-      const found = declarations.get(cell.personKey) ?? [], key = CrmImportRowKeySchema.safeParse(cell.personKey), declaration = found[0];
-      if (!key.success || found.length !== 1 || !declaration?.rowKey || !byKey.has(declaration.rowKey))
+      const declaration = declarations.get(cell.personKey);
+      if (!CrmImportRowKeySchema.safeParse(cell.personKey).success || !declaration?.rowKey || !byKey.has(declaration.rowKey))
         add(row, "identity_conflict", "personKey 需要一个且仅一个有行键和 personName 的声明行", "personKey");
       else {
         if (declaration === row && cell.personName !== cell.displayName) add(row, "identity_conflict", "最小 Person 首次姓名须与首个联系人显示名一致", "personName");
@@ -152,7 +158,7 @@ export async function validateCrmImportRows<Tx extends CoreHostSqlTransaction>(t
     else if (target && identity) { const { operationId: _operation, identity: _identity, ...fields } = parsed.data;
       row.intent = { kind: "contact-create", target, identity, fields }; row.name = fields.displayName;
       const key = JSON.stringify([targetKey, identity.kind === "existing" ? `id:${identity.personId}` : `key:${identity.personKey}`]);
-      relationKeys.set(key, [...relationKeys.get(key) ?? [], row]);
+      registerRelation(key, row);
       if (target.kind === "existing" && identity.kind === "existing") {
         const existing = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "crm_contact_relations"
           WHERE "tenant_id"=${access.tenantId} AND "customer_id"=${target.customerId} AND "person_id"=${identity.personId} AND active=TRUE LIMIT 1`;
