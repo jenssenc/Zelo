@@ -65,70 +65,7 @@ async function hasUnresolvedEffects(tx: Prisma.TransactionClient, scopeId: strin
       || run.leaseOwnerId !== null || run.leaseExpiresAt !== null)) return true;
     for (const invocation of invocations) {
       const source = await tx.aiGatewayInvocation.findFirst({ where: { taskId, scopeId, callId: invocation.callId } });
-      const receipt = source && await tx.aiGatewayAccountingReceipt.findUnique({ where: { invocationId: source.id } });
-      if (!source || !receipt || receipt.scopeKind !== scopeKind || receipt.scopeId !== scopeId
-        || receipt.taskId !== taskId || receipt.tenantId !== tenantId || receipt.workspaceId !== null) return true;
-      const reservation = await tx.aiBudgetReservation.findUnique({ where: { id: receipt.reservationId } });
-      const admission = await tx.aiInvocationAdmission.findUnique({ where: { id: receipt.admissionId } });
-      if (!isGatewayConfig(source.configuration) || (tenant ? !('tenantId' in source.configuration) || source.configuration.tenantId !== tenantId
-        : 'tenantId' in source.configuration || source.configuration.configurationScope.kind !== 'platform')
-        || requestFingerprint(source.configuration) !== source.configurationHash
-        || !reservation || !admission || reservation.scopeKind !== scopeKind || reservation.scopeId !== scopeId
-        || reservation.tenantId !== tenantId || reservation.workspaceId !== null || admission.scopeKind !== scopeKind
-        || admission.tenantId !== tenantId || admission.workspaceId !== null || admission.callId !== source.callId
-        || admission.platformDedupKey !== (tenant ? null : source.callId) || reservation.callId !== source.callId
-        || reservation.requestId !== source.callId || reservation.idempotencyKey !== source.callId
-        || reservation.configurationHash !== source.configurationHash
-        || reservation.configRevision !== source.configuration.configRevision || admission.profileId !== source.configuration.configId
-        || reservation.runId !== source.runId || reservation.stepId !== source.stepId
-        || reservation.actionId !== source.actionId || admission.actorId !== source.actorId
-        || reservation.actorId !== source.actorId || receipt.dispatchToken !== admission.dispatchId
-        || receipt.requestHash !== admission.requestHash || !['settled', 'released'].includes(reservation.status)
-        || !['completed', 'cancelled', 'revoked'].includes(admission.status)
-        || receipt.state === 'cancelled' && (reservation.status !== 'released' || reservation.dispatchState !== 'not_dispatched')
-        || receipt.state !== 'cancelled' && (receipt.state !== 'dispatched' || reservation.status !== 'settled'
-          || reservation.dispatchState !== 'completed' || admission.status !== 'completed' || receipt.inputTokens === null
-          || receipt.outputTokens === null || !receipt.usageHash)) return true;
-      const events = await tx.aiBudgetLedgerEntry.findMany({ where: { reservationId: reservation.id,
-        kind: { in: ['settle', 'reconcile', 'release'] } }, take: 2 });
-      const event = events[0];
-      if (events.length !== 1 || event.scopeId !== scopeId || event.scopeKind !== scopeKind
-        || event.tenantId !== tenantId || event.reservationId !== reservation.id || event.outputTokens !== null) return true;
-      if (receipt.state === 'cancelled') {
-        if (event.kind !== 'release' || event.evidenceHash !== null || event.inputTokens !== null || event.calls !== null
-          || event.moneyAmount !== null || event.moneyCurrency !== null || receipt.usageHash !== null
-          || receipt.inputTokens !== null || receipt.outputTokens !== null || receipt.usageDetails !== null
-          || reservation.actualMoney !== null || reservation.actualTokens !== null || reservation.actualCalls !== null) return true;
-        continue;
-      }
-      const usage = modelUsageSchema.safeParse({ inputTokens: Number(receipt.inputTokens), outputTokens: Number(receipt.outputTokens),
-        ...(receipt.usageDetails != null ? { billingDetails: receipt.usageDetails } : {}) });
-      if (!usage.success || requestFingerprint({ receiptId: receipt.id, invocationId: source.id, admissionId: receipt.admissionId,
-        reservationId: receipt.reservationId, dispatchToken: receipt.dispatchToken, requestHash: receipt.requestHash,
-        usage: usage.data }) !== receipt.usageHash || !['settle', 'reconcile'].includes(event.kind)
-        || reservation.priceVersion !== source.priceVersion || event.reason !== null) return true;
-      let quantity: object;
-      if (reservation.unitKind === 'tokens') {
-        if (reservation.actualTokens === null || reservation.actualTokens !== receipt.inputTokens! + receipt.outputTokens!
-          || reservation.actualTokens > BigInt(Number.MAX_SAFE_INTEGER) || reservation.actualMoney !== null
-          || reservation.actualCalls !== null || event.inputTokens !== reservation.actualTokens || event.calls !== null
-          || event.moneyAmount !== null || event.moneyCurrency !== null) return true;
-        quantity = { unit: 'tokens', value: Number(reservation.actualTokens) };
-      } else if (reservation.unitKind === 'calls') {
-        if (reservation.actualCalls !== 1 || reservation.actualTokens !== null || reservation.actualMoney !== null
-          || event.calls !== 1 || event.inputTokens !== null || event.moneyAmount !== null || event.moneyCurrency !== null) return true;
-        quantity = { unit: 'calls', value: 1 };
-      } else if (reservation.unitKind === 'money') {
-        const money = reservation.actualMoney;
-        if (!money || !money.isFinite() || money.isNegative() || money.decimalPlaces() > 6
-          || !/^[A-Z]{3}$/u.test(reservation.moneyCurrency ?? '') || reservation.actualTokens !== null || reservation.actualCalls !== null
-          || !event.moneyAmount?.equals(money) || event.moneyCurrency !== reservation.moneyCurrency
-          || event.inputTokens !== null || event.calls !== null) return true;
-        quantity = { unit: 'money', amount: money.toFixed(6), currency: reservation.moneyCurrency, scale: 6 };
-      } else return true;
-      // Compare the original stored quantity and settlement evidence. This
-      // does not price usage again or mutate the financial ledger.
-      if (event.evidenceHash !== requestFingerprint({ usageHash: receipt.usageHash, priceVersion: source.priceVersion, quantity })) return true;
+      if (!source || !await readFinalGatewayUsage(tx, source, scopeKind, tenantId)) return true;
     }
     return false;
   }
@@ -143,4 +80,79 @@ async function hasUnresolvedEffects(tx: Prisma.TransactionClient, scopeId: strin
     // budget ledger's `pending_reconciliation`. Neither spelling proves settled.
     || await tx.aiUsageReservation.findFirst({ where: { ...businessOwner, callId: { in: calls },
       status: { in: ['reserved', 'unknown', 'pending_reconciliation'] } }, select: { id: true } })));
+}
+
+/** Verify the final Gateway receipt and ledger amount together. Reported tokens are
+ * billing evidence, never a conversion of a call quota or a price estimate. */
+export async function readFinalGatewayUsage(tx: Prisma.TransactionClient, source: Prisma.AiGatewayInvocationGetPayload<{}>,
+  scopeKind: 'TENANT' | 'PLATFORM', tenantId: string | null, original?: Prisma.AiBudgetReservationGetPayload<{}>) {
+  const { scopeId, taskId } = source;
+  const tenant = scopeKind === 'TENANT';
+  if (tenant !== (tenantId !== null)) return null;
+  const receipt = await tx.aiGatewayAccountingReceipt.findUnique({ where: { invocationId: source.id } });
+  if (!receipt || receipt.invocationId !== source.id || receipt.scopeKind !== scopeKind || receipt.scopeId !== scopeId
+    || receipt.taskId !== taskId || receipt.tenantId !== tenantId || receipt.workspaceId !== null) return null;
+  const reservation = original ?? await tx.aiBudgetReservation.findUnique({ where: { id: receipt.reservationId } });
+  const admission = await tx.aiInvocationAdmission.findUnique({ where: { id: receipt.admissionId } });
+  if (!isGatewayConfig(source.configuration) || (tenant ? !('tenantId' in source.configuration) || source.configuration.tenantId !== tenantId
+    : 'tenantId' in source.configuration || source.configuration.configurationScope.kind !== 'platform')
+    || requestFingerprint(source.configuration) !== source.configurationHash
+    || !reservation || reservation.id !== receipt.reservationId || !admission || admission.id !== receipt.admissionId
+    || reservation.scopeKind !== scopeKind || reservation.scopeId !== scopeId
+    || reservation.tenantId !== tenantId || reservation.workspaceId !== null || admission.scopeKind !== scopeKind
+    || admission.tenantId !== tenantId || admission.workspaceId !== null || admission.callId !== source.callId
+    || admission.platformDedupKey !== (tenant ? null : source.callId) || reservation.callId !== source.callId
+    || reservation.requestId !== source.callId || reservation.idempotencyKey !== source.callId
+    || reservation.configurationHash !== source.configurationHash
+    || reservation.configRevision !== source.configuration.configRevision || admission.profileId !== source.configuration.configId
+    || reservation.runId !== source.runId || reservation.stepId !== source.stepId
+    || reservation.actionId !== source.actionId || admission.actorId !== source.actorId
+    || reservation.actorId !== source.actorId || receipt.dispatchToken !== admission.dispatchId
+    || receipt.requestHash !== admission.requestHash || !['settled', 'released'].includes(reservation.status)
+    || !['completed', 'cancelled', 'revoked'].includes(admission.status)
+    || receipt.state === 'cancelled' && (reservation.status !== 'released' || reservation.dispatchState !== 'not_dispatched')
+    || receipt.state !== 'cancelled' && (receipt.state !== 'dispatched' || reservation.status !== 'settled'
+      || reservation.dispatchState !== 'completed' || admission.status !== 'completed' || receipt.inputTokens === null
+      || receipt.outputTokens === null || !receipt.usageHash)) return null;
+  const events = await tx.aiBudgetLedgerEntry.findMany({ where: { reservationId: reservation.id,
+    kind: { in: ['settle', 'reconcile', 'release'] } }, take: 2 });
+  const event = events[0];
+  if (events.length !== 1 || event.scopeId !== scopeId || event.scopeKind !== scopeKind
+    || event.tenantId !== tenantId || event.reservationId !== reservation.id || event.outputTokens !== null) return null;
+  if (receipt.state === 'cancelled') {
+    if (event.kind !== 'release' || event.evidenceHash !== null || event.inputTokens !== null || event.calls !== null
+      || event.moneyAmount !== null || event.moneyCurrency !== null || receipt.usageHash !== null
+      || receipt.inputTokens !== null || receipt.outputTokens !== null || receipt.usageDetails !== null
+      || reservation.actualMoney !== null || reservation.actualTokens !== null || reservation.actualCalls !== null) return null;
+    return { status: 'released' } as const;
+  }
+  const usage = modelUsageSchema.safeParse({ inputTokens: Number(receipt.inputTokens), outputTokens: Number(receipt.outputTokens),
+    ...(receipt.usageDetails != null ? { billingDetails: receipt.usageDetails } : {}) });
+  if (!usage.success || requestFingerprint({ receiptId: receipt.id, invocationId: source.id, admissionId: receipt.admissionId,
+    reservationId: receipt.reservationId, dispatchToken: receipt.dispatchToken, requestHash: receipt.requestHash,
+    usage: usage.data }) !== receipt.usageHash || !['settle', 'reconcile'].includes(event.kind)
+    || reservation.priceVersion !== source.priceVersion || event.reason !== null) return null;
+  let quantity: object;
+  if (reservation.unitKind === 'tokens') {
+    if (reservation.actualTokens === null || reservation.actualTokens !== receipt.inputTokens! + receipt.outputTokens!
+      || reservation.actualTokens > BigInt(Number.MAX_SAFE_INTEGER) || reservation.actualMoney !== null
+      || reservation.actualCalls !== null || event.inputTokens !== reservation.actualTokens || event.calls !== null
+      || event.moneyAmount !== null || event.moneyCurrency !== null) return null;
+    quantity = { unit: 'tokens', value: Number(reservation.actualTokens) };
+  } else if (reservation.unitKind === 'calls') {
+    if (reservation.actualCalls !== 1 || reservation.actualTokens !== null || reservation.actualMoney !== null
+      || event.calls !== 1 || event.inputTokens !== null || event.moneyAmount !== null || event.moneyCurrency !== null) return null;
+    quantity = { unit: 'calls', value: 1 };
+  } else if (reservation.unitKind === 'money') {
+    const money = reservation.actualMoney;
+    if (!money || !money.isFinite() || money.isNegative() || money.decimalPlaces() > 6
+      || !/^[A-Z]{3}$/u.test(reservation.moneyCurrency ?? '') || reservation.actualTokens !== null || reservation.actualCalls !== null
+      || !event.moneyAmount?.equals(money) || event.moneyCurrency !== reservation.moneyCurrency
+      || event.inputTokens !== null || event.calls !== null) return null;
+    quantity = { unit: 'money', amount: money.toFixed(6), currency: reservation.moneyCurrency, scale: 6 };
+  } else return null;
+  // Compare the original stored quantity and settlement evidence. This
+  // does not price usage again or mutate the financial ledger.
+  if (event.evidenceHash !== requestFingerprint({ usageHash: receipt.usageHash, priceVersion: source.priceVersion, quantity })) return null;
+  return { status: 'settled', inputTokens: usage.data.inputTokens, outputTokens: usage.data.outputTokens } as const;
 }

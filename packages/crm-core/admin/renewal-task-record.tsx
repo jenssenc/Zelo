@@ -526,6 +526,11 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
           {task.modelUsage ? <RecordFacts items={[
             { key: "limit", label: text("上限", "Limit"), value: renewalQuantity(task.modelUsage.limit, locale) },
             { key: "consumed", label: text("已消耗", "Used"), value: renewalQuantity(task.modelUsage.consumed, locale) },
+            ...task.modelUsage.reportedUsage ? [{ key: "tokens", label: text("已结算输入 / 输出", "Settled input / output"),
+              value: task.modelUsage.reportedUsage.inputTokens.toLocaleString(locale) + " / "
+                + task.modelUsage.reportedUsage.outputTokens.toLocaleString(locale) + " tokens" }] : [],
+            ...task.modelUsage.limit.unit === "calls" ? [{ key: "charges", label: text("模型费用", "Model charges"),
+              value: text("按企业模型服务商账单核对", "Check the organization's provider invoice") }] : [],
             { key: "reserved", label: text("已预占", "Reserved"), value: renewalQuantity(task.modelUsage.reserved, locale) },
             { key: "pending", label: text("待核占用", "Pending reconciliation"), value: renewalQuantity(task.modelUsage.pending, locale) },
             { key: "remaining", label: text("剩余", "Remaining"), value: renewalQuantity(task.modelUsage.remaining, locale) },

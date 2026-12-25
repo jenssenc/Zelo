@@ -228,6 +228,8 @@ export const CrmRenewalTaskRecordSchema = z.object({
   settlement: z.enum(["unverified", "pending", "settled"]), hasAnalysis: z.boolean().optional(),
   grantState: z.enum(["current", "renewal_required", "unavailable"]).optional(),
   modelUsage: z.object({ limit: modelLimit, consumed: modelLimit, reserved: modelLimit,
+    reportedUsage: z.object({ settledCalls: z.number().int().positive().max(256), inputTokens: z.number().int().nonnegative().safe(),
+      outputTokens: z.number().int().nonnegative().safe() }).strict().optional(),
     pending: modelLimit, remaining: modelLimit, professionalRemaining: modelLimit.optional(),
     reservationsRemaining: z.number().int().min(0).max(256).optional() }).strict().nullable(),
   resourceUsage: resourceUsage.nullable().optional(),

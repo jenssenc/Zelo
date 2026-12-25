@@ -8,6 +8,7 @@ import type { AiTaskTransactionBoundary } from './task-transactions';
 import { consumeAiCollaborationResourceBudget } from './collaboration-resource-budget';
 import { BudgetError } from './runtime/budget/budget.ports';
 import { quantityAtoms, sameUnit } from './runtime/budget/budget-quantity';
+import { readFinalGatewayUsage } from './runtime/task-unresolved-effects';
 
 type Tx = Prisma.TransactionClient;
 export type AiCollaborationModelBudgetInput = {
@@ -93,6 +94,7 @@ async function readOriginalUsage(tx: Tx, root: Root, taskIds: readonly string[],
   ] }, take: maximumReservations + 1 });
   if (reservations.length > maximumReservations) throw unavailable();
   let total = 0n, professionals = 0n, consumed = 0n, reserved = 0n, pending = 0n;
+  const reported = { settledCalls: 0, inputTokens: 0, outputTokens: 0 };
   for (const row of reservations) {
     const run = runs.find(run => run.id === row.runId);
     const invocation = await tx.aiGatewayInvocation.findUnique({ where: { scopeId_callId: { scopeId: row.scopeId, callId: row.callId } } });
@@ -107,23 +109,12 @@ async function readOriginalUsage(tx: Tx, root: Root, taskIds: readonly string[],
       || invocation.priceVersion !== row.priceVersion) throw unavailable();
     let measured: AiUsageQuantityDraft;
     if (row.status === 'released' || row.status === 'settled') {
-      const events = await tx.aiBudgetLedgerEntry.findMany({ where: { reservationId: row.id,
-        kind: { in: ['release', 'settle', 'reconcile'] } }, take: 2 });
-      const event = events[0];
-      if (events.length !== 1 || event.scopeId !== row.scopeId || event.scopeKind !== row.scopeKind
-        || event.tenantId !== row.tenantId) throw unavailable();
-      if (row.status === 'released') {
-        if (event.kind !== 'release' || row.dispatchState !== 'not_dispatched' || row.actualTokens !== null
-          || row.actualCalls !== null || row.actualMoney !== null || event.inputTokens !== null || event.calls !== null
-          || event.moneyAmount !== null || event.moneyCurrency !== null || event.evidenceHash !== null
-          || event.outputTokens !== null) throw unavailable();
-        continue;
-      }
-      if (!['settle','reconcile'].includes(event.kind) || row.dispatchState !== 'completed' || !event.evidenceHash
-        || event.inputTokens !== row.actualTokens || event.calls !== row.actualCalls
-        || (event.moneyAmount?.toString() ?? null) !== (row.actualMoney?.toString() ?? null)
-        || event.moneyCurrency !== row.moneyCurrency
-        || event.outputTokens !== null) throw unavailable();
+      const final = await readFinalGatewayUsage(tx, invocation, 'TENANT', tenantId, row);
+      if (!final || final.status !== row.status) throw unavailable();
+      if (final.status === 'released') continue;
+      reported.settledCalls++;
+      reported.inputTokens += final.inputTokens;
+      reported.outputTokens += final.outputTokens;
       measured = storedQuantity(row, true);
     } else {
       if (row.status !== 'reserved' && row.status !== 'pending_reconciliation'
@@ -140,7 +131,10 @@ async function readOriginalUsage(tx: Tx, root: Root, taskIds: readonly string[],
     else pending += used;
     if (run.taskId !== root.rootTaskId) professionals += used;
   }
-  return { count: reservations.length, usage: { total, professionals, consumed, reserved, pending },
+  // Missing evidence and empty or unrepresentable totals must not display as zero tokens.
+  const reportedUsage = reported.settledCalls && Number.isSafeInteger(reported.inputTokens) && Number.isSafeInteger(reported.outputTokens)
+    ? reported : undefined;
+  return { count: reservations.length, usage: { total, professionals, consumed, reserved, pending }, reportedUsage,
     calls: new Set(reservations.map(row => row.callId)) };
 }
 
@@ -174,6 +168,7 @@ export async function readAiCollaborationModelUsage(tx: Tx, root: Root, taskIds:
   const limit = quantityAtoms(limits.total), professional = limits.professionals && quantityAtoms(limits.professionals);
   // Released reservations still count toward the Gateway's bound on original attempts.
   return { consumed: format(usage.consumed), reserved: format(usage.reserved), pending: format(usage.pending),
+    ...(original.reportedUsage && { reportedUsage: original.reportedUsage }),
     ...(professional !== undefined && { professionalRemaining: format(professional > usage.professionals ? professional - usage.professionals : 0n),
       reservationsRemaining: limits.maximumReservations - original.count }),
     remaining: format(limit > usage.total ? limit - usage.total : 0n), limit: limits.total };
