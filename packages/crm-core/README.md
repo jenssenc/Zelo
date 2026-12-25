@@ -55,6 +55,8 @@ Agent 工具和销售策略由本 Core 提供，宿主通过公开出口组合�
 
 [组合宿主](../crm-ai-adapters/README.md)还可选装 `follow-up@1.0.0`，沿企业策略交办单岗位或多岗位分析。在[原任务](admin/renewal-task-record.tsx)查看各岗位依据和实际调用模型，修改跟进安排并提审，按本人原批准创建一条跟进待办。人工接管和 Agent 执行共用同一业务操作键。持续委托须另行选择客户、触发条件、期限和巡检预算。
 
+已登记计划读取权限的任务可通过 `GET agent/renewals/:taskId/plan` 和 `GET agent/renewals/:taskId/verification` 核对计划和交付条件。两处读取都核当前来源权限与原任务版本。方案、待办收据和模型账分别显示，历史任务保留原收据入口。
+
 带 `renewal` 的手动创建在[原待办事务](src/customer-task-service.ts) 中按版本复核客户、整个获权窗口及所选订单。原操作号和完整输入绑定，失去应答后按原操作读取 CRM 收据。返回助手后可复读同一笔待办及历史。该收据只证明已创建待办。
 
 宿主选装同一固定公共 AI 数据、`createPublicTenantTaskAuthority.bind` 的真实原主体和严格任务事务边界后，调用 [createCrmAiResearchExecutor](src/ai-research-native.ts)，把它交给公共计量工具执行者。适配核已保存 Task/Run/Step、研究场景版本、原 action/input/policy、期限和 fencing，并在释放前再次核定；未派发或 unknown 的步骤不能借此执行。适配不创建任务、保存批准、调用模型、写业务或恢复 unknown，默认单/双 CRM 宿主尚未装配完整 Agent。

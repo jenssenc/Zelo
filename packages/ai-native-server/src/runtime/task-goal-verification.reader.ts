@@ -13,7 +13,7 @@ import { aiTaskOriginalGoalPlan, aiTaskOriginalGoalSpec, isAiTaskPlanObservation
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from '../task-errors';
 import type { TaskPersistenceRepository } from './task-persistence.repository';
-import { AiTaskResultRepository, type AiTaskResultProjection } from './runner/ai-task-result.repository';
+import { AiTaskResultRepository, type AiTaskResultProjection, type AiTaskResultSourceAuthority } from './runner/ai-task-result.repository';
 
 type Criterion = AiGoalSpecDraft['completionCriteria'][number];
 type Tasks = Pick<TaskPersistenceRepository, 'resolveAccess'>;
@@ -73,9 +73,10 @@ export class TaskGoalVerificationReader {
   private readonly results: AiTaskResultRepository;
   constructor(db: TaskGoalVerificationDatabase, private readonly tasks: Tasks,
     private readonly readPlans: (query: AiTaskGoalVerificationReadDraft) => Promise<AiTaskPlanObservationDraft>,
-    sources: readonly TaskGoalEvidenceSource[], private readonly clock: () => Date = () => new Date()) {
+    sources: readonly TaskGoalEvidenceSource[], private readonly clock: () => Date = () => new Date(),
+    resultSources?: AiTaskResultSourceAuthority) {
     if (typeof readPlans !== 'function' || !Array.isArray(sources)) throw unavailable();
-    this.results = new AiTaskResultRepository(db, tasks, clock);
+    this.results = new AiTaskResultRepository(db, tasks, clock, resultSources);
     for (const source of sources) {
       const parsed = selectorSchema.safeParse(source?.selector), tool = source?.tool === undefined ? undefined : toolSchema.safeParse(source.tool);
       if (!parsed.success || (tool && !tool.success) || typeof source?.read !== 'function') throw unavailable();

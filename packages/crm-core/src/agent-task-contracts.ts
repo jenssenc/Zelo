@@ -1,6 +1,8 @@
 /** CRM 研究与续租任务合同。交办登记、人工决定和已核实的 CRM 业务收据分别投影。 */
 import { z } from "zod";
 import { AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
+import { isAiTaskPlanObservation, type AiTaskPlanObservationDraft } from "@rental-os/platform-contracts/ai-task-plan";
+import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from "@rental-os/platform-contracts/ai-goal-verification";
 import { isAiGatewayModelObservation, type AiGatewayModelObservationDraft } from "@rental-os/platform-contracts/ai-gateway";
 import { AI_COLLABORATION_ROLES } from "@rental-os/platform-contracts/ai-collaboration";
 import { CreateCrmCustomerTaskSchema, CrmCustomerTaskReceiptSchema } from "./customer-task-contracts";
@@ -30,6 +32,15 @@ export type CrmAgentResearchTaskLink = z.infer<typeof CrmAgentResearchTaskLinkSc
 
 /** 原工作台只返回本人任务、计划角色和已核对的最小收据。正文需单独核对全部来源。 */
 export const CRM_RENEWAL_SCENE = Object.freeze({ code: "crm-customer-renewal", version: "1" });
+export const CrmRenewalPlanSchema = z.custom<AiTaskPlanObservationDraft>(value => {
+  const task = (value as AiTaskPlanObservationDraft | undefined)?.task;
+  return task?.sceneCode === CRM_RENEWAL_SCENE.code && task.sceneVersion === CRM_RENEWAL_SCENE.version
+    && CrmIdSchema.safeParse(task.taskId).success && isAiTaskPlanObservation(value, task.taskId);
+});
+export const CrmRenewalVerificationSchema = z.custom<AiTaskGoalVerificationDraft>(value => {
+  const plans = (value as AiTaskGoalVerificationDraft | undefined)?.plans;
+  return plans !== undefined && CrmRenewalPlanSchema.safeParse(plans).success && isAiTaskGoalVerification(value, plans.task.taskId);
+});
 const taskStatus = z.enum(AI_TASK_STATUSES_DRAFT);
 const timestamp = z.string().datetime({ precision: 3 });
 const payloadHash = z.string().regex(/^[a-f0-9]{64}$(?![\s\S])/);
@@ -163,6 +174,7 @@ export const CrmRenewalApprovalReviewSchema = proposal.extend({ taskId: CrmIdSch
   expiresAt: timestamp, checkedAt: timestamp, visibleUntil: timestamp });
 export const CrmRenewalTaskRecordSchema = z.object({
   taskId: CrmIdSchema, revision: CrmRevisionSchema, status: taskStatus, updatedAt: timestamp,
+  planCursor: z.string().regex(/^(0|[1-9][0-9]{0,19})$/).optional(),
   role: z.enum(AI_COLLABORATION_ROLES), mode: z.enum(["single", "multi"]), planRevision: z.number().int().min(0).max(8),
   expiresAt: timestamp, collaborationRevision: CrmRevisionSchema, cancellationRequested: z.boolean(),
   settlement: z.enum(["unverified", "pending", "settled"]), hasAnalysis: z.boolean().optional(),

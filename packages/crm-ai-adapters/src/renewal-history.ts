@@ -29,6 +29,7 @@ import { createCrmRenewalInputParticipant } from './renewal-inputs';
 import { createCrmRenewalFollowup } from './renewal-followup';
 import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } from './renewal-assignment';
 import { advanceRenewal, childReference } from './renewal-progress';
+import { checkRenewalPlan, renewalGoalEvidence } from './renewal-goal';
 import { createRenewalPolicy } from './renewal-policy';
 import { createRenewalMandates } from './renewal-mandates';
 import type { RenewalWatchHost } from './renewal-watch';
@@ -66,12 +67,13 @@ const proposals = createAiProposalBinding({ admits(action) {
 
 /** 原审批的定位来自负责人 Step。只在决定、消费及 Core 原收据三方一致时展示业务完成。 */
 async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId: string,
-  tasks: ReturnType<typeof createCrmRenewalTaskParticipant<Tx>>, now: Date) {
+  tasks: ReturnType<typeof createCrmRenewalTaskParticipant<Tx>>, now: Date, expected?: { runId: string; stepId: string }) {
   const key = { scopeId, taskId };
   const actions = [renewalActionId({ tenantId: principal.tenantId, collaborationId: taskId }), CRM_RENEWAL_AI_ACTION_ID];
   const steps = await tx.aiStep.findMany({ where: { ...key, OR: [{ toolCode: tool.code }, { actionId: { in: actions } }] },
-    select: { actionId: true, toolCode: true, toolVersion: true, requestFingerprint: true, effect: true, status: true }, take: 2 });
+    select: { id: true, runId: true, actionId: true, toolCode: true, toolVersion: true, requestFingerprint: true, effect: true, status: true }, take: 2 });
   const waiting = { state: 'unconfirmed' } as const, unknown = { state: 'unknown' } as const;
+  if (expected && (steps[0]?.id !== expected.stepId || steps[0].runId !== expected.runId)) throw conflict();
   if (!steps.length) return { approval: null, business: waiting };
   const [step] = steps;
   if (steps.length !== 1 || !actions.includes(step.actionId) || step.toolCode !== tool.code || step.toolVersion !== tool.version) throw conflict();
@@ -113,7 +115,7 @@ async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId:
   const { receipt } = original;
   if (receipt.taskId !== consumption.resultRef || receipt.operationId !== operationId || receipt.customerId !== customerId
     || receipt.revision !== 1 || receipt.action !== 'created') throw conflict();
-  return { approval, business: { state: 'recorded' as const, receipt } };
+  return { approval, business: { state: 'recorded' as const, receipt: { ...receipt, action: receipt.action } } };
 }
 
 export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> {
@@ -155,7 +157,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
   // 本人交办仅能登记同一输入的根任务。审阅和停止分别绑定到选中的原任务。
   const taskAuthority = (permission?: Permission) => createPublicTenantTaskAuthority({ db, clock, auth: input.auth, principals: crm.principals,
     assertDataAvailable: input.assertDataAvailable, creationPermission: 'crm:agent:run',
-    entryPermission: operation => ['read_metadata', 'read_step_terminal'].includes(operation) ? 'crm:agent:read'
+    entryPermission: operation => ['read_metadata', 'read_events', 'read_step_terminal'].includes(operation) ? 'crm:agent:read'
       : permission?.kind === 'progress' && operation === 'release_run' ? 'crm:agent:read'
       : permission?.kind === 'progress' && operation === 'claim_run' ? 'crm:agent:run'
       : permission && (operation === 'transition_task' || permission.kind === 'review' && operation === 'claim_run') ? 'crm:agent:run' : undefined,
@@ -205,7 +207,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       if (write) {
         if (!permission || !context.access.permissions.includes('crm:agent:run')
           || permission.kind !== 'progress' && (!tx || permission.kind !== 'assign' && taskId !== permission.taskId)) throw denied();
-      } else if (!['read_metadata', 'read_step_terminal'].includes(operation)
+      } else if (!['read_metadata', 'read_events', 'read_step_terminal'].includes(operation)
         && !(permission?.kind === 'progress' && operation === 'release_run')) throw denied();
       const access = aiTaskAccessFromContext(context, taskId, clock());
       // 驳回和停止在同一事务内完成。只允许核准该成员刚驳回的原版本进入取消结算。
@@ -287,6 +289,32 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       },
     } });
   }
+  function originalPlan(bound: Bound, principal: Principal, taskId: string) {
+    const { sources } = coordinator(bound, principal, taskId);
+    const checks = renewalGoalEvidence(step => db.$transaction(async tx => {
+      const context = await bound.readActionOn(tx, taskId, 'read_step_terminal');
+      const { where } = aiTaskAccessFromContext(context, taskId, clock());
+      const task = await tx.aiTask.findFirst({ where, select: { scopeId: true } });
+      if (!task) throw denied();
+      const effect = await readEffect(tx, principal, taskId, task.scopeId, tasks, clock(), step);
+      await bound.readActionOn(tx, taskId, 'read_step_terminal');
+      return effect;
+    }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
+    const reader = createPublicTaskObservation({ db: bodyDatabase, planDb: bodyDatabase, clock,
+      actions: bound.actions, list: bound.identities.resolve, resultKind: code => code === tool.code ? 'confirmation' : undefined,
+      verification: { db: bodyDatabase, sources: checks, resultSources: sources.resultSources } });
+    async function assertCurrent(plans: Awaited<ReturnType<typeof reader.plans>>) {
+      await db.$transaction(async tx => {
+        const original = await assignments.originalOn(tx, bound, taskId);
+        checkRenewalPlan(plans, original);
+        const row = await tx.aiTask.findFirst({ where: { id: taskId, scopeId: original.root.scopeId,
+          revision: plans.task.revision, eventCursor: BigInt(plans.task.cursor) }, select: { id: true } });
+        if (!row) throw conflict();
+      }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 });
+      await bound.actions.resolve(taskId, 'read_events');
+    }
+    return { reader, assertCurrent };
+  }
   const service: Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> = {
     ...createRenewalPolicy({ db, crm, clock, authority: taskAuthority(), assertDataAvailable: input.assertDataAvailable,
       entitlementOn: assignments.entitlementOn }),
@@ -327,6 +355,22 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           if (business.state !== 'recorded') return null;
           return { operationId: business.receipt.operationId, taskId: business.receipt.taskId };
         } }, taskId, command), { kind: 'progress', taskId });
+    },
+    plan(request, principal, taskId) {
+      return withMember(request, principal, async bound => {
+        const { reader, assertCurrent } = originalPlan(bound, principal, taskId);
+        const plans = await reader.plans({ taskId });
+        await assertCurrent(plans);
+        return plans;
+      });
+    },
+    verification(request, principal, taskId) {
+      return withMember(request, principal, async bound => {
+        const { reader, assertCurrent } = originalPlan(bound, principal, taskId);
+        const report = await reader.verification({ taskId });
+        await assertCurrent(report.plans);
+        return report;
+      });
     },
     result(request, principal, taskId) {
       return withMember(request, principal, authority => db.$transaction(async tx => {
@@ -463,12 +507,14 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         async function metadata(id: string, terminal = false) {
           const context = await bound.readActionOn(tx, id, terminal ? 'read_step_terminal' : 'read_metadata');
           const { where } = aiTaskAccessFromContext(context, id, clock());
+          const operation = terminal ? 'read_step_terminal' : 'read_metadata';
           const row = await tx.aiTask.findFirst({ where: { ...where, sceneCode: scene.code, sceneVersion: scene.version },
-            select: { id: true, scopeId: true, revision: true, status: true, updatedAt: true, cancelRequestedAt: true,
-              creationKey: true, inputHash: true, actionPolicies: { where: { operation: terminal ? 'read_step_terminal' : 'read_metadata' },
-                select: { expiresAt: true } } } });
-          if (!row || row.id !== id || row.actionPolicies.length !== 1) throw denied();
-          deadlines.push(row.actionPolicies[0].expiresAt.getTime());
+            select: { id: true, scopeId: true, revision: true, eventCursor: true, status: true, updatedAt: true, cancelRequestedAt: true,
+              creationKey: true, inputHash: true, actionPolicies: { where: { operation: { in: [operation, 'read_events'] } },
+                select: { operation: true, expiresAt: true } } } });
+          const policy = row?.actionPolicies.find(item => item.operation === operation);
+          if (!row || row.id !== id || !policy) throw denied();
+          deadlines.push(policy.expiresAt.getTime());
           return row;
         }
         const task = await metadata(taskId), { scopeId } = task;
@@ -521,8 +567,10 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           const operationId = renewalOperationId({ tenantId: principal.tenantId, ownerId: principal.subjectId,
             collaborationId: rootId, customerId: saved.resourceId });
           const original = await tasks.receiptOn(tx, principal, saved.resourceId, operationId);
-          effect.business = original.status === 'recorded' && original.receipt.action === 'created' && hash(original.receipt) === saved.stateHash
-            ? { state: 'recorded', receipt: original.receipt } : { state: 'unknown' };
+          effect.business = original.status === 'recorded' && original.receipt.action === 'created'
+            && original.receipt.operationId === operationId && original.receipt.customerId === saved.resourceId
+            && original.receipt.revision === 1 && hash(original.receipt) === saved.stateHash
+            ? { state: 'recorded', receipt: { ...original.receipt, action: original.receipt.action } } : { state: 'unknown' };
         }
         let settlement: CrmRenewalTaskRecord['settlement'] = 'unverified';
         if (taskId === rootId && ['SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'FAILED', 'CANCELLED'].includes(rootTask.status)) {
@@ -537,10 +585,13 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         const modelUsage = taskId === rootId ? await readAiCollaborationModelUsage(tx, root, [...tasksToVerify],
           principal.tenantId, readAiCollaborationOriginalPolicy(root).model) : null;
         if (!modelUsage && settlement === 'settled') settlement = 'pending';
+        // 旧交办没有登记事件读取政策。保留原收据入口，禁止补造计划读权。
+        const events = taskId === rootId && task.actionPolicies.find(item => item.operation === 'read_events');
         await bound.readActionOn(tx, taskId, 'read_step_terminal');
         const checkedAt = clock(), visibleUntil = new Date(Math.min(...deadlines));
         if (visibleUntil <= checkedAt) throw denied();
         return CrmRenewalTaskRecordSchema.parse({ taskId, role, revision: task.revision, status: task.status.toLowerCase(),
+          ...(events && events.expiresAt >= visibleUntil && { planCursor: task.eventCursor.toString() }),
           updatedAt: task.updatedAt.toISOString(), expiresAt: root.expiresAt.toISOString(), mode: root.mode, planRevision: root.planRevision,
           collaborationRevision: root.revision, cancellationRequested: Boolean(task.cancelRequestedAt || root.cancelRequestedAt), participants, ...effect,
           control, settlement, modelUsage, hasAnalysis, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });

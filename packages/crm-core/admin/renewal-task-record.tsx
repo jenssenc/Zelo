@@ -1,11 +1,14 @@
 /** 销售助手原任务。页面仅用登记位置重新核权，不能借任务成功或审批状态推断已创建待办。 */
-import { useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER } from "@rental-os/platform-contracts/ai-task-plan";
+import { AI_TEXT_MODEL_STEP_CODE } from "@rental-os/platform-contracts/ai-task";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { useQuery } from "@tanstack/react-query";
 import { CRM_CORE_ID, CrmIdSchema, CrmRenewalTaskRecordSchema, CrmRenewalApprovalReviewSchema, CrmRenewalBasisSchema,
+  CRM_RENEWAL_SCENE, CRM_FOLLOWUP_TOOL, CrmRenewalPlanSchema, CrmRenewalVerificationSchema,
   CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema,
   CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
-import { CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
+import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
@@ -205,6 +208,27 @@ function OriginalBasis({ task, current, progress }: { task: CrmRenewalTaskRecord
   </>;
 }
 
+function OriginalPlan({ task, current, refresh }: { task: CrmRenewalTaskRecord; current(): boolean; refresh(): Promise<unknown> }) {
+  const { request, queryKey } = useCoreRequest();
+  const source = useMemo<AgentTaskPlanSource>(() => ({
+    async plans(id, signal) {
+      return CrmRenewalPlanSchema.parse(await request("/agent/renewals/" + encodeURIComponent(id) + "/plan", { signal }));
+    },
+    async verification(id, signal) {
+      return CrmRenewalVerificationSchema.parse(await request("/agent/renewals/" + encodeURIComponent(id) + "/verification", { signal }));
+    },
+  }), [request]);
+  if (task.planCursor === undefined) return null;
+  return <AgentTaskPlan taskId={task.taskId} source={source} current={current}
+    identity={JSON.stringify([...queryKey, task.taskId, task.collaborationRevision, task.control.revision])}
+    taskBasis={{ taskId: task.taskId, revision: task.revision, cursor: task.planCursor, status: task.status,
+      sceneCode: CRM_RENEWAL_SCENE.code, sceneVersion: CRM_RENEWAL_SCENE.version }}
+    artifactRenderer={AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER}
+    toolLabels={{ [AI_TEXT_MODEL_STEP_CODE]: ["续租分析", "Renewal analysis"],
+      [CRM_FOLLOWUP_TOOL.code]: ["本人跟进待办", "My follow-up task"] }}
+    onAccessDenied={() => { if (current()) void refresh().catch(() => { /* 原任务读口显示当前权限状态。 */ }); }} />;
+}
+
 export function renewalTaskPages(): CoreAdminContribution<ComponentType>["pages"] {
   const permissions = [{ resource: "agent", action: "read" }];
   return [
@@ -328,6 +352,7 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
           { key: "mode", label: text("办理方式", "Mode"), value: task.mode === "multi" ? text("多助手协作", "Multiple assistants") : text("单助手", "Single assistant") },
         ]} />
         {task.role === "coordinator" && <OriginalBasis task={task} current={available} progress={progress} />}
+        {!readOnly && task.role === "coordinator" && <OriginalPlan task={task} current={available} refresh={refresh} />}
         {task.role === "coordinator" && <ListSection title={text("协作模型预算", "Model budget")}>
           {task.modelUsage ? <RecordFacts items={[
             { key: "limit", label: text("上限", "Limit"), value: renewalQuantity(task.modelUsage.limit, locale) },

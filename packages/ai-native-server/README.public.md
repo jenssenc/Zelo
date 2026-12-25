@@ -94,6 +94,8 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 
 ## Core 目标结果核验
 
+受限来源场景通过 `verification.resultSources` 传入原成果仓储使用的 `AiTaskResultSourceAuthority`，在同库复核原始依赖和当前权限。缺少必需的参加者时，对应模型成果不可核实。
+
 `task-observation` 的 `TaskGoalVerificationReader` 将目标条件、原计划、Step／Artifact 绑定和交付前复权统一在公共层。Core 通过 `TaskGoalEvidenceSource` 登记准确的 Core／能力版本／条件／证据规则／来源及工具版本，提供原业务读取和当前源 ACL。重复、缺件或未登记的来源不能核实，升级须保留历史版本读取规则，不从模型文字或页面状态推断成功。
 
 `createPublicTaskObservation({ ..., planDb, verification: { db, sources } })` 要求数据库引用完全相同；`verification({ taskId }, signal)` 使用原计划和当前权限。需要原目标正文投影的 Core 可直接创建 reader，计划端口仍必须读取同一原库及受权原输入。来源返回值复用正式合同逐条件校验；已核实来源在交付前复读，临时失败仅撤下对应证明，权限拒绝、Task／计划或证据内容变化撤回整份结果。整次读取限制5秒，取消后停止后续读取；没有模型调用、任务转换、重派、批准或金融账结清。

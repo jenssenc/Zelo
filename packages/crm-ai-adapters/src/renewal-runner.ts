@@ -24,6 +24,7 @@ import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE, CrmIdSchema, type CrmRenewalProgress } from '@rental-os/crm-core/contracts';
 import { CRM_RENEWAL_REGISTRATION_REF, CRM_RENEWAL_AI_TOOL, CrmRenewalAiActionSchema } from './renewal-task';
+import { renewalGoal } from './renewal-goal';
 import type { createCrmRenewalFollowup } from './renewal-followup';
 import type { CrmRenewalSourceManifest } from './renewal-inputs';
 import type { createRenewalAssignments } from './renewal-assignment';
@@ -37,7 +38,7 @@ export type RenewalRunHost = { db: PrismaClient; transactions: AiTaskTransaction
   collaboration: Collaboration; followup: ReturnType<typeof createCrmRenewalFollowup>;
   secrets: Parameters<typeof createPublicTenantInvocationConfiguration>[0]['secrets']; capacity: GatewayCapacityPort;
   clock(): Date; original: Original; node: AiCollaborationPlanNode; manifest: CrmRenewalSourceManifest;
-  parents: readonly { role: string; text: string }[]; taskId: string; runId: string;
+  parents: readonly { role: string; text: string }[]; taskId: string; runId: string; inputRef: string;
   receiptOn(tx: Tx, taskId: string, scopeId: string): Promise<{ operationId: string; taskId: string } | null> };
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
@@ -98,6 +99,12 @@ export function createRenewalRun(host: RenewalRunHost) {
       maxOutputBytes: resources.output_bytes }),
     bindingHash: hash({ taskId, runId, steps, policy: root.policyHash, input: hash(manifest), subject: taskModelIdentity(original.context) }) };
   if (steps.length > resources.steps || !role.enabled) throw unavailable();
+  const goal = renewalGoal(host, selected);
+  const goalHash = hash(goal.plan);
+  // 旧 Run 按原有封存摘要继续核验。已发布目标的 Run 必须逐次匹配本次复读的原依据。
+  function verifyGoal(plan: Pick<AiTaskRunnerPlan, 'goalPlan'>) {
+    if (!plan.goalPlan || hash(plan.goalPlan) !== goalHash) throw denied();
+  }
   const current = async (id: string, write: boolean, tx?: Tx) => {
     if (id !== taskId) throw denied();
     const operation = write ? 'transition_task' : 'read_step_terminal';
@@ -106,13 +113,16 @@ export function createRenewalRun(host: RenewalRunHost) {
     return context;
   };
   async function proof(plan: AiTaskRunnerPlan | AiTaskPreparationDefinition, lease: AiTaskRunnerLease, tx?: Tx) {
+    if (plan.goalPlan) verifyGoal(plan);
     if (lease.runId !== runId || lease.taskId !== taskId || plan.taskId !== taskId || plan.runId !== runId
       || hash(plan.steps) !== hash(steps) || hash(plan.limits) !== hash(selected.limits)
       || 'bindingHash' in plan && plan.bindingHash !== selected.bindingHash || root.expiresAt <= clock()) throw denied();
     await current(taskId, true, tx);
     return { authorityHash: selected.bindingHash, policyVersion: 'renewal:' + root.policyRevision, expiresAt: root.expiresAt.toISOString() };
   }
-  const planAuthority = { authorize: proof, authorizePreparation: proof };
+  const planAuthority = { authorize: proof, authorizePreparation: proof,
+    async prepareGoalPlan() { return goal.plan; },
+    async authorizeGoalPlan(plan: Readonly<AiTaskRunnerPlan>) { verifyGoal(plan); } };
   const admitsTool = (code: string, version: string) => steps.some(step => step.toolCode === code && step.toolVersion === version);
   async function registration(command: AiStepRegistrationCommand, write: boolean, tx?: Tx) {
     const context = await current(command.taskId, write, tx), reader = tx ?? db;
@@ -123,6 +133,7 @@ export function createRenewalRun(host: RenewalRunHost) {
     if (!step || command.lease.runId !== runId || !saved || !plan.success || saved.planHash !== hash(plan.data)
       || saved.authorityHash !== selected.bindingHash || hash(plan.data.steps) !== hash(steps) || plan.data.taskId !== taskId
       || plan.data.runId !== runId || hash(plan.data.limits) !== hash(selected.limits)) throw denied();
+    if (plan.data.goalPlan) verifyGoal(plan.data);
     const row = await reader.aiTaskActionInput.findUnique({ where: { scopeId_taskId_runId_registrationRef: {
       ...key, registrationRef: step.registrationRef } } });
     if (!row || row.toolCode !== step.toolCode || row.toolVersion !== step.toolVersion || row.expiresAt > root.expiresAt
@@ -289,6 +300,7 @@ export function createRenewalRun(host: RenewalRunHost) {
         const { bindingHash: _, ...plan } = selected;
         await measured.plans.savePlan({ ...plan, taskRevision: held.taskRevision }, held.lease, async (tx, scope) => {
           if (scope !== scopeId || held.signal?.aborted) throw denied();
+          await goal.verifyPublicationOn(tx);
           await followup.sources.publishOn(tx, { scopeId, taskId, runId, registrationRef: analysis.registrationRef,
             fingerprint, policyRevision: root.policyRevision, expiresAt: root.expiresAt,
             payload: { mode: 'invoke', intent, configuration: config, priceVersion, routingHash: gatewayRoutingBinding(route),

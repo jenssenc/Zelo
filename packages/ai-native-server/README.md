@@ -187,6 +187,7 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 - 公共层固定原计划的当前有效节点和 Step；分析成果须通过原结果仓储核 Artifact、内容摘要和完整计量，Core 再核源材料及 ACL。原输入交付由 Core 读取准确请求／回答收据，正式业务提交由原 Core 收据证明，不能拿 Step 成功替代。输入资料是脱离内部快照的只读消费材料，不赋予读取或执行权限。
 - 首读及交付前复读已核实来源；临时读取失败或不合法证据仅撤下对应条件，其他独立条件仍可见。当前主体／范围拒绝、Task／计划修订变化或同一证据内容变化撤回整份观察。复读转为不可用、待核或过期时同步降低该项状态；只有全部已声明条件可核实才标记 `satisfied`。复读不是重试执行，整条读取沿原5秒等待与取消边界，来源须响应传入的 `signal`。
 - 公共工厂 `createPublicTaskObservation` 可显式传 `verification: { db, sources }`，同时提供 `planDb`；三个数据库引用必须是同一选定实例。其 `verification({ taskId }, signal)` 复用当前读权和原计划读取。需要投影原人类目标的 Core 可直接创建 reader，`readPlans` 仍须消费同一原数据库、原输入和当前权限。该接点不自动新增 HTTP、Guard、菜单或业务写入。
+- 受限来源场景通过 `verification.resultSources` 传入原成果仓储的来源复核参加者。销售助手核验模型交付前须在同库复读原客户、订单、知识权限和各岗位来源。缺少参加者时对应成果不可核实。
 
 当前证据合同覆盖分析成果、原输入草稿和原 Core 提交；`external_terminal` 尚无终态证据合同，保持不可核实。核验不更改 Task 状态、不结算金融账、不调用模型，也不表示任意 Core 已完成实际接入。原 HTTP 响应 schema 不变，新增单条件校验复用[公共目标核验合同](../platform-contracts/src/ai-goal-verification.ts)。
 

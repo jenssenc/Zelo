@@ -134,6 +134,7 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     if (!run || extra || run.sequence !== 1 || run.actorKind !== 'USER' || run.actorId !== ownerId) throw conflict();
     if (node.nodeId !== lead && run.status === 'SUCCEEDED') return;
     const runtime = createRenewalRun({ ...host, collaboration, followup, original, node, manifest,
+      inputRef: node.nodeId === lead ? original.inputRef : childReference(taskId, node.nodeId),
       parents: node.nodeId === lead ? parents : [], taskId: id, runId: run.id });
     if (command.action === 'propose') {
       await runtime.propose(command);

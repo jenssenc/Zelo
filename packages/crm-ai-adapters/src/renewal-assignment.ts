@@ -35,7 +35,7 @@ const contractVersion = 'crm-renewal-assignment-v1';
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const rejected = () => new CrmError('assignment_rejected', '原交办依据已变化，请重新核对范围与预算');
-const reads = ['read_metadata', 'read_step_terminal', 'release_run', 'claim_recovery_run'];
+const reads = ['read_metadata', 'read_events', 'read_step_terminal', 'release_run', 'claim_recovery_run'];
 const work = ['claim_run', 'transition_task'];
 export async function registerRenewalActions(tx: Tx, scopeId: string, taskId: string, deadline: Date, readUntil: Date) {
   const operations = [...reads, ...work];
@@ -172,7 +172,8 @@ export function createRenewalAssignments(input: {
         operationId: renewalOperationId({ tenantId, ownerId, collaborationId: taskId, customerId: command.customerId }),
         customerName: original.objects.target.fields.name, limits: projectLimits(payload, limits, policyRevision, inputHash, now),
         visibleUntil: visibleUntil.toISOString() });
-      return { basis, original, root, principal, context, limits, inputRef, entitlementRevision: payload.entitlementRevision };
+      return { basis, original, root, principal, context, limits, inputRef, inputRevision: task.inputRevision,
+        entitlementRevision: payload.entitlementRevision };
   }
   async function basisOn(tx: Tx, authority: Authority, taskId: string, resume = false) {
     return (await originalOn(tx, authority, taskId, resume)).basis;

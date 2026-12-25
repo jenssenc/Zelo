@@ -11,7 +11,7 @@ import { AI_TASK_PLAN_OBSERVATION_LIMITS, AI_TASK_PLAN_OBSERVATION_VERSION, isAi
 import { AiTaskListRepository, type AiTaskListAuthority } from './runtime/ai-task-list.repository';
 import { TaskEventReader, type TaskEventDatabase, type TaskResultKind } from './runtime/task-event-reader';
 import { aiTaskAccessFromContext } from './runtime/task-owner-access';
-import type { AiTaskRepositoryAuthority } from './task-persistence';
+import type { AiTaskRepositoryAuthority, AiTaskResultSourceAuthority } from './task-persistence';
 import type { TaskPersistenceRepository } from './runtime/task-persistence.repository';
 import { aiTaskRunPlanSchema } from './runtime/runner/task-run-plan.repository';
 import { aiStepActionId } from './runtime/task-step-registration.repository';
@@ -162,7 +162,9 @@ export function createPublicTaskObservation(input: { db: TaskEventDatabase;
   /** Same selected database, explicitly supplied; never an alternate store. */
   planDb?: TaskPlanObservationDatabase;
   /** Exact server-owned Core readers. This adds no HTTP route or execution permission. */
-  verification?: { db: TaskGoalVerificationDatabase; sources: readonly TaskGoalEvidenceSource[] } }) {
+  verification?: { db: TaskGoalVerificationDatabase; sources: readonly TaskGoalEvidenceSource[];
+    /** Recheck restricted inputs before the original artifact can serve as evidence. */
+    resultSources?: AiTaskResultSourceAuthority } }) {
   const { db, actions, list, resultKind } = input, clock = input.clock ?? (() => new Date());
   if (typeof actions?.resolve !== 'function' || typeof list !== 'function' || typeof resultKind !== 'function')
     throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
@@ -177,7 +179,7 @@ export function createPublicTaskObservation(input: { db: TaskEventDatabase;
   const plans = input.planDb ? new TaskPlanObservationReader(input.planDb, access, clock) : undefined;
   if (input.verification && (!plans || !Object.is(input.verification.db, db))) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
   const verification = input.verification && plans ? new TaskGoalVerificationReader(input.verification.db, access,
-    query => plans.read(query), input.verification.sources, clock) : undefined;
+    query => plans.read(query), input.verification.sources, clock, input.verification.resultSources) : undefined;
   return Object.freeze({ list: rows.readPage.bind(rows), snapshot: (query: unknown) => read.readSnapshot(query, true), events: read.readPage.bind(read),
     plans: (query: AiTaskPlanReadDraft) => {
       if (!plans) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');

@@ -250,6 +250,14 @@ export function createCrmRenewalInputParticipant(input: {
     if (request.sceneCode !== 'crm-customer-renewal' || request.sceneVersion !== '1'
       || request.actorKind !== 'USER' || request.audience !== 'OPERATOR') throw denied();
     const result = request.result;
+    if (result.status === 'succeeded') {
+      const original = await modelResult(native, request.scopeId, request.taskId, result.resultId);
+      if (original.manifest.ownerId !== request.actorId || original.contentHash !== result.contentHash
+        || original.actualModel.state !== 'observed' || original.actualModel.runId !== result.runId
+        || original.actualModel.stepId !== result.stepId) throw denied();
+      await validate(native, request.taskId, original.manifest, 'read');
+      return;
+    }
     const step = await reader(native).aiStep.findFirst({ where: { scopeId: request.scopeId, taskId: request.taskId, id: result.stepId } });
     if (!step || !step.inputRef || step.scopeId !== request.scopeId || step.taskId !== request.taskId || step.runId !== result.runId
       || step.resultRef !== result.resultId || step.actionId !== result.actionId) throw denied();
