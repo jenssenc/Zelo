@@ -93,7 +93,7 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
   const round = value?.events.filter(event => event.kind === "requested" || event.kind === "supplement_requested").length;
   const reminders = value?.reminders ?? [];
   const previousReminders = reminders.filter(entry => entry.caseRevision === value?.record.revision).length;
-  const work = useReplyEditor(desk, operation, context);
+  const work = useReplyEditor(desk, value, operation, context);
   function openReference(reference: ReportReference, label: string) {
     // 获准核对期间身份的监管岗仍可能没有财务明细权。
     if (reference.kind === "period" && !can("settlements:read") && !can("reporting:period")) return "未获期间明细权限";

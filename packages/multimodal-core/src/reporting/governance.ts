@@ -8,6 +8,7 @@ import { ConfirmPerformanceReview, OpenSupervisionCase, PerformancePolicyPage, P
   SupervisionCaseQuery, SupervisionDetailQuery, sameReportReference, ReportSourceDetail, type SupervisionFilters, type SupervisionListItem, type SupervisionSchedule,
   type ReportingPermission, type ReportingReferenceDetail, type ReportingResult, type ReportReference, type SupervisionCase } from "./contracts";
 import type { ReportingContext, ReportingSources, ReportingStore, SupervisionStepIndex } from "./ports";
+import type { ReferencePurpose } from "./references";
 import type { SupervisionTerms } from "./supervision-submissions/contracts";
 import type { ReportingReceiptSchema } from "./receipts";
 import { reportingConflict } from "./rules";
@@ -22,7 +23,7 @@ export interface ReportingWorkflow {
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: ReportingPermission, action: string, input: Input,
     work: (context: ReportingContext) => Promise<ReportingResult>): Promise<z.infer<typeof ReportingReceiptSchema>>;
   stamp(context: ReportingContext, previous?: Pick<SupervisionCase, "id" | "revision" | "createdBy" | "createdAt">): Pick<SupervisionCase, "id" | "revision" | "tenantId" | "enterpriseId" | "createdBy" | "createdAt" | "updatedBy" | "updatedAt">;
-  reference(context: ReportingContext, reference: ReportReference, purpose?: "supervision_case"): Promise<z.infer<typeof ReportingReferenceDetail>>;
+  reference(context: ReportingContext, reference: ReportReference, purpose?: ReferencePurpose): Promise<z.infer<typeof ReportingReferenceDetail>>;
   sources: Partial<ReportingSources>;
 }
 // 同一次查询的所有批次共用同一时点。只在企业待答复阶段判逾期，补充说明沿用原签发期限。
@@ -266,7 +267,7 @@ export class ReportingSupervisionService {
         return { kind: "supervision_reply_work", value };
       }
       if (!current) throw new MultimodalError("state_conflict", "请先认领本轮说明");
-      const work = await originalReplyWork(this.workflow, context, current);
+      const work = await originalReplyWork(this.workflow, context, current, command.action === "submit" ? "supervision_reply" : "detail");
       if (command.action === "submit") {
         const draft = work.draft;
         if (!draft?.text || !draft.evidence || !draft.disclosure) throw new MultimodalError("state_conflict", "提交前请保存企业说明、事实依据和披露范围");
@@ -277,7 +278,7 @@ export class ReportingSupervisionService {
       }
       const next = { ...work, ...this.workflow.stamp(context, work), action: command.action };
       if (command.action === "save") {
-        await checkReplyMaterial(this.workflow, context, command.draft);
+        await checkReplyMaterial(this.workflow, context, command.draft, "supervision_reply");
         next.draft = command.draft;
       } else {
         const member = members.find(item => item.userId === command.userId);
@@ -295,7 +296,7 @@ export class ReportingSupervisionService {
     return this.workflow.change(principal, enterpriseId, "reporting:supervision-reply", `supervision-reply:${id}`, parsed, async context => {
       const { record, current } = await this.pending(context, id, parsed.expectedRevision);
       if (current) reportingConflict("本轮说明已认领，请由当前经办人审核原草稿后提交");
-      await checkReplyMaterial(this.workflow, context, parsed);
+      await checkReplyMaterial(this.workflow, context, parsed, "supervision_reply");
       return this.deliver(context, record, parsed);
     });
   }

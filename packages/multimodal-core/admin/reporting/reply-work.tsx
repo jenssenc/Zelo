@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { Alert, Button, Form, Input, Select, useCoreForm, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FileUpload, FormSection, RecordFacts, type FileUploadItem } from "@rental-os/platform-admin/ui";
-import { ChangeSupervisionReply, externalReplyText, ReportAttachment, ReportReference, SupervisionReplyDesk, SupervisionReplyDraft } from "../../src/reporting/contracts";
+import { ChangeSupervisionReply, externalReplyText, ReportAttachment, ReportReference, SupervisionReplyDesk, SupervisionReplyDraft, type SupervisionCaseDetail } from "../../src/reporting/contracts";
+import { ReplyCorrection } from "./reply-correction";
 import type { useEnterpriseOperation } from "../operations";
 import { permit, reportPath, sourceNames, type ReportingAdminContext } from "./shared";
 
@@ -26,7 +27,8 @@ function ReplyPreview({ draft }: { draft: SupervisionReplyDraft }) {
   </FormSection>;
 }
 
-export function useReplyEditor(desk: Desk | undefined, operation: ReturnType<typeof useEnterpriseOperation>, context?: ReportingAdminContext) {
+export function useReplyEditor(desk: Desk | undefined, detail: z.infer<typeof SupervisionCaseDetail> | undefined,
+  operation: ReturnType<typeof useEnterpriseOperation>, context?: ReportingAdminContext) {
   const [form] = Form.useForm<Values>();
   const [preview, setPreview] = useState(false), [target, setTarget] = useState<string>();
   const [files, setFiles] = useState<FileUploadItem[]>([]);
@@ -64,7 +66,7 @@ export function useReplyEditor(desk: Desk | undefined, operation: ReturnType<typ
   const dirty = editor.dirty || files.length > 0 || removed.length > 0;
   const actions: CoreAdminPageAction<Values>[] = [];
   const state = { actions, locked, dirty, editor, panel: null };
-  if (!desk || operation.unknown || operation.receipt) return state;
+  if (!desk || !detail || operation.unknown || operation.receipt) return state;
   if (!assignment) {
     actions.push({ id: "claim", kind: "command", label: "认领本轮说明", permissions, emphasis: "primary", disabled: locked,
       execute: () => change({ action: "claim" }) });
@@ -80,7 +82,8 @@ export function useReplyEditor(desk: Desk | undefined, operation: ReturnType<typ
   const targetMember = desk.candidates.find(member => member.userId === target);
   const complete = draft?.text && draft.evidence && draft.disclosure;
   const tooLong = draft && externalReplyText(draft).length > 5000;
-  const reason = dirty ? "请先保存本轮修改" : !complete ? "请保存企业说明、事实依据和披露范围" : tooLong ? "对外说明合计不能超过5000字" : undefined;
+  const reason = dirty ? "请先保存本轮修改" : !complete ? "请保存企业说明、事实依据和披露范围" : tooLong ? "对外说明合计不能超过5000字"
+    : draft.corrections.some(row => row.kind === "performance") ? "请移除企业内部绩效并保存" : undefined;
   actions.push({ id: "save", kind: "save", label: "保存草稿", form, onSave: editor.submit, permissions, disabled: locked || !dirty },
     { id: "preview", kind: "open", label: "审核对外材料", permissions, emphasis: "primary", disabled: locked || !!reason,
       disabledReason: reason, open: () => setPreview(true) });
@@ -101,13 +104,13 @@ export function useReplyEditor(desk: Desk | undefined, operation: ReturnType<typ
         description={context?.upload ? "最多20份，保存和提交时核对原文件范围。" : "当前宿主尚未接入回复附件上传。"} />
       <Form.List name="corrections">{(fields, controls) => <FormSection title="沿原业务办理的更正结果（可选）">
         {fields.map(field => <FormSection key={field.key} title={"原结果" + (field.name + 1)}>
-          <Form.Item name={[field.name, "enterpriseId"]} hidden><Input /></Form.Item>
-          <Form.Item name={[field.name, "kind"]} label="原记录类型" rules={[{ required: true }]}><Select disabled={locked} options={ReportReference.shape.kind.options.map(value => ({ value, label: sourceNames[value] }))} /></Form.Item>
-          <Form.Item name={[field.name, "id"]} label="原记录编号" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
-          <Form.Item name={[field.name, "version"]} label="原记录版本" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
+          <Form.Item name={field.name} rules={[{ validator: async (_, value) => {
+            const ref = ReportReference.safeParse(value).data;
+            if (!ref || ref.enterpriseId !== desk.enterpriseId || ref.kind === "performance") throw new Error("请选择本企业可对外提供的原业务记录");
+          } }]}><ReplyCorrection detail={detail} disabled={locked} /></Form.Item>
           <Button disabled={locked} onClick={() => controls.remove(field.name)}>移除引用</Button>
         </FormSection>)}
-        <Button disabled={locked || fields.length >= 50} onClick={() => controls.add({ enterpriseId: desk.enterpriseId })}>关联更正结果</Button>
+        <Button disabled={locked || fields.length >= 50} onClick={() => controls.add()}>关联更正结果</Button>
       </FormSection>}</Form.List>
     </FormSection>
     <FormSection title="企业内部办理">

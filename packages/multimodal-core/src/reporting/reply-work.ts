@@ -41,7 +41,7 @@ export function assignmentView(value: ReplyWorkIndex | undefined, userId: string
 }
 
 export async function checkReplyMaterial(workflow: Pick<ReportingWorkflow, "sources" | "reference">, context: ReportingContext,
-  draft: Pick<SupervisionReplyDraft, "attachments" | "corrections">) {
+  draft: Pick<SupervisionReplyDraft, "attachments" | "corrections">, purpose: "detail" | "supervision_reply" = "detail") {
   if (new Set(draft.attachments.map(value => value.attachmentId)).size !== draft.attachments.length) reportingConflict("回复附件不得重复");
   for (const attachment of draft.attachments) {
     const fact = await workflow.sources.attachment?.(context.store, context.access, context.enterprise.id, attachment.attachmentId);
@@ -50,7 +50,7 @@ export async function checkReplyMaterial(workflow: Pick<ReportingWorkflow, "sour
   }
   for (const reference of draft.corrections) {
     if (reference.enterpriseId !== context.enterprise.id) return denied();
-    await workflow.reference(context, reference);
+    await workflow.reference(context, reference, purpose);
   }
 }
 
@@ -73,7 +73,9 @@ export async function replyCandidate(workflow: ReportingWorkflow, context: Repor
   return ReplyCandidate.parse({ userId: member.userId, name: subject.name, memberRevision: member.revision });
 }
 
-export async function originalReplyWork(workflow: ReportingWorkflow, context: ReportingContext, index: ReplyWorkIndex) {
+// 原经办人仍能打开有权读取的旧草稿并移除不宜披露的依据。正式提交按对外用途核对原保存版。
+export async function originalReplyWork(workflow: ReportingWorkflow, context: ReportingContext, index: ReplyWorkIndex,
+  purpose: "detail" | "supervision_reply" = "detail") {
   if (index.assigneeId !== context.access.userId) return denied();
   const original = await context.store.receipt(index.operationId);
   if (!original || original.reporting?.kind !== "supervision_reply_work" || original.actorId !== index.updatedBy
@@ -83,7 +85,7 @@ export async function originalReplyWork(workflow: ReportingWorkflow, context: Re
   if (work.id !== index.id || work.caseId !== index.caseId || work.caseRevision !== index.caseRevision || work.revision !== index.revision
     || work.assigneeId !== index.assigneeId || work.updatedBy !== index.updatedBy || work.assigneeName !== index.assigneeName)
     reportingConflict("企业说明的经办人与原操作版本不一致");
-  if (work.draft) await checkReplyMaterial(workflow, context, work.draft);
+  if (work.draft) await checkReplyMaterial(workflow, context, work.draft, purpose);
   return work;
 }
 
