@@ -1,5 +1,5 @@
 // 公共UI入口尚无数字输入；沿原商品/营销表单显式使用AntD兼容字段。
-import { InputNumber } from "antd";
+import { InputNumber } from "@rental-os/platform-admin/ui";
 /** 多行取得资料编辑，使用原Form域和营业时点；金额未知保留null，确认由外层原命令办理。 */
 import { DatePicker, Form, Input, Select, Button, ListSection } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";

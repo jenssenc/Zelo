@@ -5,10 +5,10 @@ import { useRentalTaskCenter } from "./runtime";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AiAutomationExplanationObservationDraft, AiAutomationExplanationPreparationDraft } from '@rental-os/shared';
 import { ActionButton, Alert, ConfirmAction, Button } from '@rental-os/platform-admin/ui';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 export function AutomationExplanation({ inputRef, eventId, identity, current, close }: {
   inputRef: string; eventId: string; identity: string; current(): boolean; close(): void;

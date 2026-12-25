@@ -6,19 +6,19 @@ import { useLocation, useNavigate } from "../host";
 
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { Button, Drawer, Input, Switch } from "@rental-os/platform-admin/ui";
-import { AnimatedIcon } from "@rental-os/platform-admin/source/components/ui/AnimatedIcon";
-import { ArcLocale } from "@rental-os/platform-admin/source/components/ui/ArcLocale";
-import { ContentTransition } from "@rental-os/platform-admin/source/components/workspace/ContentTransition";
-import { WorkspacePageTitle } from "@rental-os/platform-admin/source/components/workspace/WorkspaceHeader";
-import { VisibleObservationHost, useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary";
+import { AnimatedIcon } from "@rental-os/platform-admin/ui";
+import { ArcLocale } from "@rental-os/platform-admin/ui";
+import { ContentTransition } from "@rental-os/platform-admin/shell";
+import { WorkspacePageTitle } from "@rental-os/platform-admin/shell";
+import { VisibleObservationHost, useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
+import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/visible-observation";
 import { AI_QUOTE_GOAL_LIMITS } from '@rental-os/shared';
-import { AiChat } from "./archive/ai-chat/AiChat";
+import { AiChat } from "@rental-os/platform-admin/agent-presentations";
 import { NATIVE_GATEWAY_MODEL } from "./OperatorContext";
 import { NativeOperatorWorkspace } from "./NativeOperatorWorkspace";
 import { QuoteDeliverableControl } from './QuoteDeliverableControl';
-import { ResizablePanels, ResizablePanel } from "@/registry/components/resizable-panels/resizable-panels";
-import { Card } from "@/registry/components/card/card";
+import { ResizablePanels, ResizablePanel } from "@rental-os/platform-admin/native-ui";
+import { Card } from "@rental-os/platform-admin/native-ui";
 import { useOperator } from "./OperatorContext";
 import { resolveAdminBrandName, usePageDocumentTitle } from "@rental-os/platform-admin/shell";
 
@@ -101,7 +101,7 @@ function OperatorChat() {
             suggestions={[{ label: operator.capability.prompt, icon: "activity" }]}
             onNewChat={() => operator.createConversation(operator.capability.id)}
             queuedPrompt={operator.queuedPrompt} onQueuedPromptUsed={() => operator.setQueuedPrompt(null)}
-            headerActions={<Button size="small" type="text" className="operator-work-toggle"
+            headerActions={<Button size="small" type="text" presentation="toolbar"
               title={t(workOpen && !narrow ? "收起工作区" : "打开工作区")}
               aria-label={t(workOpen && !narrow ? "收起工作区" : "打开工作区")}
               icon={<AnimatedIcon name={workOpen && !narrow ? "panelRightClose" : "panelRightOpen"} style={{ fontSize: 16 }} />}
@@ -121,7 +121,7 @@ function WorkArea({ visible = true, drawer = false, onClose }: { visible?: boole
   const observation = useVisibleObservationHost();
   const title = <span className="operator-work-title"><AnimatedIcon name="folder" />{t("Agent 工作区")}</span>;
   const actions = <div className="operator-work-header-actions"><span className="operator-demo-tag">{t("原任务")}</span>
-    <Button size="small" type="text" className="operator-work-toggle" title={t("读取原结果")} aria-label={t("读取原结果")}
+    <Button size="small" type="text" presentation="toolbar" title={t("读取原结果")} aria-label={t("读取原结果")}
       disabled={!visible || operator.active.running || (!operator.active.native && !operator.active.hasOriginal)}
       icon={<AnimatedIcon name="messages" style={{ fontSize: 16 }} />} onClick={() => { observation?.invalidate(); void operator.readOriginal().catch(() => undefined); }} />
   </div>;

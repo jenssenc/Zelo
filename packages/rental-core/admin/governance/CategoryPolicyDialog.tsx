@@ -2,13 +2,13 @@ import { useCategoryGovernance } from "./category-governance-ports";
 import { useModalDismissal } from "@rental-os/platform-admin/ui";
 import { SaveButton } from "@rental-os/platform-admin/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Space } from "antd";
+import { Space } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { App, Modal } from "@rental-os/platform-admin/ui";
 import { Alert, Button, Input, Select } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import type { CategoryGovernanceDetail } from "./categoryGovernance";
-import { QueryState } from "@rental-os/platform-admin/source/components/QueryState";
+import { QueryState } from "@rental-os/platform-admin/shell";
 import type { CategoryVersionView, SaveCategoryOpeningRequest, SaveCategoryVersionPolicyRequest } from "@rental-os/shared";
 
 export function CategoryPolicyDialog({ detail, version, saved, close }: { detail: CategoryGovernanceDetail; version?: CategoryVersionView; saved: () => void; close: () => void }) {

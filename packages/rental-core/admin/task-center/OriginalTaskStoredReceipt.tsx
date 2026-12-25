@@ -3,8 +3,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AI_TASK_STORED_RECEIPT, type AiTaskStoredReceiptDraft, type AiTaskStoredReceiptQueryDraft } from '@rental-os/shared';
 import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
 import { useRentalTaskCenter } from './runtime';
 

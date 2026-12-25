@@ -22,7 +22,7 @@ import {
   formatRentalMoney,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Col, Descriptions, Row, Space, Tag } from "antd";
+import { Card, Col, Descriptions, Row, Space, Tag } from "@rental-os/platform-admin/ui";
 import { App, Empty } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";

@@ -13,7 +13,7 @@ import type {
   SaveRentalCalendarDayRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { InputNumber, Space, Tag, Typography } from "antd";
+import { InputNumber, Space, Tag, Typography } from "@rental-os/platform-admin/ui";
 import { App, Modal } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { Alert, Table } from "@rental-os/platform-admin/ui";

@@ -1,7 +1,7 @@
 import { CostAsOf } from "../catalog/CostAsOf";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { InputNumber } from "antd";
+import { InputNumber } from "@rental-os/platform-admin/ui";
 import { QueryState } from "@rental-os/platform-admin/core";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { ActionButton, Alert, App, Button, Checkbox, Select, DatePicker, Drawer, Form, Input, ListSection, RecordFacts, SaveButton, Table } from "@rental-os/platform-admin/ui";

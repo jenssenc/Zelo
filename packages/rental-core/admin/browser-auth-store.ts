@@ -6,11 +6,9 @@ import type { LoginResponse, TenantContext } from "@rental-os/rental-core/auth-c
 import { create } from "zustand";
 import type { createAdminSessionQueries } from "@rental-os/platform-admin/runtime";
 import type { createRentalAdminSessionApi } from "./browser-api";
-import type { createRentalAdminHttpClient } from "./browser-http";
+import { credentials, type createRentalAdminHttpClient } from "./browser-http";
 
 const keys = {
-  token: "rental_access_token",
-  refreshToken: "rental_refresh_token",
   tenant: "rental_tenant",
   user: "rental_user",
   workspaces: "rental_workspaces",
@@ -80,13 +78,13 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
     return {
     ready: false,
     sessionVerified: false,
-    token: window.localStorage.getItem(keys.token) ?? undefined,
+    token: credentials.access() ?? undefined,
     tenant: read<TenantContext>(keys.tenant),
     user: read<AuthUser>(keys.user),
     workspaces: read<BusinessWorkspace[]>(keys.workspaces) ?? [],
     currentWorkspaceId: window.localStorage.getItem(keys.currentWorkspaceId) ?? undefined,
     bootstrap() {
-      const token = window.localStorage.getItem(keys.token);
+      const token = credentials.access();
       const epoch = currentSessionEpoch();
       if (!token) {
         verification = undefined;
@@ -102,7 +100,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
           // A newer verification or original refresh receipt owns the current
           // session, even when the user/space or access-token text is unchanged.
           if (verification !== attempt || currentSessionEpoch() !== epoch
-            || token !== window.localStorage.getItem(keys.token)) return;
+            || token !== credentials.access()) return;
           const previous = get();
           if (previous.user?.id !== context.user.id || previous.tenant?.tenantId !== context.tenant.tenantId
             || previous.currentWorkspaceId !== context.currentWorkspaceId) clearSessionQueryCache();
@@ -111,7 +109,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
             ready: true,
             sessionVerified: true,
             verificationError: undefined,
-            token: window.localStorage.getItem(keys.token) ?? undefined,
+            token: credentials.access() ?? undefined,
             tenant: context.tenant,
             user: context.user,
             workspaces: context.workspaces ?? [],
@@ -119,7 +117,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
           });
         } catch (error) {
           if (verification !== attempt || currentSessionEpoch() !== epoch
-            || token !== window.localStorage.getItem(keys.token)) return;
+            || token !== credentials.access()) return;
           // Network/server failure is not evidence of revocation. Block business
           // access until the original context read succeeds; retain credentials for retry.
           clearSessionQueryCache();
@@ -134,8 +132,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
       const result = await api.login({ tenantCode, account, password });
       if (currentSessionEpoch() !== epoch) throw new Error("会话已变化，请重新登录");
       clearSessionQueryCache();
-      window.localStorage.setItem(keys.token, result.accessToken);
-      window.localStorage.setItem(keys.refreshToken, result.refreshToken);
+      credentials.accept(result);
       persistSession(result.tenant, result.user, result.workspaces, result.currentWorkspaceId);
       set({
         ready: true,
@@ -163,11 +160,10 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
     async switchWorkspace(workspaceId) {
       const epoch = currentSessionEpoch();
       const result = await api.switchWorkspace({ workspaceId });
-      if (currentSessionEpoch() !== epoch || !window.localStorage.getItem(keys.token)) throw new Error("会话已变化，请重新核对经营空间");
+      if (currentSessionEpoch() !== epoch || !credentials.access()) throw new Error("会话已变化，请重新核对经营空间");
       clearSessionQueryCache();
-      window.localStorage.setItem(keys.token, result.accessToken);
+      credentials.accept(result);
       // 切换复用同一会话，refreshToken 不变，因此响应里为空串——不能覆盖已存的那个。
-      if (result.refreshToken) window.localStorage.setItem(keys.refreshToken, result.refreshToken);
       persistSession(result.tenant, result.user, result.workspaces ?? get().workspaces, result.currentWorkspaceId);
       set({
         sessionVerified: true,
@@ -182,10 +178,9 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
     async changePassword(currentPassword, newPassword) {
       const epoch = currentSessionEpoch();
       const result = await api.changePassword({ currentPassword, newPassword });
-      if (currentSessionEpoch() !== epoch || !window.localStorage.getItem(keys.token)) throw new Error("会话已变化，请重新核对密码修改结果");
+      if (currentSessionEpoch() !== epoch || !credentials.access()) throw new Error("会话已变化，请重新核对密码修改结果");
       clearSessionQueryCache();
-      window.localStorage.setItem(keys.token, result.accessToken);
-      window.localStorage.setItem(keys.refreshToken, result.refreshToken);
+      credentials.accept(result);
       persistSession(result.tenant, result.user, result.workspaces, result.currentWorkspaceId);
       set({
         ready: true,
@@ -233,9 +228,10 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
       window.dispatchEvent(new CustomEvent("rental-session-updated"));
     },
     async logout() {
-      const refreshToken = window.localStorage.getItem(keys.refreshToken);
+      const refreshToken = credentials.refresh();
       const pending = refreshToken ? api.logout({ refreshToken }) : Promise.resolve();
       clearSessionQueryCache();
+      credentials.clear();
       Object.values(keys).forEach((key) => window.localStorage.removeItem(key));
       set({ sessionVerified: false, verificationError: undefined, token: undefined, tenant: undefined, user: undefined, workspaces: [], currentWorkspaceId: undefined });
       await pending;
@@ -277,7 +273,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
     const previous = useAuthStore.getState();
     const nextUser = read<AuthUser>(keys.user);
     const nextTenant = read<TenantContext>(keys.tenant);
-    const token = window.localStorage.getItem(keys.token) ?? undefined;
+    const token = credentials.access() ?? undefined;
     if (previous.currentWorkspaceId !== nextWorkspaceId || previous.user?.id !== nextUser?.id
       || previous.tenant?.tenantId !== nextTenant?.tenantId || Boolean(previous.token) !== Boolean(token)) clearSessionQueryCache();
     setAuthStateFromStorage(useAuthStore, nextWorkspaceId);
@@ -292,7 +288,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
     const user = read<AuthUser>(keys.user);
     const tenant = read<TenantContext>(keys.tenant);
     // Branding events can retain an already verified identity; stored authorization changes require a new server read.
-    const unchangedAuthorization = previous.token === (window.localStorage.getItem(keys.token) ?? undefined)
+    const unchangedAuthorization = previous.token === (credentials.access() ?? undefined)
       && previous.currentWorkspaceId === currentWorkspaceId
       && JSON.stringify(previous.workspaces) === JSON.stringify(read<BusinessWorkspace[]>(keys.workspaces) ?? [])
       && previous.tenant?.tenantId === tenant?.tenantId
@@ -309,7 +305,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
     store.setState({
       sessionVerified: previous.sessionVerified && unchangedAuthorization,
       verificationError: undefined,
-      token: window.localStorage.getItem(keys.token) ?? undefined,
+      token: credentials.access() ?? undefined,
       tenant: read<TenantContext>(keys.tenant),
       user: read<AuthUser>(keys.user),
       workspaces: read<BusinessWorkspace[]>(keys.workspaces) ?? [],
@@ -320,7 +316,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
   // refresh 可能由任一请求触发；storage 事件覆盖多标签页，CustomEvent 覆盖
   // 同一标签页内由 axios 拦截器触发的静默刷新。
   const unsubscribeRefresh = onSessionRefreshed((receipt) => {
-    if (!receipt || receipt.accessToken !== window.localStorage.getItem(keys.token)) return;
+    if (!receipt || receipt.accessToken !== credentials.access()) return;
     verification = undefined;
     const previous = useAuthStore.getState();
     if (previous.user?.id !== receipt.user.id || previous.tenant?.tenantId !== receipt.tenant.tenantId
@@ -330,24 +326,23 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
   });
   window.addEventListener("rental-session-updated", syncSessionFromStorage);
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || Object.values(keys).includes(event.key)) syncSessionFromStorage();
+    if (event.key === null || credentials.owns(event.key) || Object.values(keys).includes(event.key)) syncSessionFromStorage();
   };
   window.addEventListener("storage", onStorage);
   // 只消费工厂绑定的两条正式Auth回执；不提供任意token或外部URL接纳接口。
   function federatedLogin(kind: "exchange" | "recovery", input: LoginRequest | undefined, signal?: AbortSignal, tenantCode?: string) {
     if (!federation || disposed || signal?.aborted || federatedAttempt) return Promise.reject(new Error("登录尚未就绪或已有请求正在进行"));
-    const epoch = currentSessionEpoch(), access = window.localStorage.getItem(keys.token), refresh = window.localStorage.getItem(keys.refreshToken);
+    const epoch = currentSessionEpoch(), access = credentials.access(), refresh = credentials.refresh();
     const pending = (async () => {
       const result = await (kind === "exchange" ? federation.exchange(tenantCode) : federation.recover(input!));
-      if (disposed || signal?.aborted || epoch !== currentSessionEpoch() || access !== window.localStorage.getItem(keys.token)
-        || refresh !== window.localStorage.getItem(keys.refreshToken) || !result?.accessToken || !result.refreshToken
+      if (disposed || signal?.aborted || epoch !== currentSessionEpoch() || access !== credentials.access()
+        || refresh !== credentials.refresh() || !result?.accessToken || !result.refreshToken
         || !result.user || !result.tenant || tenantCode && result.tenant.tenantCode !== tenantCode) {
         if (typeof result?.refreshToken === "string" && result.refreshToken) await api.logout({ refreshToken: result.refreshToken });
         throw new Error("登录回执已失效，请重新从当前租户入口登录");
       }
       verification = undefined; clearSessionQueryCache();
-      window.localStorage.setItem(keys.token, result.accessToken);
-      window.localStorage.setItem(keys.refreshToken, result.refreshToken);
+      credentials.accept(result);
       persistSession(result.tenant, result.user, result.workspaces, result.currentWorkspaceId);
       useAuthStore.setState({ ready: true, sessionVerified: true, verificationError: undefined, token: result.accessToken,
         tenant: result.tenant, user: result.user, workspaces: result.workspaces ?? [], currentWorkspaceId: result.currentWorkspaceId });

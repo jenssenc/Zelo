@@ -315,13 +315,13 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
                 </DataTableStatus>;
               } },
               { title: text("操作", "Actions"), render: (_, row) => <span className="crm-uxd-row-actions">
-                <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={busy || Boolean(draft)} onClick={() => { setSelected(row.id); setHistoryBefore(undefined); }}>{text("历史", "History")}</Button>
+                <Button type="link" size="small" disabled={busy || Boolean(draft)} onClick={() => { setSelected(row.id); setHistoryBefore(undefined); }}>{text("历史", "History")}</Button>
                 {row.state === "pending" && !parent.data?.archived && (!parent.data?.converted || "conversion" in row
                   && row.conversion?.action === "retained" && row.conversion.id === parent.data.conversionId) && <>
-                  {can("update") && parent.data?.active && <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={disabled || !schedule.isSuccess || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "reschedule", task: row })}>{text("修改与改期", "Edit")}</Button>}
+                  {can("update") && parent.data?.active && <Button type="link" size="small" disabled={disabled || !schedule.isSuccess || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "reschedule", task: row })}>{text("修改与改期", "Edit")}</Button>}
                   {can("process") && <>
-                    <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "complete", task: row })}>{text("记录完成", "Complete")}</Button>
-                    <Button type="link" danger size="small" style={{ paddingInline: 0 }} disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "cancel", task: row })}>{text("取消待办", "Cancel task")}</Button>
+                    <Button type="link" size="small" disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "complete", task: row })}>{text("记录完成", "Complete")}</Button>
+                    <Button type="link" danger size="small" disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "cancel", task: row })}>{text("取消待办", "Cancel task")}</Button>
                   </>}
                 </>}
               </span> }

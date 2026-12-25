@@ -3,8 +3,8 @@ import { useRentalAssistant } from "../host";
 /** Business Copilot using the original current-order conversation and Task chain.
  * Context fields remain local locators. Explicit confirmation owns model starts. */
 import { createContext, useContext, useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from 'react';
-import { BusinessUiScopeProvider, useBusinessUiScope } from "@rental-os/platform-admin/source/components/ui/BusinessUiScope";
-import { App } from "@rental-os/platform-admin/source/components/ui/App";
+import { BusinessUiScopeProvider, useBusinessUiScope } from "@rental-os/platform-admin/ui";
+import { App } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { readSelection } from './context';
 import { matchPath } from "react-router-dom";
@@ -16,7 +16,7 @@ import type { CopilotRecord, CopilotConfigField } from './context';
 import { COPILOT_DESTINATIONS, type CopilotDestination } from './destinations';
 import { useCopilotOrder } from './useCopilotOrder';
 import type { CopilotOrderTextSource, OrderQuestion } from './copilot-order-session';
-import type { LiveVisibleObservationSession } from "@rental-os/rental-legacy-ai-admin/source/ai-native/visible-observation-session";
+import type { LiveVisibleObservationSession } from "@rental-os/rental-legacy-ai-admin/visible-observation-session";
 import { useGovernancePermissions } from "../../governance/shared";
 export type { CopilotConfigField } from './context';
 export type CopilotConfigBinding = { read: () => CopilotConfigField[]; editable: () => boolean; fill: (values: Record<string, string>) => void };

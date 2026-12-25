@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { RentalAssetStatus, RentalWorkspaceUtilization } from "@rental-os/rental-core";
 import { AnimatedNumber, Button, Segmented } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
-import { SplitBar } from "./split-bar/SplitBar";
+import { SplitBar } from "@rental-os/platform-admin/split-bar";
 import { retainedHiddenSegments } from "./chartVisibility";
 import styles from "./OperationalCharts.module.css";
 

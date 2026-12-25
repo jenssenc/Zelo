@@ -1288,3 +1288,14 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     {children}
   </BusinessShell></AgentWorkspaceControls.Provider></BusinessAgentProvider></WorkspaceDocumentTitle>;
 }
+
+/** 业务只提交选中的插槽，外壳的创建和既有宿主属性由底座持有。 */
+export function createShellContribution<P extends PlatformShellProps>(useSlots: (props: P) => Pick<PlatformShellProps,
+  "mapNavigation" | "assistantDefinitions" | "businessPresentation" | "coreWorkspaces" | "notifications" | "notificationDetails">) {
+  return function ContributedShell(props: P) {
+    const slots = useSlots(props);
+    return <PlatformShell {...props} mapNavigation={slots.mapNavigation} assistantDefinitions={slots.assistantDefinitions}
+      businessPresentation={slots.businessPresentation} coreWorkspaces={slots.coreWorkspaces}
+      notifications={slots.notifications} notificationDetails={slots.notificationDetails} />;
+  };
+}

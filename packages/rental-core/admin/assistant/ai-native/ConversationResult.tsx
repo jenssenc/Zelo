@@ -1,5 +1,5 @@
 import type { AiConversationsApi } from "../api/aiConversations";
-import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 import { useRentalAssistant } from "../host";
 /** Original admission plus server-proven model successors in the chat host.
@@ -16,10 +16,10 @@ import { AI_CONVERSATION_DRAFT_VERSION, AI_TASK_CENTER_ENTRY_PERMISSIONS, valida
 
 import { ActionButton, Alert, Button } from "@rental-os/platform-admin/ui";
 
-import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary";
-import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { TaskWorkbenchDisplay } from "@rental-os/rental-legacy-ai-admin/source/ai-native/TaskWorkbenchDisplay";
-import { TaskWorkbenchModelControls } from "@rental-os/rental-legacy-ai-admin/source/ai-native/TaskWorkbenchModelControls";
+import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/visible-observation";
+import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
+import { TaskWorkbenchDisplay } from "@rental-os/rental-legacy-ai-admin/task-display";
+import { TaskWorkbenchModelControls } from "@rental-os/rental-legacy-ai-admin/task-model-controls";
 import { ConversationResultSources } from './ConversationResultSources';
 import { ConversationModelCopy } from './ConversationModelCopy';
 import { TaskModelSummary } from '../ai-operator/TaskModelSummary';
@@ -27,17 +27,17 @@ import { TaskClarification, type TaskClarificationHandle, type TaskInputFocusTar
 import { TaskQuoteReprepare } from './TaskQuoteReprepare';
 import { TaskHumanApproval, type TaskApprovalStepNavigation, type TaskOrderReceipt } from './TaskHumanApproval';
 import { createConversationWorkbenchHost, type ConversationRequestedProposal, type ConversationWorkbenchSource } from './conversation-workbench-host';
-import { ModelText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/ModelText";
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { ModelText } from "@rental-os/rental-legacy-ai-admin/model-text";
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 import type { QuoteAnswerReference } from './conversation-quote-confirmation-session';
 import { conversationReadAccessDenied, conversationReceiptUnavailable, conversationResultRefusalNeedsProof } from './conversation-read-errors';
 import { withdrawReviewDrafts } from './review-draft-lifetime';
 import type { QuoteWorkbenchDestination, RememberQuoteGuiDeparture } from './quote-workbench-return';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import styles from "@rental-os/rental-legacy-ai-admin/workbench.module.css";
 
 type Result = Awaited<ReturnType<AiConversationsApi["currentResult"]>>;
 type DisplayReference = Pick<AiTaskModelObservationDraft, 'taskId' | 'runId' | 'resultId'>;

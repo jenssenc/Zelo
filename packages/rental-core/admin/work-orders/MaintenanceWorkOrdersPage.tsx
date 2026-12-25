@@ -18,7 +18,7 @@ import type {
   SubmitRentalWorkOrderRequest
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Descriptions, Space, Typography, type FormInstance } from "antd";
+import { Descriptions, Space, Typography, type FormInstance } from "@rental-os/platform-admin/ui";
 import {
   ActionButton, Alert, AnimatedNumber, App, ArrowLeftOutlined, Button, ContentTransition, DataTableRowActions,
   DataTableStatus, DataTableText, Empty, Form, Input, ListFilterItem, ListSection, Modal,

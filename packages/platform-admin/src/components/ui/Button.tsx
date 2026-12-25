@@ -1,13 +1,18 @@
-import { ConfigProvider, Button as AntButton, type ButtonProps } from "antd";
+import { ConfigProvider, Button as AntButton, type ButtonProps as AntButtonProps } from "antd";
+import layout from "./ButtonLayout.module.css";
 import { forwardRef, useEffect, useState, type ComponentProps } from "react";
 import { Button as ArcButton } from "@/registry/components/button/button";
+
+type ButtonProps = AntButtonProps & {
+  presentation?: "record" | "more" | "metric" | "preview" | "toolbar" | "composer" | "identity" | "identityList" | "drag" | "copilot";
+};
 
 /** Business-prop adapter only. Arc owns the button DOM, CSS, press and label motion. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(props, ref) {
   const { componentDisabled, componentSize } = ConfigProvider.useConfig();
   const { type = "default", htmlType = "button", icon, iconPlacement, iconPosition, children,
     size = componentSize, loading, disabled = componentDisabled, danger, block, shape,
-    className, rootClassName, style, styles, classNames, ghost, color, variant, href,
+    presentation, className, rootClassName, style, styles, classNames, ghost, color, variant, href,
     autoInsertSpace: _autoSpace, ...native } = props;
   const delay = typeof loading === "object" ? loading.delay ?? 0 : 0;
   const loadingEnabled = Boolean(loading);
@@ -39,7 +44,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     data-button-kind={arcVariant === "primary" ? "primary" : type}
     data-rental-control-size={size === "small" ? "small" : size === "large" ? "large" : "default"}
     data-button-danger={danger || color === "danger" || undefined}
-    className={[className, rootClassName].filter(Boolean).join(" ")}
+    className={[presentation === "composer" ? "asp-send" : presentation === "copilot" ? "workspace-copilot-entry" : presentation && layout[presentation], className, rootClassName].filter(Boolean).join(" ")}
     style={{ ...(block ? { width: "100%" } : {}), ...(shape === "circle" ? { borderRadius: "50%", aspectRatio: "1", paddingInline: 0 } : {}), ...(shape === "round" ? { borderRadius: "var(--radius-pill)" } : {}), ...(type === "dashed" ? { borderStyle: "dashed" } : {}), ...style }}
   >{placement === "start" && icon}{children}{placement === "end" && icon}</ArcButton>;
 });

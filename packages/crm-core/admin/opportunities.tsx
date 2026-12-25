@@ -1,4 +1,5 @@
 /** 客户商机工作页，保存和阶段变更复用同一原操作恢复机制。 */
+import { ContentAction } from "@rental-os/platform-admin/ui";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Input, QueryState, Select, UnsavedChangesGuard, useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core";
@@ -208,13 +209,12 @@ function Opportunities({ customerId, tenantId, userId, initialOpportunity, initi
             <h3 className="crm-uxd-card-title">客户商机</h3>
             <QueryState loading={list.isPending} error={list.error} onRetry={async () => { await list.refetch(); }}>
               {list.data?.rows.length ? <ul className="crm-uxd-quick-links">{list.data.rows.map(row => <li key={row.id}>
-                <button type="button" className="crm-uxd-quick-link-btn" disabled={disabled || editing}
+                <ContentAction surface="row" disabled={disabled || editing}
                   aria-current={selected === row.id ? "true" : undefined}
-                  style={selected === row.id ? { background: "var(--ux-selected)", fontWeight: 600 } : undefined}
                   onClick={() => select(row.id)}>
                   <span>{row.title}</span>
                   <span className="crm-uxd-quick-link-arrow" aria-hidden="true">→</span>
-                </button>
+                </ContentAction>
               </li>)}</ul> : <p className="crm-uxd-note">暂无商机。</p>}
               {(list.data?.next || after) && <div className="crm-uxd-pager">
                 {after && <Button size="small" disabled={editing} onClick={() => setAfter(undefined)}>第一页</Button>}

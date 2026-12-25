@@ -13,11 +13,11 @@ import { createNotificationDraftSession, notificationDraftStore, notificationDra
   type NotificationDraftInput } from './notification-draft-session';
 import { conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
 import { useOriginalMaterialConfirmation } from './useOriginalExecutionConfirmation';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText, displayTextContent } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText, displayTextContent } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import styles from "@rental-os/rental-legacy-ai-admin/workbench.module.css";
 
 
 export function NotificationDraftFlow({ customerId, current, visible = true }: {

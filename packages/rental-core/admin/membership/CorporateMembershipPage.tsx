@@ -41,7 +41,7 @@ import { LiveRefresh, useLiveRefresh } from "@rental-os/platform-admin/ui";
 import { InsightMetrics } from "./MembershipInsights";
 import { MemberListInsights } from "./MemberListInsights";
 import { CustomerAnalysisReader } from "./CustomerAnalysis";
-import { Col, Descriptions, InputNumber, Row, Space, Tag } from "antd";
+import { Col, Descriptions, InputNumber, Row, Space, Tag } from "@rental-os/platform-admin/ui";
 import { App } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";

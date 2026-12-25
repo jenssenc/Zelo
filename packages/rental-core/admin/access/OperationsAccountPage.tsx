@@ -10,7 +10,7 @@ import { QueryState } from "@rental-os/platform-admin/shell";
 import { Accordion, DataTableText, Empty, Form, FormSection, Select, Switch, Tooltip } from "@rental-os/platform-admin/ui";
 import { Building2 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Space, Tag, Typography } from "antd";
+import { Space, Tag, Typography } from "@rental-os/platform-admin/ui";
 import { useMemo, useRef, useState, type ComponentProps } from "react";
 import { OperatorInvitations } from "./OperatorInvitations";
 

@@ -9,13 +9,13 @@ import { AI_TASK_STATUSES_DRAFT, AI_SCENE_REQUEST_DRAFT_SCHEMAS, AI_USAGE_DRAFT_
   type AiTaskBudgetUsagePageDraft, type AiTaskBudgetUsageSummaryDraft,
   type AiTaskPerformanceObservationDraft } from "@rental-os/shared";
 import { ActionButton, Alert } from "@rental-os/platform-admin/ui";
-import { useAiManagementLocale as useLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
+import { useAiManagementLocale as useLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
 import { TaskOutcomeObservation } from './TaskOutcomeObservation';
 import { TaskFaultObservation } from './TaskFaultObservation';
 
-import { formatUsageQuantity as quantity } from '@rental-os/rental-legacy-ai-admin/source/tenant-model-settings/usage-quantity';
+import { formatUsageQuantity as quantity } from '@rental-os/rental-legacy-ai-admin/usage-quantity';
 
 const usageSchema = new Ajv({ strict: true, coerceTypes: false, useDefaults: false, removeAdditional: false });
 addFormats(usageSchema);

@@ -8,11 +8,11 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { AI_CONVERSATION_DRAFT_VERSION, type AiSceneCode, type AiConversationTurnObservationDraft } from '@rental-os/shared';
 
 import { ActionButton, Alert, ConfirmAction } from "@rental-os/platform-admin/ui";
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { VisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { VisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
+import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
 import { ConversationResult, type ConversationResultHandle } from './ConversationResult';
 import { ConversationAdmission, acknowledgeConversationDraftRead, conversationAdmissionDraftDenied,
   subscribeConversationDraftWithdrawal, withdrawConversationAdmissionDrafts } from './ConversationAdmission';
@@ -26,8 +26,8 @@ import type { QuoteAnswerReference, ConfirmedQuoteSource } from './conversation-
 import { conversationReadAccessDenied } from './conversation-read-errors';
 import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
 import { ReadinessDiagnosticsCard } from "../../task-center/ReadinessDiagnosticsCard";
-import { TaskCancellation } from "@rental-os/rental-legacy-ai-admin/source/ai-native/TaskCancellation";
-import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import { TaskCancellation } from "@rental-os/rental-legacy-ai-admin/task-cancellation";
+import styles from "@rental-os/rental-legacy-ai-admin/workbench.module.css";
 
 type Detail = Awaited<ReturnType<AiConversationsApi["detail"]>>;
 export function ConversationDetail({ conversationId, capabilityCode, current, identity }: {

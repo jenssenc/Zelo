@@ -9,7 +9,7 @@ const { spawnSync } = require("node:child_process");
 
 const packageRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(packageRoot, "../..");
-const tmpRoot = path.join(repoRoot, "output/.tmp/core-gate-test");
+let tmpRoot;
 const distDir = path.join(packageRoot, "dist");
 
 let gate;
@@ -185,7 +185,7 @@ exports.createAcmeEvents = (manifest) => registerCoreEvents([{
 `);
   writeFile(path.join(dir, "admin/index.tsx"), `
 import type { FormInstance } from "antd";
-import { Space } from "antd";
+import { Space } from "@rental-os/platform-admin/ui";
 import { Button, Form } from "@rental-os/platform-admin/ui";
 import { CorePage, CoreAgentReference } from "@rental-os/platform-admin/core";
 export function ItemsPage({ form }: { form?: FormInstance }) {
@@ -201,13 +201,14 @@ export function ItemsPage({ form }: { form?: FormInstance }) {
 }
 
 before(() => {
-  fs.rmSync(tmpRoot, { recursive: true, force: true });
-  fs.mkdirSync(tmpRoot, { recursive: true });
+  const parent = path.join(repoRoot, "output/.tmp");
+  fs.mkdirSync(parent, { recursive: true });
+  tmpRoot = fs.mkdtempSync(path.join(parent, "core-gate-"));
   gate = require(path.join(distDir, "gate.js"));
 });
 
 after(() => {
-  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
 test("完全合规的标准 Core 通过 STD-01 ~ STD-08 全部硬门禁与 CLI 退出码 0", () => {
@@ -232,7 +233,7 @@ test("完全合规的标准 Core 通过 STD-01 ~ STD-08 全部硬门禁与 CLI �
 
 test("规范文档与门禁源码的 STD-01 ~ STD-08 阻断码 100% 双向一致", () => {
   const doc = fs.readFileSync(path.join(packageRoot, "CORE_INTEGRATION_STANDARD.md"), "utf8");
-  const src = fs.readFileSync(path.join(packageRoot, "src/gate.ts"), "utf8");
+  const src = ["gate.ts", "admin-policy.ts"].map(file => fs.readFileSync(path.join(packageRoot, "src", file), "utf8")).join("\n");
   const docCodes = [...new Set([...doc.matchAll(/STD-0[1-8]-[A-Z0-9-]+/g)].map(m => m[0]))].sort();
   const srcCodes = [...new Set([...src.matchAll(/STD-0[1-8]-[A-Z0-9-]+/g)].map(m => m[0]))].sort();
   assert.deepEqual(docCodes, srcCodes);
@@ -342,6 +343,7 @@ class PublicSiteController { site() { return {}; } }
 Reflect.defineMetadata("path", "cores/acme-pub/public", PublicSiteController);
 Reflect.defineMetadata("path", "site", PublicSiteController.prototype.site);
 Reflect.defineMetadata("method", 0, PublicSiteController.prototype.site);
+Reflect.defineMetadata("__headers__", [{name:"Cache-Control",value:"private, no-store"}], PublicSiteController.prototype.site);
 exports.PublicSiteController = PublicSiteController;
 `);
   const pubOpenApiPath = path.join(pubDir, "openapi.json");
@@ -362,6 +364,7 @@ export class PublicSiteController {
   site() { return {}; }
 }
 `);
+  Reflect.deleteMetadata("__headers__", require(path.join(pubDir, "dist/public.controller.js")).PublicSiteController.prototype.site);
   const badPub = gate.inspectCoreGate(pubDir, { verifyExports: true });
   assert.equal(badPub.ok, false);
   assert.ok(badPub.findings.some(f => f.code === "STD-03-PUBLIC-ROUTE-UNPROTECTED"));
@@ -460,4 +463,60 @@ test("真实仓库底座零 Core 纯净度与标准 Core（crm / example-records
     const report = gate.inspectCoreGate(path.join(repoRoot, "packages", name), { verifyExports: true });
     assert.equal(report.ok, true, `${name} failed: ${JSON.stringify(report.findings, null, 2)}`);
   }
+});
+
+
+test("非约定目录、归档和后台间接依赖：源码与交付包同一规则，不能借标记或已有缓存跳过", () => {
+  const ws = path.join(tmpRoot, "other-workspace"), dir = path.join(ws, "packages/warehouse");
+  writeFile(path.join(ws, "package.json"), JSON.stringify({ private: true, workspaces: ["packages/*"] }));
+  const manifest = createCleanCoreFixture(dir, "warehouse");
+  const { inspectCorePackageFiles, readCorePackageFiles } = require(path.join(distDir, "package.js"));
+  const { createCoreArchive, readCoreArchive } = require(path.join(distDir, "archive.js"));
+  const material = "widgets/choice.tsx", css = "widgets/skin.css";
+  manifest.assets = ["package.json", material, css];
+  writeFile(path.join(dir, "core.manifest.json"), JSON.stringify(manifest));
+  writeFile(path.join(dir, "admin/index.tsx"), 'export { Choice } from "../widgets/choice";');
+  writeFile(path.join(dir, "widgets/SOURCE.md"), "material");
+  writeFile(path.join(dir, material), 'import "./skin.css"; export const Choice = () => <span>标题</span>;');
+  writeFile(path.join(dir, css), '.area { display: grid; gap: var(--space-1); }');
+  const files = new Map(readCorePackageFiles(dir, 1024*1024, 8*1024*1024));
+  const checkArchive = () => {
+    const pack = createCoreArchive(files);
+    return inspectCorePackageFiles(readCoreArchive(pack.bytes, pack.sha256).files);
+  };
+  assert.equal(checkArchive().ok, true);
+  files.set(material, Buffer.from('import "./skin.css"; export const Choice = () => <button>选择</button>'));
+  files.set(css, Buffer.from('.area { color: rgb(120, 121, 122); }'));
+  for (const file of [material, css]) writeFile(path.join(dir, file), files.get(file));
+  const scan = gate.inspectWorkspaceGate(ws, { checkBase: false });
+  assert.equal(scan.cores.length, 1);
+  for (const issues of [scan.cores[0].findings, checkArchive().issues]) {
+    assert.ok(issues.some(f => f.file === material && f.code === "STD-05-PRIVATE-CONTROL"));
+    assert.ok(issues.some(f => f.file === css && f.code === "STD-05-NEUTRAL-COLOR-TINT"));
+  }
+  // 同一控件通过别名、展开属性或编译后的调用写入时仍受约束。
+  files.set(material, Buffer.from(`
+    import { createElement as element } from "react";
+    import { Button as Trigger } from "@rental-os/platform-admin/ui";
+    const override = {className: "private-skin"}, click = {role: "button", onClick: act};
+    export const Choice = () => <Trigger {...override}>选择</Trigger>;
+    export const Other = () => element("div", click, "操作");
+  `));
+  const rejected = checkArchive().issues;
+  assert.ok(rejected.some(f => f.file === material && f.code === "STD-05-CONTROL-OVERRIDE"));
+  assert.ok(rejected.some(f => f.file === material && f.code === "STD-05-PRIVATE-CONTROL"));
+  // 别名的默认分支正常，浏览器分支仍必须核查；改变映射时不能复用上次包的准入结果。
+  const metadata = { name: "@acme/warehouse-core", exports: { "./choice": { browser: "./" + material, default: "./dist/index.js" } } };
+  files.set("package.json", Buffer.from(JSON.stringify(metadata)));
+  files.set("admin/index.tsx", Buffer.from('export {Choice} from "@acme/warehouse-core/choice";'));
+  assert.ok(checkArchive().issues.some(f => f.file === material && f.code === "STD-05-PRIVATE-CONTROL"));
+  files.set(material, Buffer.from('import "./skin.css"; export const Choice = () => <span>选择</span>;'));
+  files.set(css, Buffer.from('.area { color: var(--foreground); }'));
+  assert.equal(checkArchive().ok, true);
+  files.set("package.json", Buffer.from(JSON.stringify({ ...metadata, exports: {} })));
+  assert.ok(checkArchive().issues.some(f => f.code === "STD-05-UI-LIBRARY" && f.message.includes("./choice")));
+  files.set("package.json", Buffer.from(JSON.stringify(metadata)));
+  files.set("core.manifest.json", Buffer.from(JSON.stringify({ ...manifest, assets: ["package.json", material] })));
+  files.delete(css);
+  assert.ok(checkArchive().issues.some(f => f.message.includes(css)));
 });

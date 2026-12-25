@@ -5,3 +5,4 @@ export { AiAdminHostProvider } from "./host";
 export type { AiAdminHost, AiAdminSession } from "./host";
 export { createAiTaskCenterApi } from "./api/aiTaskCenter";
 export { createAiModelControlApi } from "./api/aiModelControl";
+export { ProposalPreview, type ProposalPreviewData } from "./ai-native/ProposalPreview";

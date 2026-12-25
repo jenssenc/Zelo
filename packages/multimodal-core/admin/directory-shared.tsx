@@ -1,17 +1,12 @@
 /** 主体页面只组合底座公开组件与已登记路由；数据范围、金额和资格由Core服务确定。 */
-import * as AdminCore from "@rental-os/platform-admin/core";
-import type { ComponentType } from "react";
+import { CoreAgentReference as TransportAgentReference } from "@rental-os/platform-admin/core";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
 import { useQuery } from "@tanstack/react-query";
 import { WorkplaceScope } from "../src/enterprise-workspace/contracts";
 import { Alert, CorePage, useCorePageHost, useCoreSession, useCoreRequest } from "@rental-os/platform-admin/core";
 import { DataTableStatus } from "@rental-os/platform-admin/ui";
 import type { Party } from "@rental-os/multimodal-core/contracts";
-// 新宿主提供业务页引用。旧组合没有该出口时保留手工办理，不构造本地助手。
-type TransportReferenceProps = { kind: "record"; id: string; revision: number; label: string;
-  facts: readonly { label: string; value: string }[]; skills: readonly string[]; compact?: boolean };
-export const TransportAgentReference: ComponentType<TransportReferenceProps> =
-  Reflect.get(AdminCore, "CoreAgentReference") ?? (() => null);
+export { TransportAgentReference };
 export const scopeLabels = { road: "公路", rail: "铁路", water: "水运", air: "航空", warehouse: "仓储", customs: "通关", handling: "装卸", "dangerous-goods": "特殊货物" };
 export const memberLabels = { administrator: "客户管理员", business: "业务办理", finance: "账单与发票", viewer: "查询" };
 export const qualificationLabels = { "business-license": "主体证明", transport: "运输资格", service: "服务资格", "special-cargo": "特殊货物资格", insurance: "保险资料", other: "其他证明" };

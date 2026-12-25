@@ -6,7 +6,7 @@
 import { useEffect, type ComponentType, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import type { CoreListQuery } from "@rental-os/platform-admin/core";
-import * as adminUI from "@rental-os/platform-admin/ui";
+import { PageStack } from "@rental-os/platform-admin/ui";
 import {
   Button,
   DataTableStatus,
@@ -25,10 +25,6 @@ import type { ColumnType, TableProps } from "antd/es/table";
 import styles from "./list-ui.module.css";
 
 const wrappedPageCache = new WeakMap<ComponentType, ComponentType>();
-
-// 旧宿主只公开了内容栈。两版均由宿主决定正文边距和表单布局。
-const layouts: { PageStack?: typeof adminUI.RecordDetailStack; RecordDetailStack: typeof adminUI.RecordDetailStack } = adminUI;
-const PageStack = layouts.PageStack ?? layouts.RecordDetailStack;
 
 export function withMultimodalPageShell(Page: ComponentType): ComponentType {
   const existing = wrappedPageCache.get(Page);

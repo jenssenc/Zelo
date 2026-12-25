@@ -8,7 +8,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { CorePage, useCorePageHost, useOriginalTaskReadExpiry, useOriginalTaskReadRecorder } from '@rental-os/platform-admin/core';
 import { Alert, Button, DataTableText, Table, DatePicker, ListFilterBar, ListFilterItem, SearchField, Select } from '@rental-os/platform-admin/ui';
 import { corePageText, type CorePageText } from '@rental-os/core-contracts';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { AI_TASK_STATUSES_DRAFT, bindAiTaskMetadataWindow, isAiTaskMetadataPage, projectAiTaskMetadataWindow, type AiTaskMetadataQueryDraft,
   type AiTaskMetadataWindow, type AiTaskReadRelation, type AiTaskRelatedRead } from '@rental-os/platform-contracts';
 import { useRentalAssistantContext } from '../assistant/host';

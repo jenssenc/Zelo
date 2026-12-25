@@ -1,4 +1,4 @@
-import { createAiModelControlApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiModelControl";
+import { createAiModelControlApi } from "@rental-os/rental-legacy-ai-admin/model-control";
 /** Original conversation transport and explicit Task creation/scene-model starts.
  * Starts use the original hosts; reads never recover a run or dispatch a model. */
 import { AI_CONVERSATION_HTTP_DRAFT, AI_SCENE_REQUEST_HTTP_DRAFT, AI_SCENE_REQUEST_DRAFT_VERSION, AI_SCENE_ORDER_READ_HTTP_DRAFT, AI_OPENING_MODEL_EXECUTION_HTTP_DRAFT, AI_SCENE_MODEL_HTTP_DRAFT, aiTaskReadPolicyQuery, type AiSceneRequestReadDraft, type AiConversationListDraft, type AiConversationTurnListDraft,
@@ -9,9 +9,9 @@ import { AI_CONVERSATION_HTTP_DRAFT, AI_SCENE_REQUEST_HTTP_DRAFT, AI_SCENE_REQUE
   type AiWorkbenchModelControlObservation, validateAiConversationTaskResultDraft, type AiConversationTaskResultDraft,
   type AiSceneModelAnswerQueryDraft, type AiSceneModelQuoteConfirmDraft, type AiTaskSceneReadDraft, type AiTaskSceneObservationDraft } from '@rental-os/shared';
 import { readConversationHistory, readConversationDetail, readConversationTaskResult } from '../ai-native/conversation-history-reader';
-import { createAiTaskCenterApi } from '@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter';
-import { parseWorkbenchModelControl } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-model-control-session';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { createAiTaskCenterApi } from '@rental-os/rental-legacy-ai-admin/task-center';
+import { parseWorkbenchModelControl } from '@rental-os/rental-legacy-ai-admin/workbench-model-control-session';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import type { RentalAssistantTransport } from "../transport";
 import { validateAiConversationModelsResponseDraft, type AiConversationModelsReadDraft,
   type AiConversationModelsResponseDraft } from '@rental-os/shared';

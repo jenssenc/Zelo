@@ -99,7 +99,7 @@ export function createCrmManifest(source: CoreManifest["source"]): CoreManifest 
       "admin/timeline.tsx", "admin/customer-history.tsx", "admin/lead-record-history.tsx", "admin/manual-activities.tsx", "admin/customer-tasks.tsx",
       "admin/renewal-review.tsx", "admin/renewal-task-record.tsx", "admin/renewal-plan.tsx", "admin/renewal-policy.tsx", "admin/renewal-work.ts", "admin/renewal-mandates.ts",
       "admin/task-reminders.tsx", "admin/task-schedule-time.ts", "admin/activity-attachments.tsx",
-      "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", ...modules.map(name => `dist/${name}.js`),
+      "admin/pipeline-settings.tsx", "admin/opportunities.tsx", "admin/opportunity-resolution.tsx", "admin/opportunity-evidence.tsx", "admin/opportunity-tasks.tsx", "admin/opportunity-migration.tsx", "admin/opportunity-stakeholders.tsx", "admin/opportunity-board.tsx", "admin/opportunity-board.css", "admin/crm-admin.css", ...modules.map(name => `dist/${name}.js`),
       ...["index", ...modules].map(name => `dist/${name}.d.ts`)]
   });
 }

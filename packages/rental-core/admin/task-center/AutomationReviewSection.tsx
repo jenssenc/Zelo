@@ -5,7 +5,7 @@ import { useRentalTaskCenter } from "./runtime";
 import { useMemo, useState } from 'react';
 import { useNavigate } from "../assistant/host";
 import { Accordion } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { AutomationReviewWorkbench } from './AutomationReviewWorkbench';
 import { BusinessOutboxObservation } from './BusinessOutboxObservation';
 import { createAutomationOriginalNavigation } from './automation-original-navigation';

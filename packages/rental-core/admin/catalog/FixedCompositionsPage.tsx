@@ -1,5 +1,5 @@
 /** 显式核对原成员后办理固定组合；跨范围旧响应失效，未知提交只回读原引用。 */
-import { InputNumber } from "antd";
+import { InputNumber } from "@rental-os/platform-admin/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";

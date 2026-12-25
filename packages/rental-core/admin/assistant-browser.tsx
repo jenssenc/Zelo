@@ -4,7 +4,7 @@ import type { CoreRegisteredPage } from "@rental-os/core-contracts";
 import type { CoreRouteComponent } from "@rental-os/platform-admin/core";
 import type { PlatformSaasPage } from "@rental-os/platform-admin/application";
 import { AnimatedIcon, AppstoreOutlined, ControlOutlined } from "@rental-os/platform-admin/ui";
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 import { createRentalAssistant, type RentalAssistantOptions } from "./assistant";
 import { createRentalAssistantNavigation, type RentalAssistantNavigationOptions } from "./assistant-navigation";
 import { createRentalBrowserAdminHost, type RentalBrowserAdminHostOptions } from "./browser-host";

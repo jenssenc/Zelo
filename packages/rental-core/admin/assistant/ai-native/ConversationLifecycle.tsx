@@ -7,8 +7,8 @@ import type { AiConversationListResponseDraft, AiSceneCode } from '@rental-os/sh
 
 import { ActionButton, Alert, ConfirmAction } from "@rental-os/platform-admin/ui";
 import { ConversationLifecycleSession } from './conversation-lifecycle-session';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
 
 type Target = AiConversationListResponseDraft['items'][number];
 export function ConversationLifecycle({ identity, enabled, capability, target, current, onCommitted }: {

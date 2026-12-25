@@ -15,9 +15,9 @@ import { ConversationAdmissionSession, withdrawConversationUnsentAdmission,
 import { ConversationClosure } from './ConversationClosure';
 import { ConversationTaskCreation } from './ConversationTaskCreation';
 import { QuoteCandidateFields } from './QuoteCandidateFields';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import { conversationReadAccessDenied } from './conversation-read-errors';
 
 type Question = 'status' | 'fees' | 'payments' | 'next_steps';

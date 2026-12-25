@@ -7,12 +7,12 @@ import { ActionButton, Alert, Button, ConfirmAction } from "@rental-os/platform-
 
 
 
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 import { createRuleSourceEntrySession, ruleSourceEntryStore } from './rule-source-entry-session';
 import { TaskRuleDraft } from "../../task-center/TaskRuleDraft";
 import { conversationReadAccessDenied } from './conversation-read-errors';
 import { withdrawReviewDrafts } from './review-draft-lifetime';
-import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import styles from "@rental-os/rental-legacy-ai-admin/workbench.module.css";
 
 const english: Record<string, string> = {
   '准备规则提案': 'Prepare rule proposal', '读取原规则来源': 'Read original rule source', '记录原规则任务': 'Record original rule task',

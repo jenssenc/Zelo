@@ -7,7 +7,7 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, va
   type AiConversationTurnObservationDraft, type AiConversationTurnReferenceDraft, type AiSceneRequestReadDraft,
   type AiSceneRequestReceiptDraft, type AiTaskSceneReadDraft, type AiTaskSceneObservationDraft,
   type AiSceneRequestRecoveryDraft, type AiSceneModelStartResponseDraft } from '@rental-os/shared';
-import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
+import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/task-center-reader";
 
 type Ports = {
   admission(query: AiConversationTurnReferenceDraft, signal: AbortSignal): Promise<unknown>;

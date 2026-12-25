@@ -1,3 +1,4 @@
+import { InlineForm } from "@rental-os/platform-admin/ui";
 import { useState } from 'react';
 import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -123,11 +124,11 @@ export function createRentalNoticeActions(bindings: RentalNotificationBindings,
           {!row.assigneeId && candidates.some(person => person.id === auth.user?.id) && <Button size={detailed ? 'middle' : 'small'} type={detailed ? 'primary' : 'default'} disabled={busy || unknown} icon={<UserRoundCheck size={14} />} onClick={() => assign.mutate(auth.user!.id)}>{tr('Claim')}</Button>}
           <Button size="small" disabled={busy || unknown || !candidates.length} icon={<UserRoundPen size={14} />} onClick={() => { setVersion(row.updatedAt); setAssignee(row.assigneeId); setEditing(true); }}>{tr(row.assigneeId ? 'Reassign' : 'Assign')}</Button>
         </div>
-        {editing && <form className="notification-inline-form" onSubmit={event => { event.preventDefault(); if (assignee) assign.mutate(assignee); }}>
+        {editing && <InlineForm className="notification-inline-form" onSubmit={event => { event.preventDefault(); if (assignee) assign.mutate(assignee); }}>
           <label>{tr('Assignee')}<Select aria-label={tr('Assignee')} value={assignee} onChange={value => setAssignee(value as string)} disabled={busy || unknown}
             options={candidates.map(person => ({ value: person.id, label: `${person.displayName} · ${person.account}` }))} /></label>
           <div className="notification-business-buttons"><Button size="small" htmlType="button" disabled={busy} onClick={() => setEditing(false)}>{tr('Cancel')}</Button><Button type="primary" size="small" htmlType="submit" loading={busy} disabled={!assignee || unknown}>{tr('Confirm assignment')}</Button></div>
-        </form>}
+        </InlineForm>}
       </>}
       {(assign.isError || assign.isSuccess) && <p className="notification-action-status" role={assign.isError ? 'alert' : 'status'}>{assign.error?.message ?? tr('Assignment updated.')}</p>}
     </>;
@@ -153,10 +154,10 @@ export function createRentalNoticeActions(bindings: RentalNotificationBindings,
       </div>
       {mode === 'review' && facts && !thread.receipt && !thread.revisionRequest && <div className="notification-inline-review"><p>{facts.description}</p><dl className="notification-facts">{facts.facts.map(fact => <div key={fact.label}><dt>{tr(fact.label)}</dt><dd>{fact.value}</dd></div>)}</dl>
         <div className="notification-business-buttons"><Button size="small" onClick={() => setMode(null)}>{tr('Back')}</Button><Button size="small" type="primary" icon={<Check size={14} />} onClick={() => { if (operator.confirmConversation(thread.id, thread.runId)) { inbox.update(item.id, { read: true }); setMode(null); } else setStatus(tr('This draft changed. Review it again.')); }}>{tr('Confirm demo draft')}</Button></div></div>}
-      {mode === 'changes' && !thread.receipt && <form className="notification-inline-form" onSubmit={event => { event.preventDefault(); if (operator.requestConversationChanges(thread.id, thread.runId, note)) { inbox.update(item.id, { read: true }); setMode(null); setStatus(tr('Request saved in the conversation. Local demo only.')); } else setStatus(tr('This draft changed. Review it again.')); }}>
+      {mode === 'changes' && !thread.receipt && <InlineForm className="notification-inline-form" onSubmit={event => { event.preventDefault(); if (operator.requestConversationChanges(thread.id, thread.runId, note)) { inbox.update(item.id, { read: true }); setMode(null); setStatus(tr('Request saved in the conversation. Local demo only.')); } else setStatus(tr('This draft changed. Review it again.')); }}>
         <label>{tr('What needs to change?')}<Input.TextArea aria-label={tr('What needs to change?')} value={note} onChange={event => setNote(event.target.value)} maxLength={1000} autoSize={{ minRows: 2, maxRows: 4 }} /></label>
         <div className="notification-business-buttons"><Button size="small" htmlType="button" onClick={() => setMode(null)}>{tr('Cancel')}</Button><Button size="small" type="primary" htmlType="submit" disabled={!note.trim()}>{tr('Save request')}</Button></div>
-      </form>}
+      </InlineForm>}
       {status && <p className="notification-action-status" role="status">{status}</p>}
     </>;
   }

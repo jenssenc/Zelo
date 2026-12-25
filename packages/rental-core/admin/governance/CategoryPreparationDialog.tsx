@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useOrderEditor } from "../orders/useOrderEditor";
 import { useRentalGovernanceContext, type RentalGovernancePageContext } from "./page-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { InputNumber, Space, Typography } from "antd";
+import { InputNumber, Space, Typography } from "@rental-os/platform-admin/ui";
 import { ActionButton, Alert, App, Button, ConfirmAction, Form, Input, Modal, SaveButton, Select, Tabs } from "@rental-os/platform-admin/ui";
 import { useEffect, useId, useState } from "react";
 import type { RentalCompatibilityRelation } from "@rental-os/rental-core";

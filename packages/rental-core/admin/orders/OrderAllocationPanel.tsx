@@ -2,7 +2,7 @@ import { useRentalOrderContext, rentalOrderSessionIdentity } from "./page-contex
 import { useEffect, useState } from "react";
 import { isAxiosError } from "axios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, InputNumber, Space, Timeline } from "antd";
+import { Card, InputNumber, Space, Timeline } from "@rental-os/platform-admin/ui";
 import { ActionButton, DataTableStatus, ListSection, App } from "@rental-os/platform-admin/ui";
 import { Alert, Table } from "@rental-os/platform-admin/ui";
 import { Input } from "@rental-os/platform-admin/ui";

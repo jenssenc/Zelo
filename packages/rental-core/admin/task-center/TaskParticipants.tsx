@@ -7,9 +7,9 @@ import { ActionButton, Alert, ConfirmAction, DatePicker, Input } from '@rental-o
 import { AI_TASK_PARTICIPANT_MANAGE_PERMISSION, isAiTaskParticipantValue,
   type AiTaskParticipantCommand, type AiTaskParticipantObservation, type AiTaskParticipantOperation,
   type AiTaskParticipantQuery } from '@rental-os/platform-contracts';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 import { useRentalAssistantContext } from '../assistant/host';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
 import { createAiTaskParticipantsApi, participantReceiptMatches, taskParticipantRejected } from './api/aiTaskParticipants';

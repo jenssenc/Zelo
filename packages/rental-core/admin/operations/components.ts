@@ -5,4 +5,4 @@ export { InventoryOverview } from "./insights/InventoryOverview";
 export { ContributionExplorer } from "./insights/ContributionExplorer";
 export { ReportAnalysis } from "./insights/ReportAnalysis";
 export { InsightPanel, MetricBand, DistributionChart, RankedFacts, ViewChoice } from "./insights/OperationalCharts";
-export { SplitBar, SplitBarSurface, type SplitBarProps, type SplitSegment } from "./insights/split-bar/SplitBar";
+export { SplitBar, SplitBarSurface, type SplitBarProps, type SplitSegment } from "@rental-os/platform-admin/split-bar";

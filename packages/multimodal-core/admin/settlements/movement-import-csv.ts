@@ -1,6 +1,6 @@
 /** 银行模板只解析原文和精确金额；原业务、重复来源及保存资格由服务端预检。 */
 import { z } from "zod";
-import { parseCsv } from "@rental-os/platform-admin/source/components/ui/data-table/listTransfer";
+import { parseCsv } from "@rental-os/platform-admin/ui";
 const columns = { sourceReference: "银行原流水号", amount: "金额（元）", occurredAt: "发生时间（含时区）", actualPayer: "实际付款人", actualPayee: "实际收款人", voucherEvidence: "凭证核对依据" };
 export const movementImportTemplate = () => [Object.values(columns)];
 export function parseMovementImportCsv(content: string): Record<string, unknown>[] {

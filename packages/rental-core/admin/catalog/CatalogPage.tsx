@@ -23,7 +23,7 @@ import {
   type SaveRentalItemGroupRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Tag, Typography } from "antd";
+import { Col, InputNumber, Row, Tag, Typography } from "@rental-os/platform-admin/ui";
 import { ListSection, App, Empty } from "@rental-os/platform-admin/ui";
 import { Form, FormSection } from "@rental-os/platform-admin/ui";
 import { Alert, Table, Upload } from "@rental-os/platform-admin/ui";
@@ -752,14 +752,13 @@ function CatalogWorkspace() {
                                             style={{ width: "100%" }}
                                           />
                                         </Form.Item>
-                                        <Button
-                                          className={styles.bundleRemove}
+                                        <div className={styles.bundleRemove}><Button
                                           danger
                                           type="text"
                                           aria-label={t("移除组成项")}
                                           icon={<MinusCircleOutlined />}
                                           onClick={() => remove(field.name)}
-                                        />
+                                        /></div>
                                       </div>
                                       <div className={styles.bundleOptions}>
                                         <Form.Item

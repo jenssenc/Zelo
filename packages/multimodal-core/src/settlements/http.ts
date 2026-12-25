@@ -7,7 +7,7 @@ import { ChargeAdjustmentCommand, AllocateDirectCost, AllocateMoney, BusinessRef
   RecognizeRevenue, RecordRefundResult, RefreshCharge, RefundPage, RefundSchema, ReverseAllocation, ReverseRevenue, SaveMoneyMovement, SaveRefund,
   SaveStatement, SetDeductibleTax, SettlementExportSchema, SettlementQuery, StatementListQuery, StatementPage, StatementSchema, SubmitRefund, SubmitStatement, VerifyMoneyMovement,
   SaveReconciliationDraft, ReconciliationDraftPage, ReconciliationDraftView, type SettlementPermission } from "./contracts";
-import { SettlementReceiptSchema } from "./receipts";
+import { SettlementReceiptSchema } from "./receipt-contracts";
 const scope = z.object({ enterpriseId: z.string().uuid() }).strict(), record = scope.extend({ recordId: z.string().uuid() });
 const business = { purpose: "business", startsNewBusiness: false } as const;
 export type SettlementHttpRouteId = "settlementCharges" | "settlementCharge" | "prepareSettlementCharge" | "refreshSettlementCharge" | "decideSettlementCharge" | "adjustSettlementCharge"

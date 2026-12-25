@@ -1,3 +1,4 @@
+import { ContentAction } from "@rental-os/platform-admin/ui";
 import { useMemo, useRef, useState } from "react";
 import type { RentalCalendarDay } from "@rental-os/rental-core";
 import { ChevronRight } from "lucide-react";
@@ -49,8 +50,8 @@ export function CalendarYearGrid({ year, days, onDayClick, onMonthClick }: {
               const label = day
                 ? `${day.date} · ${t(calendarDayTypeLabels[day.dayType])} · ${t(statusLabels[status])} · ${t(sourceLabels[day.source])}${day.name ? ` · ${day.name}` : ""}`
                 : `${cell.date} · ${t("无数据")}`;
-              return <button key={cell.date} type="button" className={styles.day} data-calendar-date={cell.date}
-                data-status={day ? status : undefined} data-weekend={cell.weekday > 4 || undefined} data-holiday={day?.dayType === "statutory_holiday" || undefined}
+              return <ContentAction surface="date" key={cell.date} data-calendar-date={cell.date}
+                tone={!day ? undefined : status === "closed" ? "error" : status === "limited" ? "warning" : status === "self_service" ? "info" : undefined} data-weekend={cell.weekday > 4 || undefined} data-holiday={day?.dayType === "statutory_holiday" || undefined}
                 data-override={day?.source === "tenant_override" || undefined} disabled={!day} aria-label={label} title={label}
                 tabIndex={cell.date === focusDate ? 0 : -1} onFocus={() => setActiveDate(cell.date)} onClick={() => { if (day) onDayClick(day); }}
                 onKeyDown={event => {
@@ -58,7 +59,7 @@ export function CalendarYearGrid({ year, days, onDayClick, onMonthClick }: {
                   if (!nextDate || !byDate.has(nextDate)) return;
                   event.preventDefault();
                   root.current?.querySelector<HTMLButtonElement>(`[data-calendar-date="${nextDate}"]`)?.focus();
-                }}>{cell.day}</button>;
+                }}>{cell.day}</ContentAction>;
             })}
           </div>
         </section>;

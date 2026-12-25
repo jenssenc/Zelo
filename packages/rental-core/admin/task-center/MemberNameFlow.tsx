@@ -10,9 +10,9 @@ import { createMemberNameSession, memberNameStore, sameMemberNameLocator } from 
 import { originalReconfirmationStore } from './original-reconfirmation-journal';
 import { createOriginalReconfirmationSession } from './original-reconfirmation-session';
 import { memberNameReconfirmationPort } from './member-name-reconfirmation';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 const scope = (auth: RentalAssistantSession) => JSON.stringify([
   auth.tenant?.tenantId, auth.currentWorkspaceId, auth.user?.id, auth.user?.isSaasAdmin, auth.user?.isPlatformAdmin,

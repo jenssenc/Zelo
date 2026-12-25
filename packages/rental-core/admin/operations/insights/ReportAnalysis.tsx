@@ -8,7 +8,7 @@ import { orderStatusChartColor } from "../../orders/orderStatusSemantics";
 import { ContributionExplorer } from "./ContributionExplorer";
 import { InventoryOverview } from "./InventoryOverview";
 import { DistributionChart, InsightPanel } from "./OperationalCharts";
-import { SplitBar } from "./split-bar/SplitBar";
+import { SplitBar } from "@rental-os/platform-admin/split-bar";
 import { retainedHiddenSegments } from "./chartVisibility";
 import styles from "./OperationalCharts.module.css";
 

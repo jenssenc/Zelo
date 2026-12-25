@@ -1,5 +1,5 @@
 import type { AiConversationsApi } from "../api/aiConversations";
-import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 /** Headless bridge from an explicit console send to the original conversation,
  * admission, Task and model sessions. Stores locators only. Recovery/history
@@ -12,14 +12,14 @@ import { AI_CONVERSATION_DRAFT_VERSION, AI_QUOTE_GOAL_DRAFT_VERSION, validateAiQ
 
 
 import { taskCenterSnapshotKey, taskCenterSnapshotTerminal, validateTaskCenterSnapshot,
-  validateTaskCenterSnapshotProgress } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
-import type { AgentRunState } from './archive/agent-run/agent-run-state';
+  validateTaskCenterSnapshotProgress } from "@rental-os/rental-legacy-ai-admin/task-center-reader";
+import type { AgentRunState } from '@rental-os/platform-admin/agent-presentations';
 import { ConversationLifecycleSession, type ConversationClosureProof } from '../ai-native/conversation-lifecycle-session';
 import { ConversationAdmissionSession, ConversationAdmissionModelRejectedError } from '../ai-native/conversation-admission-session';
 import { ConversationTaskCreationSession } from '../ai-native/conversation-task-creation-session';
 import { ConversationOrderExecutionSession } from '../ai-native/conversation-order-execution-session';
 import { ConversationSceneExecutionSession } from '../ai-native/conversation-opening-execution-session';
-import type { LiveVisibleObservationSession } from "@rental-os/rental-legacy-ai-admin/source/ai-native/visible-observation-session";
+import type { LiveVisibleObservationSession } from "@rental-os/rental-legacy-ai-admin/visible-observation-session";
 import { CoreAiConversationPresetSchema, type CoreAiConversationPreset } from '@rental-os/core-contracts/ai';
 import { aiGatewayModelSelectionKey, isAiGatewayModelSelection, type AiGatewayModelSelectionDraft } from '@rental-os/platform-contracts/ai-gateway';
 import type { AiTaskLiveTextPreviewDraft } from '@rental-os/platform-contracts/ai-original-result';
@@ -27,7 +27,7 @@ import type { AiConversationModelsReadDraft } from '@rental-os/shared';
 import { RENTAL_STANDARD_AI_SCENES, type RentalStandardAiPresetId } from '@rental-os/rental-core/ai';
 import { ConversationTurnPageUnavailable } from '../ai-native/conversation-history-reader';
 import { conversationReadAccessDenied } from '../ai-native/conversation-read-errors';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 
 export type NativeScene = 'quote_clarification' | 'order_explanation' | 'opening_diagnosis';
 export type NativeFrame = { conversationId: string; scene: NativeScene;

@@ -111,7 +111,7 @@ function OrderItemsSummary({ lines, expanded, onToggle, t }: { lines: RentalOrde
     <DataTableLeading><span className={styles.itemName}>{first.itemGroupName}</span></DataTableLeading>
     <div className={styles.itemMeta}>
       <span className={styles.itemQuantity}>{t("数量")} × {first.quantity}</span>
-      {rest.length > 0 && <Button type="link" className={styles.moreItemsTrigger} aria-expanded={expanded} aria-controls={contentId}
+      {rest.length > 0 && <Button type="link" presentation="more" aria-expanded={expanded} aria-controls={contentId}
         onClick={onToggle}>
         {expanded ? t("收起") : t("另 {count} 项", { count: rest.length })}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
       </Button>}
@@ -146,7 +146,7 @@ export function rentalOrderColumns({ t, locale, now, permissions, pickupLabel, r
   const header = (id: string) => ({ column }: HeaderContext<RentalOrder, unknown>) => <DataTableColumnHeader column={column} label={labels[id]} />;
   const columns: ColumnDef<RentalOrder, unknown>[] = [
     { id: "orderNo", accessorKey: "orderNo", meta: { cellAlign: "middle" }, header: header("orderNo"), size: columnWidth.identifier, enableHiding: false, cell: ({ row }) => <div className={styles.cellStack}>
-      <DataTableLeading><Button type="link" className={styles.orderLink} data-copilot-reference="" onClick={() => openOrder(row.original.id)}>{row.original.orderNo}</Button></DataTableLeading>
+      <DataTableLeading><Button type="link" presentation="record" data-copilot-reference="" onClick={() => openOrder(row.original.id)}>{row.original.orderNo}</Button></DataTableLeading>
       <CoreAgentReference compact kind="record" id={row.original.id} revision={row.original.updatedAt} label={row.original.orderNo} skills={["orders"]}
         facts={[{ label: t("状态"), value: t(orderStatusLabels[row.original.status] ?? row.original.status) }]} />
     </div> },

@@ -95,7 +95,7 @@ function LeadList() {
         },
         { title: text("负责人", "Owner"), render: (_, row) => row.ownerId === session.user?.id ? text("本人", "Me") : row.ownerId ?? text("未分配", "Unassigned") },
         { title: text("下次联系", "Next contact"), render: (_, row) => row.nextContactAt && options.data ? taskWallTime(row.nextContactAt, options.data.timeZone).replace("T", " ") : text("未安排", "Not scheduled") },
-        { title: text("操作", "Actions"), render: (_, row) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => navigate("lead-detail", row.id)}>{text("查看详情", "View")}</Button> }
+        { title: text("操作", "Actions"), render: (_, row) => <Button type="link" onClick={() => navigate("lead-detail", row.id)}>{text("查看详情", "View")}</Button> }
       ]} />
   </CorePage>;
 }

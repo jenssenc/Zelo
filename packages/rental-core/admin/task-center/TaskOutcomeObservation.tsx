@@ -4,9 +4,9 @@ import { useRentalTaskCenter } from "./runtime";
 import { useEffect, useRef, useState } from 'react';
 import { AI_TASK_STATUSES_DRAFT, AI_TASK_TERMINAL_STATUSES_DRAFT, validateAiTaskLifecycleSampleRatesDraft, type AiTaskOutcomeSampleDraft } from '@rental-os/shared';
 import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale as useLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
+import { useAiManagementLocale as useLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
 
 /** The server validates the shared closed schema. This additional check binds
  * the returned denominator, original IDs and rates to this exact selection. */

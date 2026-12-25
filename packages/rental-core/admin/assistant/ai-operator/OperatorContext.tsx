@@ -1,4 +1,4 @@
-import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 import type { AiConversationsApi } from "../api/aiConversations";
 import type { PlatformAgentChatProps } from '@rental-os/platform-admin/application';
@@ -6,8 +6,8 @@ import type { RentalAssistantSession } from "../host";
 import { useRentalAssistant } from "../host";
 /** Native console host. Local branches never grant execution or business approval. */
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { fromMessages, visibleMessages, appendNode, updateNode, ROOT, type ChatConversation, type ChatRespond, type ChatModel, type AiChatMessage } from './archive/ai-chat/chat-state';
-import type { AgentRunState } from './archive/agent-run/agent-run-state';
+import { fromMessages, visibleMessages, appendNode, updateNode, ROOT, type ChatConversation, type ChatRespond, type ChatModel, type AiChatMessage } from '@rental-os/platform-admin/agent-presentations';
+import type { AgentRunState } from '@rental-os/platform-admin/agent-presentations';
 
 import { useLocation } from "../host";
 
@@ -18,8 +18,8 @@ import { OPERATOR_CAPABILITIES, type OperatorArtifact, type OperatorCapability }
 import type { CoreAiConversationPreset } from '@rental-os/core-contracts/ai';
 import { NativeOperatorSession, canShowNativeLiveText, nativeResultText as renderNativeResult, nativeResultModel as renderNativeModel, nativeAgentRun,
   OriginalConversationLocationMismatch, type NativeAdmissionReference, type NativeFrame, type NativeLiveText, type NativeScene, type NativeSend } from './native-session';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import type { LiveVisibleObservationSession, VisibleSourceReference } from "@rental-os/rental-legacy-ai-admin/source/ai-native/visible-observation-session";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import type { LiveVisibleObservationSession, VisibleSourceReference } from "@rental-os/rental-legacy-ai-admin/visible-observation-session";
 import { AI_QUOTE_GOAL_DRAFT_VERSION, AI_QUOTE_DELIVERABLES, validateAiQuoteGoalInputDraft,
   type AiQuoteDeliverableDraft, type AiTaskSnapshotDraft } from '@rental-os/shared';
 import { aiGatewayModelSelectionKey } from '@rental-os/platform-contracts/ai-gateway';
@@ -32,7 +32,7 @@ import { conversationReadAccessDenied } from '../ai-native/conversation-read-err
 import { addDraftAttachments, canUploadDraftAttachment, draftAttachmentNeedsReconciliation, operateDraftAttachment, readDraftAttachments, writeDraftAttachments,
   type DraftAttachment, type DraftAttachmentAction, type DraftAttachments } from '../ai-native/conversation-draft-attachments';
 import { emptyTaskGuiControlView, TaskGuiControlSession } from '../ai-native/task-gui-control-session';
-import { taskCenterSnapshotKey, taskCenterSnapshotTerminal } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { taskCenterSnapshotKey, taskCenterSnapshotTerminal } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 export type OperatorView = 'chat' | 'plugins' | 'automations' | 'home' | 'tasks' | 'attention' | 'recent';
 interface ThreadDetails { capabilityId: string; artifact?: OperatorArtifact; step: number; running: boolean; receipt?: string; run?: AgentRunState; runId?: string; runModel?: ChatModel; revisionRequest?: string; native?: NativeFrame; hasOriginal?: boolean;
   quoteDeliverable?: AiQuoteDeliverableDraft; stoppedReply?: StoppedReply }

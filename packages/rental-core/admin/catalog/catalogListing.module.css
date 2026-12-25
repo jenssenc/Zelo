@@ -12,6 +12,6 @@
 .state[data-warning], .state[data-warning] svg { color: var(--rental-status-warning-ink); }
 .state[data-error], .state[data-error] svg { color: var(--rental-status-error-ink); }
 .risk { display: inline-flex; flex: none; align-items: center; font-size: 12px; }
-:global(html[data-theme]) .risk :global(.ant-tag[class]:not(.ant-tag-disabled)) { margin: 0; min-height: 0; padding: 0; border: 0; background: transparent; font-size: inherit; line-height: 18px; }
+
 .location { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .location > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

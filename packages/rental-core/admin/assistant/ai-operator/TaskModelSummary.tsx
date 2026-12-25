@@ -1,7 +1,7 @@
 /** Original result metadata only. Missing configuration evidence is not proof
  * of zero consumption; financial figures stay in the original usage reader. */
 import type { AiTaskModelObservationDraft } from '@rental-os/shared';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 
 export function TaskModelSummary({ result, details = false }: { result: AiTaskModelObservationDraft; details?: boolean }) {
   const { locale, t } = useAiManagementLocale();

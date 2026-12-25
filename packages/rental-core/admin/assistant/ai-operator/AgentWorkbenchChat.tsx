@@ -6,17 +6,17 @@ import { AgentConversationIntro, AgentConversationSearch, AgentWorkspaceContentP
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { useAgentConversationTaskReadRecorder, useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { ActionButton, Alert, AnimatedIcon, Button, ConfirmAction } from '@rental-os/platform-admin/ui';
-import { SidebarGroup, SidebarMenu, SidebarMenuItem, SidebarMenuButton, useSidebar } from '@rental-os/platform-admin/source/components/animate-sidebar/runtime/sidebar';
-import { Highlight, HighlightItem } from '@animate-ui/react/primitives/effects/highlight';
+import { SidebarGroup, SidebarMenu, SidebarMenuItem, SidebarMenuButton, useSidebar } from '@rental-os/platform-admin/shell';
+import { Highlight, HighlightItem } from '@rental-os/platform-admin/native-ui';
 import { corePageText } from '@rental-os/core-contracts';
 import { CoreAiConversationPresetSchema } from '@rental-os/core-contracts/ai';
 import { RENTAL_STANDARD_AI_SCENES, type RentalStandardAiPresetId } from '@rental-os/rental-core/ai';
-import { VisibleObservationHost, useVisibleObservationHost } from '@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost';
-import { VisibleObservationBoundary } from '@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary';
+import { VisibleObservationHost, useVisibleObservationHost } from '@rental-os/rental-legacy-ai-admin/visible-observation-host';
+import { VisibleObservationBoundary } from '@rental-os/rental-legacy-ai-admin/visible-observation';
 import { conversationReadAccessDenied } from '../ai-native/conversation-read-errors';
 import { AI_CONVERSATION_DRAFT_VERSION, AI_QUOTE_GOAL_LIMITS } from '@rental-os/shared';
-import { AiChat } from "./archive/ai-chat/AiChat";
-import type { ChatModel, ChatRespond } from "./archive/ai-chat/chat-state";
+import { AiChat } from "@rental-os/platform-admin/agent-presentations";
+import type { ChatModel, ChatRespond } from "@rental-os/platform-admin/agent-presentations";
 import { NativeOperatorWorkspace, NativeTaskReplyProgress, taskWorkspaceStage,
   type NativeGoalContextNavigation, type NativeTaskStageNavigation, type NativeTurnFilesNavigation } from './NativeOperatorWorkspace';
 import type { ConversationResultNavigation } from '../ai-native/ConversationResult';
@@ -30,7 +30,7 @@ import { OPERATOR_CAPABILITIES } from './capabilities';
 import { useNavigate as useRentalNavigate, useOptionalRentalAssistantContext, useRentalAssistant } from '../host';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 import { useOriginalMaterialConfirmation } from '../ai-native/useOriginalExecutionConfirmation';
-import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import "./archive-adapter.css";
 
 // 空模型数组会触发原组件的演示模型回退；显式不可用项只说明状态，不能作为可执行模型。

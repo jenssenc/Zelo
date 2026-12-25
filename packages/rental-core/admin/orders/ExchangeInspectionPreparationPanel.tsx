@@ -3,7 +3,7 @@ import { useRentalOrderContext } from "./page-context";
  * enterprise delegation or physical exchange; unknown writes keep the original key. */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { InputNumber } from "antd";
+import { InputNumber } from "@rental-os/platform-admin/ui";
 import type { PrepareRentalExchangeInspectionRequest, RentalExchangeInspectionIntent, RentalExchangeInspectionMediaSource, RentalExchangeInspectionPhotoReference, RentalExchangeInspectionPreparation, RentalExchangeInspectionRequirements, RentalOrder } from "@rental-os/rental-core";
 import { ActionButton, Alert, Button, Form, Input, ListSection, SaveButton, Select } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";

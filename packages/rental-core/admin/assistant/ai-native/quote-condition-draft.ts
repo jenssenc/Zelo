@@ -1,6 +1,6 @@
 /** Hand-edited conditions applied to a freshly authorized original quote. */
 import type { AiSceneQuoteCandidate, AiSceneQuotePreparationDraft } from '@rental-os/shared';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 
 type QuoteItem = NonNullable<AiSceneQuoteCandidate['items']>[number];
 type ItemDraft = { originalIndex?: number; values: Partial<QuoteItem> };

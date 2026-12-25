@@ -10,9 +10,9 @@ import { ActionButton, Alert, ConfirmAction, Input, ListFilterBar, ListFilterIte
 import { automationReviewStore, automationReviewGrantStorageName, createAutomationReviewSession,
   automationReviewBatchStorageName,
   type AutomationReviewOriginalEntry, type AutomationReviewScope } from './automation-review-session';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 const english: Record<string, string> = {
   '异常人工复核': 'Human exception review', '原事件': 'Original event', '原事件标识': 'Original event ID',

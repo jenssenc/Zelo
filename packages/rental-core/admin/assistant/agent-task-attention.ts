@@ -6,7 +6,7 @@ import { AI_TASK_ATTENTION_PAGE_SIZE, bindAiTaskMetadataWindow, isAiTaskMetadata
 import type { PlatformAgentTaskSource } from '@rental-os/platform-admin/application';
 import { isAiTaskInputContractDraft, type AiApprovalApplicationReferenceDraft, type AiTaskReviewQueryDraft } from '@rental-os/shared';
 import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS } from '@rental-os/platform-admin/core';
-import { validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import type { createRentalAssistantContext } from './host';
 import type { RentalTaskApprovalLocator } from '../task-center/task-approval-attention-location';
 import type { RentalTaskInputLocator } from '../task-center/task-input-attention-location';

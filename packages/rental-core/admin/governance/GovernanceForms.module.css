@@ -13,6 +13,3 @@
   .variableRow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .variableActions { grid-column: 1 / -1; }
 }
-@container rule-fields (max-width: 560px) {
-  .ruleFields :global(.ant-row > .ant-col) { flex: 0 0 100%; max-width: 100%; }
-}

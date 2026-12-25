@@ -1,0 +1,32 @@
+/* The screen shell gives the siblings separate surfaces and its 340px panel width;
+   archive easing and the mobile sheet stay intact. Chat resets never wrap the header. */
+.copilot-host { display:flex; width:100%; min-width:0; height:auto; min-height:0; flex:1 1 0; position:relative; overflow:hidden; isolation:isolate; container-type:inline-size; font:inherit; color:var(--foreground); --asp-ink:var(--foreground); --asp-muted:var(--text-secondary); --asp-faint:var(--text-meta); --asp-ground:var(--rental-shell-panel, var(--surface)); --asp-soft:var(--surface-muted); --asp-line:var(--rental-shell-border, var(--border)); --copilot-panel-gap:var(--rental-workspace-inset, 6px); }
+.copilot-host > .asp-page-column { display:flex; min-height:0; flex-direction:column; overflow:hidden; container:record-screen / inline-size; }
+.copilot-host.is-open:not(.is-sheet) > .asp-dock { width:calc(340px + var(--copilot-panel-gap)); }
+.copilot-host .asp-dock-inner.ai-side-panel { width:340px; height:100%; min-height:0; margin-inline-start:var(--copilot-panel-gap); background:transparent; container-type:normal; font:inherit; }
+.copilot-host .asp-panel { width:100%; font-size:14px; border:1px solid var(--asp-line); border-radius:var(--rental-ui-radius-container); overflow:hidden; }
+.copilot-host .asp-identity > span { min-width:0; flex:1; }
+.copilot-host .asp-identity > button { margin-left:0; flex-shrink:0; }
+.copilot-host .asp-identity > button:first-of-type { margin-left:auto; width:auto; padding-inline:4px; font-size:12px; white-space:nowrap; }
+.copilot-host .asp-context > span { border-radius:var(--rental-ui-radius-button); }
+.copilot-host .asp-composer { border-radius:var(--rental-ui-radius-input); }
+.copilot-host .asp-primary,.copilot-host .asp-send { background:var(--accent) !important; color:var(--accent-foreground) !important; }
+.copilot-host .asp-suggestions button,.copilot-host .asp-change,.copilot-host .asp-user p { border-radius:var(--rental-ui-radius-container); }
+.copilot-host.is-sheet > .asp-dock { position:absolute; inset:auto 0 0; z-index:3; width:100%; height:74%; transform:translateY(101%); transition:transform 460ms cubic-bezier(.22,1,.36,1); border-radius:var(--rental-ui-radius-container) var(--rental-ui-radius-container) 0 0; }
+.copilot-host.is-sheet.is-open > .asp-dock { transform:translateY(0); }
+.copilot-host.is-sheet .asp-dock-inner.ai-side-panel { width:100%; margin-inline-start:0; }
+.copilot-host.is-sheet .asp-panel { border-width:1px 0 0; border-radius:var(--rental-ui-radius-container) var(--rental-ui-radius-container) 0 0; }
+.copilot-host .asp-thread { scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
+.copilot-menu-positioner { z-index:1150; outline:none; }
+.copilot-menu { background:var(--surface); color:var(--foreground); border:1px solid var(--border); border-radius:var(--rental-ui-radius-container); box-shadow:var(--shadow-floating); padding:4px; min-width:192px; max-width:calc(100vw - 16px); outline:none; transform-origin:var(--transform-origin); }
+.copilot-menu-label { padding:6px 8px; color:var(--text-secondary); font-size:12px; max-width:248px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.copilot-menu-item { position:relative; display:flex; align-items:center; gap:8px; min-height:32px; padding:6px 8px; border-radius:var(--rental-ui-radius-button); cursor:default; outline:none; font-size:13px; }
+.copilot-menu-item[data-highlighted] { background:var(--surface-muted); }
+.copilot-menu-item .rental-animated-icon { font-size:16px; }
+.copilot-entry-count { min-width:16px; padding:0 4px; font-size:11px; line-height:16px; border-radius:var(--rental-ui-radius-button); background:var(--surface-muted); }
+html[data-reduced-motion="true"] .copilot-host *, html[data-reduced-motion="true"] .copilot-host *::before { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+.copilot-host .asp-document h1,
+.copilot-host .asp-block.is-heading h2,
+.copilot-host .asp-block.is-heading h3,
+.copilot-host .asp-empty h2 { letter-spacing:0; }
+.copilot-host .asp-reading { font-size:13px; }

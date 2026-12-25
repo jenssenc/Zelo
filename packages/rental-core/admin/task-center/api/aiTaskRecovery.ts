@@ -4,7 +4,7 @@
 import { AI_TASK_CENTER_RECOVERY_HTTP, AI_TASK_CENTER_RECOVERY_CONTRACTS, validateAiTaskCenterRecoveryValue,
   type ApiResult, type AiSceneRequestReadDraft, type AiTaskRecoveryCommandDraft,
   type AiTaskRecoveryReceiptQueryDraft } from '@rental-os/shared';
-import { AI_EXECUTION_RESPONSE_TIMEOUT_MS } from '@rental-os/rental-legacy-ai-admin/source/api/aiRequestTiming';
+import { AI_EXECUTION_RESPONSE_TIMEOUT_MS } from '@rental-os/rental-legacy-ai-admin/request-timing';
 import { parseTaskRecoverySnapshot, parseTaskRecoveryOutcome, parseTaskTakeoverReceipt,
   parseTaskRecoveryOperation, sameTaskRecovery, type TaskRecoveryAction, type TaskRecoveryTarget,
   type TaskRecoveryOperation, type TaskRecoveryPort, type TaskRecoveryLocator } from '../task-recovery-session';

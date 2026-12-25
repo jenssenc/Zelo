@@ -103,7 +103,7 @@ export function CrmCustomersPage() {
         },
         { title: text("行业", "Industry"), dataIndex: "industry", render: value => value || "—" },
         { title: text("标签", "Tags"), dataIndex: "tags", render: (value: string[]) => value.length ? value.join("、") : "—" },
-        { title: text("操作", "Actions"), key: "actions", render: (_, row) => <Button type="link" style={{ paddingInline: 0 }} onClick={() => navigate(row.id)}>{text("查看详情", "View")}</Button> }
+        { title: text("操作", "Actions"), key: "actions", render: (_, row) => <Button type="link" onClick={() => navigate(row.id)}>{text("查看详情", "View")}</Button> }
       ]} />
   </CorePage>;
 }

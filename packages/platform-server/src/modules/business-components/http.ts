@@ -78,6 +78,10 @@ export function createBusinessHttpModule<Tx>(object: BusinessObject, options: { 
       }
     }
   }
+  // 门禁从实际控制器读取动态分派的有限操作集合，不能把 :operation 当作任意路由。
+  Object.defineProperty(BusinessController, Symbol.for("zelo.business-http.operations"), {
+    value: Object.freeze(Object.keys(businessHttpOperations(object)))
+  });
   @Module({}) class BusinessModule {}
   return { module: BusinessModule, imports: options.imports ?? [], controllers: [BusinessController],
     providers: [{ provide: token, inject: options.inject ?? [], useFactory: options.useFactory }] };

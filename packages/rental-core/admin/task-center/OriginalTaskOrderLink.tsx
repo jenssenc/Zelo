@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { generatePath } from 'react-router-dom';
 import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../assistant/agent-task-source';
 import { useNavigate, useRentalAssistant } from '../assistant/host';
 

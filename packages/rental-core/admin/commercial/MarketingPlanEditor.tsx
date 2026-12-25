@@ -3,7 +3,7 @@
 import { Alert, Button, DatePicker, Drawer, Form, FormSection, Input, SaveButton, Select } from "@rental-os/platform-admin/ui";
 import { UnsavedChangesGuard } from "@rental-os/platform-admin/core";
 import { useLocale } from "@rental-os/platform-admin/locale";
-import { Col, InputNumber, Row, type FormInstance } from "antd";
+import { Col, InputNumber, Row, type FormInstance } from "@rental-os/platform-admin/ui";
 import { useState } from "react";
 import { RENTAL_MARKETING_DURATION_UNITS, RENTAL_PRICING_UNIT_LABELS,
   type RentalMarketingPlan, type SaveRentalMarketingPlanDraftRequest } from "@rental-os/rental-core";

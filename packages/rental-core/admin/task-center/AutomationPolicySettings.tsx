@@ -7,9 +7,9 @@ import dayjs, { type Dayjs } from 'dayjs';
 import type { AiAutomationPolicySettingsDraft, AiAutomationSubjectSettingsDraft } from '@rental-os/shared';
 import { ActionButton, Alert, ConfirmAction, DatePicker, Input, Select } from '@rental-os/platform-admin/ui';
 import { automationPolicyStore, createAutomationPolicySession, type AutomationPolicyDraft } from './automation-policy-session';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 const events: Record<AiAutomationPolicySettingsDraft['allowedEventTypes'][number], string> = {
   'fulfillment.resource_shortage': '交付资源不足', 'inspection.return_exception': '待处理归还异常',

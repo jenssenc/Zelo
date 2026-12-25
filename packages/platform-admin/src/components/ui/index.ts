@@ -99,3 +99,11 @@ export { default as kanbanBoardClasses } from "../kanban-board/archive/classes.j
 export { useListControls } from "./ListSection";
 
 export { ApartmentOutlined, ApiOutlined, BoxPlotOutlined, ControlOutlined, DashboardOutlined, FundOutlined, IdcardOutlined, MobileOutlined, ShopOutlined, ToolOutlined } from "./icons";
+// 普通布局、数值输入和展示沿宿主 ConfigProvider；不给 Core 提供主题配置入口。
+export { Breadcrumb, Card, Col, Descriptions, Divider, Image, InputNumber, Row, Space, Tag, Timeline, Typography } from "antd";
+export type { FormInstance } from "antd";
+export { CameraOutlined, CarOutlined, FireOutlined, InboxOutlined, SkinOutlined } from "./icons";
+export { useListQueryIdentity } from "./LiveRefresh";
+export { ArcLocale } from "./ArcLocale";
+export { BusinessUiScopeProvider, useBusinessUiScope } from "./BusinessUiScope";
+export { ContentAction, InlineForm, TimelineGrid, DismissLayer, CardActionGroup } from "./ContentActions";

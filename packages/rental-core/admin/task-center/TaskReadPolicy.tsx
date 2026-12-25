@@ -3,9 +3,9 @@ import {useEffect,useMemo,useReducer,useRef} from 'react';
 import {AI_TASK_ORIGINAL_READ_POLICY_ENTRY_PERMISSIONS,type AiTaskReadPolicyQuery} from '@rental-os/shared';
 import {ActionButton,Alert,ConfirmAction} from '@rental-os/platform-admin/ui';
 import {createTaskReadPolicySession,taskReadPolicyStore} from './task-read-policy-session';
-import {useAiManagementLocale} from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import {formatTimestamp} from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import {useAiManagementLocale} from '@rental-os/rental-legacy-ai-admin/management-locale';
+import {formatTimestamp} from '@rental-os/rental-legacy-ai-admin/formatters';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 /** Explicit reading renewal through current original resource authorization.
  * Existing manager operations keep their own route and storage namespace.
  * Mount/inspection never writes policy or grants model/Core execution. */

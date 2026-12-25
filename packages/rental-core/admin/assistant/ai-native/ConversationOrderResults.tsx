@@ -7,11 +7,11 @@ import type { AiConversationTurnObservationDraft } from '@rental-os/shared';
 
 import { ActionButton, Alert } from "@rental-os/platform-admin/ui";
 import { readConversationOrderResults } from './conversation-order-results-reader';
-import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary";
-import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { ModelText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/ModelText";
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
+import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/visible-observation";
+import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
+import { ModelText } from "@rental-os/rental-legacy-ai-admin/model-text";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
 
 type Results = Awaited<ReturnType<typeof readConversationOrderResults>>;
 const amounts = ['rental', 'service', 'discount', 'coupon', 'deposit', 'preAuthorization', 'finalPayable'] as const;

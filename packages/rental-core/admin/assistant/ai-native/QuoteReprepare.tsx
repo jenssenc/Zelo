@@ -1,4 +1,4 @@
-import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 import { useNavigate, useRentalAssistant } from "../host";
 /** Original approval stays separate from replacing rejected/expired material.
@@ -13,9 +13,9 @@ import { ActionButton, Alert, ConfirmAction, Select } from "@rental-os/platform-
 import { QuoteReprepareSession, QuoteRequestReissueSession, readQuoteReprepareOriginal, retainQuoteReprepareOriginal,
   type QuoteRequestReissueState } from './quote-reprepare-session';
 import { TaskHumanApproval, TaskOrderMaterialDetails, TaskOrderQuoteComparison } from './TaskHumanApproval';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
 import { QuoteCandidateFields, QuoteConditionDraftChanges, QuoteOrderFormBoundary, type QuoteCandidateFieldsHandle } from './QuoteCandidateFields';
 import { quoteNeedsOriginalOrderForm } from './quote-condition-draft';
 import { ConversationExecutionStatus } from './ConversationExecutionStatus';
@@ -23,8 +23,8 @@ import { OriginalQuoteSummary } from './OriginalQuoteSummary';
 import { conversationReadAccessDenied } from './conversation-read-errors';
 import { useOriginalExecutionConfirmation, useOriginalMaterialConfirmation } from './useOriginalExecutionConfirmation';
 import { reviewDraftSignal, withdrawReviewDrafts } from './review-draft-lifetime';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 import type { QuoteReprepareReturn } from './quote-workbench-return';
 

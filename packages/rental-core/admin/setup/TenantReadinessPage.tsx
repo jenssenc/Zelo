@@ -1,6 +1,6 @@
 /** 开业页呈现服务端就绪事实和原报价阻塞项，下一入口使用当前受权的登记页面。 */
 import { useQuery } from "@tanstack/react-query";
-import { Space, Tag } from "antd";
+import { Space, Tag } from "@rental-os/platform-admin/ui";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
 import { CorePage, useCorePageHost } from "@rental-os/platform-admin/core";
 import { Alert, Button, useFeedback } from "@rental-os/platform-admin/ui";

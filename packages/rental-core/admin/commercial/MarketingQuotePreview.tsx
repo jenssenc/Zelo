@@ -1,7 +1,7 @@
 /** 金额试算只调用服务端原报价计算；表单不计算候选价，不生成可下单凭据。 */
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Col, InputNumber, Row } from "antd";
+import { Col, InputNumber, Row } from "@rental-os/platform-admin/ui";
 import type { Dayjs } from "dayjs";
 import { ActionButton, Alert, App, Button, DatePicker, DataTableText, Form, FormSection, Input, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
 import { QueryState } from "@rental-os/platform-admin/core";

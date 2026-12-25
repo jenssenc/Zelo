@@ -29,7 +29,7 @@ import {
   type UpdateRentalPricingGroupSecurityRatesRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Space, Typography } from "antd";
+import { Col, InputNumber, Row, Space, Typography } from "@rental-os/platform-admin/ui";
 
 import { Pencil, ShieldCheck } from "lucide-react";
 import { useMemo, useRef, useState } from "react";

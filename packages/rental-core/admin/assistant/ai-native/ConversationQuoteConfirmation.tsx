@@ -10,9 +10,9 @@ import { ActionButton, Alert, Button, ConfirmAction } from "@rental-os/platform-
 import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 import { ConversationQuoteConfirmationSession, type QuoteAnswerReference, type ConfirmedQuoteSource, type QuoteConfirmationState } from './conversation-quote-confirmation-session';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
 import { conversationReadAccessDenied } from './conversation-read-errors';
 import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
 import { OriginalQuoteSummary } from './OriginalQuoteSummary';

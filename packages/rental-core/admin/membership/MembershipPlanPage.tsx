@@ -19,7 +19,7 @@ import type {
   SaveCustomerMembershipPlanRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Col, InputNumber, Row, Space } from "antd";
+import { Card, Col, InputNumber, Row, Space } from "@rental-os/platform-admin/ui";
 import { FormSection, ListSection, App } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";

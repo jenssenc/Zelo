@@ -5,7 +5,7 @@ import { useRentalTaskCenter } from "./runtime";
 import { useCallback, useEffect, useId, useMemo, useReducer, useRef } from 'react';
 import { aiTaskCalendarDraftPreparationReference, type AiTaskCalendarDraftPreparationReference, type AiTaskCalendarDraftReference } from '@rental-os/shared';
 import { ActionButton, Alert, Button, ConfirmAction, Input, Select } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { calendarPreparationStorageKey, calendarPreparationStore, createTaskCalendarDraftPreparationSession } from './task-calendar-draft-session';
 import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { useNavigate } from '../assistant/host';
@@ -13,7 +13,7 @@ import { RENTAL_AGENT_TASK_SOURCE_ID } from '../assistant/agent-task-source';
 import { reviewDraftSignal, withdrawReviewDrafts } from '../assistant/ai-native/review-draft-lifetime';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
 import { useOriginalMaterialConfirmation } from '../assistant/ai-native/useOriginalExecutionConfirmation';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 const english: Record<string, string> = {
   '准备日历提案': 'Prepare calendar proposal', '读取日历草稿': 'Read calendar drafts',

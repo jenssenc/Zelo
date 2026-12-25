@@ -1,7 +1,9 @@
 /** Rental 浏览器凭据与空间投影，刷新、锁和请求取消沿公共 HTTP 实现。
  * 同文档消费者只接收原服务端刷新回执。宿主供给同一查询缓存与会话代次。 */
 import type { LoginResponse } from "@rental-os/rental-core/auth-contracts";
-import { createAdminHttpClient, type createAdminSessionQueries } from "@rental-os/platform-admin/runtime";
+import { createAdminCredentialStorage, returnToAdminLogin, createAdminHttpClient, type createAdminSessionQueries } from "@rental-os/platform-admin/runtime";
+
+export const credentials = createAdminCredentialStorage("rental");
 
 export function createRentalAdminHttpClient(baseURL: string, queries: ReturnType<typeof createAdminSessionQueries>) {
   const { clearSessionQueryCache, currentSessionEpoch, currentSessionSignal } = queries;
@@ -13,8 +15,7 @@ export function createRentalAdminHttpClient(baseURL: string, queries: ReturnType
   }
   function storeRefreshedSession(session: LoginResponse) {
     const previousWorkspaceId = window.localStorage.getItem("rental_current_workspace");
-    window.localStorage.setItem("rental_access_token", session.accessToken);
-    window.localStorage.setItem("rental_refresh_token", session.refreshToken);
+    credentials.accept(session);
     window.localStorage.setItem("rental_tenant", JSON.stringify(session.tenant));
     window.localStorage.setItem("rental_user", JSON.stringify(session.user));
     window.localStorage.setItem("rental_workspaces", JSON.stringify(session.workspaces ?? []));
@@ -27,8 +28,8 @@ export function createRentalAdminHttpClient(baseURL: string, queries: ReturnType
   }
 
   const transport = createAdminHttpClient<LoginResponse>({ baseURL, refreshLockName: "rental-auth-refresh", session: {
-    accessToken: () => window.localStorage.getItem("rental_access_token") ?? undefined,
-    refreshToken: () => window.localStorage.getItem("rental_refresh_token") ?? undefined,
+    accessToken: () => credentials.access() ?? undefined,
+    refreshToken: () => credentials.refresh() ?? undefined,
     tenant: () => {
       const raw = window.localStorage.getItem("rental_tenant");
       if (!raw) return undefined;
@@ -37,10 +38,11 @@ export function createRentalAdminHttpClient(baseURL: string, queries: ReturnType
     },
     currentSessionEpoch, currentSessionSignal, commitRefresh: storeRefreshedSession,
     expire: () => {
-      ["rental_access_token", "rental_refresh_token", "rental_tenant", "rental_user", "rental_workspaces", "rental_current_workspace"]
+      credentials.clear();
+      ["rental_tenant", "rental_user", "rental_workspaces", "rental_current_workspace"]
         .forEach(key => window.localStorage.removeItem(key));
       clearSessionQueryCache(); window.dispatchEvent(new CustomEvent("rental-session-updated"));
-      if (window.location.pathname !== "/login") window.location.assign("/login");
+      returnToAdminLogin();
     },
   } });
   return { ...transport, apiAssetOrigin, onSessionRefreshed };

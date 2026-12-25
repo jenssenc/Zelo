@@ -24,6 +24,8 @@ node packages/core-contracts/dist/capabilities.js --repo {{TARGET}} --query Item
 
 上面的引擎准备是 `npm ci --ignore-scripts` 后显式运行同一锁版本的 Prisma 安装步骤，可能从官方来源下载当前平台二进制；它不连接数据库。目标为离线环境时，先按部署方受管工具链准备同版引擎，不能复制另一工作树正在使用的 Client 或 dist。
 
+生成前先核对模板后台，构建与打包时强制检查实际导出。修改后可单独运行 `npm run gate -w {{PACKAGE_NAME}}`。后台控件和样式统一由[底座接入规范]({{PLATFORM_URL}}/packages/core-contracts/CORE_INTEGRATION_STANDARD.md)规定，缺少的控件先向底座补齐。
+
 本包的 `lint` 会读取本包 `dist` 供 API 宿主解析；首次使用先执行 `build`，后续修改沿 build → lint → lint:admin。无需连接业务库的源码检查也可复用底座的 `scripts/check-selected-prisma-types.cjs --mode platform --config <本包或host的tsconfig路径>`。类型检查通过不代表实际数据库或页面通过。
 
 | 修改对象 | 唯一入口与边界 |

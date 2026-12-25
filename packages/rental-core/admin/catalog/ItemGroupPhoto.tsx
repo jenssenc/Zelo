@@ -1,6 +1,6 @@
 import type { RentalItemGroupImage } from "@rental-os/rental-core";
 import { useQuery } from "@tanstack/react-query";
-import { Image } from "antd";
+import { Image } from "@rental-os/platform-admin/ui";
 import { useEffect, useState } from "react";
 import { useRentalCatalogPageContext } from "./page-context";
 import { useLocale } from "@rental-os/platform-admin/locale";

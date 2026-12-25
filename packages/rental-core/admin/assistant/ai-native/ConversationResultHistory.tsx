@@ -6,11 +6,11 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, va
   type AiSceneCode, type AiTaskSnapshotDraft } from '@rental-os/shared';
 import { ActionButton, Alert, Button } from '@rental-os/platform-admin/ui';
 import { useAgentTaskNavigation, type AgentTaskPlanProps } from '@rental-os/platform-admin/core';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import type { AiConversationsApi } from '../api/aiConversations';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 import { useRentalAssistant } from '../host';

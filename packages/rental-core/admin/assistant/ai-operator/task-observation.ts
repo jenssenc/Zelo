@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { AiTaskSnapshotDraft } from '@rental-os/shared';
 import { TASK_CENTER_FOLLOW_LIMITS, taskCenterSnapshotKey, taskCenterSnapshotTerminal,
-  validateTaskCenterSnapshotProgress } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+  validateTaskCenterSnapshotProgress } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 
 type Status = 'watching' | 'paused' | 'ended' | 'limit' | 'unavailable';
 type Window = { owner: string; active: boolean; reads: number; deadline: number; request: AbortController | null;

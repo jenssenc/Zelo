@@ -1,6 +1,6 @@
-# Skylark 底座 · Core 强制接入规范（Hard Integration Standard v1）
+# Zelo 底座 · Core 强制接入规范（Hard Integration Standard v1）
 
-> **权威性声明**：本规范是所有业务 Core（第一方同仓 Core、独立仓 Core、第三方扩展包及编码 AI）接入 Skylark 底座的**单一强制红线总纲**。
+> **权威性声明**：本规范是所有业务 Core（第一方同仓 Core、独立仓 Core、第三方扩展包及编码 AI）接入 Zelo 底座的**单一强制红线总纲**。
 > 详细实现背景与接口说明见 [Core 接入契约手册](README.md)、[公共后台接入说明](../platform-admin/README.md) 与 [AI 服务端执行边界](../ai-native-server/README.md)。
 > **所有标注为 `MUST` / `MUST NOT` 的条款均为硬性红线**：`STD-01` ~ `STD-08` 由自动化门禁 `npm run core:gate` 静态与导出契约强阻断（`STD-09` 静态受众声明亦在 `STD-03` 中强制校验）；`STD-09` 运行时跨受众隔离与 `STD-10` 多态实页/负例恢复为交付验收强阻断。违反任一硬条款的 Core 不得合并、打包、装配或上线。**
 
@@ -116,10 +116,11 @@ npm run core:gate -- --all --verify-exports
   3. **中性色严格等值（`R = G = B`）**：浅色与深色模式下的背景、表头、卡片、边框、普通文字、次文、图标、阴影和选中态均必须保持等值灰阶（`R = G = B`），绝不允许蓝灰/暖灰偏色或主色混底。
 - **MUST NOT**：
   - **严禁**导入、重导出或动态加载 `@rental-os/platform-admin/source/*` 内部兼容路径，或通过相对路径穿透进入 `packages/platform-admin/src/*`。
-  - **严禁**从 `"antd"` 值导入、重导出、整包默认/命名空间导入（`import Antd` / `import * as Antd`）或深层导入（`antd/es/*` / `antd/lib/*`）已被底座 `/ui` 接管的受管组件（`Alert`、`App`、`Button`、`Checkbox`、`Collapse`、`ColorPicker`、`DatePicker`、`Drawer`、`Dropdown`、`Empty`、`Form`、`Input`、`Modal`、`Pagination`、`Progress`、`Radio`、`Result`、`Segmented`、`Select`、`Skeleton`、`Slider`、`Statistic`、`Steps`、`Switch`、`Table`、`Tabs`、`TimePicker`、`Tooltip`、`Upload`、`message`、`notification`；纯 `import type` 与尚未被 `/ui` 封装的原子布局件如 `Row`/`Col`/`Space`/`Tag`/`Typography`/`Descriptions`/`InputNumber`/`Card` 暂允许具名导入，但不得覆写主题色）。
+  - **严禁**从第三方 UI 组件库值导入、转发或动态加载控件。包括 Ant Design 布局件在内，统一走底座 /ui；纯类型引用可用 import type。脚手架、工作区和交付包采用[同一检查器](src/admin-policy.ts)。
+  - **严禁**手写按钮、表单、输入框、表格等受管控件，或用普通节点模拟点击。卡片、日历、排程等使用 [ContentAction](../platform-admin/src/components/ui/ContentActions.tsx) 和底座 Button 的 presentation；业务可计算条带坐标，不得自设控件皮肤、交互状态、内部类或选中颜色。组件缺口先在底座补齐。
   - **严禁**在 Core `admin/` 中调用 `axios.create`、直接操作 `rental_os_access_token` 或手写 `Authorization: Bearer`。
   - **严禁**在 Core CSS 中覆写 `:root` / `html` / `body` 底座 token、修改 `.workspace-main-panel` / `.platform-shell` / `.business-shell` / `.ant-layout*` / `.ant-btn*` / `.arc-btn*` / `.arc-form*` 公共类，或在样式属性/自定义 CSS 变量中硬编码偏色中性灰（如 Tailwind Slate/Cool Gray/Zinc/Stone 及常见冷灰 `#f8fafc`、`#f5f7fa`、`#e2e8f0`、`#64748b`、`#1e293b`、`#334155` 等）。
-- **门禁阻断码**：`STD-05-INTERNAL-SOURCE-IMPORT`、`STD-05-RAW-ANTD-MANAGED`、`STD-05-PRIVATE-HTTP-AUTH`、`STD-05-CSS-SHELL-OR-TOKEN-OVERRIDE`、`STD-05-NEUTRAL-COLOR-TINT`。
+- **门禁阻断码**：`STD-05-INTERNAL-SOURCE-IMPORT`、`STD-05-RAW-ANTD-MANAGED`、`STD-05-PRIVATE-HTTP-AUTH`、`STD-05-CSS-SHELL-OR-TOKEN-OVERRIDE`、`STD-05-NEUTRAL-COLOR-TINT`、`STD-05-PRIVATE-CONTROL`、`STD-05-UI-LIBRARY`、`STD-05-CONTROL-OVERRIDE`。
 
 ---
 

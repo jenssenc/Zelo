@@ -9,7 +9,7 @@ import { useLocale } from "@rental-os/platform-admin/locale";
 import type { RentalCapabilityConfigField, RentalCapabilityConfig, RentalCapabilityLifecycleStatus,
   SaveWorkspaceCapabilityRequest, WorkspaceCapabilityView } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { InputNumber, Space, Tag } from "antd";
+import { InputNumber, Space, Tag } from "@rental-os/platform-admin/ui";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, Minus } from "lucide-react";
 import { useOrderEditor } from "../orders/useOrderEditor";

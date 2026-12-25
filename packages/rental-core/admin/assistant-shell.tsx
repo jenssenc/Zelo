@@ -1,10 +1,11 @@
 /** 原 Web 主壳的 Agent/Admin 与 Copilot 组合，复用同一 assistant 和 Rental 会话。
  * 导航只消费宿主当前登记与授权；业务正文、桌面布局及公共壳由各原入口维护。 */
-import { Breadcrumb } from "antd";
+import { Button as InlineAction } from "@rental-os/platform-admin/ui";
+import { Breadcrumb } from "@rental-os/platform-admin/ui";
 import { useEffect, useRef } from "react";
 import { matchPath, useLocation } from "react-router-dom";
 import type { PlatformShellProps } from "@rental-os/platform-admin";
-import { WorkspaceBreadcrumbCurrent } from "@rental-os/platform-admin/source/components/workspace/WorkspaceHeader";
+import { WorkspaceBreadcrumbCurrent } from "@rental-os/platform-admin/shell";
 import { AnimatedIcon, RightOutlined, Tooltip } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { createRentalShell, type RentalShellOptions } from "./browser-shell";
@@ -90,12 +91,12 @@ export function createRentalAssistantShell({ assistant, ...options }: RentalAssi
         : props.layout?.headerContext,
       contentClassName: aiMode ? "ai-operator-host" : props.layout?.contentClassName,
       headerPanelControl: !aiMode && copilot?.available && <Tooltip title={t(copilot.open ? "收起 Copilot" : "展开 Copilot")}>
-        <button type="button" className="workspace-copilot-entry" aria-label={t(copilot.open ? "收起 Copilot" : "展开 Copilot")}
+        <InlineAction size="small" type="text" htmlType="button" presentation="copilot" aria-label={t(copilot.open ? "收起 Copilot" : "展开 Copilot")}
           aria-controls="business-copilot" aria-expanded={copilot.open} data-sound="press"
           onClick={() => copilot.open ? copilot.close() : copilot.show()}>
           <AnimatedIcon key={copilot.open ? "close" : "open"} name={copilot.open ? "panelRightClose" : "panelRightOpen"}
             style={{ fontSize: 16 }} />
-        </button>
+        </InlineAction>
       </Tooltip>,
       wrapContent: column => <CopilotLayout suspended={aiMode}>{column}</CopilotLayout>,
     }} />;

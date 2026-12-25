@@ -37,6 +37,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 归档的交互测试按固定提交核验旧宿主。
       - uses: actions/setup-node@v4
         with:
           node-version: '22.14.0'
@@ -45,6 +47,13 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run dev:check
           npm run dev:prepare
+      - name: 核验所有 Core 接入规范及零 Core 底座边界
+        run: |
+          npm run build --ignore-scripts -w @rental-os/example-records-core -w @rental-os/example-tickets-core
+          npm run core:gate -- --all --verify-exports
+          node --test packages/core-contracts/test/core-gate.test.cjs
+          npm run test:admin
+          node --test tests/admin-copilot-style-boundary.test.cjs tests/admin-list-interactions.test.cjs tests/admin-workbench-interactions.test.cjs tests/ai-native-console-history.test.cjs
       - name: 核 PG17 架构及原升级、授权与事务合同
         run: |
           node --test tests/pg17-architecture-invariants.test.cjs tests/pg-v14-cross-boundary-ledger.test.cjs \

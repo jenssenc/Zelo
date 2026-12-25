@@ -6,7 +6,7 @@ import { ORIGINAL_TASK_METADATA_READ_WINDOW_MS } from '@rental-os/platform-admin
 import type { PlatformAgentTaskSource } from '@rental-os/platform-admin/application';
 import { AI_TASK_PROFILE_RECEIPT, type AiTaskProfileReceiptReferenceDraft, type AiTaskBusinessLocatorPageDraft, type AiTaskBusinessObservationDraft } from '@rental-os/shared';
 import { readTaskCenterDetail, taskCenterModelResults, taskCenterSnapshotKey,
-  validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+  validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import { matchesOriginalTaskBusinessReceipt, originalTaskBusinessReceiptReference, originalTaskDetailQuery,
   readOriginalTaskDetailQuery, type OriginalTaskDetailView } from '../task-center/original-task-detail-location';
 import type { createRentalAssistantContext } from './host';

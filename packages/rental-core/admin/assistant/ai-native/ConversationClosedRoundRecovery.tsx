@@ -5,8 +5,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, validateAiConversationObservationDraft, validateAiConversationOperationDraft,
   type AiConversationTurnObservationDraft } from '@rental-os/shared';
 import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import { useRentalAssistant } from '../host';
 import type { ConversationClosureProof } from './conversation-lifecycle-session';
 import { conversationReadAccessDenied } from './conversation-read-errors';

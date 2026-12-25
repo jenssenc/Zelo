@@ -15,7 +15,7 @@ import { AI_QUOTE_SELECTION_HTTP_DRAFT, AI_CLARIFIED_QUOTE_SELECTION_HTTP_DRAFT,
   type AiQuoteRequestReissueSelectDraft, type AiQuoteRequestReissueSelectionOperationDraft,
   type AiSceneRequestReadDraft, type AiSceneQuoteConfirmDraft, type AiOriginalQuoteReviewResponseDraft,
   type AiOriginalQuoteConfirmResponseDraft, type AiOriginalQuoteReceiptResponseDraft } from '@rental-os/shared';
-import { AI_EXECUTION_RESPONSE_TIMEOUT_MS } from '@rental-os/rental-legacy-ai-admin/source/api/aiRequestTiming';
+import { AI_EXECUTION_RESPONSE_TIMEOUT_MS } from '@rental-os/rental-legacy-ai-admin/request-timing';
 import type { RentalAssistantTransport } from "../transport";
 
 export function createAiQuoteSelectionsApi(transport: RentalAssistantTransport) {

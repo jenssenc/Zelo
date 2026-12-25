@@ -1,3 +1,4 @@
+import { ContentAction } from "@rental-os/platform-admin/ui";
 import { useRentalMembershipSession } from "./page-context";
 /** Member plan cards describe the configured version and benefits; no subscription price or member count is fabricated. */
 import { Check, Clock3, Crown } from "lucide-react";
@@ -207,18 +208,16 @@ export function MemberCardFacePicker({
   return (
     <div className={styles.facePicker} role="group" aria-label={t("卡面样式")}>
       {MEMBER_CARD_FACES.map((item) => (
-        <button
+        <ContentAction surface="choice"
           key={item.id}
-          type="button"
-          data-face={item.id}
           aria-pressed={value === item.id}
           disabled={disabled}
           onClick={() => onChange?.(item.id)}
         >
-          <span className={styles.faceSample} aria-hidden="true" />
+          <span data-face={item.id} className={styles.faceSample} aria-hidden="true" />
           <span>{t(item.label)}</span>
           {value === item.id && <Check aria-hidden="true" />}
-        </button>
+        </ContentAction>
       ))}
     </div>
   );

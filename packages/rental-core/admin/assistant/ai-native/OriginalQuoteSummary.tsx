@@ -1,8 +1,8 @@
 /** Display only the amounts and versions retained in the original Core quote. */
 import type { AiCoreQuotePreviewResultDraft } from '@rental-os/shared';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { formatAmount, formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { formatAmount, formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
 
 export function OriginalQuoteSummary({ quote }: { quote: NonNullable<AiCoreQuotePreviewResultDraft['quote']> }) {
   const { t } = useAiManagementLocale();

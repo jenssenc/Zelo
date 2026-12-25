@@ -46,7 +46,7 @@ import type {
   SaveRentalValueAddedServiceRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Space, Tag, Typography } from "antd";
+import { Col, InputNumber, Row, Space, Tag, Typography } from "@rental-os/platform-admin/ui";
 
 import dayjs from "dayjs";
 import { CalendarRange, FileDiff, Pencil, RotateCcw } from "lucide-react";

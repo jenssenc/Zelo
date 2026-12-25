@@ -3,7 +3,7 @@ import { ListFilters, useListFilter } from "@rental-os/platform-admin/ui";
 import { ListSection, SaveButton } from "@rental-os/platform-admin/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Space, Tag } from "antd";
+import { Space, Tag } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { App, Modal } from "@rental-os/platform-admin/ui";
 import { Alert, Button, Input, Select, Table } from "@rental-os/platform-admin/ui";
@@ -11,13 +11,13 @@ import { CATEGORY_GOVERNANCE_PERMISSIONS as P, type CategoryVersionView } from "
 import type { CategoryGovernanceSummary } from "./categoryGovernance";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { PageHeader } from "./CategoryGovernancePageHeader";
-import { QueryState } from "@rental-os/platform-admin/source/components/QueryState";
+import { QueryState } from "@rental-os/platform-admin/shell";
 import { CategoryDraftEditor } from "./CategoryDraftEditor";
 import { CategoryPolicyDialog } from "./CategoryPolicyDialog";
 import { CategoryTemplateIcon } from "./CategoryTemplateIcon";
 import { CategoryCreationDialog } from "./CategoryCreationDialog";
 import { CategoryAssistFlow } from "../assistant/ai-native/CategoryAssistFlow";
-import { useListQueryIdentity } from "@rental-os/platform-admin/source/components/ui/LiveRefresh";
+import { useListQueryIdentity } from "@rental-os/platform-admin/ui";
 
 export function CategoryGovernancePage() {
   const { categoryGovernanceApi, useAuthStore, currentSessionEpoch } = useCategoryGovernance();

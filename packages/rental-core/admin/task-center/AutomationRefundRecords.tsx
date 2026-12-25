@@ -6,10 +6,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ActionButton, Alert, Button, Modal } from '@rental-os/platform-admin/ui';
 import { type AutomationOriginalRefundRecord } from "./api/aiAutomationOriginalRefunds";
 import type { AutomationReviewOriginalTarget } from './automation-review-session';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 export function AutomationRefundRecords({ target, current, close }: {
   target: AutomationReviewOriginalTarget; current(): boolean; close(): void;

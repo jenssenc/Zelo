@@ -1,7 +1,7 @@
 /** Reviews one signed customer source in the current merchant order workspace.
  * Explicit execution and original Core results retain the same customer D. */
 import { useEffect, useRef, useState } from "react";
-import { Descriptions, Space } from "antd";
+import { Descriptions, Space } from "@rental-os/platform-admin/ui";
 import type { EnterpriseMerchantOrderDelegationResult, EnterpriseOrderDelegationView } from "@rental-os/rental-core";
 import { ActionButton, Alert, Checkbox, Form, Input } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";

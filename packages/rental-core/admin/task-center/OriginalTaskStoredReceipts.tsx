@@ -6,8 +6,8 @@ import { AI_TASK_STORED_RECEIPT, AI_TASK_STORED_RECEIPT_PAGE, type AiTaskRecorde
   type AiTaskStoredReceiptPageDraft, type AiTaskStoredReceiptPageQueryDraft } from '@rental-os/shared';
 import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useOriginalTaskReadExpiry } from '@rental-os/platform-admin/core';
 import { Alert, Button, DataTableText } from '@rental-os/platform-admin/ui';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { useRentalAssistantContext } from '../assistant/host';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
 

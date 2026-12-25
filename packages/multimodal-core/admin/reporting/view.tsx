@@ -1,4 +1,5 @@
 /** 报表显示原Core值、时间口径及可追溯组成行；已列组成与完整指标分开，不从页面补算缺项。 */
+import { ContentAction } from "@rental-os/platform-admin/ui";
 import { Alert, Button, ListSection, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { useMultimodalListState } from "../transport-resources/shared";
 import { DataTableStatus, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
@@ -43,7 +44,7 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
     {display.group === "metrics" && value.metrics.length > 0 && <div className={styles.overviewGrid} role="list" aria-label="核心业务指标">
       {value.metrics.slice(0, 8).map(metric => {
         const active = metric.id === selected?.id;
-        return <button key={metric.id} type="button" className={styles.kpiCard} data-active={active || undefined} aria-pressed={active}
+        return <ContentAction surface="kpi" key={metric.id} data-active={active || undefined} aria-pressed={active}
           onClick={() => change({ ...display, metric: metric.id })}>
           <span className={styles.kpiLabel}>
             <span>{metric.label}</span>
@@ -54,7 +55,7 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
             {metric.value !== null && metric.unit && <span className={styles.kpiUnit}>{metric.unit}</span>}
           </strong>
           <span className={styles.kpiMeta}>{metric.timeBasis}</span>
-        </button>;
+        </ContentAction>;
       })}
     </div>}
     {display.group === "metrics" && value.metrics.filter(metric => metric.id === selected?.id).map(metric => <ListSection key={metric.id} title={metric.label}

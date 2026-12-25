@@ -2452,10 +2452,6 @@
       "default": "./admin/assistant/api/aiCategoryDraft.ts"
     },
     "./admin/browser-notifications/source/MessageCenterPage": "./admin/browser-notifications/MessageCenterPage.tsx",
-    "./admin/browser-notifications/source/archive/inbox-triage/InboxTriage": "./admin/browser-notifications/archive/inbox-triage/InboxTriage.tsx",
-    "./admin/browser-notifications/source/archive/inbox-triage/original.css": "./admin/browser-notifications/archive/inbox-triage/original.css",
-    "./admin/browser-notifications/source/archive/inbox-triage/integration.css": "./admin/browser-notifications/archive/inbox-triage/integration.css",
-    "./admin/browser-notifications/source/archive/shared/MeasuredHeight": "./admin/browser-notifications/archive/shared/MeasuredHeight.tsx",
     "./admin/assistant-shell": "./admin/assistant-shell.tsx",
     "./admin/desktop-browser": {
       "types": "./admin/desktop-browser.tsx",
@@ -4653,18 +4649,6 @@
       ],
       "admin/browser-notifications/source/MessageCenterPage": [
         "admin/browser-notifications/MessageCenterPage.tsx"
-      ],
-      "admin/browser-notifications/source/archive/inbox-triage/InboxTriage": [
-        "admin/browser-notifications/archive/inbox-triage/InboxTriage.tsx"
-      ],
-      "admin/browser-notifications/source/archive/inbox-triage/original.css": [
-        "admin/browser-notifications/archive/inbox-triage/original.css"
-      ],
-      "admin/browser-notifications/source/archive/inbox-triage/integration.css": [
-        "admin/browser-notifications/archive/inbox-triage/integration.css"
-      ],
-      "admin/browser-notifications/source/archive/shared/MeasuredHeight": [
-        "admin/browser-notifications/archive/shared/MeasuredHeight.tsx"
       ],
       "admin/assistant-shell": [
         "admin/assistant-shell.tsx"

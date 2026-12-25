@@ -2,7 +2,7 @@
  * same guarded source reader for current and saved results. */
 import { useCallback, useRef } from 'react';
 import type { AiTaskModelObservationDraft } from '@rental-os/shared';
-import { TaskModelSources, type TaskModelSourceReader } from '@rental-os/rental-legacy-ai-admin/source/ai-native/TaskModelSources';
+import { TaskModelSources, type TaskModelSourceReader } from '@rental-os/rental-legacy-ai-admin/task-model-sources';
 import { useRentalAssistant } from '../host';
 import { conversationReadAccessDenied } from './conversation-read-errors';
 

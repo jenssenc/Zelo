@@ -1,4 +1,4 @@
-import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 /** Bind the shared display/review ports to one original conversation admission.
  * The result packet carries its proven successor Run separately from the
@@ -9,9 +9,9 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, va
   type AiApprovalApplicationReferenceDraft } from '@rental-os/shared';
 import type { CreateAiWorkbenchDisplayPort } from "../api/aiWorkbenchDisplays";
 
-import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
+import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/task-center-reader";
 import { inspectWorkbenchQuoteParameterCandidate, WorkbenchInputReviewSession, type WorkbenchQuoteParameterReview } from './workbench-input-review-session';
-import { displaySame, type WorkbenchDisplayPort } from "@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host";
+import { displaySame, type WorkbenchDisplayPort } from "@rental-os/rental-legacy-ai-admin/workbench-display-host";
 import { conversationReadAccessDenied } from './conversation-read-errors';
 
 export type ConversationWorkbenchSource = Extract<AiConversationTaskResultDraft, { status: 'observed' }>;

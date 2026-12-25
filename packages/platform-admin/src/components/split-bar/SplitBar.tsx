@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { AnimatePresence, motion, useMotionValue } from 'motion/react';
 import './original.css';
+import './integration.css';
 import { splitBarCopy } from './split-bar-copy';
 import { motionTokens, useReducedMotion } from './motion';
 import type { CSSVariables } from './integration-types';

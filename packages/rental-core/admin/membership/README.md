@@ -45,7 +45,7 @@
 
 [回款冲销](<corporate-payment-reference.ts>)继续使用原 `ConfirmAction`、回款引用与服务端精确收据。[授信编辑](<corporate-credit-draft.ts>)使用输入建立时的原修订，后续查询通过原显式采纳流程更新编辑基线。
 
-会员卡复用[HoloCard 适配](<HoloCard.tsx>)与[原归档](<archive/holo-card/SOURCE.md>)。归档 JS、CSS、类型和来源说明保持原字节，公共宿主负责映射已有动效偏好。卡面存储沿原账号、租户与方案键读取。
+会员卡复用[HoloCard 适配](<HoloCard.tsx>)与[原归档](<../../../platform-admin/src/components/presentations/hologram/holo-card/SOURCE.md>)。归档 JS、CSS、类型和来源说明保持原字节，公共宿主负责映射已有动效偏好。卡面存储沿原账号、租户与方案键读取。
 
 ## 原宿主与验证入口
 

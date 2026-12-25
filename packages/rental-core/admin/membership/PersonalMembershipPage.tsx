@@ -26,7 +26,7 @@ import {
   CUSTOMER_SOURCE_CHANNEL_LABELS,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, Row, Space, Tag } from "antd";
+import { Col, Row, Space, Tag } from "@rental-os/platform-admin/ui";
 import { App, DatePicker, FormSection, Modal, Radio } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";

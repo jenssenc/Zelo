@@ -7,7 +7,7 @@ import { SettingsGroups } from "@rental-os/platform-admin/shell";
 import { WorkspacePageActions } from "@rental-os/platform-admin/shell";
 import { useQuery } from "@tanstack/react-query";
 import type { TenantRentalBusinessSettings } from "@rental-os/rental-core";
-import { Col, InputNumber, Row, Space } from "antd";
+import { Col, InputNumber, Row, Space } from "@rental-os/platform-admin/ui";
 import { App, Form } from "@rental-os/platform-admin/ui";
 import { Alert } from "@rental-os/platform-admin/ui";
 import { Switch } from "@rental-os/platform-admin/ui";

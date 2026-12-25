@@ -1,14 +1,13 @@
 /** 一个 Rental Web 宿主一份 Zustand 会话、刷新运输与公共 QueryClient。
  * 原后台可传入既有缓存。独立后台通过同一工厂创建，业务身份只采纳原服务端响应。 */
-import axios from "axios";
+import { createPublicBootstrapReader } from "@rental-os/platform-admin/runtime";
 import { createRentalClientChannelApi } from "./channels/client";
-import type { AdminRequestOptions } from "@rental-os/platform-admin/runtime";
 import type { ApiResult, ChangePasswordRequest, LoginRequest, ResetLocalDemoPasswordResult } from "@rental-os/platform-contracts";
 import type { LoginResponse } from "@rental-os/rental-core/auth-contracts";
 import { createAdminSessionQueries, type AdminRuntime } from "@rental-os/platform-admin/runtime";
 import { createRentalAdminSessionApi } from "./browser-api";
 import { createRentalAdminAuthStore } from "./browser-auth-store";
-import { createRentalAdminHttpClient } from "./browser-http";
+import { credentials, createRentalAdminHttpClient } from "./browser-http";
 
 export interface RentalBrowserAdminSessionOptions {
   baseURL: string;
@@ -21,15 +20,12 @@ export interface RentalBrowserAdminSessionOptions {
 
 export function createRentalBrowserAdminSession(options: RentalBrowserAdminSessionOptions) {
   const queries = options.queries ?? createAdminSessionQueries(
-    () => Boolean(window.localStorage.getItem("rental_access_token")),
+    () => Boolean(credentials.access()),
   );
   const transport = createRentalAdminHttpClient(options.baseURL, queries);
   const api = createRentalAdminSessionApi(transport.request, transport.revokeSession);
   // 登录前只读网址租户的公开品牌；不携带旧会话凭据、不触发刷新。
-  const publicHttp = axios.create({ baseURL: options.baseURL, timeout: 12_000, withCredentials: false,
-    headers: { Authorization: null, "x-tenant-id": null, "x-tenant-code": null, "x-workspace-id": null } });
-  const publicChannel = createRentalClientChannelApi(async <Output>(path: string, request?: AdminRequestOptions) =>
-    (await publicHttp.request<ApiResult<Output>>({ url: path, method: "get", ...request })).data.data);
+  const publicChannel = createRentalClientChannelApi(createPublicBootstrapReader(options.baseURL));
   const federationRequest = async (path: string, data: unknown) => {
     const base = new URL(options.baseURL, window.location.href);
     if (!options.federation || base.origin !== window.location.origin || base.username || base.password || base.search || base.hash

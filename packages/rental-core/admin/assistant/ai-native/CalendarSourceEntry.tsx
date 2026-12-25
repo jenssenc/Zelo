@@ -15,7 +15,7 @@ import { CalendarDraftPreparation, useCalendarDraftLocale } from "../../task-cen
 import { TaskCalendarDraft } from "../../task-center/TaskCalendarDraft";
 import { conversationReadAccessDenied } from './conversation-read-errors';
 import { withdrawReviewDrafts } from './review-draft-lifetime';
-import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import styles from "@rental-os/rental-legacy-ai-admin/workbench.module.css";
 
 export function CalendarSourceEntry({ date, identity, current, onAccessDenied, onComplete }: {
   date: string; identity: string; current(): boolean; onAccessDenied(): void; onComplete(): void;

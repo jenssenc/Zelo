@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import type { AiTaskRuleDraftReviewResponse } from '@rental-os/shared';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 const recoveryEnglish: Record<string, string> = {
   '原草稿保存因版本冲突未提交。': 'The original draft save was rejected because its version changed.',

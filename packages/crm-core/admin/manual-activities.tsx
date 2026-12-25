@@ -217,12 +217,12 @@ function ManualActivities({ scope, customerId, tenantId, userId }: {
               { title: text("参与者", "Participants"), render: (_, row) => row.participants.join("、") || "—" },
               { title: text("状态", "Status"), render: (_, row) => <DataTableStatus variant="soft" tone={row.revoked ? "neutral" : "success"}>{row.revoked ? text("已撤销", "Revoked") : text("有效", "Active")}</DataTableStatus> },
               { title: text("操作", "Actions"), render: (_, row) => <span className="crm-uxd-row-actions">
-                <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={busy || Boolean(draft)} onClick={() => { setSelected(row.id); setHistoryBefore(undefined); }}>{text("版本历史", "History")}</Button>
-                {canReadAttachments && <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={busy || Boolean(draft) || query.isFetching}
+                <Button type="link" size="small" disabled={busy || Boolean(draft)} onClick={() => { setSelected(row.id); setHistoryBefore(undefined); }}>{text("版本历史", "History")}</Button>
+                {canReadAttachments && <Button type="link" size="small" disabled={busy || Boolean(draft) || query.isFetching}
                   onClick={() => setAttachmentOf(row.id)}>{text("附件", "Attachments")}</Button>}
                 {!row.revoked && !context.data?.readOnly && can("update") && <>
-                  <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "correct", activity: row })}>{text("修正摘要", "Correct summary")}</Button>
-                  <Button type="link" danger size="small" style={{ paddingInline: 0 }} disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "revoke", activity: row })}>{text("撤销", "Revoke")}</Button>
+                  <Button type="link" size="small" disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "correct", activity: row })}>{text("修正摘要", "Correct summary")}</Button>
+                  <Button type="link" danger size="small" disabled={disabled || Boolean(draft) || query.isFetching} onClick={() => begin({ action: "revoke", activity: row })}>{text("撤销", "Revoke")}</Button>
                 </>}
               </span> }
             ]} /></ListSection>

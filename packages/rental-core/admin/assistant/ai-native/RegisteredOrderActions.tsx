@@ -15,8 +15,8 @@ import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 
 
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
 
 const navigationCodes = new Set<AiRegisteredEntryAction['actionCode']>([
   'OPEN_ORDER', 'OPEN_CUSTOMER', 'OPEN_PRODUCT', 'OPEN_PAYMENT', 'OPEN_DISPATCH',

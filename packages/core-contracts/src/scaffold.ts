@@ -8,6 +8,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, r
 import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { CoreIdSchema, CorePackagePathSchema, CoreSourceSchema } from "./manifest";
+import { inspectAdminBundle } from "./admin-policy";
 import { ordinaryPackageDirectory } from "./package-directory";
 import { buildRepositoryCapabilityIndex } from "./repository-index";
 import { CORE_GUIDE_SOURCE_FILE } from "./guide";
@@ -199,6 +200,11 @@ function prepareCoreProject(input: CoreScaffoldOptions) {
     PLATFORM_URL: `${platformSource.repository.replace(/\.git$/, "")}/blob/${platformSource.commit}`,
     PLATFORM_SHA: platformSource.commit, TARGET: target,
     DEPENDENCIES: json(materials.dependencies).trim(), DEV_DEPENDENCIES: json(materials.devDependencies).trim() });
+  // 核对实际替换后的模板，计划和落盘都必须在产生任何新文件前通过。
+  const [issue] = inspectAdminBundle({ coreId, packageName, files: new Set(files.keys()),
+    exports: JSON.parse(files.get("package.json")!.toString("utf8")).exports, sourceTree: true,
+    read: file => files.get(file)!.toString("utf8") });
+  if (issue) return fail("admin_invalid", issue.file, issue.code, issue.message);
   const migration = files.get("migrations/001-items.sql");
   if (!migration) throw new Error("Core 模板缺少原迁移");
   const manifestFile = files.get("src/manifest.ts");

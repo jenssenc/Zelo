@@ -5,7 +5,7 @@ import { createRentalCategoryPreparationApi } from '../../governance/category-pr
  * confirmation. Model candidates may fill local inputs but cannot submit them.
  * Hidden, unmounted and replaced identities release buffered business facts. */
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { InputNumber } from 'antd';
+import { InputNumber } from '@rental-os/platform-admin/ui';
 import { CATEGORY_DRAFT_SECTIONS, CATEGORY_GOVERNANCE_PERMISSIONS as P, RENTAL_FULFILLMENT_MODES,
   RENTAL_LOCATION_TYPES, RENTAL_CATEGORY_ICON_CODES, RENTAL_PRICING_UNIT_LABELS, RentalInventoryMode,
   type CategoryDraftSection, type CategoryVersionView, type RentalCategoryDefinition,
@@ -13,7 +13,7 @@ import { CATEGORY_DRAFT_SECTIONS, CATEGORY_GOVERNANCE_PERMISSIONS as P, RENTAL_F
   type CategoryPreparationOperation, type CategoryEntityPreparationPatch } from '@rental-os/shared';
 import type { AiCategoryProposalSource, AiCategoryProposalCandidate } from '@rental-os/shared';
 import { ActionButton, Alert, App, Button, ConfirmAction, Form, Input, Select, Switch, Tabs } from '@rental-os/platform-admin/ui';
-import { ContentTransition } from '@rental-os/platform-admin/source/components/workspace/ContentTransition';
+import { ContentTransition } from '@rental-os/platform-admin/shell';
 import { UnsavedChangesGuard } from '@rental-os/platform-admin/forms';
 import { useLocale } from '@rental-os/platform-admin/locale';
 import { createAiCategoryDraftApi, type CategoryCatalog, type CategoryProposalPolicy } from '../api/aiCategoryDraft';
@@ -27,8 +27,8 @@ import { capabilityPreparationPatches, initialCapabilityDrafts, preparationCapab
   type CapabilityPreparationDrafts } from '../../governance/categoryPreparationCapabilities';
 import { nextPreparationBatch, preparationEntityKey, preparationEntityValue } from '../../governance/categoryPreparationFields';
 import { categoryAssistStore, createCategoryAssistSession, type CategoryAssistOwner, type CategoryAssistSession } from './category-assist-session';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 const sectionLabels: Record<CategoryDraftSection, string> = { basic: '基本信息与术语', attributes: '商品与资产资料', inventory: '库存与履约',
   pricing: '计费与规则', inspection: '资质与交接检查', capabilities: '能力与条件' };

@@ -3,8 +3,8 @@
 import type { RefObject } from 'react';
 import type { AiSceneModelExecutionDraft, AiSelectedQuoteTaskRunDraft, AiTaskRunnerOutcomeDraft } from '@rental-os/shared';
 import { Button } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
 
 type ExecutionResponse = AiSceneModelExecutionDraft | AiSelectedQuoteTaskRunDraft;
 const startReasons: Record<Extract<ExecutionResponse, { kind: 'not_started' }>['reason'], [string, string]> = {

@@ -1,7 +1,8 @@
 /**
- * Node 专用的解包目录检查：只读取清单、文件元信息及迁移摘要，不 import/require Core。
+ * Node 专用的解包目录检查：只读取清单、文件元信息、迁移摘要及后台材料，不 import/require Core。
  * 解压、下载、装配、迁移和租户授权是后续动作；通过检查不表示包内代码可信。
  */
+import { inspectAdminBundle } from "./admin-policy";
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -159,6 +160,7 @@ function inspectPackage(reader: PackageReader, issues: CorePackageIssue[], hostI
     add("file_count_exceeded", CORE_MANIFEST_FILE, "清单、必需资料及声明文件的总数超过支持上限", "assets");
     return result;
   }
+  const availableFiles = new Set<string>();
   const names = new Map<string, string>();
   const migrations = new Map(manifest.data.migrations.map(migration => [migration.file, migration]));
   for (const file of declaredFiles) {
@@ -167,7 +169,11 @@ function inspectPackage(reader: PackageReader, issues: CorePackageIssue[], hostI
     if (previous && previous !== file) { add("path_collision", file, `路径与 ${previous} 仅大小写不同，不能跨平台安装`); continue; }
     names.set(normalized, file);
     const migration = migrations.get(file);
-    const available = reader.check(file, migration || file === manifest.entries.openapi ? 32 * 1024 * 1024 : undefined);
+    if (file.split("/").some(part => /^(?:\.git|node_modules|\.env(?:\..*)?)$/i.test(part))) {
+      add("invalid_path", file, "后台材料和包入口不得读取环境配置、仓库元数据或依赖目录"); continue;
+    }
+    const available = reader.check(file, 32 * 1024 * 1024);
+    if (available) availableFiles.add(file);
     if (available && migration && createHash("sha256").update(reader.read(file)).digest("hex") !== migration.sha256)
       add("checksum_mismatch", file, "迁移文件 SHA-256 与清单不同，请重新核对不可变迁移及发布包");
     if (available && file === manifest.entries.openapi) {
@@ -181,6 +187,18 @@ function inspectPackage(reader: PackageReader, issues: CorePackageIssue[], hostI
       }
     }
   }
+  // 标准包静态检查只看已核实的普通文件或归档原字节，不回退到开发目录。
+  let packageName: string | undefined, packageExports: Record<string, unknown> | undefined;
+  if (availableFiles.has("package.json")) {
+    try {
+      const metadata = JSON.parse(Buffer.from(reader.read("package.json")).toString("utf8"));
+      if (typeof metadata?.name === "string") packageName = metadata.name;
+      packageExports = metadata?.exports;
+    } catch { add("invalid_json", "package.json", "无法核对后台导入的包名"); }
+  }
+  for (const issue of inspectAdminBundle({ coreId: manifest.id, packageName, exports: packageExports, entry: manifest.entries.admin,
+    files: availableFiles, read: file => Buffer.from(reader.read(file)).toString("utf8") }))
+    add(issue.code, issue.file, issue.message, String(issue.line ?? 1));
   if (hostInput !== undefined) {
     const host = CoreHostVersionsSchema.safeParse(hostInput);
     if (!host.success) {

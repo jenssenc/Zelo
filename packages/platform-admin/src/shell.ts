@@ -24,3 +24,7 @@ export { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, ADMIN_DEFAULT_MARK, ADMIN_DEFAULT
 export { AppearanceSwitcher } from "./components/AppearanceSwitcher";
 export { LanguageSwitcher } from "./components/LanguageSwitcher";
 export { defaultAdminBrandIcon, safeBrandIconUrl, isSvgBrandIcon, adaptMonochromeBrandSvg, readBrandSvg } from "./app/brandIcon";
+export { WorkspacePageTitle, WorkspaceBreadcrumbCurrent } from "./components/workspace/WorkspaceHeader";
+export { WorkspaceHeaderActiveContext } from "./components/workspace/WorkspaceHeaderContext";
+export { ContentTransition } from "./components/workspace/ContentTransition";
+export { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuItem, SidebarMenuButton, useSidebar } from "./components/animate-sidebar/runtime/sidebar";

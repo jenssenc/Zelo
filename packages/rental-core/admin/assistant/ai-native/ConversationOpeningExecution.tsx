@@ -9,8 +9,8 @@ import { ActionButton, Alert, ConfirmAction } from "@rental-os/platform-admin/ui
 import { ConversationOpeningExecutionSession } from './conversation-opening-execution-session';
 import { ConversationResult } from './ConversationResult';
 import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
-import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 
 import { TaskRuleDraft } from "../../task-center/TaskRuleDraft";
 

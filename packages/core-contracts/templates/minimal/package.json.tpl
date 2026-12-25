@@ -63,7 +63,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p host/api/tsconfig.json",
+    "gate": "node -e \"const report=require('@rental-os/core-contracts/gate').inspectCoreGate('.', {verifyExports:true}); if(!report.ok){ console.error(report.findings); process.exitCode=1 }\"",
+    "build": "tsc -p tsconfig.json && tsc -p host/api/tsconfig.json && npm run gate",
     "lint": "tsc -p tsconfig.json --noEmit && tsc -p host/api/tsconfig.json --noEmit",
     "lint:admin": "tsc -p host/admin/tsconfig.json",
     "build:admin": "npm run lint:admin && vite build --configLoader runner --config host/admin/vite.config.mts",

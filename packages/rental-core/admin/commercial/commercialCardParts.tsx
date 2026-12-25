@@ -1,4 +1,5 @@
 /** Presentation-only pieces for commercial cards. Prices and rules are the saved facts passed in; nothing is recalculated here. */
+import { Button as InlineAction } from "@rental-os/platform-admin/ui";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
@@ -58,9 +59,8 @@ export function PriceBoard({
       {(rates.length > 1 || (!current && rates.length > 0)) && (
         <div className={styles.units} role="group" aria-label={label}>
           {rates.map((rate, position) => (
-            <button
-              key={rate.unit}
-              type="button"
+            <InlineAction size="small" type="text"
+              key={rate.unit} htmlType="button"
               aria-pressed={rate === current}
               onClick={(event) => {
                 event.stopPropagation();
@@ -70,7 +70,7 @@ export function PriceBoard({
               onKeyDown={(event) => event.stopPropagation()}
             >
               {rate.label}
-            </button>
+            </InlineAction>
           ))}
         </div>
       )}

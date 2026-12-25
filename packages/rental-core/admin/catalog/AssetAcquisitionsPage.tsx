@@ -1,5 +1,5 @@
 // 公共UI入口尚无数字输入；沿原商品/营销表单显式使用AntD兼容字段。
-import { InputNumber } from "antd";
+import { InputNumber } from "@rental-os/platform-admin/ui";
 /** 取得凭证列表与登记详情复用原会话/表单；每个命令固定修订与原键，未知结果仅回读。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";

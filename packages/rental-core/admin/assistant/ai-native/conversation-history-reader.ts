@@ -7,7 +7,7 @@ import { AI_CONVERSATION_DRAFT_VERSION, AI_SCENE_CODES,
   type AiConversationListDraft, type AiConversationObservationDraft, type AiConversationReferenceDraft, type AiConversationTurnListDraft, type AiConversationTurnReferenceDraft,
   type AiConversationTurnObservationDraft, type AiSceneCode, type AiTaskSnapshotDraft, type AiTaskModelObservationDraft,
   type AiSceneRequestReadDraft, type AiOrderReadAnswerResponseDraft } from '@rental-os/shared';
-import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
+import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/task-center-reader";
 import { CoreAiPresetReferenceSchema } from '@rental-os/core-contracts/ai';
 import { conversationReadAccessDenied } from './conversation-read-errors';
 

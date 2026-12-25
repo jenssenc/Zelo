@@ -1,7 +1,7 @@
 import { useRentalGovernanceContext } from "./page-context";
 import type { RentalCategoryDefinition, RentalRuleVersion } from "@rental-os/rental-core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Space, Typography } from "antd";
+import { Space, Typography } from "@rental-os/platform-admin/ui";
 import { ActionButton, App, FormSection, Modal } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { Alert, Steps } from "@rental-os/platform-admin/ui";

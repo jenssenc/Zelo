@@ -129,7 +129,7 @@ function projectLock(lock: Lock, root: Package, packages: ReadonlyMap<string, Pa
   return { ...lock, name: root.name, version: root.version, packages: entries };
 }
 
-function platformReadme(source: PlatformSourceIdentity, installation = false): string {
+function platformReadme(source: PlatformSourceIdentity, installation = false, standards = false): string {
   return `# Tandem 公共底座\n\n` +
     `这是不包含业务 Core 的底座源码，来源固定于 [${source.commit}](${source.repository}/tree/${source.commit})。\n\n` +
     `公共 API 和后台提供登录、租户/人员/角色、基础设置及 Core 授权入口。侧栏、面包屑、通知、休息和面板属于公共后台。\n\n` +
@@ -139,6 +139,7 @@ function platformReadme(source: PlatformSourceIdentity, installation = false): s
     (installation ? `安装前可运行 npm run doctor -- --steps；显式选择组合、数据库就绪读取、迁移确认及升级原收据见[安装入口](apps/platform-api/README.md#显式安装与真实就绪)。默认诊断不连接数据库，安装与升级命令分别执行。\n\n` : "") +
     `只读类型检查可在准备依赖后运行 npm run check:types，在内存生成所选公共声明并读取完整配置，不要求先生成磁盘Client或启动数据库。\n\n` +
     `## 开发 Core\n\n从 [五步接入与 Agent 模板](packages/core-contracts/README.md#五步快速接入)开始。` +
+    (standards ? `所有 Core 必须遵守[强制接入规范](packages/core-contracts/CORE_INTEGRATION_STANDARD.md)。构建后运行 npm run core:gate -- packages/<core-dir> --verify-exports；后台控件缺口由底座补齐。` : "") +
     `Core 自己提供业务、存储和页面，通过正式贡献注册，复用 [公共后台](packages/platform-admin/README.md)；` +
     `注册后由 SaaS 管理员授权租户，再分配成员。无 Core 时公共后台可用，业务与通用 Agent 任务未开放。\n\n` +
     `## 维护\n\n底座来源和文件摘要见 platform.source.json。下游保留自己的 Core 与部署配置，选择兼容上游版本，` +
@@ -207,7 +208,7 @@ export function createPlatformSource(
   });
   files.set("package.json", jsonBytes(root));
   files.set("package-lock.json", jsonBytes(projectLock(json<Lock>(files, "package-lock.json"), root, packages)));
-  files.set("README.md", Buffer.from(platformReadme(source, installation)));
+  files.set("README.md", Buffer.from(platformReadme(source, installation, files.has("packages/core-contracts/CORE_INTEGRATION_STANDARD.md") && files.has("packages/core-contracts/src/gate-cli.ts"))));
   // 组合工程的兼容链接仍可追溯到原提交；私有资料不生成不可访问的公开链接。
   for (const [path, bytes] of files) if (path.endsWith(".md")) {
     // Markdown 的尖括号目的地允许空格，私有资料链接也必须在这种写法下移除。

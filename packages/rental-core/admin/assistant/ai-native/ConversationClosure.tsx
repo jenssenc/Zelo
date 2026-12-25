@@ -7,8 +7,8 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationObservationDraft, 
 
 import { ActionButton, Alert, ConfirmAction } from "@rental-os/platform-admin/ui";
 import { ConversationLifecycleSession, type ConversationClosureProof } from './conversation-lifecycle-session';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import { conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
 
 type ClosureFeedback = 'read' | 'changed' | 'unknown' | 'unavailable' | 'denied';

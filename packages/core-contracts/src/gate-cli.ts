@@ -6,8 +6,9 @@
  *   node packages/core-contracts/dist/gate-cli.js --check-base [--repo <root>] [--json]
  * 退出码：0=通过，1=存在硬性规范违规，2=参数或执行错误。
  */
-import { inspectBasePurity, inspectCoreGate, inspectWorkspaceGate, parseHostVersionsFile, type CoreGateFinding, type CoreGateReport } from "./gate";
+import { inspectBasePurity, inspectCoreGate, inspectWorkspaceGate, parseHostVersionsFile, type CoreGateOptions, type CoreGateFinding, type CoreGateReport } from "./gate";
 
+export function runCoreGateCli(reviewedHost?: CoreGateOptions["reviewedHost"]) {
 const args = process.argv.slice(2);
 let targetDir: string | undefined;
 let repoRoot: string | undefined;
@@ -49,7 +50,7 @@ function printCoreReport(report: CoreGateReport): void {
     `  核查统计：manifest=${report.checks.manifestSource}, migrations=${report.checks.migrationsChecked}, ` +
     `controllers=${report.checks.controllersFound}, httpRegistered=${report.checks.httpRoutesRegistered}, ` +
     `ctrlVerified=${report.checks.controllerRoutesVerified}, openApi=${report.checks.openApiRoutesChecked}, ` +
-    `adminFiles=${report.checks.adminFilesChecked}, cssFiles=${report.checks.cssFilesChecked}, ` +
+    `portable=${report.checks.portableRoutesChecked}, adminFiles=${report.checks.adminFilesChecked}, cssFiles=${report.checks.cssFilesChecked}, ` +
     `aiDirs=${report.checks.aiDirectoriesVerified}, aiContribs=${report.checks.aiContributionsVerified}, ` +
     `findings=${report.findings.length}`,
   );
@@ -98,7 +99,7 @@ try {
     }
     process.exitCode = report.ok ? 0 : 1;
   } else if (checkAll) {
-    const report = inspectWorkspaceGate(repoRoot ?? process.cwd(), { verifyExports, requireManifestFile, host, checkBase: true });
+    const report = inspectWorkspaceGate(repoRoot ?? process.cwd(), { verifyExports, requireManifestFile, host, reviewedHost, checkBase: true });
     if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     else {
       if (report.basePurity) {
@@ -114,7 +115,7 @@ try {
     }
     process.exitCode = report.ok ? 0 : 1;
   } else if (targetDir) {
-    const report = inspectCoreGate(targetDir, { repoRoot, verifyExports, requireManifestFile, host });
+    const report = inspectCoreGate(targetDir, { repoRoot, verifyExports, requireManifestFile, host, reviewedHost });
     if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     else printCoreReport(report);
     process.exitCode = report.ok ? 0 : 1;
@@ -127,3 +128,6 @@ try {
   else console.error(message);
   process.exitCode = 2;
 }
+}
+
+if (require.main === module) runCoreGateCli();

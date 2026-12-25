@@ -24,17 +24,3 @@
 .quantities dd { margin: 0; color: var(--rental-content-primary); font-size: var(--rental-typography-body-size); font-weight: 500; line-height: var(--rental-typography-body-line-height); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .restriction { display: flex; align-items: flex-start; gap: var(--space-2); color: var(--rental-status-warning-ink); font-size: var(--rental-list-secondary-size); line-height: var(--rental-list-primary-line-height); overflow-wrap: anywhere; }
 .restriction[data-blocked] { color: var(--rental-status-error-ink); }
-:global([role="dialog"]:has([data-record-card-preview-owner][data-kind="stock"])) .dispositionSummary { display: none; }
-:global([data-record-card][data-kind="asset"]):has(.asset), :global([data-record-card][data-kind="stock"]):has(.stock) { align-self: start; }
-:global([data-record-card][data-kind="asset"]):has(.asset) > article, :global([data-record-card][data-kind="stock"]):has(.stock) > article { height: auto; }
-/* A physical asset has a short identifier: put its status in the same scan line.
-   The shared title, selection and quick-look handlers remain the original nodes. */
-:global([data-record-card][data-kind="asset"]):has(.asset) > article > div:has(> h3) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); }
-:global([data-record-card][data-kind="asset"]):has(.asset) > article h3 { grid-area: 1 / 1; max-width: 100%; }
-:global([data-record-card][data-kind="asset"]):has(.asset) :global([data-copilot-field="summary"]) { display: contents; }
-:global([data-record-card][data-kind="asset"]):has(.asset) :global([data-copilot-field="summary"]) > div:first-child { grid-area: 1 / 2; }
-:global([data-record-card][data-kind="asset"][data-selectable]):has(.asset) :global([data-copilot-field="summary"]) > div:first-child { margin-inline-end: var(--space-6); }
-:global([data-record-card][data-kind="asset"]) .asset { grid-column: 1 / -1; margin-block-start: var(--space-3); }
-:global([data-record-card][data-kind="asset"]):has(.asset) > article > div:has(> h3) > div:last-child { grid-column: 1 / -1; }
-/* The native quick look already separates its details from the card summary. */
-:global([data-record-card-preview-owner][data-kind="asset"]) > div:only-child { border-block-start: 0; padding-block-start: 0; }

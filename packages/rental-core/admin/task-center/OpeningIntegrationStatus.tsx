@@ -1,10 +1,10 @@
 /** Original authorized configuration/test metadata. It is not another Core
  * readiness item or a live connection test. Missing access retracts details. */
 import type { AiOpeningIntegrationFactsDraft, AiOpeningIntegrationState } from '@rental-os/shared';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 export function OpeningIntegrationStatus({ facts }: { facts?: AiOpeningIntegrationFactsDraft }) {
   const { locale } = useAiManagementLocale(), en = locale === 'en-US';

@@ -1,7 +1,7 @@
 /** 原C05卡片与人工决定，复用公共ProposalPreview/ConfirmAction；只查原批准和领域收据。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ProposalPreview } from "@rental-os/rental-legacy-ai-admin/source/ai-native/ProposalPreview";
+import { ProposalPreview } from "@rental-os/rental-legacy-ai-admin/workbench";
 import { Alert, QueryState, Select, useCorePageHost } from "@rental-os/platform-admin/core";
 import { ConfirmAction, ListSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import type { Selection } from "../../ai/operator/contracts";

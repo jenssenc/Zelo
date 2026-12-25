@@ -28,7 +28,7 @@ import type {
 } from "@rental-os/rental-core";
 import { formatRentalMoney, rentalCurrencySymbol } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Typography } from "antd";
+import { Col, InputNumber, Row, Typography } from "@rental-os/platform-admin/ui";
 
 import dayjs from "dayjs";
 import { useMemo, useRef, useState } from "react";

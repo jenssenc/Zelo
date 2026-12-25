@@ -17,7 +17,7 @@ import type {
   RentalStockOperationType,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Typography } from "antd";
+import { Col, InputNumber, Row, Typography } from "@rental-os/platform-admin/ui";
 import { App } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { Table } from "@rental-os/platform-admin/ui";

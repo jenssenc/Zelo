@@ -4,10 +4,8 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.bookingContext > :global(.ant-card) { min-width: 0; container: booking-context / inline-size; }
-@container booking-context (max-width: 420px) {
-  .bookingContext :global(.ant-row) > :global(.ant-col-12) { flex: 0 0 100%; max-width: 100%; }
-}
+
+.bookingContext > * { min-width: 0; }
 
 /* 原报价总额随订单页面加载，使独立宿主与旧后台共用相同 Token。 */
 :global(.order-quote-total) {

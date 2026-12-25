@@ -18,6 +18,10 @@
 
 `@rental-os/platform-admin` 承载原 React/UIArc 后台的真实公共呈现。业务 Core 用 `/core` 声明页面与操作，使用 `/ui` 的表单、列表和反馈。宿主提供已经验证的身份、唯一 HTTP 客户端和查询缓存。公共包不导入 Rental 页面、权限模型、业务 API 或 AI 执行器。
 
+所有 Core 都按[强制接入规范](../core-contracts/CORE_INTEGRATION_STANDARD.md)与[后台接入说明](src/core/README.md#ui-与-token-接入)开发。控件缺口先在底座补齐，业务只传入数据、位置和原动作。普通命令使用 [Button](src/components/ui/Button.tsx) 或动作槽；选项、日历、图层与拖动柄通过 `/ui` 的 [ContentAction](src/components/ui/ContentActions.tsx) 指明用途。禁止在业务侧通过类名、行内样式或内部选择器重新设定颜色与交互状态。
+
+专业展示使用 [岗位工作台](src/components/agent-presentations/index.ts)（/agent-presentations）、[收件箱](src/components/inbox-triage/inbox-triage/InboxTriage.tsx)（/inbox-triage）、[分段图](src/components/split-bar/SplitBar.tsx)（/split-bar）、[会员卡](src/components/presentations/hologram.ts)（/holo-card）、[聚光网格](src/components/presentations/spotlight.ts)（/spotlight-grid）。组件与归档样式的正式出口以[包配置](package.json)为准。业务仍负责授权、数据装配和原收据读取。
+
 [业务表格](src/components/ui/Table.tsx)的卡片和展开行共用原行标识。批量操作逐项保存当前结果，失败或结果未知时停止后续操作。宿主提供 `onRefresh` 时，用户可在完成回调刷新失败后单独重读表格。该入口只调用页面的读取器，逐项结果仍可下载。[批量结果和导入](src/components/ui/data-table/ListCapabilities.tsx)
 
 批量确认列出每行是否符合条件，原预览未入选的项目不会因中途状态变化追加执行。CSV 导入显示本次文件、校验错误和逐行进度，未知项须按编号核对原记录。复制失败时仅显式允许手动选择的普通值会增加只读选框。
@@ -116,7 +120,7 @@ Core 的界面词条通过可选 `messages` 传给同一应用工厂，沿原语
 
 有业务容器的宿主再提供 `getCoreContainer(coreId, pageId)`，返回当前已验证范围的 `{ type, id }`；租户范围页面可返回 `undefined`。路由每次读取当前值，变化后替换旧页面及主动作，同一个 Router 不捕获首次装配的容器。所需范围和配置就绪仍由所属 Core 的服务端贡献裁定。
 
-已有深链接通过 `coreRouteAliases` 指向同一已登记页面，保留路由参数、查询、锚点与状态，随后仍经过原 Core 准入。`getCorePageIcon` 供给原页面图标。公共 `platformAdminVite` 对旧目录及 Rental assistant 的 Copilot 归档统一隔离 `data-admin-content`，归档 CSS 正文和动效保持原样。[路由接点](src/core/CoreRoutes.tsx) · [样式边界](config/copilotArchiveStyles.ts)
+已有深链接通过 `coreRouteAliases` 指向同一已登记页面，保留路由参数、查询、锚点与状态，随后仍经过原 Core 准入。`getCorePageIcon` 供给原页面图标。公共 `platformAdminVite` 对[公共 Copilot 归档](src/components/presentations/copilot/SOURCE.md)和旧宿主目录统一隔离 `data-admin-content`，归档 CSS 正文和动效保持原样。[路由接点](src/core/CoreRoutes.tsx) · [样式边界](config/copilotArchiveStyles.ts)
 
 需要经营空间选择、业务通知或详情的宿主，可向 `/application` 提供 `Shell` 组件。它接收 `PlatformShellProps` 并包装同一 `PlatformShell`，传递公共菜单、页面、退出和正文。`contextSwitcher` 供给当前已验证业务上下文的控件，`notifications` 与 `notificationDetails` 供给真实通知和详情。原空间切换仍提交服务端响应并推进同一会话的请求与缓存代次。[组合参数](src/application-context.ts) · [公共壳及插槽](src/PlatformShell.tsx)
 

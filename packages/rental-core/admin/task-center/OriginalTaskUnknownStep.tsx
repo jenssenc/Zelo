@@ -7,8 +7,8 @@ import { AI_TASK_BUSINESS_LOCATORS, type AiTaskSnapshotDraft } from '@rental-os/
 import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useOriginalTaskReadExpiry,
   useOriginalTaskReadRecorder } from '@rental-os/platform-admin/core';
 import { ActionButton, Alert, Button, ListSection } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import { useRentalAssistantContext } from '../assistant/host';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
 import type { OriginalTaskReceiptReference, OriginalTaskUnknownStepReference } from './original-task-detail-location';

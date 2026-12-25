@@ -5,9 +5,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, validateAiConversationTurnDraft,
   type AiConversationTurnObservationDraft, type AiTaskSnapshotDraft } from '@rental-os/shared';
 import { Alert } from '@rental-os/platform-admin/ui';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { TaskRecovery, type TaskRecoveryStepNavigation, type TaskRecoveryStepReference } from '../../task-center/TaskRecovery';
 import { useRentalTaskCenter } from '../../task-center/runtime';
 import type { TaskRecoveryLocator } from '../../task-center/task-recovery-session';

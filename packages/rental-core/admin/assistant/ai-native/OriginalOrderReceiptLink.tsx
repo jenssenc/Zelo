@@ -11,7 +11,7 @@ import { useNavigate } from "../host";
 
 import { ActionButton } from "@rental-os/platform-admin/ui";
 import { isTransientRefreshError } from '@rental-os/platform-admin/runtime';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 import { conversationReadAccessDenied } from './conversation-read-errors';

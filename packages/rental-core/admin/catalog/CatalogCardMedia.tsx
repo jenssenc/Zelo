@@ -1,9 +1,9 @@
-/** 商品卡复用固定来源的图片子树与CSS，照片读取由当前宿主鉴权。来源见 archive/product-listing/SOURCE.md。 */
+/** 商品卡复用固定来源的图片子树与CSS，照片读取由当前宿主鉴权。来源见 本模块 README。 */
 import type { RentalItemGroup } from "@rental-os/rental-core";
 import { ImageOff } from "lucide-react";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { ItemGroupPhoto } from "./ItemGroupPhoto";
-import "./archive/product-listing/original.css";
+import "@rental-os/platform-admin/product-listing.css";
 import styles from "./CatalogCardMedia.module.css";
 
 const source = {

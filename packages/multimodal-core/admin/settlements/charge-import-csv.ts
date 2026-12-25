@@ -1,5 +1,5 @@
 /** 费用CSV只承载原来源引用，不接受金额、税率或当前配置替换历史计价。 */
-import { parseCsv } from "@rental-os/platform-admin/source/components/ui/data-table/listTransfer";
+import { parseCsv } from "@rental-os/platform-admin/ui";
 export const feeSourceLabels = { order: "订单", service: "独立服务", commission: "采购委托", job: "作业", claim: "索赔" };
 const columns = { kind: "来源类型", id: "来源业务编号", lineId: "来源费用行编号", evidence: "核对依据" };
 export const chargeImportTemplate = () => [Object.values(columns)];

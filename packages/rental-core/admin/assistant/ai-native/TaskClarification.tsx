@@ -1,4 +1,4 @@
-import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 import { useRentalAssistant } from "../host";
 /** Human answers to the original persisted question. Workbench values remain
@@ -12,12 +12,12 @@ import { AI_TASK_INPUT_DRAFT_VERSION, isAiTaskInputContractDraft, isAiTaskInputS
   type AiTaskClarificationProgressDraft, type AiTaskInputSubmissionDraft, type AiTaskClarificationReceiptQueryDraft,
   type AiTaskInputContractDraft, type AiTaskInputFieldDraft } from '@rental-os/shared';
 
-import { useAiManagementLocale as useLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useAiManagementLocale as useLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 import { ActionButton, Alert, Button, ConfirmAction, Input, Select } from "@rental-os/platform-admin/ui";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
-import { displaySame } from "@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
+import { displaySame } from "@rental-os/rental-legacy-ai-admin/workbench-display-host";
 import { conversationPresentationInterrupted, conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
 import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
 import { reviewDraftSignal } from './review-draft-lifetime';

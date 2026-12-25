@@ -6,9 +6,9 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, va
   type AiConversationTurnObservationDraft, type AiTaskSnapshotDraft } from '@rental-os/shared';
 import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 import { useNavigate, useRentalAssistant } from '../host';
 import { conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';

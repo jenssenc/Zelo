@@ -18,7 +18,7 @@ import {
 import { useState } from "react";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { QueryState } from "@rental-os/platform-admin/ui";
-import { Col, Row } from "antd";
+import { Col, Row } from "@rental-os/platform-admin/ui";
 import { Button, InfoPopover } from "@rental-os/platform-admin/ui";
 import { InfoCircleOutlined, PlusOutlined } from "@rental-os/platform-admin/ui";
 

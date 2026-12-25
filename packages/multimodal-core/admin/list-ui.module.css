@@ -355,42 +355,6 @@
   min-width: 0;
 }
 
-.kpiCard {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  padding: 16px 18px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  text-align: start;
-  transition: border-color var(--duration-fast, 160ms) ease, background-color var(--duration-fast, 160ms) ease;
-}
-
-button.kpiCard {
-  width: 100%;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-
-button.kpiCard:hover {
-  border-color: var(--border-strong, var(--border));
-  background: var(--surface-muted);
-}
-
-button.kpiCard:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.kpiCard[data-active="true"] {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
 .kpiLabel {
   display: flex;
   align-items: center;
@@ -437,9 +401,6 @@ button.kpiCard:focus-visible {
     gap: 10px;
   }
 
-  .kpiCard {
-    padding: 14px 16px;
-  }
 
   .ticket {
     grid-template-columns: minmax(0, 1fr);

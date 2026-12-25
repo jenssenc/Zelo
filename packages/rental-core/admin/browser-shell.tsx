@@ -3,7 +3,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import { PlatformShell, type PlatformShellProps } from "@rental-os/platform-admin";
+import { createShellContribution, type PlatformShellProps } from "@rental-os/platform-admin";
 import { AnimatedIcon, type AnimatedIconName } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { useCoreSession } from "@rental-os/platform-admin/core";
@@ -37,7 +37,7 @@ export function createRentalShell(options: RentalShellOptions) {
     soundScopeKey: auth => JSON.stringify([auth.tenant?.tenantId, auth.user?.id]),
   });
 
-  function RentalShellContents({ isLocationCurrent, ...props }: PlatformShellProps & {
+  const RentalShellContents = createShellContribution(function useRentalSlots({ isLocationCurrent, ...props }: PlatformShellProps & {
     isLocationCurrent: () => boolean;
   }) {
     const auth = options.session.useAuthStore();
@@ -57,15 +57,14 @@ export function createRentalShell(options: RentalShellOptions) {
     });
     const mapNavigation = useMemo(() => createRentalNavigationPresentation(props.pages ?? new Map(), profile.data?.terminology),
       [props.pages, profile.data?.terminology]);
-    return <PlatformShell {...props}
-      mapNavigation={mapNavigation}
-      assistantDefinitions={props.assistantDefinitions ?? rentalAssistantDefinitions(en, options.additionalAssistants?.(en))}
-      businessPresentation={{
+    return { mapNavigation,
+      assistantDefinitions: props.assistantDefinitions ?? rentalAssistantDefinitions(en, options.additionalAssistants?.(en)),
+      businessPresentation: {
         ...options.businessLabels?.(en),
         [RENTAL_CORE_ID]: { name: en ? "Rentals" : "租赁管理", icon: <AnimatedIcon name="inventory" /> },
         ...props.businessPresentation,
-      }}
-      coreWorkspaces={props.coreWorkspaces ?? (props.contextSwitcher === undefined && !auth.user?.isSaasAdmin ? { [RENTAL_CORE_ID]: {
+      },
+      coreWorkspaces: props.coreWorkspaces ?? (props.contextSwitcher === undefined && !auth.user?.isSaasAdmin ? { [RENTAL_CORE_ID]: {
         options: workspaces.map(entry => ({ id: entry.id, name: entry.name,
           icon: <AnimatedIcon name={categoryIcons[entry.categoryCode] ?? "inventory"} /> })),
         value: auth.currentWorkspaceId ?? "", label: en ? "Operating workspace" : "经营空间",
@@ -74,10 +73,10 @@ export function createRentalShell(options: RentalShellOptions) {
           await options.session.useAuthStore.getState().switchWorkspace(id);
           if (location.pathname !== "/agent" && options.workspaceHref && isLocationCurrent()) navigate(options.workspaceHref, { replace: true });
         },
-      } } : undefined)}
-      notifications={{ ...inbox, center: { coreId: RENTAL_CORE_ID, pageId: notifications.page.id } }}
-      notificationDetails={id => <notifications.NoticeActions id={id} />} />;
-  }
+      } } : undefined),
+      notifications: { ...inbox, center: { coreId: RENTAL_CORE_ID, pageId: notifications.page.id } },
+      notificationDetails: id => <notifications.NoticeActions id={id} /> };
+  });
 
   return function RentalShell(props: PlatformShellProps) {
     // 目录更新须同时重渲染 Provider，撤权后停止业务读取及旧消息动作。

@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import type { AiTaskSnapshotDraft } from '@rental-os/shared';
 import { AgentTaskPlan, type AgentTaskPlanSource, type AgentTaskPlanProps } from '@rental-os/platform-admin/core';
 import { AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER } from '@rental-os/platform-contracts/ai-task-plan';
-import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import { useRentalTaskCenter } from './runtime';
 
 export function TaskSavedPlans({ taskId, identity, presentationIdentity = identity, current, onAccessDenied,

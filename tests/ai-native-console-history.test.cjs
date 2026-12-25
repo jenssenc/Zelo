@@ -9,14 +9,11 @@ const source = file => sourceLoader.load(path.join(root, file));
 const assistant = file => source(`packages/rental-core/admin/assistant/${file}`);
 const { NativeOperatorSession, nativeAgentRun } = assistant('ai-operator/native-session.ts');
 
-function hookFixture() {
-  const fs = require('node:fs'), ts = require('typescript');
-  const file = path.join(root, 'tests/enterprise-consumers.test.cjs');
-  const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-  const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'reactHost');
-  assert.ok(declaration);
-  return new Function('assert', `${declaration.getText(ast)}; return reactHost();`)(assert);
-}
+const { reactHost: hookFixture } = require('./fixtures/react-host.cjs');
+const archivedHead = () => ({ draftVersion: require('@rental-os/shared').AI_CONVERSATION_DRAFT_VERSION,
+  conversationId: 'original', capabilityCode: 'order_explanation', revision: 1, status: 'archived', currentTurn: null,
+  createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+  taskCancellation: 'separate_original_operation', businessRecords: 'not_modified' });
 function compileAssistant(file, imports, globals = {}, expose = '') {
   const fs = require('node:fs'), ts = require('typescript'), vm = require('node:vm'), exports = {};
   const text = fs.readFileSync(path.join(root, file), 'utf8');
@@ -25,6 +22,16 @@ function compileAssistant(file, imports, globals = {}, expose = '') {
   } }).outputText;
   vm.runInNewContext(output, { exports, AbortController, AbortSignal, structuredClone,
     TextEncoder, crypto: require('node:crypto').webcrypto, ...globals, require(name) {
+      if (!Object.hasOwn(imports, name)) {
+        if (name.startsWith('@rental-os/platform-contracts/') || name === '@rental-os/rental-core/ai' || name === '@tanstack/react-query') return require(name);
+        if (name === '@rental-os/platform-admin/runtime') return { isTransientRefreshError: () => false };
+        if (name === './review-draft-lifetime') return assistant('ai-native/review-draft-lifetime.ts');
+        if (name === './useOriginalExecutionConfirmation') return compileAssistant('packages/rental-core/admin/assistant/ai-native/useOriginalExecutionConfirmation.ts', { react: imports.react });
+        if (name.endsWith('/workbench-display-host')) return source('packages/rental-legacy-ai-admin/src/ai-native/workbench-display-host.ts');
+        if (name.endsWith('/conversation-read-errors')) return assistant('ai-native/conversation-read-errors.ts');
+        if (name === './ConversationExecutionStatus') return { ConversationExecutionStatus: 'status' };
+        if (name === '@rental-os/rental-legacy-ai-admin/task-center-reader') return source('packages/rental-legacy-ai-admin/src/ai-native/task-center-reader.ts');
+      }
       assert.ok(Object.hasOwn(imports, name), `undeclared test transport: ${name}`);
       return imports[name];
     } });
@@ -43,7 +50,7 @@ test('selected assistant keeps current navigation and the original operation thr
     http: { post: async (url, data, options) => { calls.push({ url, data, options }); return { data: { data: await reply(url, data) } }; } } };
   session.runtime = { getSession: () => auth, subscribe: () => () => {}, currentSessionEpoch: session.currentSessionEpoch,
     currentSessionSignal: session.currentSessionSignal, request: () => assert.fail('no extra runtime request') };
-  const aiHost = compileAssistant('packages/ai-native-admin/src/host.tsx', {
+  const aiHost = compileAssistant('packages/rental-legacy-ai-admin/src/host.tsx', {
     react: React, 'react/jsx-runtime': require('react/jsx-runtime'), '@rental-os/platform-admin/runtime': {},
   });
   const routes = { orders: { path: '/rental/orders', label: '订单', permission: 'order:view', menu: true } };
@@ -55,9 +62,9 @@ test('selected assistant keeps current navigation and the original operation thr
     'react/jsx-runtime': require('react/jsx-runtime'), 'react-router-dom': {
       useLocation: () => ({ pathname: '/cores/rental/orders/original', search: '?tab=history', hash: '#receipt' }),
       useNavigate: () => (href, options) => navigations.push({ href, options }),
-    }, '@rental-os/ai-native-admin/host': aiHost,
-    '@rental-os/ai-native-admin/source/api/aiTaskCenter': source('packages/ai-native-admin/src/api/aiTaskCenter.ts') };
-  for (const name of ['aiConversations', 'aiQuoteSelections', 'aiWorkbenchDisplays', 'aiTaskOrderHandoff', 'aiEntryActions'])
+    }, '@rental-os/rental-legacy-ai-admin/host': aiHost,
+    '@rental-os/rental-legacy-ai-admin/task-center': source('packages/rental-legacy-ai-admin/src/api/aiTaskCenter.ts') };
+  for (const name of ['aiTaskGuiControl', 'aiConversationDraftFiles', 'aiConversations', 'aiQuoteSelections', 'aiWorkbenchDisplays', 'aiTaskOrderHandoff', 'aiEntryActions'])
     imports[`./api/${name}`] = assistant(`api/${name}.ts`);
   const host = compileAssistant('packages/rental-core/admin/assistant/host.tsx', imports);
   context = host.createRentalAssistantContext({ session, useNavigation: () => currentNavigation });
@@ -132,7 +139,8 @@ test('actual Operator and Copilot retract on a Core menu change without changing
     orderDetail: { path: '/rental/orders/:id', label: '订单详情', permission: 'order:view' },
   };
   let menuAllowed = true, releaseHistory, releaseOperation, historyReads = 0, operationReads = 0, observedOperationSignal;
-  const ports = { APP_ROUTES, useAuthStore: Object.assign(() => auth, { getState: () => auth }), currentSessionEpoch: () => 7,
+  const operatorSession = new AbortController();
+  const ports = { APP_ROUTES, useAuthStore: Object.assign(() => auth, { getState: () => auth }), currentSessionEpoch: () => 7, currentSessionSignal: () => operatorSession.signal,
     canAccessRoute: route => Boolean(route && menuAllowed), aiTaskCenterApi: {},
     aiConversationsApi: {
       list: () => { historyReads++; return new Promise(resolve => { releaseHistory = resolve; }); },
@@ -141,11 +149,17 @@ test('actual Operator and Copilot retract on a Core menu change without changing
       create: () => assert.fail('unknown operation cannot be resent'),
     } };
   const operator = compileAssistant('packages/rental-core/admin/assistant/ai-operator/OperatorContext.tsx', {
-    react: { ...operatorHooks.runtime, createContext: React.createContext }, 'react/jsx-runtime': require('react/jsx-runtime'),
-    '../host': { useRentalAssistant: () => ports, useLocation: () => ({ pathname: '/ai-operator' }) },
+    react: { ...operatorHooks.runtime, createContext: React.createContext, useSyncExternalStore: (_, read) => read() },
+    '@rental-os/platform-admin/runtime': { isTransientRefreshError: () => false },
+    './conversation-models': { useConversationModels: () => ({}) },
+    './task-observation': { useNativeTaskObservation: () => ({}) },
+    '../ai-native/conversation-draft-attachments': compileAssistant('packages/rental-core/admin/assistant/ai-native/conversation-draft-attachments.ts', {
+      '../../orders/original-exchange-inspection-media': { originalEvidencePutTarget: () => assert.fail('no uploads') } }),
+    '../ai-native/task-gui-control-session': assistant('ai-native/task-gui-control-session.ts'), 'react/jsx-runtime': require('react/jsx-runtime'),
+    '../host': { useRentalAssistant: () => ports, useLocation: () => ({ pathname: '/ai-operator', key: 'route-1' }) },
     '@rental-os/shared': shared,
-    '@rental-os/ai-native-admin/source/ai-native/management-locale': { useAiManagementLocale: () => ({ locale: 'zh-CN', t: text => text }) },
-    './archive/ai-chat/chat-state': assistant('ai-operator/archive/ai-chat/chat-state.ts'),
+    '@rental-os/rental-legacy-ai-admin/management-locale': { useAiManagementLocale: () => ({ locale: 'zh-CN', t: text => text }) },
+    '@rental-os/platform-admin/agent-presentations': source('packages/platform-admin/src/features/workbench/chat/chat-state.ts'),
     './capabilities': assistant('ai-operator/capabilities.ts'), './native-session': assistant('ai-operator/native-session.ts'),
   }, { window, document }, '\nexport { useOperatorState };');
   operatorHooks.mount(() => operator.useOperatorState());
@@ -172,7 +186,7 @@ test('actual Operator and Copilot retract on a Core menu change without changing
     react: copilotReact, 'react/jsx-runtime': require('react/jsx-runtime'),
     '../host': { useRentalAssistant: () => ports, useLocation: () => ({ pathname: '/rental/orders/original-order' }), useNavigate: () => () => {} },
     'react-router-dom': require('react-router-dom'), '@rental-os/platform-admin/locale': { useLocale: () => ({ t: text => text }) },
-    '@rental-os/platform-admin/source/components/ui/BusinessUiScope': {}, '@rental-os/platform-admin/source/components/ui/App': {},
+    '@rental-os/platform-admin/ui': {},
     './context': assistant('copilot/context.ts'), './destinations': assistant('copilot/destinations.ts'),
     './useCopilotOrder': copilotOrder, '../../governance/shared': governance,
   }, globals, '\nexport { useCopilotState };');
@@ -217,16 +231,15 @@ test('actual Copilot controls capture the original page path and transfer the sa
       canAccessRoute: () => allowed, currentSessionEpoch: () => 3, useAuthStore: Object.assign(() => auth, { getState: () => auth }) }),
       useLocation: () => ({ pathname: '/rental/orders/original' }), useNavigate: () => (href, options) => transfers.push({ href, options }) },
     '@rental-os/platform-admin/locale': { useLocale: () => ({ locale: 'zh-CN', t: text => text }) },
-    '@animate-ui/react/primitives/base-ui/context-menu': {}, 'react-markdown': leaf('markdown'),
+    '@rental-os/platform-admin/native-ui': {}, '@rental-os/platform-admin/ui': { ...ui, InlineForm: leaf('form'), Input: { TextArea: leaf('textarea') } }, 'react-markdown': leaf('markdown'),
     'lucide-react': Object.fromEntries(['ArrowUp', 'FileText', 'PanelRightClose', 'Plus', 'RotateCcw', 'ShieldCheck', 'Square', 'X'].map(name => [name, leaf(name)])),
-    '@rental-os/ai-native-admin/source/ai-native/safe-display': { safeDisplayText: text => text },
-    '@rental-os/ai-native-admin/source/ai-native/VisibleObservationHost': { useVisibleObservationHost: () => null },
-    '@rental-os/ai-native-admin/source/ai-native/VisibleObservationBoundary': {},
+    '@rental-os/rental-legacy-ai-admin/safe-display': { safeDisplayText: text => text },
+    '@rental-os/rental-legacy-ai-admin/visible-observation-host': { useVisibleObservationHost: () => null },
+    '@rental-os/rental-legacy-ai-admin/visible-observation': {},
     './CopilotProvider': { useCopilot: () => copilot, ORDER_QUESTIONS: [] }, './CopilotNavigation': {}, './destinations': {},
     './context': { readRecord: (_node, pathname) => { captures.push(pathname); return { ...record, path: pathname }; } },
-    './archive/ai-side-panel/side-panel.css': {}, './copilot.css': {},
+    '@rental-os/platform-admin/copilot-panel.css': {}, '@rental-os/platform-admin/copilot-layout.css': {}, './copilot.css': {},
   };
-  for (const name of Object.keys(ui)) imports[`@rental-os/platform-admin/source/components/ui/${name}`] = { [name]: ui[name] };
   const module = compileAssistant('packages/rental-core/admin/assistant/copilot/CopilotLayout.tsx', imports, {
     document, window: { location: { pathname: '/cores/rental/orders/original' } }, MutationObserver: class { observe() {} disconnect() {} },
   }, '\nexport { CopilotPanel };');
@@ -275,6 +288,7 @@ test('historical quote and original quote or opening controls keep one original 
     values.set(journalKey, JSON.stringify(marker));
     const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
     const document = { hidden: false, addEventListener: (_name, fn) => listeners.add(fn), removeEventListener: (_name, fn) => listeners.delete(fn) };
+    const quoteScope = new AbortController();
     const api = { admission: async (query, signal) => { calls.push({ query, signal }); throw Error('original receipt unavailable'); },
       quoteStart: () => assert.fail('reopening cannot start a quote'), openingStart: () => assert.fail('reopening cannot start an opening diagnosis') };
     const stub = name => props => React.createElement(name, props);
@@ -283,14 +297,14 @@ test('historical quote and original quote or opening controls keep one original 
       hooks.runtime.useEffect(() => subscribe(() => update(value => value + 1)), [subscribe]);
       return snapshot();
     } }, 'react/jsx-runtime': require('react/jsx-runtime'), '@rental-os/shared': shared,
-      '../host': { useRentalAssistant: () => ({ aiConversationsApi: api, useAuthStore: () => ({ hasPermission: () => true }) }) },
+      '../host': { useRentalAssistant: () => ({ currentSessionSignal: () => quoteScope.signal, currentSessionEpoch: () => 1, aiConversationsApi: api, useAuthStore: Object.assign(() => ({ hasPermission: () => true }), { getState: () => ({ sessionVerified: true }), subscribe: () => () => {} }) }) },
       '@rental-os/platform-admin/ui': { ActionButton: stub('action'), Alert: stub('alert'), ConfirmAction: stub('confirm') },
-      '@rental-os/ai-native-admin/source/ai-native/management-locale': { useAiManagementLocale: () => ({ t: value => value }) },
-      '@rental-os/ai-native-admin/source/ai-native/formatters': { formatTimestamp: value => ({ value }) },
-      '@rental-os/ai-native-admin/source/ai-native/safe-display': { safeDisplayText: value => value },
-      '@rental-os/ai-native-admin/source/ai-native/VisibleObservationHost': { VisibleObservationHost: stub('visible-host'), useVisibleObservationHost: () => null },
-      '@rental-os/ai-native-admin/source/ai-native/TaskCancellation': { TaskCancellation: stub('task-cancellation') },
-      '@rental-os/ai-native-admin/source/ai-native/AiManagement.module.css': { default: {} },
+      '@rental-os/rental-legacy-ai-admin/management-locale': { useAiManagementLocale: () => ({ t: value => value }) },
+      '@rental-os/rental-legacy-ai-admin/formatters': { formatTimestamp: value => ({ value }) },
+      '@rental-os/rental-legacy-ai-admin/safe-display': { safeDisplayText: value => value },
+      '@rental-os/rental-legacy-ai-admin/visible-observation-host': { VisibleObservationHost: stub('visible-host'), useVisibleObservationHost: () => null },
+      '@rental-os/rental-legacy-ai-admin/task-cancellation': { TaskCancellation: stub('task-cancellation') },
+      '@rental-os/rental-legacy-ai-admin/workbench.module.css': { default: {} },
       './conversation-opening-execution-session': sessions,
     };
     for (const name of ['ConversationResult', 'ConversationAdmission', 'ConversationOrderExecution', 'ConversationOpeningExecution',
@@ -327,7 +341,7 @@ test('restored calendar rule and notification entry controls retain original loc
     let response = async () => { throw Error('original response unavailable'); };
     const auth = { token: 'fixture-only', sessionVerified: true, tenant: { tenantId: 'tenant' }, currentWorkspaceId: 'workspace',
       user: { id: 'user', isSaasAdmin: false }, hasPermission: () => true, hasTenantMembershipPermission: () => sensitive };
-    const useAuthStore = Object.assign(() => auth, { getState: () => auth });
+    const useAuthStore = Object.assign(() => auth, { getState: () => auth, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); } });
     const session = { useAuthStore, currentSessionEpoch: () => epoch, currentSessionSignal: () => sessionAbort.signal,
       http: { post: async (url, data, options) => { calls.push({ url, data, options }); return { data: { data: await response() } }; } },
       runtime: { request: () => assert.fail('an unresolved draft cannot read templates or send business') } };
@@ -348,10 +362,10 @@ test('restored calendar rule and notification entry controls retain original loc
     const imports = { react: runtime, 'react/jsx-runtime': require('react/jsx-runtime'), '@rental-os/shared': shared,
       '../host': { useRentalAssistant: () => ({ ...session, session }) }, '../../task-center/runtime': { useRentalTaskCenter: () => ports },
       '@rental-os/platform-admin/ui': Object.fromEntries(['ActionButton', 'Alert', 'Button', 'ConfirmAction', 'Select', 'Input'].map(name => [name, stub(name)])),
-      '@rental-os/ai-native-admin/source/ai-native/management-locale': { useAiManagementLocale: () => ({ t: value => value, locale: 'zh-CN' }) },
-      '@rental-os/ai-native-admin/source/ai-native/formatters': { formatTimestamp: value => ({ value }) },
-      '@rental-os/ai-native-admin/source/ai-native/safe-display': { safeDisplayText: value => value, displayTextContent: value => value },
-      '@rental-os/ai-native-admin/source/ai-native/AiManagement.module.css': { default: {} },
+      '@rental-os/rental-legacy-ai-admin/management-locale': { useAiManagementLocale: () => ({ t: value => value, locale: 'zh-CN' }) },
+      '@rental-os/rental-legacy-ai-admin/formatters': { formatTimestamp: value => ({ value }) },
+      '@rental-os/rental-legacy-ai-admin/safe-display': { safeDisplayText: value => value, displayTextContent: value => value },
+      '@rental-os/rental-legacy-ai-admin/workbench.module.css': { default: {} },
       '../../task-center/task-calendar-draft-session': source('packages/rental-core/admin/task-center/task-calendar-draft-session.ts'),
       '../../task-center/CalendarDraftPreparation': { CalendarDraftPreparation: stub('calendar-preparation'), useCalendarDraftLocale: () => ({ t: value => value }) },
       '../../task-center/TaskCalendarDraft': { TaskCalendarDraft: stub('calendar-draft') },
@@ -430,10 +444,10 @@ test('restored category controls keep platform and workspace ownership and the o
       '../../governance/categoryPreparationFields': source('packages/rental-core/admin/governance/categoryPreparationFields.ts'),
       '@rental-os/platform-admin/ui': Object.fromEntries(['ActionButton', 'Alert', 'App', 'Button', 'ConfirmAction', 'Form', 'Input', 'Select', 'Switch', 'Tabs'].map(name => [name, stub(name)])),
       '@rental-os/platform-admin/forms': { UnsavedChangesGuard: stub('guard') },
-      '@rental-os/platform-admin/source/components/workspace/ContentTransition': { ContentTransition: stub('transition') },
+      '@rental-os/platform-admin/shell': { ContentTransition: stub('transition') },
       '@rental-os/platform-admin/locale': { useLocale: () => ({ t: value => value, locale: 'zh-CN' }) },
-      '@rental-os/ai-native-admin/source/ai-native/safe-display': { safeDisplayText: value => value },
-      '@rental-os/ai-native-admin/source/ai-native/AiManagement.module.css': { default: {} },
+      '@rental-os/rental-legacy-ai-admin/safe-display': { safeDisplayText: value => value },
+      '@rental-os/rental-legacy-ai-admin/workbench.module.css': { default: {} },
     }, { document, window: { localStorage: storage } });
     const mount = () => hooks.mount(() => flow.CategoryAssistFlow({ mode, code: 'camera', current: () => live }));
     const action = () => { let found; const walk = tree => React.Children.forEach(tree, node => {
@@ -464,7 +478,7 @@ test('archived history and later pages remain readable with a full journal of un
   const storage = { getItem: () => JSON.stringify(originals), setItem: () => assert.fail('history wrote to the journal') };
   const session = new NativeOperatorSession({ storage, identity: 'owner', current: () => true, tasks: {}, api: {
     list: async query => { assert.equal(query.status, 'archived'); assert.equal(query.beforeId, 'cursor'); return { items: [], nextBeforeId: null }; },
-    detail: async () => ({ conversation: { status: 'archived', currentTurn: null }, turns: { items: [] } }),
+    read: async () => archivedHead(), detail: async () => ({ conversation: archivedHead(), turns: { items: [] } }),
   } });
   assert.equal((await session.history(scene, signal, 'archived', 'cursor')).nextBeforeId, null);
   assert.equal((await session.open('history', 'original', scene, signal)).historical, true);
@@ -480,10 +494,10 @@ test('the actual run distinguishes partial completion and an unknown step', () =
 test('retracting the console permanently rejects a late original read while a fresh read remains available', async () => {
   let release, observedSignal, changed = 0, first = true;
   const delayed = new Promise(resolve => { release = resolve; });
-  const detail = { conversation: { status: 'archived', currentTurn: null }, turns: { items: [] } };
+  const detail = { conversation: archivedHead(), turns: { items: [] } };
   const session = new NativeOperatorSession({ identity: 'owner', current: () => true,
     storage: { getItem: () => null, setItem: () => assert.fail('a historical read changed a journal') }, tasks: {},
-    changed: () => { changed++; }, api: { detail: async (_query, _scene, signal) => {
+    changed: () => { changed++; }, api: { read: async () => archivedHead(), detail: async (_query, _scene, signal) => {
       observedSignal = signal;
       if (first) { first = false; return delayed; }
       return detail;
@@ -506,7 +520,7 @@ test('native work area callbacks expire on hide, selection change and unmount wi
   const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const slots = [], effects = [], layouts = [], cleaners = new Map(), admissions = []; let cursor = 0, closureKey;
   const hooks = {
-    useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial;
+    useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
       return [slots[index], value => { slots[index] = value; }]; },
     useRef(initial) { const index = cursor++; if (!(index in slots)) slots[index] = { current: initial }; return slots[index]; },
     useMemo(factory, dependencies) { const index = cursor++;
@@ -524,19 +538,29 @@ test('native work area callbacks expire on hide, selection change and unmount wi
       }
     },
   };
-  const operator = { activeId: 'chat', active: { native: { conversationId: 'conversation', phase: 'result', turn: { turnId: 'turn' } } },
+  const operator = { taskObservation: { status: 'paused' }, permitsTaskGuiDispatch: () => true, activeId: 'chat', active: { native: { conversationId: 'conversation', phase: 'result', turn: { turnId: 'turn' } } },
     capability: { nativeScene: 'order_explanation' }, current: () => true };
+  const session = new AbortController();
   const exports = {}, leaf = name => props => React.createElement(name, props);
   const leaves = ['ConversationResult', 'ConversationQuoteConfirmation', 'ConversationQuoteSelection', 'ConversationOrderHandoff',
-    'ConversationClosure', 'TaskCancellation', 'ContentTransition', 'AgentRun'];
+    'ConversationClosure', 'ContentTransition', 'AgentRun', 'ConversationResultHistory', 'ConversationOriginalFiles',
+    'ConversationTaskGuiControl', 'ConversationModelRecord', 'ConversationOrderPicker', 'QuoteReprepare', 'ConversationBusinessResults', 'ConversationTaskActivity',
+    'ConversationTaskHandoff', 'ConversationClosedRoundRecovery', 'ConversationTaskRecovery', 'ConversationTaskPlan', 'TaskUsageObservation', 'TaskModelSummary'];
   vm.runInNewContext(output, { exports, sessionStorage: { getItem: () => null }, require(name) {
     if (name === 'react') return hooks;
     if (name === 'react/jsx-runtime') return require(name);
     if (name === './OperatorContext') return { useOperator: () => operator };
-    if (name === '../host') return { useNavigate: () => () => {}, useRentalAssistant: () => ({ aiConversationsApi: {} }) };
-    if (name === '@rental-os/ai-native-admin/source/ai-native/management-locale') return { useAiManagementLocale: () => ({ locale: 'zh-CN', t: value => value }) };
+    if (name === '../host') return { useNavigate: () => () => {}, useRentalAssistant: () => ({ currentSessionEpoch: () => 1, currentSessionSignal: () => session.signal, aiConversationsApi: {} }) };
+    if (name === '../ai-native/quote-workbench-return') return {};
+    if (name === '../ai-native/conversation-context-draft') return { useConversationContextDraft: () => ({}) };
+    if (name === '../ai-native/review-draft-lifetime') return assistant('ai-native/review-draft-lifetime.ts');
+    if (name.endsWith('/task-center-reader')) return { taskCenterSnapshotKey: () => null, taskCenterSnapshotTerminal: () => false };
+    if (name === '@rental-os/rental-legacy-ai-admin/management-locale') return { useAiManagementLocale: () => ({ locale: 'zh-CN', t: value => value }) };
     if (name === '@rental-os/platform-admin/ui') return { Button: leaf('button'), Input: leaf('input'), Select: leaf('select') };
-    if (name === './native-session') return {};
+    if (name === '@rental-os/platform-admin/shell') return { ContentTransition: leaf('ContentTransition') };
+    if (name === '@rental-os/platform-admin/agent-presentations') return { AgentRun: leaf('AgentRun') };
+    if (name === '@rental-os/rental-legacy-ai-admin/task-cancellation') return { TaskCancellation: leaf('TaskCancellation') };
+    if (name === './native-session') return assistant('ai-operator/native-session.ts');
     if (name === '../ai-native/conversation-admission-session') return { ConversationAdmissionSession: class {
       constructor(_conversationId, _api, current) { this.current = current; admissions.push(this); }
       activate() {} dispose() {} canClose() { return false; }
@@ -547,11 +571,12 @@ test('native work area callbacks expire on hide, selection change and unmount wi
   } });
   const render = visible => {
     cursor = 0;
-    const tree = exports.NativeOperatorWorkspace({ visible });
+    const wrapper = exports.NativeOperatorWorkspace({ visible });
+    const tree = wrapper.type(wrapper.props);
     let current, closure;
     const walk = value => React.Children.forEach(value, child => {
       if (!React.isValidElement(child)) return;
-      if (child.props.conversationId) current = child.props.current;
+      if (child.type.name === 'NativeRoundClosure') current = child.props.current;
       if (child.type.name === 'NativeRoundClosure') closure = child;
       walk(child.props.children);
     });
@@ -560,7 +585,10 @@ test('native work area callbacks expire on hide, selection change and unmount wi
       for (const [index, cleanup] of cleaners) if (index >= cursor) { cleanup?.(); cleaners.delete(index); }
       slots.splice(cursor); closureKey = closure?.key;
     }
-    if (closure) closure.type(closure.props);
+    if (closure) {
+      const control = closure.type(closure.props);
+      assert.equal(control.props.current, current);
+    }
     layouts.splice(0).forEach(effect => effect());
     if (visible) assert.equal(current(), true, 'Child passive effects can read the original result before parent passive effects');
     effects.splice(0).forEach(effect => effect());
@@ -578,7 +606,7 @@ test('native work area callbacks expire on hide, selection change and unmount wi
 
 test('English task steps, their accessible names and historical results follow the selected locale', () => {
   const english = (_chinese, text) => text;
-  const { stepLabel } = assistant('ai-operator/archive/agent-run/agent-run-state.ts');
+  const { stepLabel } = source('packages/platform-admin/src/components/agent-presentations/agent-run/agent-run-state.ts');
   const { nativeResultText } = assistant('ai-operator/native-session.ts');
   const run = nativeAgentRun({ status: 'partially_succeeded', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:05Z',
     steps: [{ stepId: 'amount', sequence: 1, kind: 'model', status: 'unknown' }, { stepId: 'save', sequence: 2, kind: 'confirmation', status: 'failed' }] }, english);

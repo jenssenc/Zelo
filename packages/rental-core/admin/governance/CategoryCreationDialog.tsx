@@ -1,10 +1,10 @@
 import { useCategoryGovernance } from "./category-governance-ports";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Space } from "antd";
+import { Space } from "@rental-os/platform-admin/ui";
 import { ActionButton, Alert, App, Button, Form, Input, Modal, Select, Table } from "@rental-os/platform-admin/ui";
 import { useModalDismissal } from "@rental-os/platform-admin/ui";
-import { QueryState } from "@rental-os/platform-admin/source/components/QueryState";
+import { QueryState } from "@rental-os/platform-admin/shell";
 import { UnsavedChangesGuard } from "@rental-os/platform-admin/forms";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { detailFulfillmentLabels as fulfillmentModeLabels } from "../orders/orderDetailPresentation";

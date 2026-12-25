@@ -1,6 +1,7 @@
+import { Button as InlineAction, DismissLayer, InlineForm, Input as ComposerInput } from "@rental-os/platform-admin/ui";
 import { useRentalAssistant } from "../host";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
-import { ContextMenu } from '@animate-ui/react/primitives/base-ui/context-menu';
+import { ContextMenu } from '@rental-os/platform-admin/native-ui';
 import { ArrowUp, FileText, PanelRightClose, Plus, RotateCcw, ShieldCheck, Square, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { AI_CONVERSATION_DRAFT_VERSION, formatRentalMoney } from '@rental-os/shared';
@@ -9,19 +10,20 @@ import { useLocale } from "@rental-os/platform-admin/locale";
 
 
 
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { VisibleObservationHost, useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary";
-import { AnimatedIcon } from "@rental-os/platform-admin/source/components/ui/AnimatedIcon";
-import { Button } from "@rental-os/platform-admin/source/components/ui/Button";
-import { Modal } from "@rental-os/platform-admin/source/components/ui/Modal";
-import { Select } from "@rental-os/platform-admin/source/components/ui/Select";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { VisibleObservationHost, useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
+import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/visible-observation";
+import { AnimatedIcon } from "@rental-os/platform-admin/ui";
+import { Button } from "@rental-os/platform-admin/ui";
+import { Modal } from "@rental-os/platform-admin/ui";
+import { Select } from "@rental-os/platform-admin/ui";
 import { useCopilot, ORDER_QUESTIONS, type CopilotTurn } from './CopilotProvider';
 import type { OrderQuestion } from './copilot-order-session';
 import { readTarget, readRecord, type CopilotRecord } from './context';
 import { CopilotNavigation } from './CopilotNavigation';
 import { navigationTarget } from './destinations';
-import './archive/ai-side-panel/side-panel.css';
+import '@rental-os/platform-admin/copilot-panel.css';
+import '@rental-os/platform-admin/copilot-layout.css';
 import './copilot.css';
 
 /** Sibling workspace and Copilot panels retain the original dock/sheet motion and session.
@@ -64,7 +66,7 @@ export function CopilotLayout({ children, header, suspended = false }: { childre
         </ContextMenu.Popup>
       </ContextMenu.Positioner></ContextMenu.Portal>
     </ContextMenu.Root>
-    {shown && narrow && <div className="asp-scrim" aria-hidden="true" onClick={copilot?.close} />}
+    {shown && narrow && <DismissLayer onDismiss={copilot?.close} />}
     <div className="asp-dock" inert={!shown || undefined} aria-hidden={!shown || undefined}><div className="asp-dock-inner ai-side-panel">
       {copilot && <VisibleObservationHost surface="server_conversation" scopeKey={copilot.observationScope}
         current={() => shown && copilot.observationCurrent()}>
@@ -80,7 +82,7 @@ function CopilotPanel({ narrow, open, background }: { narrow: boolean; open: boo
   const copilot = useCopilot()!, { t, locale } = useLocale(), navigate = useNavigate();
   const visible = useVisibleObservationHost();
   const { pathname } = useLocation();
-  const input = useRef<HTMLTextAreaElement>(null), panel = useRef<HTMLElement>(null), thread = useRef<HTMLDivElement>(null);
+  const input = useRef<React.ComponentRef<typeof ComposerInput.TextArea>>(null), panel = useRef<HTMLElement>(null), thread = useRef<HTMLDivElement>(null);
   const [availableContext, setAvailableContext] = useState({ detail: false, configuration: false });
   const auth = useAuthStore();
   const canContinue = canAccessRoute(APP_ROUTES.aiOperator, auth.hasPermission, auth.hasCapability,
@@ -143,23 +145,23 @@ function CopilotPanel({ narrow, open, background }: { narrow: boolean; open: boo
     <header className="asp-panel-header"><div className="asp-identity"><AnimatedIcon name="ai" /><strong>Copilot</strong><span>{t('订单 Agent')}</span>
       {canContinue && copilot.order.conversationId && <Button onClick={transfer}>{t('在 Agent 控制台继续')}</Button>}
       {copilot.order.hasOriginal && <Button disabled={copilot.busy} onClick={() => void copilot.readOriginal()}>{t('核对原结果')}</Button>}
-      <button type="button" title={t('新对话')} aria-label={t('新对话')} data-sound="press" disabled={copilot.busy || copilot.order.hasOriginal && !copilot.order.complete} onClick={() => void copilot.clear()}><RotateCcw size={15} /></button>
-      <button type="button" aria-label={t('关闭 Copilot')} data-sound="press" onClick={copilot.close}><PanelRightClose size={16} /></button>
+      <InlineAction size="small" type="text" htmlType="button" title={t('新对话')} aria-label={t('新对话')} data-sound="press" disabled={copilot.busy || copilot.order.hasOriginal && !copilot.order.complete} onClick={() => void copilot.clear()}><RotateCcw size={15} /></InlineAction>
+      <InlineAction size="small" type="text" htmlType="button" aria-label={t('关闭 Copilot')} data-sound="press" onClick={copilot.close}><PanelRightClose size={16} /></InlineAction>
     </div><div className="asp-context"><span><FileText size={12} />{t(copilot.page?.label ?? '当前页面')}</span></div></header>
     <div className="asp-thread" ref={thread} aria-busy={copilot.busy}><div className={`asp-thread-content${copilot.turns.length ? '' : ' is-empty'}`}>
       {!copilot.turns.length && <div className="asp-empty"><h2>{t('从当前工作继续')}</h2><p>{t('右击业务记录，加入上下文后提问。')}</p>
         <div className="asp-suggestions">
-          {!copilot.contexts.length && availableContext.detail && <button type="button" data-sound="press" onClick={() => prepareCurrent(t('分析当前资料'))}>{t('分析当前资料')}</button>}
-          {!copilot.contexts.length && availableContext.configuration && <button type="button" data-sound="press" onClick={() => prepareCurrent(t('解释当前配置'))}>{t('解释当前配置')}</button>}
-          {[t('订单状态'), t('订单费用'), t('收款情况'), t('下一步处理')].map(label => <button type="button" key={label} data-sound="press" onClick={() => send(label)}>{label}</button>)}</div>
+          {!copilot.contexts.length && availableContext.detail && <InlineAction size="small" type="text" htmlType="button" data-sound="press" onClick={() => prepareCurrent(t('分析当前资料'))}>{t('分析当前资料')}</InlineAction>}
+          {!copilot.contexts.length && availableContext.configuration && <InlineAction size="small" type="text" htmlType="button" data-sound="press" onClick={() => prepareCurrent(t('解释当前配置'))}>{t('解释当前配置')}</InlineAction>}
+          {[t('订单状态'), t('订单费用'), t('收款情况'), t('下一步处理')].map(label => <InlineAction size="small" type="text" htmlType="button" key={label} data-sound="press" onClick={() => send(label)}>{label}</InlineAction>)}</div>
       </div>}
       {copilot.turns.map(turn => <article key={turn.id} className="asp-turn"><div className="asp-user"><p>{turn.prompt}</p><span>{t(turn.page)} · {turn.contexts.length} {t('条上下文')}</span></div>
         {turn.status === 'reading' ? <p className="asp-reading" role="status">{t('正在读取原任务并运行订单 Agent…')}</p> : <>
           <CopilotModelText turn={turn} />
           {turn.status === 'done' && copilot.order.complete && !copilot.order.textSource && <p role="status">{t('原轮次已关闭，可开始新对话。')}</p>}
-          {turn.status === 'stopped' && <p className="asp-state">{t('原操作待核对')}<button type="button" disabled={copilot.busy} onClick={() => void copilot.readOriginal()}>{t('核对原结果')}</button></p>}
+          {turn.status === 'stopped' && <p className="asp-state">{t('原操作待核对')}<InlineAction size="small" type="text" htmlType="button" disabled={copilot.busy} onClick={() => void copilot.readOriginal()}>{t('核对原结果')}</InlineAction></p>}
           {!!turn.contexts.length && <details className="copilot-sources"><summary>{t('上下文来源')} · {turn.contexts.length}</summary>{turn.contexts.map(record => <div key={record.key}><strong>{contextLabel(record)}</strong><span>{t(record.source)} · {new Date(record.capturedAt).toLocaleTimeString(locale)}</span>
-            <button type="button" onClick={() => { if (copilot.routes.some(route => record.path === route.path || record.path.startsWith(`${route.path}/`))) { navigate(record.path); if (narrow) copilot.close(); } }}>{t('返回来源')}</button></div>)}</details>}
+            <InlineAction size="small" type="text" htmlType="button" onClick={() => { if (copilot.routes.some(route => record.path === route.path || record.path.startsWith(`${route.path}/`))) { navigate(record.path); if (narrow) copilot.close(); } }}>{t('返回来源')}</InlineAction></div>)}</details>}
           {copilot.order.facts && <section className="asp-change"><header><strong>{t('原订单事实')}</strong><span>{t('只读')}</span></header>
             <div className="asp-change-body"><dl>
               <div><dt>{t('订单')}</dt><dd>{safeDisplayText(copilot.order.facts.order.orderNo, 191)}</dd></div>
@@ -172,13 +174,13 @@ function CopilotPanel({ narrow, open, background }: { narrow: boolean; open: boo
         </>}
       </article>)}
     </div></div>
-    {!!copilot.contexts.length && <div className="asp-context copilot-contexts" aria-label={t('待发送的上下文')}>{copilot.contexts.map(record => <span key={record.key} className="asp-selection-chip" title={`${record.source} · ${contextLabel(record)}`}><FileText size={12} /><span>{contextLabel(record)}</span><button type="button" aria-label={`${t('移除上下文')} ${contextLabel(record)}`} onClick={() => copilot.remove(record.key)}><X size={12} /></button></span>)}</div>}
-    <form className="asp-composer" onSubmit={event => { event.preventDefault(); send(); }}><textarea ref={input} aria-label={t('向 Copilot 提问')} placeholder={t(copilot.orderId ? '询问这笔订单…' : '请先打开一笔订单再提问')} value={copilot.draft} disabled={!copilot.orderId} maxLength={4000} rows={2} onChange={event => copilot.setDraft(event.target.value)} onKeyDown={event => {
+    {!!copilot.contexts.length && <div className="asp-context copilot-contexts" aria-label={t('待发送的上下文')}>{copilot.contexts.map(record => <span key={record.key} className="asp-selection-chip" title={`${record.source} · ${contextLabel(record)}`}><FileText size={12} /><span>{contextLabel(record)}</span><InlineAction size="small" type="text" htmlType="button" aria-label={`${t('移除上下文')} ${contextLabel(record)}`} onClick={() => copilot.remove(record.key)}><X size={12} /></InlineAction></span>)}</div>}
+    <InlineForm className="asp-composer" onSubmit={event => { event.preventDefault(); send(); }}><ComposerInput.TextArea ref={input} aria-label={t('向 Copilot 提问')} placeholder={t(copilot.orderId ? '询问这笔订单…' : '请先打开一笔订单再提问')} value={copilot.draft} disabled={!copilot.orderId} maxLength={4000} rows={2} onChange={event => copilot.setDraft(event.target.value)} onKeyDown={event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); send(); }
-    }} />{copilot.busy ? <button type="button" className="asp-send" aria-label={t('停止生成')} onClick={copilot.stop}><Square size={13} /></button> : <button type="submit" className="asp-send" aria-label={t('发送消息')} data-sound="press" disabled={!copilot.orderId || !copilot.draft.trim()}><ArrowUp size={16} /></button>}</form>
+    }} />{copilot.busy ? <InlineAction size="small" type="text" htmlType="button" presentation="composer" aria-label={t('停止生成')} onClick={copilot.stop}><Square size={13} /></InlineAction> : <InlineAction size="small" type="text" htmlType="submit" presentation="composer" aria-label={t('发送消息')} data-sound="press" disabled={!copilot.orderId || !copilot.draft.trim()}><ArrowUp size={16} /></InlineAction>}</InlineForm>
     <div className="copilot-footnote">{t('模型内容需核对；本入口读取原订单事实，业务办理沿原页面。')}</div>
     {copilot.feedback && <p className="asp-state" role="status">{t(copilot.feedback)}</p>}
-    {!copilot.orderId && <div className="copilot-routes"><button type="button" onClick={copilot.close}>{t('回原页面办理资料或配置')}</button></div>}
+    {!copilot.orderId && <div className="copilot-routes"><InlineAction size="small" type="text" htmlType="button" onClick={copilot.close}>{t('回原页面办理资料或配置')}</InlineAction></div>}
     <span className="asp-sr" role="status">{copilot.notice && t('已添加 {count} 条上下文', { count: copilot.notice })}</span>
     <Modal title={<><ShieldCheck size={18} /> {t('确认处理方案')}</>} open={open && Boolean(copilot.review)} onCancel={copilot.dismissReview} footer={<>
       <Button onClick={copilot.dismissReview}>{t('返回核对')}</Button><Button type="primary" disabled={!copilot.review?.question || !copilot.available || copilot.busy} onClick={() => void copilot.confirm()}>{t('确认并运行订单 Agent')}</Button>

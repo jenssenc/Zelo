@@ -4,9 +4,9 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ActionButton, Alert, Button, ConfirmAction, Input } from '@rental-os/platform-admin/ui';
 import type { AiTaskGuiControlObservation, AiTaskGuiControlState } from '@rental-os/platform-contracts/ai-task-control-fence';
 import type { AiTaskSnapshotDraft } from '@rental-os/shared';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { taskCenterSnapshotKey, taskCenterSnapshotTerminal } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { taskCenterSnapshotKey, taskCenterSnapshotTerminal } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import { canChangeTaskGuiControl, type TaskGuiControlAction, type TaskGuiControlSession, type TaskGuiControlView } from './task-gui-control-session';
 import { useOriginalMaterialConfirmation } from './useOriginalExecutionConfirmation';
 

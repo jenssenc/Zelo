@@ -4,7 +4,7 @@ import { SettingsGroups, revealSettingsValidation } from "@rental-os/platform-ad
 import dayjs from "dayjs";
 import { CheckCircleOutlined, PlusOutlined } from "@rental-os/platform-admin/ui";
 import type { SaveClientChannelProfileRequest, SaveMiniProgramChannelRequest, SaveWebsiteChannelProfileRequest } from "@rental-os/rental-core";
-import { Card, Col, Divider, Row, Space, Tag, Typography, type FormInstance } from "antd";
+import { Card, Col, Divider, Row, Space, Tag, Typography, type FormInstance } from "@rental-os/platform-admin/ui";
 import { App } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
@@ -497,7 +497,7 @@ function WebsiteProfileCard() {
             <Col xs={24} md={12}><Form.Item name="slogan" label={t("站点标语")} extra={t("展示在品牌名下方与页脚")}><Input maxLength={120} placeholder={t("如：好物相伴，更好生活")} /></Form.Item></Col>
             <Col xs={24} md={12}>
               <Form.Item name="secondaryColor" label={t("辅助色")} tooltip={t("主色仍在“通用客户端配置”的主题色里；此处是官网强调/辅助色")} extra="#RRGGBB，留空回退默认" rules={[{ pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, message: t("请输入 #RRGGBB 十六进制颜色") }]}>
-                <Input maxLength={7} allowClear placeholder="#0A5CFF" prefix={<input type="color" value={secondaryColorSwatch} onChange={(e) => form.setFieldValue("secondaryColor", e.target.value.toUpperCase())} style={{ width: 22, height: 22, border: "none", background: "transparent", padding: 0, cursor: "pointer", flexShrink: 0 }} aria-label={t("选择辅助色")} />} />
+                <Input maxLength={7} allowClear placeholder="#0A5CFF" prefix={<ColorPicker compact value={secondaryColorSwatch} onChange={hex => form.setFieldValue("secondaryColor", hex.toUpperCase())} label={t("选择辅助色")} />} />
               </Form.Item>
             </Col>
             <Col xs={24} md={12}><Form.Item name="heroTitle" label={t("Hero 主标题")} extra={t("首页首屏大标题；缺省回退到商户名/标语")}><Input maxLength={120} placeholder={t("如：面向多行业的租赁解决方案")} /></Form.Item></Col>

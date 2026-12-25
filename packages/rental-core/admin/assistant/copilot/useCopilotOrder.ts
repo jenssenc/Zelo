@@ -1,5 +1,5 @@
 import type { AiConversationsApi } from "../api/aiConversations";
-import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 import { useRentalAssistant } from "../host";
 /** Browser lifetime and durable original locators for the incumbent Copilot.
@@ -12,7 +12,7 @@ import { AI_TASK_CENTER_ENTRY_PERMISSIONS } from '@rental-os/shared';
 
 
 import { CopilotOrderSession, type OrderQuestion } from './copilot-order-session';
-import type { LiveVisibleObservationSession } from "@rental-os/rental-legacy-ai-admin/source/ai-native/visible-observation-session";
+import type { LiveVisibleObservationSession } from "@rental-os/rental-legacy-ai-admin/visible-observation-session";
 
 const empty = Object.freeze({ phase: 'idle' as const, conversationId: null, taskId: null, runId: null,
   text: '', textSource: null, facts: null, steps: [], complete: false, hasOriginal: false });

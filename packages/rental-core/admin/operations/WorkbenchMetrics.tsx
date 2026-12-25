@@ -40,13 +40,13 @@ export function WorkbenchMetrics({ data, periodLabel, orders, assets, busy, onOp
     if (event.key === "Escape" && selected) { event.preventDefault(); event.stopPropagation(); close(); }
   }}>
     <div className={styles.metricGrid}>
-      {items.map(item => <Button key={item.id} type="text" className={`${styles.metricToggle} ${styles.wideControl}`}
+      {items.map(item => <Button key={item.id} type="text" presentation="metric"
         ref={node => { if (node) triggers.current.set(item.id, node); else triggers.current.delete(item.id); }}
         aria-label={t("{metric}：{value}，查看明细", { metric: item.label, value: item.value })}
         aria-expanded={selected === item.id} aria-controls={`${id}-detail`} data-selected={selected === item.id || undefined}
         onClick={() => setSelected(previous => previous === item.id ? undefined : item.id)}>
         <span className={styles.metricContent} data-copilot-record={`metric:${item.id}`} data-copilot-label={item.label}>
-          <span className={styles.metricLabel}>{item.label}<ChevronDown size={14} aria-hidden="true" /></span>
+          <span className={styles.metricLabel} data-selected={selected === item.id || undefined}>{item.label}<ChevronDown size={14} aria-hidden="true" /></span>
           <span className={styles.metricValue} data-copilot-field="amount">{typeof item.value === "number" ? <AnimatedNumber value={item.value} /> : <AnimatedCountText text={item.value} />}</span>
           <span className={styles.metricNote}>{item.detail}</span>
         </span>

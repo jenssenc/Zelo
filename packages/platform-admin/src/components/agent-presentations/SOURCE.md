@@ -18,7 +18,7 @@ AI chat 为归档作者独立完成的实现；Agent run 保留公开归档 CSS 
 | ChatMarkdown.tsx / ToolCall.tsx | 仅本地化可见按钮和提示，Markdown、引用、来源卡片和工具面板保持原实现 |
 | AgentRun.tsx / agent-run-state.ts | activityOnly 模式隐藏编码结果、PR与重启动作；保留运行步骤及其输入/输出折叠；本地化和共享动态偏好；elapsedAvailable=false 时不显示未经核定的执行时间，原演示计时保持 |
 | shared/MeasuredHeight.tsx | 保留测量弹簧，改读平台有效动态偏好 |
-| ../archive-adapter.css | 主题色、字体、圆角和宿主尺寸；不改原 CSS 文件 |
+| layout.css | 主题色、字体、圆角和宿主尺寸；不改原 CSS 文件 |
 
 原演示回应与示例结果仍保留在 `demo-response.ts`、`chat-demo.ts` 和 `capabilities.ts` 的示例函数中，不能作为业务数据。实际业务由上层 `OperatorContext.tsx`、`native-session.ts` 和 `NativeOperatorWorkspace.tsx` 通过正式原会话／Task／结果接口接入；原归档不直接获取业务凭据、不决定批准、不直连模型或Core。阶段验证与未验环境见专项原记录，不以组件来源或静态效果宣布业务已完成。
 
@@ -34,4 +34,4 @@ AI chat 为归档作者独立完成的实现；Agent run 保留公开归档 CSS 
 
 - [AI chat](<docs/ai-chat.md>)
 - [Agent run](<docs/agent-run.md>)
-- [Agent 工作台与 Copilot 接入](<../../README.md>)
+- [Agent 工作台与 Copilot 接入](<../../../README.md#agent-contributions-v1>)

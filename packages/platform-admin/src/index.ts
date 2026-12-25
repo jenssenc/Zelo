@@ -4,3 +4,5 @@ export { AdminRuntimeProvider, useAdminRuntime, useAdminSession, createAdminSess
 export type { AdminRuntime, AdminSessionSnapshot, AdminRequestOptions } from "./runtime";
 export { PlatformShell } from "./PlatformShell";
 export type { PlatformShellProps, PlatformShellLayout } from "./PlatformShell";
+
+export { createShellContribution } from "./PlatformShell";

@@ -15,39 +15,39 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import dayjs, { type Dayjs } from 'dayjs';
 import { AI_TASK_CENTER_ENTRY_PERMISSIONS, AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_SCENE_CODES, type AiTaskSnapshotDraft } from "@rental-os/shared";
-import { useAiManagementLocale as useLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale as useLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { PageHeading as PageHeader, resolveAdminBrandName } from "@rental-os/platform-admin/shell";
 import { AnimatedIcon } from "@rental-os/platform-admin/ui";
 import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, ORIGINAL_TASK_METADATA_READ_WINDOW_MS, useOriginalTaskReadExpiry,
   useAgentTaskNavigation, useOriginalTaskReadRecorder } from '@rental-os/platform-admin/core';
-import { WorkspaceHeaderActiveContext } from '@rental-os/platform-admin/source/components/workspace/WorkspaceHeaderContext';
+import { WorkspaceHeaderActiveContext } from '@rental-os/platform-admin/shell';
 import { ActionButton, Alert, Button, Select, Accordion, DatePicker, ListFilterBar, ListFilterItem, SearchField } from "@rental-os/platform-admin/ui";
 import { corePageText, type CorePageText } from '@rental-os/core-contracts';
 import { RENTAL_AGENT_TASK_SOURCE_ID, rentalTaskSceneLabels, rentalTaskSearchScenes } from '../assistant/agent-task-scenes';
 import { ListTodo } from 'lucide-react';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
-import { AiTaskWorkbench, type AiTaskDetailReader } from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiTaskWorkbench";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
+import { AiTaskWorkbench, type AiTaskDetailReader } from "@rental-os/rental-legacy-ai-admin/workbench";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
 import { readTaskCenterDetail, taskCenterModelResults, validateTaskCenterSnapshot, validateTaskCenterSnapshotProgress, TASK_CENTER_FOLLOW_LIMITS,
-  taskCenterSnapshotTerminal } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
+  taskCenterSnapshotTerminal } from "@rental-os/rental-legacy-ai-admin/task-center-reader";
 import { TaskUsageObservation } from "./TaskUsageObservation";
 import { TaskRuleDraft } from "./TaskRuleDraft";
 import { AI_TASK_RULE_DRAFT_READ_PERMISSIONS } from "@rental-os/shared";
 import { TaskHumanApproval, type TaskOrderReceipt } from "../assistant/ai-native/TaskHumanApproval";
 import { TaskQuoteReprepare } from '../assistant/ai-native/TaskQuoteReprepare';
 import { withdrawReviewDrafts } from '../assistant/ai-native/review-draft-lifetime';
-import { TaskCancellation } from "@rental-os/rental-legacy-ai-admin/source/ai-native/TaskCancellation";
+import { TaskCancellation } from "@rental-os/rental-legacy-ai-admin/task-cancellation";
 import { TaskRecovery, type TaskRecoveryStepNavigation, type TaskRecoveryStepReference } from './TaskRecovery';
 import { TaskSavedPlans } from './TaskSavedPlans';
 import { TaskClarification } from "../assistant/ai-native/TaskClarification";
-import { VisibleObservationHost } from '@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost';
+import { VisibleObservationHost } from '@rental-os/rental-legacy-ai-admin/visible-observation-host';
 import { ConversationHistory } from '../assistant/ai-native/ConversationHistory';
 import { AutomationReviewSection, AUTOMATION_REVIEW_ENTRY_PERMISSIONS } from './AutomationReviewSection';
 import { WorkbenchInputReviewSession, type WorkbenchQuoteParameterReview } from '../assistant/ai-native/workbench-input-review-session';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import { TaskWorkbenchModelControlProvider } from '@rental-os/rental-legacy-ai-admin/source/ai-native/TaskWorkbenchModelControls';
-import { readWorkbenchControlResult } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-model-control-session';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import { TaskWorkbenchModelControlProvider } from '@rental-os/rental-legacy-ai-admin/task-model-controls';
+import { readWorkbenchControlResult } from '@rental-os/rental-legacy-ai-admin/workbench-model-control-session';
 import type { AiWorkbenchModelControlObservation, AiApprovalApplicationReferenceDraft, AiTaskReviewQueryDraft } from '@rental-os/shared';
 import { bindAiTaskMetadataWindow, isAiTaskMetadataPage, projectAiTaskMetadataWindow,
   type AiTaskMetadataQueryDraft, type AiTaskMetadataWindow } from '@rental-os/platform-contracts';
@@ -581,7 +581,7 @@ function TaskCenterReader({ identity, tenantId, workspaceId, initialTaskId, part
       throw failure;
     }
   }, [identity, readAccessEpoch, activity.version]);
-  const readSource = useCallback<NonNullable<import('@rental-os/rental-legacy-ai-admin/source/ai-native/AiTaskWorkbench').AiTaskWorkbenchProps['readSource']>>(async (reference, signal) => {
+  const readSource = useCallback<NonNullable<import('@rental-os/rental-legacy-ai-admin/workbench').AiTaskWorkbenchProps['readSource']>>(async (reference, signal) => {
     const same = () => current() && selectedOwner.current === reference.taskId && readAccessOwner.current === readAccessEpoch && !signal.aborted;
     if (!same()) throw Error('AI_SCOPE_CHANGED');
     try {

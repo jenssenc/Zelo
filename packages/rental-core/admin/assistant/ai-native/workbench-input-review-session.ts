@@ -5,7 +5,7 @@
 import { AI_WORKBENCH_CONTEXT_DRAFT_VERSION, isAiTaskInputContractDraft, validateAiTaskInputAnswersDraft,
   type AiTaskClarificationObservationDraft, type AiTaskInputAnswerDraft,
   type AiWorkbenchFieldMaterialDraft, type AiWorkbenchHostDraft } from '@rental-os/shared';
-import { displayPartialAnswers, displaySame } from "@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host";
+import { displayPartialAnswers, displaySame } from "@rental-os/rental-legacy-ai-admin/workbench-display-host";
 
 export type WorkbenchInputQuestion = NonNullable<AiTaskClarificationObservationDraft['input']>;
 export const WORKBENCH_QUOTE_PARAMETER_CODE = 'original_quote_editable_parameters';

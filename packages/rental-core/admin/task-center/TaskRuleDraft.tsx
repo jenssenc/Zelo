@@ -5,14 +5,14 @@ import { useNavigate } from "../assistant/host";
 import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { ActionButton, Alert, Button, Checkbox, ConfirmAction, Input, Select } from '@rental-os/platform-admin/ui';
 import { createTaskRuleDraftSession, taskRuleDraftStore, createTaskRuleDraftPreparationSession, taskRuleDraftPreparationStore } from './task-rule-draft-session';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
 import { RuleDraftDifferences, useRuleDraftLocale } from './TaskRuleDraftView';
 import { reviewDraftSignal, withdrawReviewDrafts } from '../assistant/ai-native/review-draft-lifetime';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import { useOriginalMaterialConfirmation } from '../assistant/ai-native/useOriginalExecutionConfirmation';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../assistant/agent-task-source';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 export type TaskRuleDraftProps = { taskId: string; identity: string; current(): boolean; onAccessDenied(): void;
   onPrepared?(reference: AiTaskRuleDraftReference): void; onCommitted?(value: AiTaskRuleDraftOperationResponse): void };

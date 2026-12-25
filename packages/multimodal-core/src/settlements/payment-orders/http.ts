@@ -1,6 +1,6 @@
 /** 付款编排HTTP定义；中心装配原Auth/Guard/ALS及同一收据，未挂载前不宣称入口已通。 */
 import { z } from "zod";
-import { SettlementReceiptSchema } from "../receipts";
+import { SettlementReceiptSchema } from "../receipt-contracts";
 import { AllocationReversalSchema, ConfirmPaymentOrder, DecideAllocationReversal, DecidePaymentAllocation, LinkPaymentReceipt, ObservePaymentResult,
   PaymentAllocationPlanSchema, PaymentOrderSchema, RecordManualPaymentOutcome,
   PaymentAllocationDetail, PaymentAllocationPage, PaymentOrderDecision, PaymentOrderDetail, PaymentOrderPage, PaymentQuery,

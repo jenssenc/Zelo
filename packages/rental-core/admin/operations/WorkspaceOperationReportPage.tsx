@@ -11,7 +11,7 @@ import type {
 } from "@rental-os/rental-core";
 import { RentalCoreOrderStatus, formatRentalMoney, rentalCurrencySymbol } from "@rental-os/rental-core";
 import { useQuery } from "@tanstack/react-query";
-import { Col, Descriptions, Row, Space } from "antd";
+import { Col, Descriptions, Row, Space } from "@rental-os/platform-admin/ui";
 import { AnimatedNumber, DataTableMoney, DataTableStatus, DataTableText, Tabs } from "@rental-os/platform-admin/ui";
 import { ListFilterBar, ListFilterItem, ListSection, App } from "@rental-os/platform-admin/ui";
 import { Alert, DatePicker, Table, TableRefreshProvider } from "@rental-os/platform-admin/ui";

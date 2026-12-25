@@ -1,14 +1,17 @@
 /**
- * Skylark 底座 Core 强制接入自动化门禁引擎（STD-01 ~ STD-08）。
+ * Zelo 底座 Core 强制接入自动化门禁引擎（STD-01 ~ STD-08）。
  * 覆盖：清单与包静态契约、SQL 迁移主权、Nest Controller ↔ CoreHttpContribution ↔ OpenAPI 三方闭环、
  * 前端路由/外壳/UI SDK 白名单/CSS 隔离与中性色 R=G=B、Agent 岗位目录与能力恢复链、跨 Core 与底座零耦合。
  * 只读检查，不修改目标源码、不写数据库、不启动网络请求或外部模型调用。
  */
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import ts from "typescript";
+import { inspectAdminBundle } from "./admin-policy";
+import { CoreOpenApiContributionSchema, checkCoreOpenApi } from "./openapi";
 import { CoreManifestSchema, CORE_MANIFEST_FILE, type CoreManifest } from "./manifest";
 import { inspectCorePackage } from "./package";
 import { CoreHostVersionsSchema, type CoreHostVersions } from "./compatibility";
@@ -45,6 +48,7 @@ export interface CoreGateChecksSummary {
   httpRoutesRegistered: number;
   controllerRoutesVerified: number;
   openApiRoutesChecked: number;
+  portableRoutesChecked: number;
   adminFilesChecked: number;
   cssFilesChecked: number;
   aiDirectoriesVerified: number;
@@ -78,7 +82,20 @@ export interface WorkspaceGateReport {
   crossCoreFindings: CoreGateFinding[];
 }
 
+/** 仅受信宿主传入，按真实工作区目录限定；Core 清单无权申请兼容例外。 */
+export interface ReviewedHostPolicy {
+  id: string;
+  manifest: CoreManifest;
+  mountedControllers: readonly Function[];
+  reviewedRoutes: readonly { method: string; path: string; controller: Function; handlerName: string }[];
+  legacyApiRoutes: readonly string[];
+  openApi: unknown;
+  /** 宿主从同一批已审定处理器生成的可移植子集，不能用它代替完整宿主路由。 */
+  portable?: { file: string; contribution: unknown };
+  baseline?: { file: string; sha256: string; alteredTables: readonly string[] };
+}
 export interface CoreGateOptions {
+  reviewedHost?: (absoluteDirectory: string) => ReviewedHostPolicy | undefined;
   repoRoot?: string;
   verifyExports?: boolean;
   host?: CoreHostVersions;
@@ -141,44 +158,6 @@ function isProtectedPlatformTable(tableLower: string): boolean {
     || PROTECTED_PLATFORM_TABLE_PREFIXES.some(prefix => tableLower.startsWith(prefix));
 }
 
-/** 禁止 Core CSS 覆盖的底座外壳与受管组件内部选择器。 */
-const FORBIDDEN_CSS_SELECTOR_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /(?:^|[\s>+~,(])\.workspace-main-panel(?=$|[\s>+~,.:[)])/, label: ".workspace-main-panel" },
-  { pattern: /(?:^|[\s>+~,(])\.platform-shell(?=$|[\s>+~,.:[)])/, label: ".platform-shell" },
-  { pattern: /(?:^|[\s>+~,(])\.business-shell(?=$|[\s>+~,.:[)])/, label: ".business-shell" },
-  { pattern: /(?:^|[\s>+~,(])\.ant-layout(?:-sider|-header|-content|-footer)?(?=$|[\s>+~,.:[)])/, label: ".ant-layout*" },
-  { pattern: /(?:^|[\s>+~,(])\.ant-btn(?:-[a-z0-9-]+)?(?=$|[\s>+~,.:[)])/, label: ".ant-btn*" },
-  { pattern: /(?:^|[\s>+~,(])\.arc-btn(?:-[a-z0-9-]+)?(?=$|[\s>+~,.:[)])/, label: ".arc-btn*" },
-  { pattern: /(?:^|[\s>+~,(])\.arc-form(?:-[a-z0-9-]+)?(?=$|[\s>+~,.:[)])/, label: ".arc-form*" },
-];
-
-/** 底座独占全局 CSS 变量前缀，禁止 Core 在 :root / html / body 上覆写。 */
-const PLATFORM_TOKEN_PREFIXES = [
-  "--rental-", "--surface", "--foreground", "--text-", "--border", "--space-",
-  "--ux-", "--accent", "--radius-", "--font-",
-];
-
-/** 常见 Tailwind / 第三方偏色中性灰（R/G/B 不等值，违背 R = G = B 红线）。 */
-const KNOWN_TINTED_GRAYS = new Set([
-  // Slate
-  "f8fafc", "f1f5f9", "e2e8f0", "cbd5e1", "94a3b8", "64748b", "475569", "334155", "1e293b", "0f172a", "020617",
-  // Cool Gray
-  "f9fafb", "f3f4f6", "e5e7eb", "d1d5db", "9ca3af", "6b7280", "4b5563", "374151", "1f2937", "111827", "030712",
-  // Zinc
-  "f4f4f5", "e4e4e7", "d4d4d8", "a1a1aa", "71717a", "52525b", "3f3f46", "27272a", "18181b", "09090b",
-  // Stone
-  "f5f5f4", "e7e5e4", "d6d3d1", "a8a29e", "78716c", "57534e", "44403c", "292524", "1c1917", "0c0a09",
-  // AntD / Element 常见冷灰底色与边框
-  "f5f7fa", "f0f2f5", "eef2f6", "e5e9f2", "ebeef5", "dcdfe6",
-]);
-
-const NEUTRAL_CSS_PROPERTIES = new Set([
-  "background", "background-color", "color", "border", "border-color",
-  "border-top", "border-right", "border-bottom", "border-left",
-  "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
-  "outline", "outline-color", "box-shadow", "fill", "stroke",
-]);
-
 const SENSITIVE_AGENT_REF_KEYS = new Set([
   "password", "passwd", "secret", "appsecret", "token", "accesstoken", "refreshtoken",
   "apikey", "privatekey", "identityno", "idcard", "ssn", "credential", "authorization",
@@ -195,23 +174,19 @@ function relPath(base: string, target: string): string {
   return slash(relative(base, target));
 }
 
-function walkFiles(dir: string, predicate: (file: string) => boolean, skipArchiveWithSource = false): string[] {
+function walkFiles(dir: string, predicate: (file: string) => boolean, allAdminSources = false): string[] {
   if (!existsSync(dir)) return [];
   const results: string[] = [];
   const visit = (current: string) => {
     const stat = lstatSync(current);
     if (stat.isSymbolicLink() || !stat.isDirectory()) return;
-    if (skipArchiveWithSource && current.split(/[\\/]/).includes("archive")
-      && (existsSync(join(current, "SOURCE.md")) || existsSync(join(current, "LICENSE")) || existsSync(join(current, "original.css")))) {
-      return;
-    }
     for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || /^\.env/i.test(entry.name)) continue;
       const full = join(current, entry.name);
       if (entry.isDirectory()) {
-        if (IGNORE_DIRS.has(entry.name)) continue;
+        if (allAdminSources ? entry.name === "node_modules" || entry.name === ".git" : IGNORE_DIRS.has(entry.name)) continue;
         visit(full);
-      } else if (entry.isFile() && !/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(entry.name) && predicate(full)) {
+      } else if (entry.isFile() && (allAdminSources || !/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(entry.name)) && predicate(full)) {
         results.push(full);
       }
     }
@@ -252,10 +227,6 @@ function stripSqlComments(sql: string): string {
     .replace(/--[^\n]*/g, match => " ".repeat(match.length));
 }
 
-function stripCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, " "));
-}
-
 function lineNumberAt(text: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index && i < text.length; i++) if (text.charCodeAt(i) === 10) line++;
@@ -290,195 +261,17 @@ function inferCoreIdFromDir(coreDir: string): string | undefined {
   return folder && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(folder) ? folder : undefined;
 }
 
-function checkIsTintedNeutralHex(hexInput: string): { tinted: boolean; r: number; g: number; b: number; hex: string } {
-  let hex = hexInput.toLowerCase().replace(/^#/, "");
-  if (hex.length === 3 || hex.length === 4) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-  else if (hex.length === 8) hex = hex.slice(0, 6);
-  if (hex.length !== 6 || !/^[0-9a-f]{6}$/.test(hex)) return { tinted: false, r: 0, g: 0, b: 0, hex };
-  const r = parseInt(hex.slice(0, 2), 16);
-  const g = parseInt(hex.slice(2, 4), 16);
-  const b = parseInt(hex.slice(4, 6), 16);
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const spread = max - min;
-  if (spread === 0) return { tinted: false, r, g, b, hex };
-  if (KNOWN_TINTED_GRAYS.has(hex)) return { tinted: true, r, g, b, hex };
-  // Low-saturation tinted neutral grays (avoid false-positives on saturated brand/status tints like #eff6ff / #fef2f2)
-  const l = (max + min) / 510;
-  const sat = l === 0 || l === 1 ? 0 : (spread / 255) / (1 - Math.abs(2 * l - 1));
-  // Subtle near-grays where channels differ slightly and saturation is visually gray-ish (< 0.20)
-  if (spread >= 2 && spread <= 18 && sat <= 0.20) return { tinted: true, r, g, b, hex };
-  return { tinted: false, r, g, b, hex };
-}
-
-function checkCssFile(coreDir: string, file: string, findings: CoreGateFinding[]): void {
-  const rel = relPath(coreDir, file);
-  const raw = readFileSync(file, "utf8");
-  const clean = stripCssComments(raw);
-
-  // Simple brace-aware rule scanner
-  let pos = 0;
-  const len = clean.length;
-  const scanBlock = (endPos: number) => {
-    while (pos < endPos) {
-      // Skip whitespace & stray semicolons
-      while (pos < endPos && /[\s;]/.test(clean[pos])) pos++;
-      if (pos >= endPos) break;
-      const headerStart = pos;
-      let bracePos = -1;
-      let semiPos = -1;
-      let quote: string | null = null;
-      while (pos < endPos) {
-        const ch = clean[pos];
-        if (quote) {
-          if (ch === "\\" && pos + 1 < endPos) { pos += 2; continue; }
-          if (ch === quote) quote = null;
-          pos++;
-          continue;
-        }
-        if (ch === '"' || ch === "'") { quote = ch; pos++; continue; }
-        if (ch === "{") { bracePos = pos; break; }
-        if (ch === ";") { semiPos = pos; break; }
-        pos++;
-      }
-      if (semiPos !== -1 && (bracePos === -1 || semiPos < bracePos)) {
-        pos = semiPos + 1;
-        continue;
-      }
-      if (bracePos === -1) break;
-      const header = clean.slice(headerStart, bracePos).trim();
-      const headerLine = lineNumberAt(clean, headerStart);
-      // Find matching closing brace
-      let depth = 1;
-      let cursor = bracePos + 1;
-      quote = null;
-      while (cursor < endPos && depth > 0) {
-        const ch = clean[cursor];
-        if (quote) {
-          if (ch === "\\" && cursor + 1 < endPos) { cursor += 2; continue; }
-          if (ch === quote) quote = null;
-          cursor++;
-          continue;
-        }
-        if (ch === '"' || ch === "'") { quote = ch; cursor++; continue; }
-        if (ch === "{") depth++;
-        else if (ch === "}") depth--;
-        cursor++;
-      }
-      const bodyStart = bracePos + 1;
-      const bodyEnd = cursor - 1;
-      if (header.startsWith("@media") || header.startsWith("@supports") || header.startsWith("@layer") || header.startsWith("@container")) {
-        pos = bodyStart;
-        scanBlock(bodyEnd);
-        pos = cursor;
-        continue;
-      }
-      if (header.startsWith("@")) {
-        pos = cursor;
-        continue;
-      }
-
-      const body = clean.slice(bodyStart, bodyEnd);
-      const selectors = header.split(",").map(s => s.trim()).filter(Boolean);
-
-      // Check forbidden shell /底座 component overrides
-      for (const sel of selectors) {
-        const normalizedSel = sel.replace(/:global\(([^)]+)\)/g, "$1");
-        for (const { pattern, label } of FORBIDDEN_CSS_SELECTOR_PATTERNS) {
-          if (pattern.test(normalizedSel)) {
-            findings.push({
-              code: "STD-05-CSS-SHELL-OR-TOKEN-OVERRIDE",
-              standard: "STD-05",
-              severity: "error",
-              file: rel,
-              line: headerLine,
-              message: `禁止 Core 样式覆盖底座外壳或受管组件内部选择器：${label}（实际选择器：${sel}）`,
-              fixHint: "请移除对底座外壳/受管组件类的覆写，改为在 Core 命名空间/CSS Module 内控制自身布局，缺公共语义时交底座补齐。",
-            });
-          }
-        }
-      }
-
-      // Check bare :root / html / body overriding platform tokens or global surfaces
-      const targetsGlobalRoot = selectors.some(sel => {
-        const stripped = sel.replace(/:global\(([^)]+)\)/g, "$1").trim();
-        return /^(?::root|html|body)(?:\[[^\]]+\]|:not\([^)]+\))*$/.test(stripped);
-      });
-
-      // Scan declarations inside body
-      const declRegex = /([a-zA-Z0-9_-]+)\s*:\s*([^;{}]+)/g;
-      let match: RegExpExecArray | null;
-      while ((match = declRegex.exec(body)) !== null) {
-        const prop = match[1].toLowerCase();
-        const val = match[2].trim();
-        const declLine = lineNumberAt(clean, bodyStart + match.index);
-
-        if (targetsGlobalRoot) {
-          const isPlatformToken = PLATFORM_TOKEN_PREFIXES.some(prefix => prop.startsWith(prefix));
-          if (isPlatformToken || prop === "background" || prop === "background-color" || prop === "color" || prop === "font-family") {
-            findings.push({
-              code: "STD-05-CSS-SHELL-OR-TOKEN-OVERRIDE",
-              standard: "STD-05",
-              severity: "error",
-              file: rel,
-              line: declLine,
-              message: `禁止 Core 在全局 :root/html/body 上重定义底座变量或全局样式：${prop}`,
-              fixHint: "将自定义变量限定在 Core 自己的容器类或 CSS Module 中，消费底座既有语义变量而非改写全局 token。",
-            });
-          }
-        }
-
-        // Check neutral-color tint (R = G = B rule) in neutral properties and CSS custom properties
-        if (NEUTRAL_CSS_PROPERTIES.has(prop) || prop.startsWith("--")) {
-          for (const hexMatch of val.matchAll(/#([0-9a-fA-F]{3,8})\b/g)) {
-            const check = checkIsTintedNeutralHex(hexMatch[1]);
-            if (check.tinted) {
-              findings.push({
-                code: "STD-05-NEUTRAL-COLOR-TINT",
-                standard: "STD-05",
-                severity: "error",
-                file: rel,
-                line: declLine,
-                message: `检测到偏色中性灰 #${check.hex}（RGB=${check.r},${check.g},${check.b}，不满足 R=G=B）用于 ${prop}`,
-                fixHint: "请替换为底座中性语义变量（如 var(--surface)、var(--surface-raised)、var(--border)、var(--text-secondary)）或等值中性灰。",
-              });
-            }
-          }
-          for (const rgbMatch of val.matchAll(/rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/gi)) {
-            const r = Number(rgbMatch[1]), g = Number(rgbMatch[2]), b = Number(rgbMatch[3]);
-            if (r <= 255 && g <= 255 && b <= 255) {
-              const hex = [r, g, b].map(n => n.toString(16).padStart(2, "0")).join("");
-              const check = checkIsTintedNeutralHex(hex);
-              if (check.tinted) {
-                findings.push({
-                  code: "STD-05-NEUTRAL-COLOR-TINT",
-                  standard: "STD-05",
-                  severity: "error",
-                  file: rel,
-                  line: declLine,
-                  message: `检测到偏色中性灰 rgb(${r},${g},${b})（不满足 R=G=B）用于 ${prop}`,
-                  fixHint: "请替换为底座中性语义变量或等值灰阶（R=G=B）。",
-                });
-              }
-            }
-          }
-        }
-      }
-      pos = cursor;
-    }
-  };
-
-  scanBlock(len);
-}
-
 function checkSqlMigrations(
   coreDir: string,
   manifest: CoreManifest | undefined,
   manifestSource: CoreGateChecksSummary["manifestSource"],
   findings: CoreGateFinding[],
+  policy?: ReviewedHostPolicy,
 ): number {
   const migrationsDir = join(coreDir, "migrations");
-  const sqlFiles = walkFiles(migrationsDir, file => file.endsWith(".sql"));
+  const sql = (file: string) => file.endsWith(".sql");
+  const sqlFiles = [...new Set([...walkFiles(migrationsDir, sql), ...walkFiles(join(coreDir, "prisma/migrations"), sql),
+    ...(manifest?.data.migrations.map(m => join(coreDir, m.file)) ?? [])])];
   const declaredMap = new Map((manifest?.data.migrations ?? []).map(m => [slash(m.file), m]));
   const manifestTsPath = join(coreDir, "src", "manifest.ts");
   const manifestTsText = manifestSource !== "core.manifest.json" && existsSync(manifestTsPath)
@@ -487,7 +280,14 @@ function checkSqlMigrations(
 
   for (const file of sqlFiles) {
     const rel = relPath(coreDir, file);
+    if (!existsSync(file) || !lstatSync(file).isFile()) {
+      findings.push({ standard: "STD-02", code: "STD-02-MIGRATION-CHECKSUM", severity: "error", file: rel,
+        message: "缺少清单指定的普通迁移文件", fixHint: "恢复固定迁移及其摘要。" });
+      continue;
+    }
     const bytes = readFileSync(file);
+    const baseline = policy?.baseline;
+    const recorded = baseline?.file === rel && createHash("sha256").update(bytes).digest("hex") === baseline.sha256;
     if (manifest) {
       const declared = declaredMap.get(rel);
       if (!declared) {
@@ -526,6 +326,8 @@ function checkSqlMigrations(
     let m: RegExpExecArray | null;
     while ((m = mutateRegex.exec(stripped)) !== null) {
       const table = m[1].toLowerCase();
+      // 仅限宿主已审定、摘要完全相同的旧基线；新迁移和改过的 SQL 必须重新接受硬检查。
+      if (recorded && baseline?.alteredTables.includes(table) && /^ALTER TABLE/i.test(m[0])) continue;
       if (isProtectedPlatformTable(table)) {
         findings.push({
           code: "STD-02-PLATFORM-TABLE-MUTATION",
@@ -645,6 +447,11 @@ function getDecoratorNameAndArg(decorator: ts.Decorator): { name: string; arg?: 
   return undefined;
 }
 
+function isCoreDirectory(dir: string, name: string) {
+  return name.endsWith("-core") || ["core.scaffold.json", CORE_MANIFEST_FILE].some(file => existsSync(join(dir, name, file)))
+    || existsSync(join(dir, name, "src/manifest.ts")) && existsSync(join(dir, name, "admin"));
+}
+
 function discoverWorkspaceBusinessPackages(repoRoot: string): {
   corePkgToId: Map<string, string>;
   businessPkgNames: Set<string>;
@@ -659,7 +466,8 @@ function discoverWorkspaceBusinessPackages(repoRoot: string): {
   for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith("platform-") || entry.name.startsWith("core-")) continue;
-    if (!businessDirRe.test(entry.name)) continue;
+    const isCore = isCoreDirectory(packagesDir, entry.name);
+    if (!isCore && !businessDirRe.test(entry.name)) continue;
     businessDirNames.add(entry.name);
     const pkgPath = join(packagesDir, entry.name, "package.json");
     if (!existsSync(pkgPath)) continue;
@@ -667,7 +475,7 @@ function discoverWorkspaceBusinessPackages(repoRoot: string): {
       const meta = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: unknown };
       if (typeof meta.name === "string" && meta.name.trim()) {
         businessPkgNames.add(meta.name);
-        if (entry.name.endsWith("-core")) {
+        if (isCore) {
           corePkgToId.set(meta.name, entry.name.replace(/-core$/, ""));
         }
       }
@@ -761,6 +569,7 @@ function checkServerSourceAst(
   constants: StringConstantsIndex,
   knownCorePackages: ReadonlyMap<string, string> | undefined,
   findings: CoreGateFinding[],
+  policy?: ReviewedHostPolicy,
 ): { controllers: StaticControllerInfo[]; controllerFiles: string[] } {
   const srcFiles = walkFiles(join(coreDir, "src"), f => /\.(?:ts|tsx)$/.test(f));
   const controllers: StaticControllerInfo[] = [];
@@ -818,6 +627,8 @@ function checkServerSourceAst(
             const expectedPrefix = `cores/${coreId}`;
             for (const prefix of prefixes) {
               const norm = prefix.replace(/^\/+/, "");
+              if (policy?.reviewedRoutes.some(r => r.controller.name === node.name?.text &&
+                (shapeRoutePath(r.path) === shapeRoutePath(norm) || shapeRoutePath(r.path).startsWith(shapeRoutePath(norm) + "/")))) continue;
               if (norm !== expectedPrefix && !norm.startsWith(`${expectedPrefix}/`)) {
                 findings.push({
                   code: "STD-03-CONTROLLER-NAMESPACE",
@@ -926,43 +737,21 @@ function checkAdminSourceAst(
   coreId: string | undefined,
   knownCorePackages: ReadonlyMap<string, string> | undefined,
   findings: CoreGateFinding[],
+  entry?: string,
 ): number {
   const adminDir = join(coreDir, "admin");
-  const adminFiles = walkFiles(adminDir, f => /\.(?:ts|tsx)$/.test(f), true);
+  const adminFiles = [adminDir, join(coreDir, "src/admin")].flatMap(dir => walkFiles(dir, f => /\.(?:[cm]?[tj]sx?|scss|less|sass|vue|svelte)$/i.test(f), true));
+  const pkg = join(coreDir, "package.json");
+  const metadata = existsSync(pkg) ? JSON.parse(readFileSync(pkg, "utf8")) : undefined;
 
+  const files = new Set(walkFiles(coreDir, f => /\.(?:[cm]?[tj]sx?|css|scss|less|sass|vue|svelte)$/i.test(f), true)
+    .map(file => relPath(coreDir, file)).filter(name => !/(?:^|\/)\.env[^/]*(?:\/|$)/i.test(name)));
+  findings.push(...inspectAdminBundle({ files, entry, coreId: coreId ?? "", packageName: metadata?.name, exports: metadata?.exports, sourceTree: true,
+    read: file => readFileSync(join(coreDir, file), "utf8") }));
   for (const file of adminFiles) {
     const rel = relPath(coreDir, file);
-    const { sf } = parseTsFile(file);
-
+    const { sf, text } = parseTsFile(file);
     const checkForbiddenSpecifier = (spec: string, line: number) => {
-      // 1. Forbidden @rental-os/platform-admin/source/* internal path
-      if (spec.startsWith("@rental-os/platform-admin/source/")) {
-        findings.push({
-          code: "STD-05-INTERNAL-SOURCE-IMPORT",
-          standard: "STD-05",
-          severity: "error",
-          file: rel,
-          line,
-          message: `禁止 Core 后台导入底座内部兼容路径："${spec}"`,
-          fixHint: "改用 @rental-os/platform-admin/ui、/core、/shell、/forms 等正式 SDK 出口；如底座漏导出公共能力，应先在底座正式出口补齐。",
-        });
-      }
-      // Relative penetration into packages/platform-admin/src
-      if (spec.startsWith(".")) {
-        const resolved = slash(resolve(file, "..", spec));
-        if (/\/packages\/platform-admin\/src(?:\/|$)/.test(resolved)) {
-          findings.push({
-            code: "STD-05-INTERNAL-SOURCE-IMPORT",
-            standard: "STD-05",
-            severity: "error",
-            file: rel,
-            line,
-            message: `禁止 Core 后台通过相对路径穿透底座源码："${spec}"`,
-            fixHint: "必须通过 @rental-os/platform-admin 正式子出口导入。",
-          });
-        }
-      }
-
       // 2. Cross-Core imports
       const otherCore = checkCrossCoreSpecifier(spec, coreId, coreDir, file, knownCorePackages);
       if (otherCore) {
@@ -994,196 +783,7 @@ function checkAdminSourceAst(
     const visit = (node: ts.Node) => {
       const modRef = extractModuleSpecifier(node);
       if (modRef) {
-        const spec = modRef.specifier;
-        const line = lineOf(sf, node.getStart(sf));
-        checkForbiddenSpecifier(spec, line);
-
-        if (modRef.kind === "import" && ts.isImportDeclaration(node)) {
-          const clause = node.importClause;
-          const isWholeTypeOnly = Boolean(clause?.isTypeOnly);
-
-          // 4. Raw antd managed component value imports (including namespace/default bypasses)
-          if (!isWholeTypeOnly && (spec === "antd" || spec.startsWith("antd/es/") || spec.startsWith("antd/lib/"))) {
-            if (spec === "antd") {
-              if (clause?.name || (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings))) {
-                findings.push({
-                  code: "STD-05-RAW-ANTD-MANAGED",
-                  standard: "STD-05",
-                  severity: "error",
-                  file: rel,
-                  line,
-                  message: `禁止通过默认或命名空间方式整包导入 "antd" 绕过受管组件检查`,
-                  fixHint: "受管组件请从 \"@rental-os/platform-admin/ui\" 导入；尚未接管的布局原件请使用具名导入。",
-                });
-              }
-              if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-                const bad: string[] = [];
-                for (const el of clause.namedBindings.elements) {
-                  if (el.isTypeOnly) continue;
-                  const importedName = el.propertyName?.text ?? el.name.text;
-                  if (MANAGED_ANTD_COMPONENTS.has(importedName)) bad.push(importedName);
-                }
-                if (bad.length) {
-                  findings.push({
-                    code: "STD-05-RAW-ANTD-MANAGED",
-                    standard: "STD-05",
-                    severity: "error",
-                    file: rel,
-                    line,
-                    message: `禁止绕过底座适配层直接从 "antd" 值导入受管组件：${bad.join(", ")}`,
-                    fixHint: `请改从 "@rental-os/platform-admin/ui" 导入 ${bad.join(", ")}，以保证明暗主题、中性色、圆角与动效统一。`,
-                  });
-                }
-              }
-            } else {
-              findings.push({
-                code: "STD-05-RAW-ANTD-MANAGED",
-                standard: "STD-05",
-                severity: "error",
-                file: rel,
-                line,
-                message: `禁止直接深层导入 AntD 内部路径："${spec}"`,
-                fixHint: "请通过 @rental-os/platform-admin/ui 正式出口使用公共组件。",
-              });
-            }
-          }
-
-          // 5. Private Router or Shell instantiation inside Core pages
-          if (!isWholeTypeOnly && clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-            const forbiddenShellOrRouter: string[] = [];
-            for (const el of clause.namedBindings.elements) {
-              if (el.isTypeOnly) continue;
-              const importedName = el.propertyName?.text ?? el.name.text;
-              if (["BrowserRouter", "HashRouter", "createBrowserRouter", "createHashRouter", "PlatformShell", "BusinessShell"].includes(importedName)) {
-                forbiddenShellOrRouter.push(importedName);
-              }
-            }
-            if (forbiddenShellOrRouter.length) {
-              findings.push({
-                code: "STD-04-PRIVATE-ROUTER-OR-SHELL",
-                standard: "STD-04",
-                severity: "error",
-                file: rel,
-                line,
-                message: `禁止 Core 页面自建路由器或直接渲染公共外壳：${forbiddenShellOrRouter.join(", ")}`,
-                fixHint: "路由器与公共外壳由宿主及 createPlatformAdminApplication 唯一拥有，Core 仅通过 CoreAdminContribution 和 CorePage 贡献正文。",
-              });
-            }
-          }
-        } else if (modRef.kind === "export" && ts.isExportDeclaration(node)) {
-          if (!node.isTypeOnly && (spec === "antd" || spec.startsWith("antd/es/") || spec.startsWith("antd/lib/"))) {
-            if (!node.exportClause || ts.isNamespaceExport(node.exportClause)) {
-              findings.push({
-                code: "STD-05-RAW-ANTD-MANAGED",
-                standard: "STD-05",
-                severity: "error",
-                file: rel,
-                line,
-                message: `禁止直接从 "${spec}" 整包重导出 AntD 受管组件`,
-                fixHint: "请通过 @rental-os/platform-admin/ui 正式出口使用受管组件。",
-              });
-            } else if (ts.isNamedExports(node.exportClause)) {
-              const bad = node.exportClause.elements
-                .filter(el => !el.isTypeOnly)
-                .map(el => el.propertyName?.text ?? el.name.text)
-                .filter(name => MANAGED_ANTD_COMPONENTS.has(name));
-              if (bad.length) {
-                findings.push({
-                  code: "STD-05-RAW-ANTD-MANAGED",
-                  standard: "STD-05",
-                  severity: "error",
-                  file: rel,
-                  line,
-                  message: `禁止从 "antd" 重导出受管组件：${bad.join(", ")}`,
-                  fixHint: `请改从 "@rental-os/platform-admin/ui" 导入 ${bad.join(", ")}。`,
-                });
-              }
-            }
-          }
-        } else if ((modRef.kind === "dynamic-import" || modRef.kind === "require")
-          && (spec === "antd" || spec.startsWith("antd/es/") || spec.startsWith("antd/lib/"))) {
-          findings.push({
-            code: "STD-05-RAW-ANTD-MANAGED",
-            standard: "STD-05",
-            severity: "error",
-            file: rel,
-            line,
-            message: `禁止动态加载 "${spec}" 绕过底座受管 UI 适配层`,
-            fixHint: "请通过 @rental-os/platform-admin/ui 静态导入受管组件。",
-          });
-        }
-      }
-
-      // 6. Private axios.create or direct auth token handling in Core admin
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const objText = node.expression.expression.getText(sf);
-        const propName = node.expression.name.text;
-        if (objText === "axios" && propName === "create") {
-          findings.push({
-            code: "STD-05-PRIVATE-HTTP-AUTH",
-            standard: "STD-05",
-            severity: "error",
-            file: rel,
-            line: lineOf(sf, node.getStart(sf)),
-            message: "禁止 Core 后台调用 axios.create 自建独立 HTTP 客户端",
-            fixHint: "请复用 useCoreRequest() 或宿主唯一注入的 runtime.request，保证会话代次中止、401 刷新隔离与请求信封一致。",
-          });
-        }
-        if ((objText === "window.location" || objText === "location") && (propName === "assign" || propName === "replace")) {
-          findings.push({
-            code: "STD-04-UNSAFE-WINDOW-NAV",
-            standard: "STD-04",
-            severity: "error",
-            file: rel,
-            line: lineOf(sf, node.getStart(sf)),
-            message: `禁止 Core 页面调用 ${objText}.${propName}() 绕过受控导航`,
-            fixHint: "请使用 react-router-dom 的 useNavigate 配合 resolveCorePageLocation，或 CorePage 动作声明 kind: 'navigate'。",
-          });
-        }
-      }
-
-      // window.location.href = ... assignment
-      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
-        && ts.isPropertyAccessExpression(node.left)) {
-        const leftText = node.left.getText(sf);
-        if (leftText === "window.location.href" || leftText === "location.href") {
-          findings.push({
-            code: "STD-04-UNSAFE-WINDOW-NAV",
-            standard: "STD-04",
-            severity: "error",
-            file: rel,
-            line: lineOf(sf, node.getStart(sf)),
-            message: `禁止 Core 页面直接写入 ${leftText} 绕过受控导航`,
-            fixHint: "请通过已登记的 CorePageLocation 与 Router 导航，禁止拼装任意外部/未登记地址。",
-          });
-        }
-      }
-
-      // Direct legacy auth token key reference or manual Authorization: Bearer header
-      if (ts.isStringLiteralLike(node) && node.text === "rental_os_access_token") {
-        findings.push({
-          code: "STD-05-PRIVATE-HTTP-AUTH",
-          standard: "STD-05",
-          severity: "error",
-          file: rel,
-          line: lineOf(sf, node.getStart(sf)),
-          message: `禁止 Core 后台直接读写已废弃令牌存储键 "rental_os_access_token"`,
-          fixHint: "身份与令牌由底座 AdminRuntime 统一保管，Core 不得读写本地令牌。",
-        });
-      }
-      if (ts.isPropertyAssignment(node)) {
-        const key = propNameText(node.name)?.toLowerCase();
-        if (key === "authorization" && /\bBearer\s/i.test(node.initializer.getText(sf))) {
-          findings.push({
-            code: "STD-05-PRIVATE-HTTP-AUTH",
-            standard: "STD-05",
-            severity: "error",
-            file: rel,
-            line: lineOf(sf, node.getStart(sf)),
-            message: "禁止 Core 后台手写 Authorization: Bearer 请求头",
-            fixHint: "鉴权头与刷新机制由底座 runtime.request 统一注入，Core 不得自行拼接 Bearer 令牌。",
-          });
-        }
+        checkForbiddenSpecifier(modRef.specifier, lineOf(sf, node.getStart(sf)));
       }
 
       // Static checks on object literals: CorePageDescriptor paths (STD-04) & Legacy Agent API (STD-06)
@@ -1347,6 +947,7 @@ function verifyCompiledExports(
   findings: CoreGateFinding[],
   summary: CoreGateChecksSummary,
   assistantIds: string[],
+  policy?: ReviewedHostPolicy,
 ): void {
   const localRequire = createRequire(join(coreDir, "package.json"));
 
@@ -1420,7 +1021,7 @@ function verifyCompiledExports(
     }
   }
 
-  if (!httpAttempted && controllerFiles.length > 0) {
+  if (!httpAttempted && !policy && (controllerFiles.length > 0 || manifest.entries.openapi)) {
     findings.push({
       code: "STD-03-HTTP-CONTRIB-MISSING",
       standard: "STD-03",
@@ -1435,9 +1036,42 @@ function verifyCompiledExports(
 
   // 2. STD-03: Three-way closure — Nest Controller routes ↔ CoreHttpContribution
   const verifiedPublicRouteKeys = new Set<string>();
-  if (httpRegistry && controllerFiles.length > 0) {
+  const reviewed = new Map(policy?.reviewedRoutes.map(route => [route.method + " " + shapeRoutePath(route.path), route]));
+  if (policy) {
+    if (!reviewed.size || reviewed.size !== policy.reviewedRoutes.length) throw new Error("宿主原路由缺失或重复");
+    summary.httpRoutesRegistered = reviewed.size;
+  }
+  if (httpRegistry || policy) {
+    // 仅装配 Nest 的模块元数据，不实例化 provider。包含未导出类和运行时构件控制器，
+    // 独立组合中未装配的同名适配器仍查源码，不能当作当前挂载的重复路由。
+    let mounted: Function[] | undefined;
+    const nest = join(coreDir, "dist/nest.js");
+    const sources = new Set(controllerFiles);
+    if (httpRegistry && existsSync(nest)) {
+      try {
+        const mod = localRequire(nest);
+        const definitions = Object.entries(mod).filter(([name, value]) => /HttpModule$/.test(name) && typeof value === "function");
+        if (definitions.length === 1) {
+          const [name] = definitions[0];
+          const module = mod[name];
+          const options = { useFactory() { throw new Error("仅核对模块元数据，禁止创建服务"); } };
+          const registered = typeof module.registerFactory === "function" ? module.registerFactory(options)
+            : name.startsWith("create") ? module(options) : undefined;
+          if (registered) {
+            if (!Array.isArray(registered.controllers) || !registered.controllers.length) throw new Error("缺少挂载控制器");
+            mounted = registered.controllers;
+            summary.controllersFound = registered.controllers.length;
+            sources.add(join(coreDir, "src/nest.ts"));
+          }
+        }
+      } catch (error) {
+        findings.push({ standard: "STD-03", code: "STD-03-HTTP-REGISTRY-INVALID", severity: "error", file: "dist/nest.js",
+          message: String(error), fixHint: "确保正式模块工厂可独立读取控制器清单。" });
+      }
+    }
     const seenRoutes = new Set<string>();
-    for (const srcFile of controllerFiles) {
+    const inspectedControllers = new Set<Function>();
+    for (const srcFile of sources) {
       const relFromSrc = relative(join(coreDir, "src"), srcFile).replace(/\.tsx?$/, ".js");
       const distCtrl = join(coreDir, "dist", relFromSrc);
       if (!existsSync(distCtrl)) {
@@ -1452,28 +1086,46 @@ function verifyCompiledExports(
         continue;
       }
       try {
-        const ctrlMod = localRequire(distCtrl) as Record<string, unknown>;
+        const original = localRequire(distCtrl) as Record<string, unknown>;
+        if (mounted && distCtrl !== nest) continue;
+        const ctrlMod = mounted ? Object.fromEntries(mounted.map((ctor, i) => [ctor.name + "#" + i, ctor])) : original;
         const routes = extractNestRoutesFromModule(ctrlMod);
+        if (!routes.length) throw new Error("缺少可核验的 Controller 元数据");
         const byController = new Map<string, typeof routes>();
         for (const r of routes) {
           const list = byController.get(r.controller) ?? [];
           list.push(r);
           byController.set(r.controller, list);
         }
-        const srcText = readFileSync(srcFile, "utf8");
+
         const publicPrefix = `/cores/${manifest.id}/public/`;
 
         for (const [ctrlName, ctrlRoutes] of byController) {
           const allPublic = ctrlRoutes.length > 0 && ctrlRoutes.every(r => r.path.startsWith(publicPrefix));
-          const hasNoStoreHeader = /Cache-Control["']\s*,\s*["'][^"']*no-store/i.test(srcText);
+          const controller = ctrlMod[ctrlName] as Function;
+          inspectedControllers.add(controller);
+          const objectRoutes: unknown = controller[Symbol.for("zelo.business-http.operations") as keyof Function];
           for (const route of ctrlRoutes) {
+            const headers: unknown = (Reflect as any).getMetadata("__headers__", controller.prototype[route.handler]);
+            const hasNoStoreHeader = Array.isArray(headers) && headers.some(h => /^cache-control$/i.test(h.name) && /\bno-store\b/i.test(h.value));
+            if (route.path.endsWith("/:operation") && Array.isArray(objectRoutes) && route.method === "POST") {
+              for (const operation of objectRoutes) {
+                const path = route.path.replace(/:operation$/, operation);
+                const key = "POST " + shapeRoutePath(path);
+                if (seenRoutes.has(key) || !httpContribution?.routes.some(r => r.method === "POST" && "/cores/" + manifest.id + r.path === path))
+                  throw new Error("构件操作未登记或重复：" + path);
+                seenRoutes.add(key); summary.controllerRoutesVerified++;
+              }
+              continue;
+            }
             const routeKey = `${route.method} ${route.path}`;
-            if (seenRoutes.has(routeKey)) continue;
-            seenRoutes.add(routeKey);
+            const identity = route.method + " " + shapeRoutePath(route.path);
+            if (seenRoutes.has(identity)) throw new Error("重复处理器：" + routeKey);
+            seenRoutes.add(identity);
             summary.controllerRoutesVerified++;
-            const matched = (["operator", "staff", "client"] as const).some(aud =>
-              Boolean(httpRegistry!.resolve(route.method, route.path, aud)),
-            );
+            const approved = reviewed.get(route.method + " " + shapeRoutePath(route.path));
+            const matched = policy ? approved && policy.mountedControllers.includes(controller) && approved.controller === ctrlMod[ctrlName] && approved.handlerName === route.handler
+              : httpContribution?.routes.some(r => r.method === route.method && shapeRoutePath("/cores/" + manifest.id + r.path) === shapeRoutePath(route.path));
             if (!matched) {
               if (allPublic && hasNoStoreHeader) {
                 // 独立隔离的访客/公开站点 Controller（全部路由位于 /cores/<id>/public/ 且强制禁止缓存）
@@ -1496,18 +1148,69 @@ function verifyCompiledExports(
             }
           }
         }
-      } catch {
-        // Sub-file may require host-specific bootstrap; static AST checks already ran on srcFile.
+      } catch (error) {
+        findings.push({ standard: "STD-03", code: "STD-03-HTTP-REGISTRY-INVALID", severity: "error", file: relPath(coreDir, srcFile),
+          message: "无法核实处理器：" + String(error), fixHint: "核对源码、构建产物与宿主依赖。" });
       }
+    }
+    // 宿主还会装配底座提供的处理器。按实际方法和控制器身份核对，不能把登记表自身当成挂载证据。
+    if (policy) {
+      const extra = policy.mountedControllers.filter(controller => !inspectedControllers.has(controller));
+      const host = Object.fromEntries(extra.map((controller, i) => [String(i), controller]));
+      for (const route of extractNestRoutesFromModule(host)) {
+        const key = route.method + " " + shapeRoutePath(route.path);
+        const approved = reviewed.get(key);
+        if (!approved || approved.controller !== host[route.controller] || approved.handlerName !== route.handler || seenRoutes.has(key)) {
+          findings.push({ standard: "STD-03", code: "STD-03-UNREGISTERED-ROUTE", severity: "error", file: "dist/",
+            message: "宿主控制器与登记不一致：" + key, fixHint: "核实平台控制器及宿主的挂载和权限登记。" });
+          continue;
+        }
+        seenRoutes.add(key);
+        summary.controllerRoutesVerified++;
+      }
+      summary.controllersFound += extra.length;
+      for (const key of reviewed.keys()) if (!seenRoutes.has(key))
+        findings.push({ standard: "STD-03", code: "STD-03-UNREGISTERED-ROUTE", severity: "error", file: "dist/",
+          message: "宿主已登记但未挂载：" + key, fixHint: "按实际处理器元数据修正登记。" });
+    }
+    if (httpContribution) for (const r of httpContribution.routes) {
+      if (!seenRoutes.has(r.method + " " + shapeRoutePath("/cores/" + manifest.id + r.path)))
+        findings.push({ standard: "STD-03", code: "STD-03-UNREGISTERED-ROUTE", severity: "error", file: "dist/nest.js",
+          message: "已经登记但未挂载：" + r.method + " " + r.path, fixHint: "与正式控制器清单同步。" });
     }
   }
 
   // 3. STD-03: Three-way closure — CoreHttpContribution ↔ openapi.json
-  if (httpContribution && manifest.entries.openapi) {
+  if ((httpContribution || policy) && manifest.entries.openapi) {
     const openApiFile = join(coreDir, manifest.entries.openapi);
-    if (existsSync(openApiFile)) {
-      try {
-        const doc = JSON.parse(readFileSync(openApiFile, "utf8")) as { paths?: Record<string, Record<string, unknown>> };
+    try {
+        let data: unknown;
+        if (existsSync(openApiFile)) data = JSON.parse(readFileSync(openApiFile, "utf8"));
+        else if (policy) data = policy.openApi;
+        else if (summary.manifestSource === "dist/manifest.js") {
+          // 源码检出尚未写入发布包文件，必须实际执行同一个纯 OpenAPI 工厂。
+          const exports = localRequire(join(coreDir, "dist/openapi.js"));
+          const factories = Object.entries(exports).filter(([name, value]) => /^create.*OpenApi$/.test(name) && typeof value === "function" && !value.length);
+          if (factories.length !== 1) throw new Error("缺少唯一的无参 OpenAPI 工厂");
+          data = (factories[0][1] as () => unknown)();
+        }
+        // 可移植路径并不直接挂载到 Nest，而是由宿主映射至原处理器。
+        // 同时检查已交付的文档内容和原宿主全量文档，不能只比对两份路由的交集。
+        if (policy?.portable && manifest.entries.openapi === policy.portable.file) {
+          const published = CoreOpenApiContributionSchema.parse(data);
+          const expected = CoreOpenApiContributionSchema.parse(JSON.parse(JSON.stringify(policy.portable.contribution)));
+          if (!isDeepStrictEqual(published, expected)) findings.push({
+            standard: "STD-03", code: "STD-03-OPENAPI-DRIFT", severity: "error", file: manifest.entries.openapi,
+            message: "可移植文档与宿主从实际处理器派生的发布内容不同", fixHint: "从同一宿主政策重新生成发布文档。",
+          });
+          summary.portableRoutesChecked = Object.values(published.paths).reduce((n, item) =>
+            n + Object.keys(item).filter(k => /^(get|post|put|patch|delete|head|options|trace)$/i.test(k)).length, 0);
+          data = policy.openApi;
+        }
+        const doc = CoreOpenApiContributionSchema.parse(data);
+        for (const issue of checkCoreOpenApi(manifest, doc, policy?.legacyApiRoutes)) findings.push({
+          code: "STD-03-OPENAPI-INVALID", standard: "STD-03", severity: "error", file: manifest.entries.openapi,
+          message: issue.field + ": " + issue.message, fixHint: "按登记契约生成接口片段。" });
         const openApiOps = new Set<string>();
         const httpVerbs = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
         for (const [p, ops] of Object.entries(doc.paths ?? {})) {
@@ -1520,8 +1223,8 @@ function verifyCompiledExports(
         summary.openApiRoutesChecked = openApiOps.size;
 
         const contribOps = new Set<string>();
-        for (const route of httpContribution.routes) {
-          const full = `/cores/${manifest.id}${route.path === "/" ? "" : route.path}`;
+        for (const route of httpContribution?.routes ?? policy?.reviewedRoutes ?? []) {
+          const full = policy ? route.path : `/cores/${manifest.id}${route.path === "/" ? "" : route.path}`;
           const key = `${route.method} ${shapeRoutePath(full)}`;
           contribOps.add(key);
           if (!openApiOps.has(key)) {
@@ -1538,7 +1241,7 @@ function verifyCompiledExports(
         for (const key of openApiOps) {
           const [, shapedPath] = key.split(" ");
           const inCoreNamespace = shapedPath === `/cores/${manifest.id}` || shapedPath.startsWith(`/cores/${manifest.id}/`);
-          if (inCoreNamespace && !contribOps.has(key) && !verifiedPublicRouteKeys.has(key)) {
+          if ((inCoreNamespace || policy) && !contribOps.has(key) && !verifiedPublicRouteKeys.has(key)) {
             findings.push({
               code: "STD-03-OPENAPI-DRIFT",
               standard: "STD-03",
@@ -1559,7 +1262,6 @@ function verifyCompiledExports(
           fixHint: "修复 OpenAPI JSON 格式错误。",
         });
       }
-    }
   }
 
   // 4. STD-06: AI Contribution, Agent Directory & Recoverable Write Chain
@@ -1872,6 +1574,7 @@ export function inspectCoreGate(directory: string, options: CoreGateOptions = {}
     httpRoutesRegistered: 0,
     controllerRoutesVerified: 0,
     openApiRoutesChecked: 0,
+    portableRoutesChecked: 0,
     adminFilesChecked: 0,
     cssFilesChecked: 0,
     aiDirectoriesVerified: 0,
@@ -1891,6 +1594,7 @@ export function inspectCoreGate(directory: string, options: CoreGateOptions = {}
     return { ok: false, coreDir, verifyExports: Boolean(options.verifyExports), assistantIds, checks: summary, findings };
   }
 
+  const policy = options.reviewedHost?.(coreDir);
   // STD-01: Manifest & Package Static Checks
   let manifest: CoreManifest | undefined;
   const manifestPath = join(coreDir, CORE_MANIFEST_FILE);
@@ -1928,7 +1632,7 @@ export function inspectCoreGate(directory: string, options: CoreGateOptions = {}
         "duplicate_core", "platform_version", "contract_version", "node_version",
         "missing_capability", "capability_version", "host_invalid",
       ]);
-      const pkgInspection = inspectCorePackage(coreDir, options.host, options.legacyApiRoutes);
+      const pkgInspection = inspectCorePackage(coreDir, options.host, policy?.legacyApiRoutes ?? options.legacyApiRoutes);
       summary.packageStaticChecked = true;
       for (const issue of pkgInspection.issues) {
         const isMigration = issue.code === "checksum_mismatch";
@@ -1953,13 +1657,16 @@ export function inspectCoreGate(directory: string, options: CoreGateOptions = {}
       }
     }
   } else {
-    if (options.verifyExports) {
+    if (options.verifyExports || policy) {
       try {
-        manifest = loadManifestFromExports(coreDir);
+        manifest = policy ? CoreManifestSchema.parse(policy.manifest) : loadManifestFromExports(coreDir);
         if (manifest) summary.manifestSource = "dist/manifest.js";
-      } catch { /* reported below if required */ }
+      } catch (error) {
+        findings.push({ code: "STD-01-MANIFEST-INVALID", standard: "STD-01", severity: "error", file: "dist/manifest.js",
+          message: "构建清单加载失败：" + String(error), fixHint: "核对构建依赖及正式清单工厂。" });
+      }
     }
-    if (options.requireManifestFile || (!manifest && !existsSync(join(coreDir, "src", "manifest.ts")))) {
+    if (options.requireManifestFile || (!manifest && (options.verifyExports || !existsSync(join(coreDir, "src", "manifest.ts"))))) {
       findings.push({
         code: "STD-01-MANIFEST-MISSING",
         standard: "STD-01",
@@ -1974,34 +1681,34 @@ export function inspectCoreGate(directory: string, options: CoreGateOptions = {}
   }
 
   const coreId = manifest?.id ?? inferCoreIdFromDir(coreDir);
+  if (policy && policy.id !== coreId) throw new Error("宿主接入策略与待验 Core 不一致");
   const discoveredRepoRoot = options.repoRoot ? resolve(options.repoRoot) : findRepoRoot(coreDir);
   const { corePkgToId } = discoverWorkspaceBusinessPackages(discoveredRepoRoot);
 
   // STD-02: SQL Migrations
-  summary.migrationsChecked = checkSqlMigrations(coreDir, manifest, summary.manifestSource, findings);
+  summary.migrationsChecked = checkSqlMigrations(coreDir, manifest, summary.manifestSource, findings, policy);
 
   // STD-06 / STD-07: package.json dependency boundaries
   checkCorePackageDeps(coreDir, coreId, corePkgToId, findings);
 
   // STD-03 / STD-06 / STD-07: Server AST checks
   const constants = collectStringConstants(coreDir);
-  const { controllers, controllerFiles } = checkServerSourceAst(coreDir, coreId, constants, corePkgToId, findings);
+  const { controllers, controllerFiles } = checkServerSourceAst(coreDir, coreId, constants, corePkgToId, findings, policy);
   summary.controllersFound = controllers.length;
 
   // STD-04: Admin entry presence & export check
   checkAdminEntryIntegrity(coreDir, manifest, findings);
 
   // STD-04 / STD-05 / STD-06 / STD-07: Admin TSX/TS AST checks
-  summary.adminFilesChecked = checkAdminSourceAst(coreDir, coreId, corePkgToId, findings);
+  summary.adminFilesChecked = checkAdminSourceAst(coreDir, coreId, corePkgToId, findings, manifest?.entries.admin);
 
   // STD-05: Admin CSS shell/token & neutral R=G=B checks
-  const cssFiles = walkFiles(join(coreDir, "admin"), f => f.endsWith(".css"), true);
-  for (const cssFile of cssFiles) checkCssFile(coreDir, cssFile, findings);
+  const cssFiles = ["admin", "src/admin"].flatMap(dir => walkFiles(join(coreDir, dir), f => /\.css$/i.test(f), true));
   summary.cssFilesChecked = cssFiles.length;
 
   // Compiled Exports Deep Contract Verification (--verify-exports)
   if (options.verifyExports && manifest) {
-    verifyCompiledExports(coreDir, manifest, controllerFiles, findings, summary, assistantIds);
+    verifyCompiledExports(coreDir, manifest, controllerFiles, findings, summary, assistantIds, policy);
   }
 
   return {
@@ -2098,7 +1805,7 @@ export function inspectBasePurity(repoRootInput: string): BasePurityReport {
 }
 
 /**
- * 全仓扫描：底座纯净度 + 全部 packages/*-core 门禁 + 跨 Core 岗位 ID 唯一性核验。
+ * 全仓扫描：底座纯净度 + 约定目录、脚手架和清单标识的 Core 门禁 + 跨 Core 岗位 ID 唯一性核验。
  */
 export function inspectWorkspaceGate(repoRootInput: string, options: Omit<CoreGateOptions, "repoRoot"> & { checkBase?: boolean } = {}): WorkspaceGateReport {
   const repoRoot = findRepoRoot(repoRootInput);
@@ -2106,7 +1813,7 @@ export function inspectWorkspaceGate(repoRootInput: string, options: Omit<CoreGa
   const packagesDir = join(repoRoot, "packages");
   const coreDirs = existsSync(packagesDir)
     ? readdirSync(packagesDir, { withFileTypes: true })
-        .filter(e => e.isDirectory() && e.name.endsWith("-core"))
+        .filter(e => e.isDirectory() && isCoreDirectory(packagesDir, e.name))
         .map(e => join(packagesDir, e.name))
         .sort()
     : [];

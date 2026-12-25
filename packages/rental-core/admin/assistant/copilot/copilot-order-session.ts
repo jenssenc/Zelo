@@ -10,9 +10,9 @@ import { ConversationAdmissionSession } from '../ai-native/conversation-admissio
 import { ConversationOrderExecutionSession } from '../ai-native/conversation-order-execution-session';
 import { ConversationTaskCreationSession } from '../ai-native/conversation-task-creation-session';
 import { readConversationOrderResults } from '../ai-native/conversation-order-results-reader';
-import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
+import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/task-center-reader";
 import { commandHash } from '../ai-native/budget-settings-session';
-import type { LiveVisibleObservationSession, VisibleOrigin } from "@rental-os/rental-legacy-ai-admin/source/ai-native/visible-observation-session";
+import type { LiveVisibleObservationSession, VisibleOrigin } from "@rental-os/rental-legacy-ai-admin/visible-observation-session";
 
 export type OrderQuestion = 'status' | 'fees' | 'payments' | 'next_steps';
 type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;

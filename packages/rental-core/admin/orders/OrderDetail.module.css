@@ -22,7 +22,6 @@
 .actions:empty { display: none; }
 .attention { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .attention:empty { display: none; }
-.attention button { color: var(--rental-status-warning-ink); }
 .accountList { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .account { display: grid; grid-template-columns: minmax(0, var(--rental-detail-account-label-width)) minmax(0, 1fr); gap: var(--space-4); padding: 16px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .accountName { margin: 0 0 var(--space-1); color: var(--foreground); font-size: var(--rental-typography-panel-title-size); font-weight: 600; line-height: var(--rental-typography-panel-title-line-height); }

@@ -4,18 +4,18 @@ import { useRentalTaskCenter } from "./runtime";
 import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
 import type { AiTaskCalendarDraftReviewResponse, AiTaskCalendarDraftOperationResponse, AiTaskCalendarDraftPreparationReference } from '@rental-os/shared';
 import { ActionButton, Alert, Button, Checkbox, ConfirmAction, Input } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { createTaskCalendarDraftSession, taskCalendarDraftStore } from './task-calendar-draft-session';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
 import { CalendarDraftPreparation, useCalendarDraftLocale } from './CalendarDraftPreparation';
 import { reviewDraftSignal, withdrawReviewDrafts } from '../assistant/ai-native/review-draft-lifetime';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import { useOriginalMaterialConfirmation } from '../assistant/ai-native/useOriginalExecutionConfirmation';
 import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { useNavigate } from '../assistant/host';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../assistant/agent-task-source';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 function CalendarDifferences({ value }: { value: Pick<AiTaskCalendarDraftReviewResponse, 'before' | 'after'> }) {
   const { t } = useAiManagementLocale();

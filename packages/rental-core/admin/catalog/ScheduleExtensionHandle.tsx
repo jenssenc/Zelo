@@ -1,4 +1,5 @@
 /** 时间轴末端仅准备延长建议，原条带始终保持服务端事实。键盘/点击打开同一表单。 */
+import { ContentAction } from "@rental-os/platform-admin/ui";
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { extendedOrderEndAt } from "../orders/orderExtensionPreparation";
 import styles from "./AssetSchedulePage.module.css";
@@ -35,7 +36,7 @@ export function ScheduleExtensionHandle({ originalEndAt, startAt, endAt, lane, l
     {candidate && <span className={styles.extensionPreview} style={{ left: `${position(original)}%`, width: `${position(Date.parse(candidate)) - position(original)}%`, top: `${lane * 40 + 8}px` }}>
       <span className={styles.extensionTime} role="status">{format(candidate)}</span>
     </span>}
-    <button type="button" className={styles.extensionHandle} aria-label={label} title={label}
+    <ContentAction surface="handle" aria-label={label} title={label}
       style={{ left: `${position(original)}%`, top: `${lane * 40 + 8}px` }}
       onPointerDown={event => {
         if (!active.current || event.button !== 0 || !event.isPrimary || !canPrepare()) return;
@@ -59,6 +60,6 @@ export function ScheduleExtensionHandle({ originalEndAt, startAt, endAt, lane, l
       onClick={event => {
         if (event.detail && suppressClick.current) { suppressClick.current = false; return; }
         if (active.current && canPrepare()) onPrepare();
-      }}>↔</button>
+      }}>↔</ContentAction>
   </>;
 }

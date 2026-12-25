@@ -107,6 +107,7 @@ jobs:
           npm run build -w @starter/ci-notes
           npm run lint -w @starter/ci-notes
           npm run lint:admin -w @starter/ci-notes
+          npm run core:gate -- packages/ci-notes-core --verify-exports
           git -C packages/ci-notes-core init -b ci-fixture
           git -C packages/ci-notes-core add -- .gitattributes .gitignore LICENSE README.md package.json tsconfig.json core.scaffold.json src admin host migrations scripts
           git -C packages/ci-notes-core -c user.name='Zelo CI' -c user.email='ci@example.invalid' commit -m '固定生成Core的公开扩展样本'

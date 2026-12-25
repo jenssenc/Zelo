@@ -1,7 +1,7 @@
 import { useRentalGovernanceContext } from "./page-context";
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Space, Tag, Typography } from "antd";
+import { Space, Tag, Typography } from "@rental-os/platform-admin/ui";
 import { ActionButton, App, FormSection, Modal } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";

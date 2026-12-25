@@ -7,11 +7,11 @@ import { AI_CONVERSATION_DRAFT_VERSION, AI_TASK_OBSERVATION_DRAFT_SCHEMAS, valid
   type AiTaskSnapshotDraft, type AiStepStatusDraft } from '@rental-os/shared';
 import { validateAiLeafSchemaValue } from '@rental-os/platform-contracts/ai-gateway';
 import { ActionButton, Alert, Button } from '@rental-os/platform-admin/ui';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { validateTaskCenterSnapshotProgress } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { validateTaskCenterSnapshotProgress } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import { useRentalAssistant } from '../host';
 import { conversationReadAccessDenied } from './conversation-read-errors';
 import { reviewDraftSignal } from './review-draft-lifetime';

@@ -13,7 +13,7 @@ import type {
   CustomerMembershipReviewStatus,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Space } from "antd";
+import { Space } from "@rental-os/platform-admin/ui";
 import {
   ActionButton,
   DataTableRowActions,

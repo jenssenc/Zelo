@@ -1,4 +1,5 @@
-import { Tag } from "antd";
+import { ContentAction } from "@rental-os/platform-admin/ui";
+import { Tag } from "@rental-os/platform-admin/ui";
 import { Button, Tooltip } from "@rental-os/platform-admin/ui";
 import { LeftOutlined, RightOutlined } from "@rental-os/platform-admin/ui";
 import { Clock3, SquarePen } from "lucide-react";
@@ -143,7 +144,7 @@ export function CalendarMonthGrid({
                   : `${t(sourceLabels[day.source])} · ${t("点击查看详情")}`
               }
             >
-              <button type="button" className={styles.day} onClick={() => onDayClick(day)} aria-label={`${day.date} · ${t(dayTypeLabels[day.dayType] ?? day.dayType)} · ${t(businessStatusLabels[status] ?? status)} · ${t(sourceLabels[day.source])} · ${day.name}`}>
+              <ContentAction surface="calendar" onClick={() => onDayClick(day)} aria-label={`${day.date} · ${t(dayTypeLabels[day.dayType] ?? day.dayType)} · ${t(businessStatusLabels[status] ?? status)} · ${t(sourceLabels[day.source])} · ${day.name}`}>
                 <span className={styles.dayHeading}>
                   <strong className={styles.dayNumber}>{cell.dayNumber}</strong>
                   <span className={styles.markers}>
@@ -169,13 +170,13 @@ export function CalendarMonthGrid({
                     ? day.hours.windows.map((w) => `${w.start}-${w.end}`).join("、")
                     : `×${day.pricingMultiplier}`}
                 </span>
-              </button>
+              </ContentAction>
             </Tooltip>
           ) : (
-            <div key={cell.date} className={`${styles.day} ${styles.unavailable}`}>
+            <ContentAction surface="calendar" key={cell.date} disabled>
               <strong className={styles.dayNumber}>{cell.dayNumber}</strong>
               <span className={styles.dayType}>{t("无数据")}</span>
-            </div>
+            </ContentAction>
           );
           return body;
         })}

@@ -9,9 +9,9 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, va
   type AiConversationTurnObservationDraft, type AiTaskBusinessObservationDraft, type AiTaskSnapshotDraft,
   type AiTaskBudgetUsageSummaryDraft } from '@rental-os/shared';
 import { ActionButton, Alert, Select } from '@rental-os/platform-admin/ui';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { TaskActionResults, originalBusinessObservation, taskHumanSteps, taskHumanStepKey,
   taskHumanStepQuery, type TaskHumanStep } from './TaskHumanApproval';
 import { useRentalAssistant } from '../host';
@@ -21,7 +21,7 @@ import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from '@ren
 import { AgentGoalVerificationSummary } from '@rental-os/platform-admin/core';
 import type { ActivityReceiptStep } from './ConversationTaskActivity';
 import { ConversationSavedQuote } from './ConversationSavedQuote';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
 import type { OrderTaskReturn } from './RegisteredOrderActions';
 import type { QuoteWorkbenchDestination } from './quote-workbench-return';
 

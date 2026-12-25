@@ -6,10 +6,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { AiBusinessOutboxObservationDraft } from '@rental-os/shared';
 import { validateAiBusinessOutboxObservationDraft } from '@rental-os/shared';
 import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 export function BusinessOutboxObservation({ identity, current, onAccessDenied }: {
   identity: string; current(): boolean; onAccessDenied(): void;

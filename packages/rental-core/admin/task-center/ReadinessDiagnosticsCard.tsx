@@ -14,13 +14,13 @@ import { type OpeningTaskMaterial } from "./api/aiOpeningDiagnostics";
 import { ActionButton, Alert, Button } from '@rental-os/platform-admin/ui';
 import { toOpeningReadinessDiagnostics, toReadinessDiagnostics, readinessCalendarSource,
   type ReadinessDiagnosticRow, type ReadinessDiagnosticsDisplay } from './readiness-diagnostics';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import { OpeningIntegrationStatus } from './OpeningIntegrationStatus';
-import { commandHash } from '@rental-os/rental-legacy-ai-admin/source/platform-model-settings/budget-settings-session';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { commandHash } from '@rental-os/rental-legacy-ai-admin/budget-session';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 export type ReadinessDiagnosticsOriginalProps = { conversationId: string; turn: AiConversationTurnObservationDraft; current(): boolean; onUnavailable?(): void };
 export type ReadinessDiagnosticsCardProps = { data?: unknown } | ReadinessDiagnosticsOriginalProps;

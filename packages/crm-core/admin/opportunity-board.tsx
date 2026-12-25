@@ -34,7 +34,7 @@ function BoardCard({ row, canMove, open }: { row: BoardRow; canMove: boolean; op
     {expectedCloseDate && <small>预计成交 {expectedCloseDate}</small>}
     {expectedAmount && <small>{expectedAmount.value} {expectedAmount.currency}{probability && ` · ${probability.value}%`}</small>}
     {!expectedAmount && probability && <small>预计概率 {probability.value}%</small>}
-    {canMove && <Button ref={setActivatorNodeRef} className="crm-sales-drag" {...attributes} {...listeners}
+    {canMove && <Button ref={setActivatorNodeRef} presentation="drag" {...attributes} {...listeners}
       aria-label={`拖动 ${title} 调整阶段`}>拖动</Button>}
   </article>;
 }

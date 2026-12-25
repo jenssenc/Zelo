@@ -13,14 +13,14 @@ import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 
 
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 import { createOrderHumanHandoffSession } from './order-human-handoff-session';
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
 import { orderStatusLabels } from "../../orders/rentalOrderColumns";
 import { RegisteredOrderActions } from './RegisteredOrderActions';
 import { conversationReadAccessDenied } from './conversation-read-errors';
-import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import styles from "@rental-os/rental-legacy-ai-admin/workbench.module.css";
 export function OrderHumanHandoff({ query, identity, current, verify, validate, onAccessDenied, onUnavailable, onObserved, readOnly = false }: {
   query: AiTaskOrderHandoffQuery; identity: string; current(): boolean;
   verify?(signal: AbortSignal): Promise<void>; validate?(value: AiTaskOrderHandoffResponse): void; onAccessDenied?(): void;

@@ -3,7 +3,7 @@ import { useOrderEditor } from "./useOrderEditor";
 import { FileSearchOutlined, UploadOutlined } from "@rental-os/platform-admin/ui";
 import type { CreateRentalCarrierShipmentEventRequest, RentalCarrierShipmentEvent, RentalOrder } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Descriptions, Space, Timeline } from "antd";
+import { Card, Descriptions, Space, Timeline } from "@rental-os/platform-admin/ui";
 import { App, DataTableStatus } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
 import { Alert, DatePicker, Upload } from "@rental-os/platform-admin/ui";

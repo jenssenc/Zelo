@@ -1,5 +1,5 @@
 /** 经营批次以原凭证接收为入口；拆并先读全部父批次，原键持久化后仅核原结果。 */
-import { InputNumber } from "antd";
+import { InputNumber } from "@rental-os/platform-admin/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";

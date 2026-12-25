@@ -10,7 +10,7 @@ import {
   type RentalQuoteSnapshotV1,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Card, Col, Descriptions, Divider, InputNumber, Row, Space, Typography } from "antd";
+import { Card, Col, Descriptions, Divider, InputNumber, Row, Space, Typography } from "@rental-os/platform-admin/ui";
 import { App, DataTableStatus, Radio, Result } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
@@ -436,7 +436,7 @@ function RentalOrderCreateContent() {
               </Form.Item>
               <Form.List name="lines">
                 {(fields, { add, remove }) => <Space orientation="vertical" size={12} style={{ width: "100%" }}>
-                  {fields.map((field, index) => <Card key={field.key} size="small" styles={{ body: { paddingBottom: 0 } }}>
+                  {fields.map((field, index) => <Card key={field.key} size="small">
                     <Row gutter={12} align="middle">
                       <Col xs={24} md={10}>
                         <Form.Item name={[field.name, "pricingGroupId"]} label={`${itemGroupLabel} ${index + 1}`} rules={[{ required: true }]}>
@@ -498,7 +498,8 @@ function RentalOrderCreateContent() {
                   {(services.data ?? []).filter((item) => item.status === "enabled").map((service) => {
                     const selected = selectedServices.find((item) => item.serviceId === service.id);
                     return <Col xs={24} md={12} key={service.id}>
-                      <Card size="small" styles={{ body: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 } }}>
+                      <Card size="small">
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                         <Checkbox checked={Boolean(selected)} onChange={(event) => updateService(service.id, event.target.checked)}>
                           <Space orientation="vertical" size={0}>
                             <Typography.Text strong>{service.name}</Typography.Text>
@@ -513,6 +514,7 @@ function RentalOrderCreateContent() {
                           onChange={(value) => updateServiceQuantity(service.id, value)}
                           style={{ width: "var(--rental-control-width-compact)" }}
                         />
+                        </div>
                       </Card>
                     </Col>;
                   })}

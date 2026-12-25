@@ -6,7 +6,7 @@ import type {
   SaveRentalFulfillmentOperatorRequest,
 } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, InputNumber, Row, Space } from "antd";
+import { Col, InputNumber, Row, Space } from "@rental-os/platform-admin/ui";
 import {
   ActionButton,
   Alert,

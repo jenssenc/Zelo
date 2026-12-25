@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { AI_TASK_STORED_RECEIPT } from '@rental-os/shared';
 import { useCorePageHost, useOriginalTaskReadExpiry, useOriginalTaskReadRecorder } from '@rental-os/platform-admin/core';
 import { ActionButton, Alert, Button } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { readRentalTaskAttentionApproval, readRentalTaskAttentionTaskUntil } from '../assistant/agent-task-attention';
 import { TaskHumanApproval } from '../assistant/ai-native/TaskHumanApproval';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';

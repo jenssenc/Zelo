@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import { Building2, Clock3 } from "lucide-react";
 import { HoverCard, HoverCardProfile } from "@rental-os/platform-admin/native-ui";
-import { Button } from "@rental-os/platform-admin/native-ui";
+import { Button } from "@rental-os/platform-admin/ui";
 import { avatarClasses as avatarStyles } from "@rental-os/platform-admin/native-ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import styles from "./CustomerPreview.module.css";
@@ -89,15 +89,15 @@ export function CustomerPreview({ children, presentation = "inline", secondary, 
       }
     >
       <Button
-        type="button"
-        variant={presentation === "list" ? "ghost" : "secondary"}
-        size="sm"
-        className={`${styles.trigger} ${presentation === "list" ? styles.listTrigger : ""}`}
+        type={presentation === "list" ? "text" : "default"}
+        size="small"
+        presentation={presentation === "list" ? "identityList" : "identity"}
         data-copilot-reference=""
         aria-label={`${t("预览客户资料")} ${facts.name}`}
       >
         <span
-          className={`${avatarStyles.avatar} ${avatarStyles.sm} ${styles.avatar}`}
+          data-identity-avatar=""
+          className={`${avatarStyles.avatar} ${avatarStyles.sm}`}
           aria-hidden="true"
         >
           <CustomerAvatar

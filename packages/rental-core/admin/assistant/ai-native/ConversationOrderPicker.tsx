@@ -2,8 +2,8 @@
  * selected order ID fills the scene input for the original admission check. */
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActionButton, Input, Select } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
 import { createRentalOrderApi } from '../../orders/client';
 import { rentalOrderSessionIdentity } from '../../orders/page-context';
 import { useRentalAssistant, type RentalAssistantSession } from '../host';

@@ -6,11 +6,11 @@ import { useRentalTaskCenter } from "./runtime";
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { AiTaskOpeningProposalListDraft, AiTaskOpeningProposalMaterialDraft, AiTaskOpeningProposalSectionDraft } from '@rental-os/shared';
 import { ActionButton, Alert, ConfirmAction, Input, Select } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { createTaskOpeningProposalSession } from './task-opening-proposal-session';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 type Candidate = AiTaskOpeningProposalListDraft['candidates'][number];
 const titles = { workspace_profile: '空间资料', item_groups: '商品组', pricing_groups_rates: '计价组与费率', fulfillment_network: '履约网络' };

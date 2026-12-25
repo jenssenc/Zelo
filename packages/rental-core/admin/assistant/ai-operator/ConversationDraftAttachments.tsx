@@ -4,8 +4,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AI_TASK_ATTACHMENT_LIMIT, type AiConversationFileDownloadObservationDraft } from '@rental-os/platform-contracts/ai-original-result';
 import { ActionButton, Alert, Button, FileUpload } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
 import { canUploadDraftAttachment, draftAttachmentMaxBytes, draftAttachmentNeedsReconciliation,
   type DraftAttachment, type DraftAttachmentAction } from '../ai-native/conversation-draft-attachments';
 import { useOperator } from './OperatorContext';

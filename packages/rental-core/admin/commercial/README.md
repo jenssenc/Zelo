@@ -75,7 +75,7 @@
 
 定价组、优惠、服务和优惠券卡片保留原只读预览、关闭后操作与样式。头像缓存键绑定当前范围、型号和图片，渲染首帧复验对象 URL 对应的身份及 Blob，替换和卸载时释放 URL。[商业卡片](<commercialCards.tsx>) · [优惠券卡片](<couponCards.tsx>) · [头像与卡片呈现](<commercialCardParts.tsx>)
 
-演示优惠由 DISCOUNT_PLAN_DEMO 控制，默认关闭；保留的演示材料不参与生产配置。Spotlight 编译预览的插槽、原样式和来源许可随同迁入。[演示页面](<DiscountPlanShowcase.tsx>) · [原演示数据](<discountPlanDemo.ts>) · [来源与许可](<archive/spotlight-grid/SOURCE.md>)
+演示优惠由 DISCOUNT_PLAN_DEMO 控制，默认关闭；保留的演示材料不参与生产配置。Spotlight 编译预览的插槽、原样式和来源许可随同迁入。[演示页面](<DiscountPlanShowcase.tsx>) · [原演示数据](<discountPlanDemo.ts>) · [来源与许可](<../../../platform-admin/src/components/presentations/spotlight/spotlight-grid/SOURCE.md>)
 
 ## 公共整合要求
 

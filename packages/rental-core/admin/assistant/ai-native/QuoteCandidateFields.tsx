@@ -11,9 +11,9 @@ import { RENTAL_AGENT_TASK_SOURCE_ID } from "../agent-task-source";
 
 
 import { Input, Select, Button, Alert, Table, ActionButton } from "@rental-os/platform-admin/ui";
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import styles from "@rental-os/rental-legacy-ai-admin/workbench.module.css";
 import { quoteNeedsOriginalOrderForm, type QuoteConditionDraft, type QuoteItemListEdit } from './quote-condition-draft';
 
 // Only existing scalar controls can be focused from a retained edit. Old item

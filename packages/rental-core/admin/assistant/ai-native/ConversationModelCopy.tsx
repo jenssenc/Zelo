@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { AiTaskModelObservationDraft } from '@rental-os/shared';
 import { ActionButton } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { useRentalAssistant } from '../host';
 
 export function ConversationModelCopy({ identity, result, current, read, onUnavailable }: {

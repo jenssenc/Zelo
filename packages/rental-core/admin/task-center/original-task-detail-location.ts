@@ -4,7 +4,7 @@ import { AI_TASK_BUSINESS_LOCATORS, isAiTaskProfileReceiptReference, type AiTask
   type AiTaskBusinessObservationDraft } from '@rental-os/shared';
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from '@rental-os/rental-core';
 import type { PlatformAgentTaskSource } from '@rental-os/platform-admin/application';
-import type { TaskCenterModelResultReference } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import type { TaskCenterModelResultReference } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 
 export type OriginalTaskReceiptReference = Readonly<{ runId: string; stepId: string } & (
   { orderId: string; resultRevision?: never } | { orderId?: never; resultRevision?: number }

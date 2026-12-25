@@ -7,10 +7,10 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, va
 import { isAiConversationFileDownloadObservation, isAiConversationOriginalFilesObservation,
   type AiConversationOriginalFilesObservationDraft, type AiConversationFileDownloadObservationDraft } from '@rental-os/platform-contracts/ai-original-result';
 import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { useRentalAssistant } from '../host';
 import { conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
 

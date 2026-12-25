@@ -9,8 +9,8 @@ import { ConversationTaskCreationSession } from './conversation-task-creation-se
 import { ConversationOrderExecution } from './ConversationOrderExecution';
 import { ConversationOpeningExecution } from './ConversationOpeningExecution';
 import { ConversationQuoteExecution } from './ConversationQuoteExecution';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
 
 export function ConversationTaskCreation({ identity, conversationId, turn, current, onChanged }: {
   identity: string; conversationId: string; turn: AiConversationTurnObservationDraft; current: () => boolean; onChanged: () => void;

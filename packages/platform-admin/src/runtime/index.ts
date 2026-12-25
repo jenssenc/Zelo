@@ -55,3 +55,5 @@ export { isTransientRefreshError } from "./query-errors";
 export { createAdminHttpClient, createClientHttpClient } from "./browser-http";
 export type { BrowserSessionPort, BrowserSessionCredentials } from "./browser-http";
 export { createBrowserAdminSession } from "./browser-session";
+
+export { createAdminCredentialStorage, createPublicBootstrapReader, returnToAdminLogin } from "./browser-http";

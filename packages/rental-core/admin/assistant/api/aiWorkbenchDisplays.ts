@@ -6,7 +6,7 @@ import { AI_CONVERSATION_HTTP_DRAFT, type ApiResult, type AiWorkbenchDisplayBind
   type AiWorkbenchDisplaySourceReadDraft, type AiWorkbenchFieldMaterialDraft, type AiWorkbenchHostDraft,
   type AiApprovalApplicationReferenceDraft } from '@rental-os/shared';
 import { inspectWorkbenchDisplay, displayLease, displaySame, type WorkbenchDisplayPort,
-  type WorkbenchDisplayExpectation, type WorkbenchDisplayLease, type WorkbenchDisplayMaterial } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+  type WorkbenchDisplayExpectation, type WorkbenchDisplayLease, type WorkbenchDisplayMaterial } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import type { RentalAssistantTransport } from "../transport";
 
 export function createAiWorkbenchDisplaysApi(transport: RentalAssistantTransport) {

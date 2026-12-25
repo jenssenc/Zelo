@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Space, Typography } from "antd";
+import { Space, Typography } from "@rental-os/platform-admin/ui";
 import { Alert, Button, ConfirmAction, Input, Select } from "@rental-os/platform-admin/ui";
 import type { RentalCompatibilityEntityRef, RentalCompatibilityRelation } from "@rental-os/rental-core";
 import type { CategoryPreparationOperation, CategoryPreparationPreview } from "./category-preparation-client";

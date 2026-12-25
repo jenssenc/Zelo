@@ -5,9 +5,9 @@ import { useRentalTaskCenter } from "./runtime";
 import { useEffect, useRef, useState } from 'react';
 import { entrySceneAvailabilityLabel, type AiEntrySceneCatalogResponse } from '@rental-os/shared';
 import { ActionButton, Alert } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 type View = { binding: string; page: AiEntrySceneCatalogResponse | null; busy: boolean; error: 'failed' | 'expired' | null; index: number };
 

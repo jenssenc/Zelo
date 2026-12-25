@@ -11,9 +11,9 @@ import { createNotificationChangeSession, notificationChangeStore, notificationO
 import { originalReconfirmationStore } from './original-reconfirmation-journal';
 import { createOriginalReconfirmationSession } from './original-reconfirmation-session';
 import { notificationReconfirmationPort } from './notification-reconfirmation';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 const english: Record<string, string> = {
   '通知设置审核': 'Notification settings review',

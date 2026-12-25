@@ -15,13 +15,13 @@ import type { ConfirmedQuoteSource, QuoteAnswerReference } from './conversation-
 import { TaskOrderMaterialDetails } from './TaskHumanApproval';
 import { QuoteReprepare } from './QuoteReprepare';
 import { OriginalOrderReceiptLink } from './OriginalOrderReceiptLink';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
 import { conversationReadAccessDenied } from './conversation-read-errors';
 import { useOriginalExecutionConfirmation, useOriginalMaterialConfirmation } from './useOriginalExecutionConfirmation';
 import { reviewDraftSignal, withdrawReviewDrafts } from './review-draft-lifetime';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import type { QuoteWorkbenchDestination, RememberQuoteGuiDeparture } from './quote-workbench-return';
 
 const delegationDrafts = new WeakMap<AbortSignal, { owner: string; value: string }>();

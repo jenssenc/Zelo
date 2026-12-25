@@ -8,7 +8,7 @@ import { useNavigate } from "../host";
 import { ActionButton, Button, Input, Select, Tabs } from "@rental-os/platform-admin/ui";
 import type { AgentTaskPlanProps } from '@rental-os/platform-admin/core';
 import type { AiTaskHumanReviewDraft } from '@rental-os/shared';
-import { ContentTransition } from "@rental-os/platform-admin/source/components/workspace/ContentTransition";
+import { ContentTransition } from "@rental-os/platform-admin/shell";
 import { ConversationOrderPicker } from '../ai-native/ConversationOrderPicker';
 import { ConversationResult, type ConversationResultHandle, type ConversationResultNavigation, type ConversationReviewNavigation } from '../ai-native/ConversationResult';
 import { ConversationResultHistory } from '../ai-native/ConversationResultHistory';
@@ -32,15 +32,15 @@ import { rememberQuoteWorkbenchReturn, type QuoteWorkbenchAnchor, type QuoteWork
   type QuoteWorkbenchReturn } from '../ai-native/quote-workbench-return';
 import { ConversationTaskRecovery, type ConversationRecoveryResultNavigation } from '../ai-native/ConversationTaskRecovery';
 import { ConversationTaskPlan, conversationPlanApprovalTarget, conversationPlanResultTarget } from '../ai-native/ConversationTaskPlan';
-import { TaskCancellation } from "@rental-os/rental-legacy-ai-admin/source/ai-native/TaskCancellation";
+import { TaskCancellation } from "@rental-os/rental-legacy-ai-admin/task-cancellation";
 import { TaskUsageObservation } from '../../task-center/TaskUsageObservation';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 import { ConversationAdmissionSession } from '../ai-native/conversation-admission-session';
-import { AgentRun } from './archive/agent-run/AgentRun';
+import { AgentRun } from '@rental-os/platform-admin/agent-presentations';
 import { nativeAgentRun, nativeClosedTurn, nativeResultModel, nativeResultText, type NativeFrame } from './native-session';
 import { TaskModelSummary } from './TaskModelSummary';
 import { useOperator } from './OperatorContext';
-import { taskCenterSnapshotKey, taskCenterSnapshotTerminal } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { taskCenterSnapshotKey, taskCenterSnapshotTerminal } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 
 type WorkspaceView = 'results' | 'plan' | 'reviews' | 'activity';
 type WorkspaceStage = { key: string; view: WorkspaceView; notice: [string, string]; action: [string, string];
@@ -252,7 +252,13 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
   // authority. In-flight unknown operations remain owned by original journals.
   const ownsPane = () => lifetime.mounted && live.current.binding === binding && live.current.activeId === operator.activeId && operator.current();
   const retained = () => ownsPane() && !!live.current.frame;
-  const current = () => retained() && live.current.visible && !live.current.frame?.taskRead;
+  // 编辑器保留草稿，但面板隐藏后旧的操作回调永久失效，重新显示须重新获取。
+  const presentation = useMemo(() => ({ active: false }), [binding, visible]);
+  useLayoutEffect(() => {
+    presentation.active = visible;
+    return () => { presentation.active = false; };
+  }, [presentation, visible]);
+  const current = () => presentation.active && retained() && live.current.visible && !live.current.frame?.taskRead;
   const visiblePane = (section: WorkspaceView) => current() && live.current.visible && (!tabbed || live.current.view === section);
   const status = !frame?.taskRead && frame?.turn?.task?.taskId === frame?.snapshot?.taskId
     && frame?.turn?.capabilityCode === frame?.snapshot?.sceneCode && frame?.turn?.capabilityVersion === frame?.snapshot?.sceneVersion
@@ -964,7 +970,7 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
             identity={operator.identity} conversationId={frame.conversationId} turn={frame.turn} snapshot={frame.snapshot}
              readOnly={frame.historical || halted || controlBlocked} current={() => visiblePane('activity')} onAccessDenied={deny} onAdmissionChanged={admissionChanged}
              resultNavigation={tabbed ? recoveryNavigation : undefined} /></div>}
-          {!frame.taskRead && <NativeRoundClosure key={binding} frame={frame} showRecovery={visible && shown('activity')}
+          {visible && !frame.taskRead && <NativeRoundClosure key={binding} frame={frame} showRecovery={visible && shown('activity')}
             current={() => visiblePane('activity')} onAccessDenied={deny} onPrepared={() => chooseView('results')} />}
           {tabbed && visible && shown('activity') && !frame.taskRead && frame.turn?.task && <TaskUsageObservation key={frame.turn.task.taskId}
             taskId={frame.turn.task.taskId} current={() => visiblePane('activity')} onAccessDenied={deny} />}

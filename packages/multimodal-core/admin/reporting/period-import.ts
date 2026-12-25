@@ -1,5 +1,5 @@
 /** 期间明细仅预检并填入原草稿；CSV沿底座正式导出解析，不建导入任务或绕过原保存/确认。 */
-import { parseCsv } from "@rental-os/platform-admin/source/components/ui/data-table/listTransfer";
+import { parseCsv } from "@rental-os/platform-admin/ui";
 import { PeriodItem, type PeriodData } from "../../src/reporting/contracts";
 type Item = PeriodData["items"][number];
 type Labels = Record<Item["category"], string>;

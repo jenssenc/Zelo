@@ -6,12 +6,12 @@ import { AI_CONVERSATION_DRAFT_VERSION, AI_TASK_DRAFT_VERSION, validateAiConvers
   type AiConversationTurnObservationDraft, type AiTaskModelObservationDraft, type AiTaskSnapshotDraft } from '@rental-os/shared';
 import { isAiGatewayModelObservation } from '@rental-os/platform-contracts/ai-gateway';
 import { ActionButton, Alert, Button, Select } from '@rental-os/platform-admin/ui';
-import { ModelText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/ModelText';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { ModelText } from '@rental-os/rental-legacy-ai-admin/model-text';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 import { validateTaskRuntimeObservation } from '../../task-center/TaskUsageObservation';
 import { TaskModelSummary } from '../ai-operator/TaskModelSummary';
 import { useRentalAssistant } from '../host';

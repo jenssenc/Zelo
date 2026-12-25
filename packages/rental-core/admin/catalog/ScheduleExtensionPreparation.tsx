@@ -1,6 +1,6 @@
 /** 拖动和键盘共用时间建议表单；仅定位原订单，库存冲突、费用及补款仍由原续租办理。 */
 import { Alert, Button, Form, Modal, RecordFacts, SaveButton } from "@rental-os/platform-admin/ui";
-import { InputNumber } from "antd";
+import { InputNumber } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { useOrderEditor } from "../orders/useOrderEditor";
 import { extendedOrderEndAt } from "../orders/orderExtensionPreparation";

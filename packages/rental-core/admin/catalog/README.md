@@ -32,7 +32,7 @@
 
 导出字段、只新增导入、已存在编码检查、批量状态及修订预检沿原逻辑。批量保存前重新读取资料和当前管理权限，原重复冲突由同一错误判断处理。[列表能力](<listCapabilities.ts>) · [旧列表能力入口](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/admin/src/features/listCapabilities.ts>)
 
-型号、资产和数量库存卡片保留原浏览、只读预览、关闭后命令与图片切换。按钮消费公共原生 UIArc 出口，样式与固定图片来源保留同一字节版本及许可说明。[型号卡片](<catalogCards.tsx>) · [资产与库存卡片](<assetCards.tsx>) · [图片来源](<archive/product-listing/SOURCE.md>)
+型号、资产和数量库存卡片保留原浏览、只读预览、关闭后命令与图片切换。按钮消费公共原生 UIArc 出口，样式与固定图片来源保留同一字节版本及许可说明。[型号卡片](<catalogCards.tsx>) · [资产与库存卡片](<assetCards.tsx>) · [图片来源](<../../../platform-admin/src/components/presentations/product/product-listing/SOURCE.md>)
 
 原媒体及来源入口供既有导读沿原路径读取。导读转向本模块后可移除这两处薄转接。[原媒体入口](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/admin/src/features/catalog/CatalogCardMedia.tsx>) · [原来源入口](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/admin/src/features/catalog/archive/product-listing/SOURCE.md>)
 

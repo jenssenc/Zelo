@@ -1,4 +1,5 @@
 /** Rental 原库存资源时间轴。读取与回调复验当前范围和来源权限，UIArc 承载筛选、详情和导航；不在图上直接写订单日期。 */
+import { ContentAction, TimelineGrid } from "@rental-os/platform-admin/ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import dayjs from "dayjs";
@@ -98,7 +99,7 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
     const conflict = asset.overlaps.length > 0;
     const scheduled = asset.entries.some(entry => entry.kind === "reservation" || entry.kind === "rental");
     const Icon = conflict ? AlertTriangle : scheduled ? CalendarCheck : Package;
-    return <button type="button" className={styles.mobileRow} onClick={() => setSelection({ snapshot: data, asset })}>
+    return <ContentAction surface="summary" onClick={() => setSelection({ snapshot: data, asset })}>
       <span className="uxd-symbol" data-tone={conflict ? "warning" : scheduled ? "success" : "neutral"} aria-hidden><Icon size={18} /></span>
       <span className={styles.mobileFacts}>
         <strong>{asset.assetNo} · {asset.itemGroupName}</strong>
@@ -111,7 +112,7 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
       {conflict ? <DataTableStatus variant="soft" tone="warning">{t("冲突")}</DataTableStatus>
         : scheduled && asset.status === "available" ? <DataTableStatus variant="soft" tone="success">{t("已排")}</DataTableStatus>
         : assetStatus(asset.status)}
-    </button>;
+    </ContentAction>;
   };
   const canOpen = (location: CorePageLocation) => {
     if (!canRead()) return false;
@@ -227,7 +228,7 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
           </div>}
           <ContentTransition value={view}>
             {view === "gantt" ? <div className={styles.scroll} data-schedule-scroll role="region" aria-label={t("资产排班时间轴")} tabIndex={0}>
-              <table className={styles.timeline} style={{ minWidth: `calc(var(--asset-column) + ${Math.max(720, range.ticks.length * 52)}px)` }}>
+              <TimelineGrid className={styles.timeline} minWidth={`calc(var(--asset-column) + ${Math.max(720, range.ticks.length * 52)}px)`}>
                 <thead><tr><th scope="col">{t("车辆或资产编号")}</th><th scope="col"><div className={styles.axis}>
                   {range.ticks.map(tick => <span className={styles.tick} key={tick} style={{ left: position(tick) }}>
                     {new Intl.DateTimeFormat(locale, { timeZone, ...(zoom === "day" ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" as const } : { month: "2-digit", day: "2-digit" }) }).format(new Date(tick))}
@@ -245,12 +246,13 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
                         style={{ left: position(period.startAt), right: `calc(100% - ${position(period.endAt)})` }} />)}
                       {nowPercent !== undefined && <div className={styles.nowLine} style={{ left: `${nowPercent}%` }} aria-hidden />}
                       <div className={styles.track} data-schedule-track style={{ minHeight: `${Math.max(1, ...bars.map(row => row.lane + 1)) * 40 + 16}px` }}>
-                      {bars.length ? bars.map(({ entry, lane, left, width }) => <span key={`${data.observedAt}:${entry.id}`}><button type="button" className={styles.bar}
-                        data-kind={entry.kind} data-open={!entry.endAt} style={{ left: `${left}%`, width: `${width}%`, top: `${lane * 40 + 8}px` }}
+                      {bars.length ? bars.map(({ entry, lane, left, width }) => <span key={`${data.observedAt}:${entry.id}`}><ContentAction surface="plot"
+                        tone={entry.kind === "rental" || entry.kind === "reservation" ? "success" : entry.kind === "preparation" ? "pending"
+                          : entry.kind === "turnaround" ? "warning" : entry.kind === "transfer" ? "info" : "muted"} data-open={!entry.endAt} style={{ left: `${left}%`, width: `${width}%`, top: `${lane * 40 + 8}px` }}
                         aria-label={`${asset.assetNo} · ${label(entry)} · ${format(entry.startAt)} — ${format(entry.endAt)}`}
                         title={`${label(entry)} · ${format(entry.startAt)} — ${format(entry.endAt)}`} onClick={() => setSelection({ snapshot: data, asset, entry })}>
                         {label(entry)}{!entry.endAt ? ` · ${t("结束未定")}` : ""}
-                      </button>{canPrepare(entry) && entry.endAt === entry.order?.effectiveEndAt
+                      </ContentAction>{canPrepare(entry) && entry.endAt === entry.order?.effectiveEndAt
                         && Date.parse(entry.endAt) > Date.parse(data.startAt) && Date.parse(entry.endAt) < Date.parse(data.endAt) && <ScheduleExtensionHandle
                           originalEndAt={entry.endAt} startAt={data.startAt} endAt={data.endAt} lane={lane}
                           label={t("延长订单 {orderNo}：拖动末端或打开时间表单", { orderNo: entry.sourceNo ?? entry.sourceId! })}
@@ -258,7 +260,7 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
                           canPrepare={() => canPrepare(entry, data)} onPrepare={value => prepareExtension(entry, asset, value)} />}</span>) : <span className={styles.noEvents}>{t("区间内无已登记条带")}</span>}
                     </div></td></tr>;
                 })}</tbody>
-              </table>
+              </TimelineGrid>
               {!data.rows.length && <Empty description={t("没有匹配的资产")} />}
             </div> : <Table<RentalAssetScheduleRow> rowKey="id" dataSource={data.rows} pagination={false} scroll={{ x: "max-content" }}
               toolbarAction={toggle} fixedColumns={compact} compactRow={compact ? compactRow : undefined} columns={[

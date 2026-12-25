@@ -244,12 +244,12 @@ function Contacts({ customerId, tenantId, userId }: { customerId: string; tenant
           { title: text("关系状态", "Status"), key: "status", render: (_, row) => <DataTableStatus variant="soft" tone={row.endedAt ? "neutral" : "success"}>{row.endedAt ? text("已结束", "Ended") : text("有效", "Active")}</DataTableStatus> },
           { title: text("操作", "Actions"), key: "actions", render: (_, row) => <span className="crm-uxd-row-actions">
             {!customer.error && host.canAccess(CRM_CORE_ID, contactPointPermissions(true)) &&
-              <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => host.navigate(resolveCorePageLocation(host.pages, {
+              <Button type="link" size="small" onClick={() => host.navigate(resolveCorePageLocation(host.pages, {
                 coreId: CRM_CORE_ID, pageId: "contact-contact-points", params: { customerId, contactId: row.id }
               }))}>{text("联系方式与偏好", "Contact points and preferences")}</Button>}
             {!row.endedAt && !editing && !customer.data?.archived
               && !customer.error && !journal.pending && !journal.blocked && host.canAccess(CRM_CORE_ID, writePermission("update"))
-              && <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => open(row)}>{text("编辑", "Edit")}</Button>}
+              && <Button type="link" size="small" onClick={() => open(row)}>{text("编辑", "Edit")}</Button>}
           </span> }
         ]} />
     </CorePage>

@@ -7,8 +7,8 @@ import { AI_TASK_PROFILE_RECEIPT, type AiTaskProfileReceiptDraft, type AiTaskPro
   type AiTaskProfileReceiptReferenceDraft } from '@rental-os/shared/ai-admin';
 import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { ActionButton, Alert, Button } from '@rental-os/platform-admin/ui';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../assistant/agent-task-source';
 import { useNavigate, useRentalAssistantContext, useRentalAssistant } from '../assistant/host';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';

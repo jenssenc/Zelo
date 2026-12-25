@@ -2,8 +2,8 @@
  * permissions. No model, task creation, configuration save or publish port. */
 import { aiTaskReadPolicyQuery, aiOpeningTaskMaterialResponse, AI_SCENE_REQUEST_DRAFT_VERSION, AI_SCENE_REQUEST_HTTP_DRAFT } from '@rental-os/shared';
 import type { AiTaskReadPolicyQuery, AiSceneRequestReadDraft, AiSceneTaskMaterialResponseDraft, ApiResult } from '@rental-os/shared';
-import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
-import { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/task-center-reader";
+import { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 
 export type OpeningTaskMaterial = Extract<AiSceneTaskMaterialResponseDraft, { original: { sceneCode: 'opening_diagnosis' } }>;
 import type { RentalBrowserAdminSession } from "../../browser";

@@ -7,7 +7,7 @@ import { WorkspacePageActions } from "@rental-os/platform-admin/shell";
 import { DeleteOutlined, PlusOutlined } from "@rental-os/platform-admin/ui";
 import { DEFAULT_RENTAL_PAYMENT_METHODS, RENTAL_CURRENCY_CODES, RENTAL_CURRENCY_META, RENTAL_PAYMENT_METHOD_CODES, RENTAL_PRICING_UNIT_LABELS } from "@rental-os/rental-core";
 import type { RentalCategoryDefinition, TenantRentalBusinessSettings } from "@rental-os/rental-core";
-import { Col, InputNumber, Row, Space, Tag, Typography } from "antd";
+import { Col, InputNumber, Row, Space, Tag, Typography } from "@rental-os/platform-admin/ui";
 import { App, Form, FormSection } from "@rental-os/platform-admin/ui";
 import { Alert } from "@rental-os/platform-admin/ui";
 import { Switch } from "@rental-os/platform-admin/ui";

@@ -1,9 +1,9 @@
 
 import { Button, Segmented } from "@rental-os/platform-admin/ui";
-import { AnimatedIcon } from "@rental-os/platform-admin/source/components/ui/AnimatedIcon";
-import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@rental-os/platform-admin/source/components/animate-sidebar/runtime/sidebar";
+import { AnimatedIcon } from "@rental-os/platform-admin/ui";
+import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@rental-os/platform-admin/shell";
 import { useOperator } from "./OperatorContext";
-import { Highlight, HighlightItem } from "@animate-ui/react/primitives/effects/highlight";
+import { Highlight, HighlightItem } from "@rental-os/platform-admin/native-ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 
 export function OperatorModeSwitch({ ai, onChange }: { ai: boolean; onChange: (ai: boolean) => void }) {

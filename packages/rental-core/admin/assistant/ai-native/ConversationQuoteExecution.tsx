@@ -13,8 +13,8 @@ import { ConversationQuoteConfirmation } from './ConversationQuoteConfirmation';
 import { ConversationQuoteSelection } from './ConversationQuoteSelection';
 import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
 import type { QuoteAnswerReference, ConfirmedQuoteSource } from './conversation-quote-confirmation-session';
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
 
 export function ConversationQuoteExecution({ identity, conversationId, turn, current, showResult = true, onAccessDenied }: {
   identity: string; conversationId: string; turn: AiConversationTurnObservationDraft; current: () => boolean; showResult?: boolean; onAccessDenied?: () => void;

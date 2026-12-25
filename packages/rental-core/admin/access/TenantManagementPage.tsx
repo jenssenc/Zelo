@@ -13,7 +13,7 @@ import { Alert, App, Button, DataTableText, Drawer, Form, FormSection, Input, Mo
 import { PlusOutlined } from "@rental-os/platform-admin/ui";
 import { useModalDismissal } from "@rental-os/platform-admin/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, Row, Tag, Typography } from "antd";
+import { Col, Row, Tag, Typography } from "@rental-os/platform-admin/ui";
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 type WorkspaceEditor = { type: "create" } | { type: "edit"; workspace: BusinessWorkspace } | undefined;

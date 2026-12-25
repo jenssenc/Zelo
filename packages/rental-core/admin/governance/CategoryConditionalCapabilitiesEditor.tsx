@@ -1,9 +1,9 @@
 import { useCategoryGovernance } from "./category-governance-ports";
 import { useQuery } from "@tanstack/react-query";
-import { Space } from "antd";
+import { Space } from "@rental-os/platform-admin/ui";
 import { Alert, Button, Collapse, ConfirmAction, Form, Select } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
-import { QueryState } from "@rental-os/platform-admin/source/components/QueryState";
+import { QueryState } from "@rental-os/platform-admin/shell";
 import type { CategoryDraftSection, RentalCategoryDefinition } from "@rental-os/shared";
 
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);

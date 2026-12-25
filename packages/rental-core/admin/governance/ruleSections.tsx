@@ -1,5 +1,5 @@
 import type { RentalCategoryDefinition, RentalRuleVersion, SaveRentalRuleVersionRequest } from "@rental-os/rental-core";
-import { Col, InputNumber, Row, Typography } from "antd";
+import { Col, InputNumber, Row, Typography } from "@rental-os/platform-admin/ui";
 import { Alert, Form as BaseForm, Input, Select, Switch } from "@rental-os/platform-admin/ui";
 import type { FormInstance, FormItemProps } from "antd";
 import type { ReactNode } from "react";

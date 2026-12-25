@@ -1,10 +1,10 @@
 /** Bounded original fault evidence under the parent Task read lifetime. This
  * component keeps no cache, reads no business events and offers no execution. */
 import { validateAiTaskFaultObservationDraft, type AiTaskFaultObservationDraft } from '@rental-os/shared';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
-import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/source/ai-native/formatters';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
+import { formatTimestamp } from '@rental-os/rental-legacy-ai-admin/formatters';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 const runLabels: Record<string, readonly [string, string]> = {
   queued: ['排队中', 'Queued'], running: ['运行中', 'Running'], waiting_input: ['等待补充信息', 'Waiting for input'],

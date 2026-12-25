@@ -6,10 +6,10 @@ import { useEffect, useRef, useState } from 'react';
 import { AI_CONVERSATION_DRAFT_VERSION, AI_SCENE_CODES, type AiConversationListResponseDraft, type AiSceneCode } from '@rental-os/shared';
 
 import { ActionButton, Alert, Select, Button } from "@rental-os/platform-admin/ui";
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
+import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import styles from "@rental-os/rental-legacy-ai-admin/workbench.module.css";
 import { ConversationDetail } from './ConversationDetail';
 import { ConversationLifecycle } from './ConversationLifecycle';
 import { ConversationOrderContext } from './ConversationAdmission';
@@ -106,8 +106,8 @@ function ConversationHistoryView({ current, enabled, identity, initialConversati
       <Select aria-label={t('对话状态')} value={status} disabled={busy}
         options={[{ value: 'active', label: t('活动对话') }, { value: 'archived', label: t('已归档对话') }]}
         onChange={value => { reset(); setStatus(value as 'active' | 'archived'); }} />
-      <ActionButton className={styles.toolbarEnd} label={t(page ? '重读对话首页' : '读取本人对话')} pendingLabel={t('读取中…')}
-        disabled={busy} onAction={() => read()} />
+      <div className={styles.toolbarEnd}><ActionButton label={t(page ? '重读对话首页' : '读取本人对话')} pendingLabel={t('读取中…')}
+        disabled={busy} onAction={() => read()} /></div>
     </div>
     <ConversationLifecycle identity={identity} enabled={allowed} capability={capability}
       target={selectedRow ?? null} current={permitted} onCommitted={() => { if (permitted()) reset(); }} />

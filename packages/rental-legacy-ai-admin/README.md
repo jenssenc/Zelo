@@ -6,9 +6,8 @@
 
 - `@rental-os/rental-legacy-ai-admin/workbench` 对应 [工作台出口](src/workbench.ts)，复用原任务列表、详情、表单、知识来源、记忆、取消和动态展示。
 - `@rental-os/rental-legacy-ai-admin/host` 对应 [宿主端口](src/host.tsx)，使用既有 `AdminRuntime`、当前主体和明确任务/模型控制端口；不创建会话、查询缓存、模型或第二条业务执行链。
-- `@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter`、`/source/api/aiModelControl`、`/source/api/aiRequestTiming` 分别对应同名 `src/api/*.ts`，原 API 兼容入口消费同一实现。
-- 原路径逐项转接 `@rental-os/rental-legacy-ai-admin/source/ai-native/<原文件名>`。原操作、权限、展示生命周期与 unknown 恢复语义不因迁移改变。
-- Rental 的订单事实入口位于 [Rental 业务适配](../rental-core/admin/ai/OrderFactsEntry.tsx)，通过 `createRentalBrowserAdminHost({ OrderFactsEntry })` 进入两种 Rental 宿主；该组件沿当前订单上下文消费正式请求。
+- 业务后台按需从[公开子路径](package.json)接入：`/task-center`、`/model-control`、`/request-timing` 提供接口；`/task-center-reader` 与 `/workbench-display-host` 核对原任务和结果；`/visible-observation`、`/visible-observation-host` 管理可见资料范围。
+- Core 不得从 `/source/*` 取内部实现。平台接入规则见[强制规范](../core-contracts/CORE_INTEGRATION_STANDARD.md)。权限、展示生命周期与原操作核对仍由原实现负责。
 
 ## 原合同的窄出口
 

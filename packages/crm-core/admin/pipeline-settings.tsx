@@ -1,4 +1,5 @@
 /** 通过现有配置权限发布不可变流程，并按原操作恢复应答丢失。 */
+import { Checkbox } from "@rental-os/platform-admin/ui";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Input, QueryState, useCorePageHost, useCoreRequest, useLocale,
@@ -126,7 +127,7 @@ function PipelineSettings({ tenantId, userId }: { tenantId: string; userId: stri
             value={Number.isNaN(stage.probability) ? "" : stage.probability}
             onChange={event => changeStage(index, { probability: event.target.valueAsNumber })} /></label>
           {CrmStageRequirementSchema.options.map(condition => <label key={condition}>
-            <input type="checkbox" checked={Boolean(stage.requirements?.includes(condition))} onChange={event => {
+            <Checkbox checked={Boolean(stage.requirements?.includes(condition))} onChange={event => {
               const selected = new Set(stage.requirements);
               if (event.target.checked) selected.add(condition); else selected.delete(condition);
               changeStage(index, { requirements: CrmStageRequirementSchema.options.filter(value => selected.has(value)) });

@@ -5,7 +5,7 @@ import { useRentalGovernanceContext } from "./page-context";
 import { SettingsWorkspace } from "@rental-os/platform-admin/shell";
 import type { RentalCategoryDefinition, RentalRuleVersion } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Descriptions, Space, Tag, Typography } from "antd";
+import { Card, Descriptions, Space, Tag, Typography } from "@rental-os/platform-admin/ui";
 import { ListSection, App, Modal } from "@rental-os/platform-admin/ui";
 import { Form, FormSection } from "@rental-os/platform-admin/ui";
 import { Alert, DatePicker, Table } from "@rental-os/platform-admin/ui";

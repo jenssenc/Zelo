@@ -8,8 +8,8 @@ import { ActionButton, Alert, ConfirmAction } from "@rental-os/platform-admin/ui
 import { ConversationOrderExecutionSession } from './conversation-order-execution-session';
 import { ConversationOrderResults } from './ConversationOrderResults';
 import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
-import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/visible-observation-host";
+import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 
 export function ConversationOrderExecution({ identity, conversationId, turn, current }: {
   identity: string; conversationId: string; turn: AiConversationTurnObservationDraft; current: () => boolean;

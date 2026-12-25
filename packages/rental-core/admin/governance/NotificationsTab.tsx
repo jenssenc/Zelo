@@ -4,7 +4,7 @@ import { useRentalGovernanceContext } from "./page-context";
 /** Template configuration and delivery observation use the original versioned APIs. Sending and provider checks require an explicit action. */
 import type { RentalNotificationSendLogV1, RentalNotificationTemplateV1, SaveRentalNotificationTemplateRequest, SendRentalNotificationRequest, TenantRentalBusinessSettings } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, Row, Space } from "antd";
+import { Col, Row, Space } from "@rental-os/platform-admin/ui";
 import { FileText, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ActionButton, Alert, App, Button, Checkbox, DataTableRowActions, DataTableStatus, DataTableText, Form, FormSection, Input, ListFilters, ListSection, Modal, SaveButton, Select, Table, Tabs, useListFilter } from "@rental-os/platform-admin/ui";

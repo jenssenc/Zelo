@@ -80,7 +80,7 @@ export function WorkbenchTodoQueue({ items, busy, formatAmount, canOpen, onOpen,
         <div className={styles.queueList}>
           <ol className={styles.tasks} aria-label={t("待处理事项")}>
             {visible.map((item, index) => <li key={item.id} className={styles.taskRow} data-active={active.id === item.id || undefined} data-pinned={item.id === pinnedId || undefined}>
-              <Button type="text" className={`${styles.taskSelect} ${styles.wideControl}`} aria-controls={`${id}-preview`}
+              <Button type="text" presentation="preview" aria-controls={`${id}-preview`}
                 aria-pressed={pinnedId === item.id} aria-label={t("预览事项：{title}", { title: t(item.title) })}
                 ref={node => { if (node) rowRefs.current.set(item.id, node); else rowRefs.current.delete(item.id); }}
                 onPointerEnter={event => { if (event.pointerType === "mouse") setPreviewId(item.id); }}
@@ -92,7 +92,7 @@ export function WorkbenchTodoQueue({ items, busy, formatAmount, canOpen, onOpen,
                   <span className={styles.taskSubline}><span>{item.orderNo ?? t(overviewTodoLabels[item.type])}</span>{item.priority === "high" && <span className={styles.priorityText}>{t("优先处理")}</span>}</span>
                 </span>
               </Button>
-              {canOpen(item) && <Button type="text" size="small" disabled={busy} className={styles.quickOpen} icon={<ArrowRight size={16} />} onClick={() => onOpen(item)} aria-label={t("打开事项：{title}", { title: t(item.title) })} />}
+              {canOpen(item) && <Button type="text" size="small" disabled={busy} style={{ flex: "none", marginInlineEnd: "var(--space-1)" }} icon={<ArrowRight size={16} />} onClick={() => onOpen(item)} aria-label={t("打开事项：{title}", { title: t(item.title) })} />}
             </li>)}
           </ol>
           {filtered.length > visible.length && <Button size="small" type="text" onClick={() => changeView("table")}>{t("查看全部 {count} 项", { count: filtered.length })}</Button>}

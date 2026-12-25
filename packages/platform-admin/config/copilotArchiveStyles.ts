@@ -6,7 +6,7 @@ export function copilotArchiveStyles() {
     postcssPlugin: "rental-copilot-archive-boundary",
     OnceExit(root: Root) {
       const file = root.source?.input.file?.replaceAll("\\", "/");
-      if (!file || !["/features/copilot/archive/ai-side-panel/side-panel.css",
+      if (!file || !["/presentations/copilot/ai-side-panel/side-panel.css", "/features/copilot/archive/ai-side-panel/side-panel.css",
         "/assistant/copilot/archive/ai-side-panel/side-panel.css"].some(suffix => file.endsWith(suffix))) return;
       const boundary = ":not(:where([data-admin-content], [data-admin-content] *))";
       root.walkRules(rule => {

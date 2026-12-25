@@ -26,10 +26,10 @@ function load(file, name) {
 }
 
 (async () => {
-  const file = 'packages/rental-core/admin/assistant/copilot/archive/ai-side-panel/side-panel.css';
+  const file = 'packages/platform-admin/src/components/presentations/copilot/ai-side-panel/side-panel.css';
   // The archive manifest records LF source bytes; Windows checkouts may use CRLF.
   const source = read(file).replaceAll('\r\n', '\n');
-  const manifest = JSON.parse(read('packages/rental-core/admin/assistant/copilot/archive/source-manifest.json'));
+  const manifest = JSON.parse(read('packages/platform-admin/src/components/presentations/copilot/source-manifest.json'));
   assert.equal(crypto.createHash('sha256').update(source).digest('hex'),
     manifest.find(entry => entry.path === 'ai-side-panel/side-panel.css').sha256);
   const { copilotArchiveStyles } = load('packages/platform-admin/config/copilotArchiveStyles.ts', 'copilotArchiveStyles');

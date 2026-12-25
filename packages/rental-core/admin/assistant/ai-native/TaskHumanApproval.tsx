@@ -1,4 +1,4 @@
-import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import type { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 type AiTaskCenterApi = ReturnType<typeof createAiTaskCenterApi>;
 import { useRentalAssistant } from "../host";
 /** Explicit human review/decision and original approved-host continuation.
@@ -18,18 +18,18 @@ import { AI_PROPOSAL_DRAFT_VERSION, AI_TASK_DRAFT_VERSION, AI_STEP_STATUSES_DRAF
   type AiTaskHumanContinueDraft, type AiApprovalOrderMaterialDraft, type AiApprovalApplicationReferenceDraft,
   type AiApprovalApplicationReviewDraft, type AiQuoteSelectionProofDraft, validateAiQuoteSelectionHttpValue } from "@rental-os/shared";
 
-import { useAiManagementLocale as useLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
+import { useAiManagementLocale as useLocale } from "@rental-os/rental-legacy-ai-admin/management-locale";
 import { ActionButton, Alert, Button, ConfirmAction, Select, Table } from "@rental-os/platform-admin/ui";
-import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
-import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary";
-import { formatAmount, formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
+import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/safe-display";
+import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/visible-observation";
+import { formatAmount, formatTimestamp } from "@rental-os/rental-legacy-ai-admin/formatters";
 import { OriginalOrderReceiptLink } from './OriginalOrderReceiptLink';
 import type { OrderTaskReturn } from './RegisteredOrderActions';
 import { OriginalSettingsReceiptLink } from './OriginalSettingsReceiptLink';
 import { conversationPresentationInterrupted, conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
 import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
 import { reviewDraftSignal } from './review-draft-lifetime';
 import type { RepreparedQuoteTarget } from './quote-reprepare-session';
 

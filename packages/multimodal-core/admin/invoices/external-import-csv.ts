@@ -1,5 +1,5 @@
 /** 一行对应原票一行明细，同票汇成完整登记；不推算税额、不补纳税身份或附件摘要。 */
-import { parseCsv } from "@rental-os/platform-admin/source/components/ui/data-table/listTransfer";
+import { parseCsv } from "@rental-os/platform-admin/ui";
 export const invoiceImportColumns = {
   identityNumber: "票据号码", direction: "收销方向", colour: "蓝红类型", counterpartyId: "往来主体编号", requestId: "原申请编号",
   invoiceType: "票据类型", channel: "原开具渠道", issuedAt: "开具时间", mergeBasis: "合并依据", agencyEvidence: "代理核实依据",

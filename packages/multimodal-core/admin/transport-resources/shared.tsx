@@ -7,6 +7,7 @@ import { useCorePageHost, useCoreRequest } from "@rental-os/platform-admin/core"
 import {
   Button,
   CardFacts,
+  CardActionGroup,
   CardSection,
   DataTableStatus,
   DataTableText,
@@ -129,7 +130,7 @@ export function EnterprisePickerList({
       </CardSection>
     ),
     actions: (row, afterClose) => cardActions ? cardActions(row, afterClose) : (
-      <div onClick={() => afterClose(() => undefined)}>{actions(row)}</div>
+      <CardActionGroup onAction={() => afterClose(() => undefined)}>{actions(row)}</CardActionGroup>
     ),
   };
 

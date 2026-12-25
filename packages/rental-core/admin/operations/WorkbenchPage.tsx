@@ -18,7 +18,7 @@ import { Alert, AnimatedNumber, App, Button, DonutChart, Segmented } from "@rent
 import { AnimatedIcon } from "@rental-os/platform-admin/ui";
 import { ContentTransition } from "@rental-os/platform-admin/ui";
 import { InventoryOverview } from "./insights/InventoryOverview";
-import { SplitBar } from "./insights/split-bar/SplitBar";
+import { SplitBar } from "@rental-os/platform-admin/split-bar";
 import { retainedHiddenSegments } from "./insights/chartVisibility";
 import { InsightPanel, RankedFacts, ViewChoice } from "./insights/OperationalCharts";
 import { orderStatusChartColor } from "../orders/orderStatusSemantics";

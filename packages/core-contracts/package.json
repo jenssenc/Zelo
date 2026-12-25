@@ -194,10 +194,11 @@
     "export:platform": "node dist/export-platform.js"
   },
   "dependencies": {
+    "postcss": "8.5.26",
+    "typescript": "5.9.3",
     "zod": "3.25.76"
   },
   "devDependencies": {
-    "@types/node": "22.20.1",
-    "typescript": "5.9.3"
+    "@types/node": "22.20.1"
   }
 }

@@ -179,3 +179,30 @@ function createBrowserHttpClient<T extends BrowserSessionCredentials>({ baseURL,
   }
   return { http, request, requestText, requestCredentials, revokeSession };
 }
+
+/** 登录前的公开品牌读口与登录运输隔离，调用者不能附加凭据或切换方法。 */
+export function createPublicBootstrapReader(baseURL: string) {
+  const http = axios.create({ baseURL, timeout: 12_000, withCredentials: false,
+    headers: { Authorization: null, "x-tenant-id": null, "x-tenant-code": null, "x-workspace-id": null } });
+  return async <T>(path: string, { params, signal }: AdminRequestOptions = {}) => {
+    if (path !== "/client/v1/public/bootstrap") throw new Error("unsupported_public_bootstrap");
+    return (await http.get<ApiResult<T>>(path, { params, signal })).data.data;
+  };
+}
+
+/** 旧宿主按已有存储命名空间接回公共凭据生命周期。读到缓存不表示重新获权。 */
+export function createAdminCredentialStorage(namespace: string) {
+  const access = namespace + "_access_token", refresh = namespace + "_refresh_token";
+  return {
+    access: () => window.localStorage.getItem(access), refresh: () => window.localStorage.getItem(refresh),
+    accept(receipt: { accessToken: string; refreshToken?: string | null }) {
+      window.localStorage.setItem(access, receipt.accessToken);
+      if (receipt.refreshToken) window.localStorage.setItem(refresh, receipt.refreshToken);
+    },
+    owns: (key: string) => key === access || key === refresh,
+    clear() { window.localStorage.removeItem(access); window.localStorage.removeItem(refresh); },
+  };
+}
+export function returnToAdminLogin() {
+  if (window.location.pathname !== "/login") window.location.assign("/login");
+}

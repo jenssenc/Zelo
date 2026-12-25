@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation as useRouterLocation, useNavigate as useRouterNavigate, type NavigateOptions } from "react-router-dom";
 import { isTransientRefreshError } from "@rental-os/platform-admin/runtime";
 import { AiAdminHostProvider, createAiAdminHost } from "@rental-os/rental-legacy-ai-admin/host";
-import { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
+import { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/task-center";
 import type { RentalBrowserAdminSession } from "../browser";
 import { createAiConversationsApi } from "./api/aiConversations";
 import { createAiConversationDraftFilesApi } from "./api/aiConversationDraftFiles";

@@ -17,11 +17,11 @@ import { CorePage, useCoreSession, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, ORIGINAL
 import { isTransientRefreshError } from '@rental-os/platform-admin/runtime';
 import { ActionButton, Alert, Button, Select, SearchField, DatePicker, ListFilterBar, ListFilterItem } from '@rental-os/platform-admin/ui';
 import { RENTAL_AGENT_TASK_SOURCE_ID, rentalTaskSceneLabels, rentalTaskSearchScenes } from '../assistant/agent-task-scenes';
-import { AiTaskWorkbench, type AiTaskDetailReader, type AiTaskWorkbenchProps } from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiTaskWorkbench';
+import { AiTaskWorkbench, type AiTaskDetailReader, type AiTaskWorkbenchProps } from '@rental-os/rental-legacy-ai-admin/workbench';
 import { readTaskCenterDetail, taskCenterModelResults, validateTaskCenterSnapshot,
-  type TaskCenterModelResultReference, type TaskCenterReadIssue } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
+  type TaskCenterModelResultReference, type TaskCenterReadIssue } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
 import { useRentalAssistantContext } from '../assistant/host';
 import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
 import { originalBusinessObservation, TaskActionResults, taskHumanStepKey, taskHumanStepQuery,

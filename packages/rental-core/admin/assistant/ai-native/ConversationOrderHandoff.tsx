@@ -6,8 +6,8 @@ import { AI_CONVERSATION_DRAFT_VERSION, AI_SCENE_MODEL_HTTP_DRAFT, validateAiCon
   type AiSceneRequestReceiptDraft, type AiSceneTaskReceiptDraft, type ApiResult } from '@rental-os/shared';
 import { OrderHumanHandoff } from './OrderHumanHandoff';
 import { conversationReadAccessDenied } from './conversation-read-errors';
-import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
-import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/task-center-reader";
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/workbench-display-host';
 /** A conversation's retained original Task is verified before and after each
  * current-facts read. Reopening a turn creates no original request or model run. */
 export function ConversationOrderHandoff({ identity, conversationId, turn, current, observationKey, onUnavailable, onObserved, readOnly,

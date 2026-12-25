@@ -6,7 +6,7 @@ import { DataTableStatus, ListSection, SaveButton, Tabs } from "@rental-os/platf
 import { ArrowLeftOutlined, CheckCircleOutlined, MinusCircleOutlined, PlusOutlined, RetweetOutlined, SafetyCertificateOutlined, UploadOutlined } from "@rental-os/platform-admin/ui";
 import { RentalCoreOrderStatus, formatRentalMoney, rentalCurrencySymbol, type AdjustRentalInspectionExceptionRequest, type ApplyRentalOrderChangeRequest, type CorrectRentalInspectionUsageRequest, type CreateRentalInspectionRequest, type PreviewRentalOrderChangeRequest, type RecordRentalInspectionExceptionCustomerResponseRequest, type RentalAllocation, type RentalDeliveryAddressSnapshot, type RentalFundingAction, type RentalFundingInstrument, type RentalInspectionTemplate, type RentalOfflinePaymentMethod, type RentalOrderExtension, type RentalOrderExtensionPreview, type RentalOrderFeeReview, type RentalOrderServiceOccurrence, type RentalReservation, type RentalServiceExecutionAction, type UpdateRentalServiceOccurrenceRequest, type RentalWorkOrder, type RentalStockDisposition, type RentalOrderChangePreview } from "@rental-os/rental-core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, Descriptions, InputNumber, Space, Typography } from "antd";
+import { Card, Descriptions, InputNumber, Space, Typography } from "@rental-os/platform-admin/ui";
 import { App, Modal } from "@rental-os/platform-admin/ui";
 import { Checkbox } from "@rental-os/platform-admin/ui";
 import { Form } from "@rental-os/platform-admin/ui";
@@ -1389,7 +1389,7 @@ function RentalOrderDetailContent() {
               ]} />
             </>
           ) : null}
-          {canViewWorkOrders && <Button type="link" style={{ padding: 0 }} onClick={() => navigation.openWorkOrders()}>{t("前往养护工单管理")}</Button>}
+          {canViewWorkOrders && <Button type="link" onClick={() => navigation.openWorkOrders()}>{t("前往养护工单管理")}</Button>}
         </ListSection>
       ) : null}</div> },
     { key: "records", label: t("记录与单据"), children: <div className={detailStyles.stack}>

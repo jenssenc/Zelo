@@ -1,6 +1,6 @@
 /** 有限营销条件表单；只提交原合同，地点选项取受权读口，资格和金额仍由Core裁定。 */
 import { DatePicker, Form, Input, Select } from "@rental-os/platform-admin/ui";
-import { Col, InputNumber, Row } from "antd";
+import { Col, InputNumber, Row } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { RENTAL_FULFILLMENT_MODES, type RentalMarketingQualification } from "@rental-os/rental-core";
 import { detailFulfillmentLabels } from "../orders/orderDetailPresentation";

@@ -5,10 +5,10 @@ import { useRentalTaskCenter } from "./runtime";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AiTaskRecoverySnapshot } from '@rental-os/shared';
 import { ActionButton, Alert, Button, ConfirmAction } from '@rental-os/platform-admin/ui';
-import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
+import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/management-locale';
+import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/safe-display';
 import { TaskRecoverySession, taskRecoveryStorageKey, type TaskRecoveryLocator, type TaskRecoveryState } from './task-recovery-session';
-import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
+import styles from '@rental-os/rental-legacy-ai-admin/workbench.module.css';
 
 // Consumer-specific copy uses the existing locale identity and common fallback.
 const english: Record<string, string> = {

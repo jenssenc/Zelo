@@ -75,7 +75,17 @@ function createControllerSourceLoader(repoRoot, dependencyDirectory, selection =
     if (specifier.startsWith(".")) return sourceFile(path.resolve(path.dirname(from), specifier));
     const parts = specifier.split("/");
     const packageName = parts.slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
-    const workspace = workspacePackages.get(packageName);
+    let workspace = workspacePackages.get(packageName);
+    // 仅在声明方解析同树 file: 别名，复用原包的正式出口及版本。不得把一个宿主的可选 SDK 授给所有包。
+    if (!workspace && packageName.startsWith("@rental-os/")) {
+      const owner = [...workspacePackages.values()].find(item => path.resolve(from).startsWith(item.directory + path.sep));
+      const alias = owner?.manifest.devDependencies?.[packageName];
+      if (typeof alias === "string" && alias.startsWith("file:")) {
+        const target = path.resolve(owner.directory, alias.slice(5));
+        workspace = [...workspacePackages.values()].find(item => item.directory === target
+          && item.manifest.version === owner.manifest.peerDependencies?.[packageName]);
+      }
+    }
     // 第三方依赖可只读复用；本项目包不能退回其他树链接或陈旧 dist。
     if (!workspace) {
       if (specifier.startsWith("@rental-os/")) throw new Error(`本工作树缺少正式包：${packageName}`);

@@ -1,4 +1,5 @@
 /** Presentation of existing report facts. No forecasting, permission decisions or monetary recalculation. */
+import { Button as InlineAction } from "@rental-os/platform-admin/ui";
 import type { ReactNode } from "react";
 import { AnimatedNumber, DonutChart, Empty, Segmented, type DonutChartDatum } from "@rental-os/platform-admin/ui";
 import { AnimatedCountText } from "@rental-os/platform-admin/ui";
@@ -33,7 +34,7 @@ export function RankedFacts({ rows, empty, format = String }: { rows: { id: stri
   const max = Math.max(0, ...rows.map(row => row.value));
   return rows.length ? <ol className={styles.ranking}>{rows.map((row, index) => <li key={row.id}>
     <span className={styles.rank}>{String(index + 1).padStart(2, "0")}</span>
-    <div className={styles.rankBody}><div className={styles.rankTitle}>{row.onOpen ? <button onClick={row.onOpen}>{row.label}</button> : <span>{row.label}</span>}<strong>{format(row.value)}</strong></div>
+    <div className={styles.rankBody}><div className={styles.rankTitle}>{row.onOpen ? <InlineAction size="small" type="text" onClick={row.onOpen}>{row.label}</InlineAction> : <span>{row.label}</span>}<strong>{format(row.value)}</strong></div>
       <div className={styles.track} aria-hidden="true"><span style={{ width: `${max ? Math.max(0, row.value) / max * 100 : 0}%` }} /></div>{row.note && <p>{row.note}</p>}</div>
   </li>)}</ol> : <Empty description={empty} />;
 }

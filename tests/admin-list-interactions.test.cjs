@@ -228,7 +228,7 @@ test('portaled saves retain native submit association and validate before a sing
   valid = true; action = render();
   const first = action.props.onAction(), duplicate = action.props.onAction();
   assert.equal(first, duplicate, 'Pending click and implicit Enter use the same in-flight operation.');
-  await Promise.resolve(); await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(saved, [{ value: 'first' }]);
   drafts.value = 'later'; finish({ ok: true }); await first;
   assert.deepEqual(marked, ['{"value":"first"}'], 'Completion only marks the submitted draft saved; edits typed during the request stay dirty.');
@@ -451,7 +451,7 @@ test('catalog photos suppress the prior object URL before effects run for a new 
         },
       },
       '@tanstack/react-query': { useQuery: () => ({ data, isError: false }) },
-      antd: { Image: 'photo' },
+      '@rental-os/platform-admin/ui': { Image: 'photo' },
       './page-context': { useRentalCatalogPageContext: () => ({ api: {}, scopeKey: scope }) },
       '@rental-os/platform-admin/locale': { useLocale: () => ({ t: text => text }) },
       './ItemGroupPhoto.module.css': { default: {} },
@@ -758,9 +758,9 @@ test('restored message center preserves shared inbox state, original folders, un
     restore(id, entry) { restores.push({ id, entry }); inbox.messages = inbox.messages.map(row => row.id === id ? { ...row, folder: entry?.folder ?? 'Inbox', read: entry?.read ?? false } : row); },
   };
   const NoticeActions = stub('original-business-actions'), document = { title: '' };
-  const InboxTriage = compile('packages/rental-core/admin/browser-notifications/archive/inbox-triage/InboxTriage.tsx', {
+  const InboxTriage = compile('packages/platform-admin/src/components/inbox-triage/inbox-triage/InboxTriage.tsx', {
     react: { ...listHooks.runtime, useId: () => 'original-inbox' }, 'react/jsx-runtime': require('react/jsx-runtime'), 'lucide-react': icons,
-    '@rental-os/platform-admin/source/lib/usePrefersReducedMotion': { usePrefersReducedMotion: () => true },
+    '@rental-os/platform-admin/motion': { usePrefersReducedMotion: () => true },
     '@rental-os/platform-admin/notifications': notificationLocale, '../shared/MeasuredHeight': { MeasuredHeight: stub('measured-height') },
     './original.css': {}, './integration.css': {},
   }, { setTimeout, clearTimeout, requestAnimationFrame: callback => { callback(); return 1; } }).InboxTriage;
@@ -770,10 +770,8 @@ test('restored message center preserves shared inbox state, original folders, un
     '@rental-os/platform-admin/locale': { useLocale: () => ({ locale: 'en-US' }) },
     '@rental-os/platform-admin/shell': { resolveAdminBrandName: () => 'Original brand',
       usePageDocumentTitle: (title, brand) => { document.title = `${title} · ${brand}`; } },
-    '@rental-os/platform-admin/ui': { EmptyScene: stub('empty'), Select: stub('select'), Switch: stub('switch') }, './archive/inbox-triage/InboxTriage': { InboxTriage },
-    '@rental-os/platform-admin/notifications': notificationLocale,
-    '@rental-os/platform-admin/source/features/notifications/HeaderNotifications': { formatNoticeTime: (at, locale) => at + ':' + locale },
-    '@rental-os/platform-admin/source/features/notifications/notifications.css': {},
+    '@rental-os/platform-admin/ui': { EmptyScene: stub('empty'), Select: stub('select'), Switch: stub('switch') }, '@rental-os/platform-admin/inbox-triage': { InboxTriage },
+    '@rental-os/platform-admin/notifications': { ...notificationLocale, formatNoticeTime: (at, locale) => at + ':' + locale },
   }, { document });
   const Page = createRentalMessageCenterPage({ session: { useAuthStore: () => ({ tenant: {}, user: {} }) } }, () => { providerReads++; return inbox; }, NoticeActions);
   pageHooks.mount(Page); assert.equal(document.title, 'Message center · Original brand'); assert.equal(providerReads, 1);
