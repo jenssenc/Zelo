@@ -4,7 +4,7 @@ import { Body, Controller, Get, HttpCode, HttpException, Inject, Module, Param, 
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { isAiTaskMetadataPage } from "@rental-os/platform-contracts";
 import { z } from "zod";
-import { CrmError, type CrmRenewalReview } from "./contracts";
+import { CrmError, matchesCrmRenewalComparison, type CrmRenewalReview } from "./contracts";
 import { CRM_HTTP, CRM_HTTP_BASE } from "./http";
 import { CrmSettingsService } from "./service";
 import { CrmCustomerService } from "./customer-service";
@@ -68,6 +68,8 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
     progress(request: IncomingMessage, principal: CorePrincipal, taskId: string,
       command: z.infer<typeof CRM_HTTP.renewalProgress.body>): Promise<z.infer<typeof CRM_HTTP.renewalProgress.response>>;
     result(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalResult.response>>;
+    compare(request: IncomingMessage, principal: CorePrincipal, taskId: string,
+      query: z.infer<typeof CRM_HTTP.renewalComparison.body>): Promise<z.infer<typeof CRM_HTTP.renewalComparison.response>>;
     draftHistory(request: IncomingMessage, principal: CorePrincipal, taskId: string,
       revision: number): Promise<z.infer<typeof CRM_HTTP.renewalDraftHistory.response>>;
     participantResult(request: IncomingMessage, principal: CorePrincipal, taskId: string,
@@ -293,6 +295,16 @@ export class CrmController {
       const route = CRM_HTTP.renewalResult, { taskId } = route.params.parse(params);
       const result = route.response.safeParse(await this.renewalRuntime().result(request, who, taskId));
       if (!result.success || result.data.taskId !== taskId) throw new ServiceUnavailableException("原方案暂不可核对");
+      return result.data;
+    });
+  }
+  @Post(CRM_HTTP.renewalComparison.path) @HttpCode(200)
+  renewalComparison(@Req() request: IncomingMessage, @Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalComparison, { taskId } = route.params.parse(params), query = route.body.parse(body);
+      const result = route.response.safeParse(await this.renewalRuntime().compare(request, who, taskId, query));
+      if (!result.success || !matchesCrmRenewalComparison(taskId, query, result.data))
+        throw new ServiceUnavailableException("原任务对照暂不可核实");
       return result.data;
     });
   }

@@ -5,7 +5,7 @@ import { isAiTaskMetadataQuery, isAiTaskMetadataPage, isAiTaskParticipantValue, 
   type AiTaskParticipantOperation, type AiTaskParticipantOperationQuery } from "@rental-os/platform-contracts";
 import { CrmCustomerAccessCandidateQuerySchema, CrmCustomerAccessCandidatesSchema } from "./customer-access-contracts";
 import { CrmRenewalPreparationSchema, CrmRenewalPreparationReviewSchema, CrmRenewalAssignmentSchema,
-  CrmRenewalAssignmentReceiptSchema, CrmRenewalAssignmentLookupSchema,
+  CrmRenewalAssignmentReceiptSchema, CrmRenewalAssignmentLookupSchema, CrmRenewalComparisonQuerySchema, CrmRenewalComparisonSchema,
   CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema, CrmRenewalResultSchema, CrmRenewalObservationSchema,
   CrmRenewalPlanSchema, CrmRenewalVerificationSchema, CrmRenewalParticipantResultSchema, CrmRenewalDraftHistorySchema,
   CrmRenewalPolicyChangeSchema, CrmRenewalPolicyReceiptSchema, CrmRenewalPolicySchema, CrmRenewalOperationsSchema,
@@ -51,6 +51,9 @@ export const CRM_AGENT_GOAL_HTTP = {
     response: CrmRenewalBasisSchema, summary: "按当前来源权限重读本人交办目标、订单和原预算" },
   renewalResult: { ...read, method: "GET", path: "agent/renewals/:taskId/result", params: renewal,
     response: CrmRenewalResultSchema, summary: "按当前客户和订单权限读取原方案" },
+  renewalComparison: { ...read, method: "POST", path: "agent/renewals/:taskId/comparison", params: renewal,
+    body: CrmRenewalComparisonQuerySchema, response: CrmRenewalComparisonSchema,
+    summary: "对照本人同一目标、来源与政策下的单助手和多助手原任务" },
   renewalDraftHistory: { ...read, method: "GET", path: "agent/renewals/:taskId/drafts/:draftRevision/history",
     params: renewal.extend({ draftRevision: z.string().regex(/^[1-9][0-9]{0,9}$(?![\s\S])/) }),
     response: CrmRenewalDraftHistorySchema, summary: "按本人原任务和当前来源权限核对指定跟进草稿与上一版" },

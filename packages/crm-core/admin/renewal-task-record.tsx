@@ -16,6 +16,7 @@ import { clearSettingsReference, readSettingsReference, retainSettingsReference 
 import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, ListSection, QueryState, RecordDetailStack, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
 import { useCrmTaskSchedule } from "./task-schedule-time";
 import { RenewalSharing } from "./renewal-sharing";
+import { RenewalComparison } from "./renewal-comparison";
 import { RenewalExcerpts, RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
 import { DraftHistory, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, renewalScheduleTime,
   useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
@@ -269,6 +270,8 @@ function OriginalBasis({ task, current, progress }: { task: CrmRenewalTaskRecord
     <RenewalExcerpts items={data.knowledge} />
     {data.orders.mappingCoverage === "partial" && <Alert type="warning" title={en ? "Only part of the order history is covered." : "本次只覆盖部分订单关联。"} />}
     <RenewalLimits review={data.limits} />
+    {data.limits.organizationModel && <RenewalComparison task={task} current={current}
+      status={value => statuses[value][en ? 1 : 0]} decision={value => decisions[value][en ? 1 : 0]} />}
     {data.needsReauthorization && progress.canRenew
       && <ConfirmAction disabled={progress.busy} label={en ? "Renew this assignment" : "重新授权本次交办"}
         prompt={en ? "Authorize this session for the original task and its remaining budget? Resume and execution require separate confirmation." : "用当前会话续签原任务，沿用剩余额度和期限？恢复与执行需另行确认。"}

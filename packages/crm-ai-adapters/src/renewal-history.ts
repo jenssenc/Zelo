@@ -21,7 +21,7 @@ import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
   CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, CrmRenewalParticipantResultSchema, crmRenewalProgressBlocker,
   canPrepareCrmRenewalTakeover, crmRenewalBudgetBlocker,
-  type CrmRenewalTaskRecord, type CrmRenewalObservation } from '@rental-os/crm-core/contracts';
+  type CrmRenewalTaskRecord, type CrmRenewalObservation, type CrmRenewalComparison } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 import { CRM_RENEWAL_AI_TOOL as tool, CRM_RENEWAL_AI_ACTION_ID, renewalActionId, renewalOperationId } from './renewal-task';
@@ -76,6 +76,27 @@ function omitRestrictedCrmData(error: unknown) {
 }
 
 const receiptUnavailable = { state: 'unknown', reason: 'receipt_unavailable' } as const;
+
+/** 登记至首次运行包含成员尚未发起分析的等待。端到端只认已结束的根运行，执行耗时只读原资源账。 */
+async function comparisonTiming(tx: Tx, root: Pick<Prisma.AiCollaborationGetPayload<{}>, 'id' | 'scopeId' | 'ownerId' | 'createdAt'>,
+  record: CrmRenewalTaskRecord) {
+  const { scopeId, ownerId, createdAt } = root;
+  const participants = record.participants.filter(item => item.taskId);
+  const runs = await tx.aiRun.findMany({ where: { scopeId, actorId: ownerId, actorKind: 'USER', sequence: 1,
+    taskId: { in: participants.map(item => item.taskId!) } }, select: { id: true, taskId: true, startedAt: true, endedAt: true } });
+  const complete = participants.length === runs.length && participants.every(item => runs.some(run => run.id === item.runId && run.taskId === item.taskId));
+  const ended = complete && runs.find(run => run.taskId === root.id)?.endedAt;
+  const first = Math.min(...runs.flatMap(run => run.startedAt ? [run.startedAt.getTime()] : []));
+  const approval = record.approval;
+  const proposal = approval?.decidedAt && await tx.aiProposalVersion.findFirst({ where: { scopeId, taskId: root.id,
+    proposalId: approval.proposalId, revision: approval.revision, payloadHash: approval.payloadHash }, select: { createdAt: true } });
+  const active = record.resourceUsage?.find(item => item.resource === 'active_ms');
+  const elapsed = (start: Date, end: number) => Number.isFinite(end) && end >= start.getTime() ? end - start.getTime() : null;
+  return { createdAt: createdAt.toISOString(), firstStartMs: complete ? elapsed(createdAt, first) : null,
+    elapsedMs: ended ? elapsed(createdAt, ended.getTime()) : null,
+    approvalWaitMs: proposal && approval?.decidedAt ? elapsed(proposal.createdAt, Date.parse(approval.decidedAt)) : null,
+    activeMs: active && !active.pending && !active.reserved ? active.consumed : null };
+}
 
 /** 原审批的定位来自负责人 Step。只在决定、消费及 Core 原收据三方一致时展示业务完成。 */
 async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId: string,
@@ -340,8 +361,9 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
     return { reader, assertCurrent };
   }
   // 旧版草稿和最新方案必须通过同一条原成果、映射、知识及本人待办权限链。
-  async function analysisOn(tx: Tx, authority: Bound, principal: Principal, taskId: string) {
-    const { basis, root, original } = await assignments.originalOn(tx, authority, taskId);
+  type Assignment = Awaited<ReturnType<typeof assignments.originalOn>>;
+  async function analysisOn(tx: Tx, authority: Bound, principal: Principal, taskId: string, checked?: Assignment) {
+    const { basis, root, original } = checked ?? await assignments.originalOn(tx, authority, taskId);
     const { sources } = coordinator(authority, principal, taskId);
     const result = await sources.readAnalysisOn(tx, root.scopeId, taskId);
     if (result.manifest.nodeId !== 'coordinator:1' || result.manifest.collaborationId !== taskId
@@ -466,6 +488,50 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           selection: basis.selection, analyses: result.analyses, actualModel: result.actualModel,
           knowledge: basis.knowledge ?? [],
           customerName: basis.customerName, ...await validity() });
+      }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
+    },
+    compare(request, principal, taskId, query) {
+      return withMember(request, principal, bound => db.$transaction(async tx => {
+        if (taskId === query.otherTaskId) throw conflict();
+        const first = await assignments.originalOn(tx, bound, taskId);
+        const second = await assignments.originalOn(tx, bound, query.otherTaskId);
+        if (!first.comparisonKey || first.comparisonKey !== second.comparisonKey || first.root.mode === second.root.mode)
+          throw new CrmError('state_conflict', '请选取相同交办依据和政策下的另一种办理方式');
+        const deadlines: number[] = [];
+        const sample = async (checked: Assignment, expected: number): Promise<CrmRenewalComparison['original']> => {
+          const { root, basis } = checked;
+          const record = await recordReader(bound, principal, root.id)(tx);
+          if (record.revision !== expected || record.role !== 'coordinator' || !record.participants.length
+            || record.participants.length !== basis.limits.roles.length) throw conflict();
+          deadlines.push(Date.parse(record.visibleUntil), Date.parse(basis.visibleUntil));
+          let analysis: CrmRenewalComparison['original']['analysis'] = null;
+          if (record.hasAnalysis) {
+            const { result, readDrafts, validity } = await analysisOn(tx, bound, principal, root.id, checked);
+            const observed = [result.actualModel, ...result.analyses.map(item => item.actualModel)];
+            if (observed.some(model => model?.state !== 'observed' || model.serviceMode !== 'tenant_managed'
+              || model.model !== basis.limits.organizationModel?.model || model.configRevision !== basis.limits.organizationModel.routeRevision))
+              throw conflict();
+            const saved = await readDrafts().catch(omitRestrictedCrmData);
+            const [latest, previous] = saved?.drafts ?? [];
+            const keys = ['title', 'dueAt', 'remindAt'] as const;
+            analysis = { actualModel: result.actualModel, resultId: result.resultId, recommendation: result.text,
+              savedVersions: saved ? latest?.revision ?? 0 : null,
+              changedFields: previous ? keys.filter(key => latest.fields[key] !== previous.fields[key]) : null };
+            deadlines.push(Date.parse((await validity()).visibleUntil));
+          }
+          const timing = await comparisonTiming(tx, root, record);
+          const { revision, mode, status, modelUsage, settlement, approval, business, control } = record;
+          return { taskId: root.id, revision, mode, status, settlement, modelUsage, analysis, ...timing,
+            outcome: business.state, manualSaved: control.manualSaved, approval: approval?.state ?? null,
+            roles: record.participants.map(item => ({ role: item.role, status: item.status })) };
+        };
+        const original = await sample(first, query.revision);
+        const other = await sample(second, query.otherRevision);
+        await bound.readActionOn(tx, taskId, 'read_step_terminal');
+        await bound.readActionOn(tx, query.otherTaskId, 'read_step_terminal');
+        const checkedAt = clock(), visibleUntil = new Date(Math.min(...deadlines));
+        if (visibleUntil <= checkedAt) throw denied();
+        return { original, other, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() };
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },
     draftHistory(request, principal, taskId, revision) {
@@ -634,7 +700,15 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         attention, deliveries, ...(savedDraftRevision && { savedDraftRevision }), incomplete };
     },
     read(request, principal, taskId) {
-      return withMember(request, principal, bound => db.$transaction(async tx => {
+      return withMember(request, principal, bound => db.$transaction(recordReader(bound, principal, taskId),
+        { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
+    },
+  };
+  return service;
+
+  // 原任务与对照共用同一套本人读权、原审批、收据和用量判定。对照的两端必须属于同一读快照。
+  function recordReader(bound: Bound, principal: Principal, taskId: string) {
+    return async (tx: Tx) => {
         const deadlines: number[] = [];
         async function metadata(id: string, terminal = false) {
           const context = await bound.readActionOn(tx, id, terminal ? 'read_step_terminal' : 'read_metadata');
@@ -803,8 +877,6 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           collaborationRevision: root.revision, cancellationRequested: Boolean(task.cancelRequestedAt || root.cancelRequestedAt), participants, ...effect,
           control, settlement, modelUsage, resourceUsage, roleUsage: usage?.roleUsage, hasAnalysis, grantState,
           checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
-      }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
-    },
-  };
-  return service;
+    };
+  }
 }

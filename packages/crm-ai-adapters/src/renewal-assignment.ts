@@ -179,7 +179,11 @@ export function createRenewalAssignments(input: {
         operationId: renewalOperationId({ tenantId, ownerId, collaborationId: taskId, customerId: command.customerId }),
         customerName: original.objects.target.fields.name, limits: projectLimits(payload, limits, policyRevision, inputHash, now),
         visibleUntil: visibleUntil.toISOString() });
-      return { basis, original, root, principal, context, limits, inputRef, inputRevision: task.inputRevision,
+      // 只在同一原主体、目标、来源快照、技能、模型和预算下比较。办理方式、岗位清单由两次交办各自决定。
+      const comparisonKey = payload.organizationModel && hash({ scopeId, authorizationBindingHash, policyHash, policyRevision,
+        entitlementRevision: payload.entitlementRevision, model: payload.organizationModel, configuration: command.configuration,
+        goal: command.goal, sourceHash: original.hash });
+      return { basis, original, root, principal, context, limits, inputRef, inputRevision: task.inputRevision, comparisonKey,
         entitlementRevision: payload.entitlementRevision };
   }
   async function basisOn(tx: Tx, authority: Authority, taskId: string, resume = false) {

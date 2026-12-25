@@ -256,6 +256,31 @@ export const CrmRenewalTaskRecordSchema = z.object({
 }).strict();
 export type CrmRenewalTaskRecord = z.infer<typeof CrmRenewalTaskRecordSchema>;
 
+// 只对照两份已登记的本人交办。运行、审批和原收据各自展示，缺证的时间和用量保留为空。
+const elapsed = z.number().int().safe().nonnegative().nullable();
+const comparisonItem = CrmRenewalTaskRecordSchema.pick({ taskId: true, revision: true, mode: true, status: true,
+  settlement: true, modelUsage: true }).extend({
+  outcome: z.enum(["recorded", "unknown", "unconfirmed"]), manualSaved: z.boolean(),
+  approval: CrmRenewalTaskRecordSchema.shape.approval.unwrap().shape.state.nullable(),
+  roles: z.array(CrmRenewalTaskRecordSchema.shape.participants.element.pick({ role: true, status: true })).min(1).max(7),
+  createdAt: timestamp, firstStartMs: elapsed, approvalWaitMs: elapsed, elapsedMs: elapsed, activeMs: elapsed,
+  analysis: CrmRenewalResultSchema.pick({ resultId: true, recommendation: true, actualModel: true }).extend({
+    savedVersions: z.number().int().safe().nonnegative().nullable(),
+    changedFields: z.array(z.enum(["title", "dueAt", "remindAt"])).max(3).nullable(),
+  }).nullable(),
+});
+export const CrmRenewalComparisonQuerySchema = z.object({ revision: CrmRevisionSchema,
+  otherTaskId: CrmIdSchema, otherRevision: CrmRevisionSchema }).strict();
+export const CrmRenewalComparisonSchema = z.object({ original: comparisonItem, other: comparisonItem,
+  checkedAt: timestamp, visibleUntil: timestamp }).strict();
+export type CrmRenewalComparison = z.infer<typeof CrmRenewalComparisonSchema>;
+export function matchesCrmRenewalComparison(taskId: string, query: z.infer<typeof CrmRenewalComparisonQuerySchema>,
+  { original, other, checkedAt, visibleUntil }: CrmRenewalComparison) {
+  return original.taskId === taskId && original.revision === query.revision && other.taskId === query.otherTaskId
+    && other.revision === query.otherRevision && original.taskId !== other.taskId && original.mode !== other.mode
+    && checkedAt < visibleUntil;
+}
+
 /** 人工填表不消耗模型额度。只有本人已接管且原执行已核清才可进入，保存时由原事务再次核权。 */
 export function canPrepareCrmRenewalTakeover(task: CrmRenewalTaskRecord) {
   const { control } = task;
