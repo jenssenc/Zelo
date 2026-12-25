@@ -123,8 +123,12 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
       waitState = 'unknown_reconcile_required';
       nextWakeupSummary = '请核对原任务及用量记录';
     } else if (usage.periodCallsUsed >= mandate.budget.period.maxCalls) {
-      waitState = 'waiting_budget';
-      nextWakeupSummary = '本期巡检次数已用完，等待下一预算周期';
+      if (Date.parse(usage.period.end) >= Date.parse(mandate.expiresAt)) {
+        nextWakeupSummary = '本期次数已用完，委托将在下期开始前或开始时到期';
+      } else {
+        waitState = 'waiting_budget';
+        nextWakeupSummary = '本期次数已用完，下期按仍有效的触发条件核对';
+      }
     } else if (trigger.kind === 'domain_event') {
       waitState = 'waiting_event';
       nextWakeupSummary = '关联租赁订单结算后核对';
@@ -136,7 +140,8 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
   return { mandate: original, waitState, nextWakeupSummary, canResume, ...(coverage && { coverage }),
     activeRunningCount: slots.activeRunningCount, waitingCount: slots.waitingHumanOrExternalCount,
     lastRound, recentWakeups, pendingUnknownOperation: null,
-    budgetUsage: { observed: usage.available, periodCallsUsed: usage.available ? usage.periodCallsUsed : null,
+    budgetUsage: { observed: usage.available, ...(usage.available && { period: usage.period }),
+      periodCallsUsed: usage.available ? usage.periodCallsUsed : null,
       periodInputTokensUsed: usage.available ? usage.periodInputTokensUsed : null,
       periodOutputTokensUsed: usage.available ? usage.periodOutputTokensUsed : null,
       periodMoneyMinorUnitsUsed: null, currencyCode: null } };
@@ -264,6 +269,7 @@ export function createRenewalMandates(input: {
         const lease = await crm.principals.lock(tx, principal, principal.tenantId);
         const service = delegationFor(principal.tenantId, storeFor(principal.tenantId, tx));
         const cursor = decodeCursor(query.cursor);
+        const now = clock();
         const page = await service.listOwnedMandates(managementActor(principal), {
           scope: { kind: 'tenant', tenantId: principal.tenantId }, coreId: CRM_CORE_ID,
           statusFilter: query.statusFilter, limit: 10, ...(cursor ? { cursor } : {}),
@@ -276,11 +282,10 @@ export function createRenewalMandates(input: {
             current = { templateDigest: config.templateDigest, rolePolicyDigest: watchRoleDigest(await lease.revalidate()) };
           } catch { /* 原收据和停止入口独立于当前派发资格。 */ }
         }
-        const now = clock();
         const items: MandateItem[] = [];
         for (const item of page.items) items.push(await projectMandateItem(tx, principal, item, now, reader, watch, current));
         await lease.revalidate();
-        return { items, nextCursor: encodeCursor(page.next), hostReady: true, watchEnabled: !!current };
+        return { items, nextCursor: encodeCursor(page.next), checkedAt: now.toISOString(), hostReady: true, watchEnabled: !!current };
       }, transactionOptions));
     },
     createMandate(request, principal, command: CrmCreateRenewalMandate) {

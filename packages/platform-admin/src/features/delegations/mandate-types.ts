@@ -18,6 +18,8 @@ export type AgentMandateWaitState =
   | 'stopped';
 
 export interface AgentMandateBudgetUsageView {
+  /** Original ledger window, with an exclusive upper bound. */
+  period?: { start: string; end: string };
   /** Missing/null means ledger not observed — NEVER display as zero. */
   observed: boolean;
   periodCallsUsed: number | null;
@@ -117,6 +119,7 @@ export interface AgentContinuousMandatesSource {
     signal: AbortSignal;
   }): Promise<{
     items: readonly AgentContinuousMandateItem[];
+    checkedAt?: string;
     nextCursor: string | null;
     hostReady: boolean;
     watchEnabled?: boolean;

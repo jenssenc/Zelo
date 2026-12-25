@@ -7,7 +7,7 @@ import { AI_DELEGATION_MANDATE_VERSION, validateAiDelegationMandateDraft,
 import type { PlatformPrincipalAuthority, PlatformPrincipalLease } from '@rental-os/platform-server/principal';
 import { dueAutomationSchedule, previewAutomationSchedule } from '@rental-os/platform-server/automation';
 import { createAiEventWakeupBridge, createPrismaDelegationMandateStore, createPrismaDelegationWakeupStore,
-  runDelegatedReadOn, readDelegationWakeupRecord, type DelegationMandateService } from '@rental-os/ai-native-server/delegation';
+  runDelegatedReadOn, readDelegationWakeupOn, readDelegationWakeupRecord, type DelegationMandateService } from '@rental-os/ai-native-server/delegation';
 import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 import { CRM_RENEWAL_PRESET, CRM_RENEWAL_READ, CRM_RENEWAL_WATCH_TRIGGERS } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, type createCrmRenewalMappingReader } from '@rental-os/crm-core/collaboration';
@@ -47,6 +47,15 @@ function periodStart(window: Mandate['budget']['periodWindow'], now: Date) {
   if (window === 'weekly') local.setUTCDate(local.getUTCDate() - (local.getUTCDay() + 6) % 7);
   if (window === 'monthly') local.setUTCDate(1);
   return new Date(local.getTime() - offset);
+}
+
+// 只读投影与扣减沿用同一个北京时间窗口。跨月不能按固定天数折算。
+function periodEnd(window: Mandate['budget']['periodWindow'], start: Date) {
+  const next = new Date(start.getTime() + offset);
+  if (window === 'monthly') next.setUTCMonth(next.getUTCMonth() + 1);
+  else if (window === 'hourly') next.setUTCHours(next.getUTCHours() + 1);
+  else next.setUTCDate(next.getUTCDate() + (window === 'weekly' ? 7 : 1));
+  return new Date(next.getTime() - offset);
 }
 
 const activeSince = (m: Mandate) => Math.max(Date.parse(m.updatedAt), Date.parse(m.validFrom));
@@ -113,17 +122,22 @@ export async function readWatchUsage(tx: Tx, m: Mandate, now: Date) {
   const dispatches = await tx.systemParameterSet.findMany({ where: { ...watchWakeups(m), createdAt: { gte: start },
     content: { path: ['status'], equals: 'dispatched' } }, select: watchRecordSelect, take: 201 });
   if (tasks.length > 200 || dispatches.length !== tasks.length) return unavailable;
-  const originals = new Map<string, string>();
+  const originals = new Map<string, { wakeupId: string; createdAt: Date }>();
   for (const row of dispatches) {
     const record = readDelegationWakeupRecord(row, m.tenantId, m.mandateId);
     if (!record || record.status !== 'dispatched' || originals.has(record.dispatchKey)) return unavailable;
-    originals.set(record.dispatchKey, record.wakeupId);
+    originals.set(record.dispatchKey, { wakeupId: record.wakeupId, createdAt: row.createdAt });
   }
   for (const task of tasks) {
-    if (!task.creationKey || !verifiedRound(task, m, originals.get(task.creationKey))) return unavailable;
+    if (!task.creationKey) return unavailable;
+    const original = originals.get(task.creationKey);
+    // 两者均使用同一 PostgreSQL 事务的 CURRENT_TIMESTAMP，防止跨批次借用旧收据。
+    if (!original || original.createdAt.getTime() !== task.createdAt.getTime()
+      || !verifiedRound(task, m, original.wakeupId)) return unavailable;
     originals.delete(task.creationKey);
   }
-  return { available: true, readWithoutModel: true, periodCallsUsed: tasks.length, periodInputTokensUsed: 0, periodOutputTokensUsed: 0 } as const;
+  return { available: true, readWithoutModel: true, periodCallsUsed: tasks.length, periodInputTokensUsed: 0, periodOutputTokensUsed: 0,
+    period: { start: start.toISOString(), end: periodEnd(m.budget.periodWindow, start).toISOString() } } as const;
 }
 
 export async function watchOccupancy(tx: Tx, mandate: Mandate) {
@@ -223,6 +237,11 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
     if (!record || !expected.has(record.eventKey)) throw denied();
     const slot = expected.get(record.eventKey)!;
     if (record.occurredAt !== slot.at || record.status !== 'dispatched' && record.status !== 'coalesced') coverage.unverified++;
+    else if (record.status === 'coalesced') {
+      // 首事件可能已经超出当前可见订单范围。只按本委托核实同批派发，不返回其他订单信息。
+      const primary = record.batchId && await readDelegationWakeupOn(tx, m, record.batchId);
+      if (!primary || primary.status !== 'dispatched' || primary.dispatchKey !== record.dispatchKey) coverage.unverified++;
+    }
     expected.delete(record.eventKey);
   }
   for (const slot of expected.values()) {

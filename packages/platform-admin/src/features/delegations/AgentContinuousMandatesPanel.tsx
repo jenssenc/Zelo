@@ -201,11 +201,14 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
     async function load() {
       if (!valid()) return;
       try {
-        const until = performance.now() + AGENT_TASK_METADATA_READ_WINDOW_MS;
+        const started = performance.now();
+        let until = started + AGENT_TASK_METADATA_READ_WINDOW_MS;
         const result = await source.list({ statusFilter: filter, cursor: cursors.at(-1), signal });
         if (!valid()) return;
         if (until <= performance.now()) throw Error('AI_SCOPE_CHANGED');
         if (result.hostReady !== true) { setHostReady(false); return; }
+        const checked = result.checkedAt === undefined ? undefined : Date.parse(result.checkedAt);
+        if (checked !== undefined && !Number.isFinite(checked)) throw Error('Invalid mandate read time');
         const seen = new Set<string>();
         if (!Array.isArray(result.items)) throw new Error('Invalid mandate page');
         if (result.nextCursor !== null && (!result.nextCursor || typeof result.nextCursor !== 'string'
@@ -225,6 +228,17 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
             throw new Error('Invalid mandate scope');
           }
           seen.add(mandate.mandateId);
+          // 用服务端观察时刻计算本地剩余时间，避免跨期仍展示上期额度或已到期的操作。
+          if (checked !== undefined) {
+            const period = item.budgetUsage.period;
+            if (period) {
+              if (!item.budgetUsage.observed || !(Date.parse(period.start) <= checked && checked < Date.parse(period.end)))
+                throw Error('Invalid mandate budget period');
+              until = Math.min(until, started + (Date.parse(period.end) - checked));
+            }
+            if (mandate.status === 'active' || mandate.status === 'paused')
+              until = Math.min(until, started + (Date.parse(mandate.expiresAt) - checked));
+          }
           const original = pendingControl(keyFor(mandate.mandateId)) ?? item.pendingUnknownOperation;
           if (!original) return item;
           if (!original.operationId || !Number.isSafeInteger(original.expectedRevision) || original.expectedRevision < 1
@@ -232,6 +246,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
           return { ...item, waitState: 'unknown_reconcile_required' as const, pendingUnknownOperation: original };
         });
         if (!valid()) return;
+        if (!Number.isFinite(until) || until <= performance.now()) throw Error('AI_SCOPE_CHANGED');
         setWatchEnabled(result.watchEnabled === true);
         setVisibleUntil(until);
         live.current = rows;
@@ -477,6 +492,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                           <dd>{item.nextWakeupSummary}</dd>
                           {coverage?.nextAt && item.waitState === 'waiting_schedule' && <dd>
                             {new Date(coverage.nextAt).toLocaleString(locale)}</dd>}
+                          {item.waitState === 'waiting_budget' && item.budgetUsage.period && <dd>
+                            {label('下期开始', 'Next period')} · {new Date(item.budgetUsage.period.end).toLocaleString(locale)}</dd>}
                         </div>
                         <div>
                           <dt>{label('执行中 / 并发上限', 'Running / concurrency')}</dt>

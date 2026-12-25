@@ -316,6 +316,7 @@ export const CrmRenewalMandateItemSchema = z.object({
   waitingCount: z.number().int().nonnegative(),
   lastRound: mandateRound.nullable(),
   budgetUsage: z.object({ observed: z.boolean(),
+    period: z.object({ start: timestamp, end: timestamp }).strict().optional(),
     periodCallsUsed: z.number().int().nonnegative().nullable(),
     periodInputTokensUsed: z.number().int().nonnegative().nullable(),
     periodOutputTokensUsed: z.number().int().nonnegative().nullable(),
@@ -335,6 +336,7 @@ export const CrmRenewalMandateQuerySchema = z.object({
   cursor: z.string().min(1).max(512).nullable().optional(),
 }).strict();
 export const CrmRenewalMandatePageSchema = z.object({
+  checkedAt: timestamp.optional(),
   items: z.array(CrmRenewalMandateItemSchema).max(20),
   nextCursor: z.string().min(1).max(512).nullable(),
   hostReady: z.boolean(),
