@@ -4,7 +4,8 @@ import type { ReportingQuery } from "./contracts";
 
 export async function visibleReportingPage<Value extends { id: string }>(query: ReportingQuery,
   load: (query: ReportingQuery) => Promise<{ rows: Value[]; total: number }>,
-  validate: (value: Value) => void, authorize: (value: Value) => Promise<void>): Promise<{ rows: Value[]; total: number }> {
+  validate: (value: Value) => void, authorize: (value: Value) => Promise<void>,
+  matches?: (value: Value) => boolean): Promise<{ rows: Value[]; total: number }> {
   const rows: Value[] = [], seen = new Set<string>();
   let offset = 0, total = 0, sourceTotal: number | undefined;
   do {
@@ -18,6 +19,7 @@ export async function visibleReportingPage<Value extends { id: string }>(query: 
       validate(value);
       if (seen.has(value.id)) throw new MultimodalError("state_conflict", "报表列表来源重复，不能据此计算总数");
       seen.add(value.id);
+      if (matches && !matches(value)) continue;
       try { await authorize(value); }
       catch (error) {
         if (error instanceof MultimodalError && (error.code === "denied" || error.code === "not_found")) continue;

@@ -11,6 +11,7 @@ import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 import { AdminAttachmentField, useOriginalAttachmentConnection, type AttachmentActivity } from "../attachments";
 import { supportReplyDraftAction } from "./drafts";
+import { GovernanceReports, type RelatedReport } from "./governance-reports";
 import { OperationsEnterpriseSelect } from "../reporting/operations";
 import { GovernanceAssigneeField, useGovernanceAssignees } from "../reporting/operations-assignees";
 import { labels, recordFacts, stateLabel } from "../reporting/operations-records";
@@ -155,8 +156,9 @@ function SupportCaseAttachments({ caseId, readOnly, disabled, onSelect, onActivi
   return <AdminAttachmentField title="工单原证据附件" locator={{ target }} connection={connection} readOnly={readOnly} disabled={disabled}
     onSelect={onSelect} onActivityChange={onActivityChange} />;
 }
-type Action = keyof typeof actionLabels;
+type Action = keyof typeof actionLabels | "request_recalculation";
 function actionLabel(value: SupportCase, action: Action) {
+  if (action === "request_recalculation") return "通知责任人重算";
   if (value.governance) {
     if (action === "close") return "复核并关闭";
     if (action === "reopen" && value.state === "resolved") return "退回补正";
@@ -164,9 +166,9 @@ function actionLabel(value: SupportCase, action: Action) {
   }
   return actionLabels[action];
 }
-function SupportEditor({ value, action, own, attachmentsAvailable, operation, reviewVersion, stale, onClose }: {
-  operation: ReturnType<typeof useCommunicationOperation>; reviewVersion?: string; stale: boolean;
-  value: SupportCase; action: keyof typeof actionLabels; own: boolean; attachmentsAvailable: boolean; onClose(): void;
+function SupportEditor({ value, action, own, attachmentsAvailable, operation, reviewVersion, report, stale, onClose }: {
+  operation: ReturnType<typeof useCommunicationOperation>; reviewVersion?: string; report?: RelatedReport; stale: boolean;
+  value: SupportCase; action: Action; own: boolean; attachmentsAvailable: boolean; onClose(): void;
 }) {
   const [form] = Form.useForm<Record<string, unknown>>();
   const assigning = Boolean(value.governance && action === "assign");
@@ -175,12 +177,14 @@ function SupportEditor({ value, action, own, attachmentsAvailable, operation, re
     typeof assignee === "string" ? assignee : undefined, assigning);
   const mustSelect = assigning && (!candidates.page?.selected || candidates.invalid);
   const label = actionLabel(value, action);
+  const textLabel = report ? "重算要求" : reviewVersion ? action === "close" ? "复核结论" : "待补正事项" : action === "follow_up" ? "实际回访内容" : "办理说明";
   const [attachments, setAttachments] = useState<string[]>([]), [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false });
   const editor = useCoreForm({ form, disabled: stale || mustSelect || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || attachmentActivity.busy, onSave: values => {
     if (assigning && (candidates.page?.enterpriseId !== values.enterpriseId || candidates.page?.selected?.userId !== values.assignedUserId))
       throw new Error("请核对责任企业和在岗接手人");
     const body = SupportAction.parse({ text: values.text, evidence: values.evidence, visibility: "shared", attachments: attachmentsAvailable ? attachments : [],
       operationId: crypto.randomUUID(), expectedRevision: value.revision, action, ...(reviewVersion ? { reviewVersion } : {}),
+      ...(report && { report: { id: report.id, revision: report.revision, enterpriseId: report.enterpriseId } }),
       ...(action === "assign" ? { enterpriseId: values.enterpriseId ?? null, assignedUserId: values.assignedUserId || null,
         dueAt: values.dueAt ? (values.dueAt as Dayjs).toISOString() : null } : {}),
       ...(action === "follow_up" ? { occurredAt: values.occurredAt ? (values.occurredAt as Dayjs).toISOString() : undefined, phoneOutcome: values.phoneOutcome } : {}) });
@@ -195,12 +199,14 @@ function SupportEditor({ value, action, own, attachmentsAvailable, operation, re
   else if (!operation.receipt) actions.push({ id: "save", kind: "save", label, emphasis: "primary", form, onSave: editor.submit, disabled: disabled || mustSelect });
   return <CorePage title={label} actions={actions}><CommunicationFeedback operation={operation} />
     {stale && !operation.unknown && !operation.receipt && <Alert type="warning" title="工单或原业务已更新，请退出本次编辑并重新核对" />}<UnsavedChangesGuard dirty={editor.dirty || attachmentActivity.dirty || attachments.length > 0 || operation.unknown} busy={editor.busy || operation.busy || attachmentActivity.busy} />
+    {report && <RecordFacts items={[{ key: "report", label: "待核报告", value: report.title },
+      { key: "cutoff", label: "数据截止", value: at(report.cutoff) }, { key: "recipient", label: "企业责任人", value: value.assignedUserId }]} />}
     <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps} onValuesChange={(changed, values) => {
       if (assigning && "enterpriseId" in changed) form.setFieldValue("assignedUserId", undefined);
       editor.formProps.onValuesChange?.(changed, values);
     }} initialValues={{ visibility: "shared", enterpriseId: assigning ? value.pendingAssignment?.enterpriseId ?? value.enterpriseId ?? value.governance?.enterpriseId : value.enterpriseId,
       assignedUserId: assigning ? undefined : value.assignedUserId, dueAt: value.dueAt ? dayjs(value.dueAt) : null, attachments: [] }}>
-      <FormSection title="办理内容"><Form.Item name="text" label={reviewVersion ? action === "close" ? "复核结论" : "待补正事项" : action === "follow_up" ? "实际回访内容" : "办理说明"} rules={[{ required: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
+      <FormSection title="办理内容"><Form.Item name="text" label={textLabel} rules={[{ required: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
         <Form.Item name="evidence" label="办理依据" rules={[{ required: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
         {assigning && <>
           <Form.Item name="enterpriseId" label="责任企业" rules={[{ required: true }]}><OperationsEnterpriseSelect required disabled={disabled} /></Form.Item>
@@ -228,7 +234,7 @@ function SupportEditor({ value, action, own, attachmentsAvailable, operation, re
   </CorePage>;
 }
 const entryNames = { reply: "答复", assignment: "发起转交", assignment_accepted: "确认接手", assignment_rejected: "退回转交",
-  resolution: "处理结果", follow_up: "电话回访", closure: "关闭", reopen: "重新开启", suggestion_decision: "采纳决定" };
+  resolution: "处理结果", follow_up: "电话回访", closure: "关闭", reopen: "重新开启", recalculation_requested: "重算通知", suggestion_decision: "采纳决定" };
 const decisions = { pending: "待决定", approved: "已采纳", revoked: "已撤销" };
 export function SupportDetailPage() {
   const { queryKey } = useCoreRequest(), { params } = useCommunicationNavigation();
@@ -237,7 +243,7 @@ export function SupportDetailPage() {
 function SupportWorkspace() {
   const { params, navigate, can } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), session = useCoreSession();
   const operation = useCommunicationOperation(params.recordId);
-  const [editing, setEditing] = useState<{ action: Action; revision: number; reviewVersion?: string }>();
+  const [editing, setEditing] = useState<{ action: Action; revision: number; reviewVersion?: string; report?: RelatedReport }>();
   const action = editing?.action;
   const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "support-detail", params.recordId], queryFn: async ({ signal }) => {
     const detail = SupportDetail.parse(await request(`/support/${params.recordId}`, { signal }));
@@ -263,7 +269,7 @@ function SupportWorkspace() {
   const canOpen = !action && operation.ready && !operation.unknown && !operation.busy;
   if (value && canOpen && !own && !awaitingReview && value.state !== "closed" && query.data?.access === "staff" && can("support:manage") && (!value.governance || handle))
     actions.push(supportReplyDraftAction(value.id));
-  if (value && canOpen) for (const id of Object.keys(actionLabels) as Action[]) {
+  if (value && canOpen) for (const id of Object.keys(actionLabels) as (keyof typeof actionLabels)[]) {
     const decision = id === "accept_assignment" || id === "reject_assignment";
     const reviewing = Boolean(value.governance && (id === "close" || id === "reopen"));
     if (decision && !query.data?.assignmentDecisionAllowed || query.data?.access === "handoff" && !decision || query.data?.access === "supervisor") continue;
@@ -329,14 +335,19 @@ function SupportWorkspace() {
       })}</ListSection>}
       {awaitingReview && <Alert type={review?.correctionRequired ? "warning" : "info"}
         title={review?.correctionRequired ? "原业务尚未更新，请退回企业补正" : review ? "请核对企业处理结果与当前原业务" : "已提交处理结果，待运营复核"} />}
-      {editing && <SupportEditor value={value} action={editing.action} own={own} operation={operation} reviewVersion={editing.reviewVersion}
+      {query.data?.governance && can("reporting:read") && !editing && <GovernanceReports value={value} sources={query.data.governance.sources}
+        notify={value.state === "closed" && canOpen && review && !query.isFetching ? report => {
+          operation.prepareNext();
+          setEditing({ action: "request_recalculation", revision: value.revision, reviewVersion: review.version, report });
+        } : undefined} />}
+      {editing && <SupportEditor value={value} action={editing.action} own={own} report={editing.report} operation={operation} reviewVersion={editing.reviewVersion}
         stale={value.revision !== editing.revision || Boolean(editing.reviewVersion && editing.reviewVersion !== review?.version)}
         attachmentsAvailable={query.data?.attachmentsStatus === "available"} onClose={() => {
           setEditing(undefined); void query.refetch(); if (verifyStaff) void authority.refetch();
         }} />}
       <ListSection title="沟通与回访"><Table rowKey="id" pagination={false} dataSource={query.data?.entries ?? []} columns={[
         { title: "办理类型", key: "type", ...columnRole.compact(124), render: (_, entry) =>
-          <DataTableText primary={entry.governanceReview ? entry.kind === "closure" ? "复核关闭" : "复核退回" : entryNames[entry.kind]} secondary={entry.visibility === "internal" ? "仅内部可见" : "双方可见"} /> },
+          <DataTableText primary={entry.governanceReview && entry.kind === "closure" ? "复核关闭" : entry.governanceReview && entry.kind === "reopen" ? "复核退回" : entryNames[entry.kind]} secondary={entry.visibility === "internal" ? "仅内部可见" : "双方可见"} /> },
         { title: "办理记录", key: "text", ...columnRole.primary(240), render: (_, entry) => <DataTableText primary={entry.text} secondary={entry.evidence} /> },
         ...(value.governance ? [{ title: "办理修订与依据", key: "review", ...columnRole.text(200), render: (_: unknown, entry: SupportEntry) =>
           <DataTableText primary={"第 " + entry.revision + " 版 · " + entry.actorId} secondary={entry.governanceReview?.sources.map(row =>

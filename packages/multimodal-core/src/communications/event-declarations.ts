@@ -68,6 +68,7 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   support_resolved: { topic: "support", title: "客服工单已登记处理结果", kind: "support" },
   support_followed_up: { topic: "support", title: "客服工单已登记实际回访", kind: "support" },
   support_closed: { topic: "support", title: "客服工单已关闭", kind: "support" },
+  support_recalculation_requested: { topic: "support", title: "治理原数据已更正，请核对关联报告并重算", kind: "support" },
   support_reopened: { topic: "support", title: "客服工单已重新开启", kind: "support" },
   suggestion_decided: { topic: "support", title: "建议采纳结果已更新", kind: "support" },
   delivery_offered: { topic: "delivery", title: "本批最终交付已提出，待原收货人确认", kind: "exception_delivery" },

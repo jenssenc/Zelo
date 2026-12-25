@@ -31,7 +31,7 @@ export const CustomerSupportCase = SupportCase.pick({ id: true, tenantId: true, 
   .extend({ responsibility: z.enum(["awaiting_assignment", "assigned", "handoff_pending"]) }).strict();
 export type CustomerSupportCase = z.infer<typeof CustomerSupportCase>;
 export const CustomerSupportEntry = SupportEntry.pick({ id: true, revision: true, kind: true, text: true, evidence: true,
-  occurredAt: true, recordedAt: true, phoneOutcome: true, attachments: true }).extend({ author: z.enum(["me", "service"]),
+  occurredAt: true, recordedAt: true, phoneOutcome: true, attachments: true }).extend({ kind: SupportEntry.shape.kind.exclude(["recalculation_requested"]), author: z.enum(["me", "service"]),
     attachmentCount: z.number().int().min(0).max(10) }).strict();
 export const CustomerSupportPage = z.object({ rows: z.array(CustomerSupportCase), total: z.number().int().min(0) }).strict();
 export const CustomerSupportDetail = z.object({ value: CustomerSupportCase, entries: z.array(CustomerSupportEntry), overdue: z.boolean(),

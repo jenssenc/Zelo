@@ -40,7 +40,7 @@ const publishingParticipantModules = ["contracts", "ports", "service", "events",
 const reportingModules = ["freight-publications", "transport-facts", "trip-capacity", "trip-performance", "statistics-scope", "granularity", "subscriptions", "aggregates", "contracts", "finance", "governance", "http", "index", "postgres", "ports", "receipts", "references", "rules", "service", "sources", "time-window"].map(name => `reporting/${name}`);
 const operationsModules = ["access", "contracts", "enterprise-directory", "finance", "http", "index", "service"].map(name => `reporting/operations/${name}`);
 const operationsCaseModules = ["contracts", "http", "index", "postgres", "ports", "receipts", "service"].map(name => `reporting/operations-cases/${name}`);
-const governanceModules = ["contracts", "ports", "authority", "participant", "index"].map(name => `communications/governance-intake/${name}`);
+const governanceModules = ["contracts", "ports", "authority", "participant", "reports", "index"].map(name => `communications/governance-intake/${name}`);
 const checkpointExtensionModules = [
   ...["forecast-bookings", "forecast-capacity-source", "forecast-numbers", "forecast-outcome", "forecast-postgres",
     "forecast-railway", "forecast-rules", "forecast-service", "forecast-source-postgres", "forecast-sources",
@@ -177,7 +177,7 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/transport-resources/${name}.tsx`), "admin/transport-resources/operation.ts",
       ...["index", "editor", "decision", "preview", "shared"].map(name => `admin/billing/${name}.tsx`),
       ...["index", "editor", "detail", "fields", "inspection-materials", "shared"].map(name => `admin/resource-safety/${name}.tsx`),
-      ...["index", "messages", "support", "shared", "work-items"].map(name => `admin/communications/${name}.tsx`),
+      ...["index", "messages", "support", "governance-reports", "shared", "work-items"].map(name => `admin/communications/${name}.tsx`),
       "admin/assistant/enterprise-guide.tsx", "admin/assistant/enterprise-review.tsx", "admin/assistant/event-work-items.tsx", "admin/assistant/event-work-items-view.ts",
       ...["index", "editor", "actions", "shared"].map(name => `admin/benefits/${name}.tsx`),
       ...["index", "editor", "detail", "shared", "measurement-tolerances"].map(name => `admin/orders/${name}.tsx`),

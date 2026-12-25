@@ -343,10 +343,23 @@ export class MultimodalReportingService {
     for (const reference of reportSnapshotReferences(value)) await this.referenceIn(context, reference);
   }
   reports(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = ReportingQuery.parse(input); return this.read(principal, enterpriseId, context => visibleReportingPage(query,
-      page => context.store.reporting.reports(enterpriseId, page),
-      value => assertReportSnapshotScope(value, context.access.tenantId, enterpriseId),
-      value => this.assertReportReferences(context, value)));
+    const query = ReportingQuery.parse(input);
+    return this.read(principal, enterpriseId, context => this.reportPage(context, query));
+  }
+  private reportPage(context: Context, query: ReportingQuery, matches?: (value: ReportSnapshot) => boolean) {
+    return visibleReportingPage(query,
+      page => context.store.reporting.reports(context.enterprise.id, page),
+      value => assertReportSnapshotScope(value, context.access.tenantId, context.enterprise.id),
+      value => this.assertReportReferences(context, value), matches);
+  }
+  /** 治理原事项只缩小报告候选，仍按报告所有构成来源复权，并在同一事务内返回可见总数。 */
+  async relatedReportsIn(store: ReportingStore, access: ReportingAccess, principal: CorePrincipal, enterpriseId: string,
+    query: ReportingQuery, matches: (value: ReportSnapshot) => boolean) {
+    const context = await this.authorizeReportIn(store, access, principal, enterpriseId);
+    const result = await this.reportPage(context, query, matches);
+    await access.revalidate?.();
+    await this.authorizeReportIn(store, access, principal, enterpriseId);
+    return result;
   }
   saveReport(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = SaveReport.parse(input);

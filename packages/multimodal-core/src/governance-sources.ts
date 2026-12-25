@@ -5,7 +5,8 @@ import { MultimodalError } from "./contracts";
 import type { MultimodalAccess, MultimodalRepository, MultimodalService } from "./service";
 import type { CommunicationContext, CommunicationSources } from "./communications/ports";
 import type { SupportCase } from "./communications/contracts";
-import { GovernanceReview, GovernanceSupportReference, GovernanceSupportView } from "./communications/governance-contracts";
+import { GovernanceReportPage, GovernanceReview, GovernanceSupportReference, GovernanceSupportView } from "./communications/governance-contracts";
+import { governanceReportLinks } from "./communications/governance-intake/reports";
 import { createGovernanceIntakeAuthority, governanceContent, governanceSourceKey } from "./communications/governance-intake/authority";
 import { governanceSubmissionFingerprint } from "./communications/governance-intake/participant";
 import type { GovernanceIntakeAuthorities } from "./communications/governance-intake/ports";
@@ -25,7 +26,7 @@ const bind = (context: CommunicationContext): Context => ({ ...context, store: c
   access: { ...context.access, principal: context.principal } as MultimodalAccess });
 export function createGovernanceSources(input: {
   operations: OperationsSources;
-  services(): Pick<MultimodalService, "communications" | "orders" | "transportPlans" | "waybills" | "exceptions" | "carrierPolicies" | "directory" | "assertEnterpriseReadIn">;
+  services(): Pick<MultimodalService, "communications" | "reporting" | "orders" | "transportPlans" | "waybills" | "exceptions" | "carrierPolicies" | "directory" | "assertEnterpriseReadIn">;
   connectionRead?(context: Context, enterpriseId: string, id: string): Promise<void>;
   subject?: GovernanceSubjectAuthority;
   /** 只调用原领域ContextRunner.context/authorize；不进入第二次execution，不复制财务岗位规则。 */
@@ -171,6 +172,18 @@ export function createGovernanceSources(input: {
       return denied("治理材料缺少唯一原创建收据");
     return draft;
   };
+  async function reportAccess(context: Context, value: SupportCase, enterpriseId: string) {
+    const { access, store } = context;
+    if (!access.reportingPermissions.includes("reporting:read") || !value.governance?.releases.some(row => row.source.enterpriseId === enterpriseId))
+      return denied("缺少治理材料对应的企业报表读权");
+    if (!access.operationsRead) {
+      if (access.supervisionRead) return denied("监管权限不能代替治理报告读权");
+      return access;
+    }
+    const authority = await input.operations.authority(store, access);
+    if (!authority.enterpriseIds.includes(enterpriseId)) return denied("关联报告超出当前运营范围");
+    return { ...access, supervisionRead: false, operationsEnterpriseIds: authority.enterpriseIds };
+  }
   const governance: NonNullable<CommunicationSources["governance"]> = {
     async prepareIn(context, inputValue) {
       const contextWithStore = bind(context) as OperationsCaseContext, command = SubmitOperationsCase.parse(inputValue.command), draft = OperationsCaseDraft.parse(inputValue.draft);
@@ -221,6 +234,34 @@ export function createGovernanceSources(input: {
       const version = requestFingerprint({ authority: authority.version, reviewer: access.userId, tenantId: access.tenantId,
         caseId: value.id, revision: value.revision, contentHash: draft.contentHash, sources });
       return GovernanceReview.parse({ version, sources, correctionRequired });
+    },
+    async reportsIn(context, value, query) {
+      const current = bind(context), { enterpriseId, offset, limit } = query;
+      const access = await reportAccess(current, value, enterpriseId);
+      const links = governanceReportLinks(value, await current.store.communications.entries(value.id));
+      const result = await input.services().reporting.relatedReportsIn(current.store, access, current.principal, enterpriseId,
+        { offset, limit }, report => links.matches(report).length > 0);
+      const rows = result.rows.map(report => links.describe(report).row);
+      return GovernanceReportPage.parse({ caseId: value.id, caseRevision: value.revision, enterpriseId, rows, total: result.total });
+    },
+    async noticeIn(context, value, review, target) {
+      const { communications, reporting } = input.services();
+      if (!value.assignedUserId || value.enterpriseId !== target.enterpriseId || !communications.sources.assignee)
+        return denied("请核对原报告和当前企业责任人");
+      const current = bind(context), access = await reportAccess(current, value, target.enterpriseId);
+      const report = await reporting.readReportIn(current.store, access, current.principal, target.enterpriseId, target.id);
+      const links = governanceReportLinks(value, await current.store.communications.entries(value.id));
+      if (report.revision !== target.revision || !links.stillReviewed(review))
+        throw new MultimodalError("revision_conflict", "报告或原业务已变化，请重新核对关闭依据");
+      const { row, key } = links.describe(report);
+      if (row.notifiedAt) throw new MultimodalError("state_conflict", "本轮已通知责任企业核对这份报告");
+      if (!row.canNotify) throw new MultimodalError("state_conflict", "报告与本轮已更正的业务来源不符");
+      await communications.sources.assignee(context, target.enterpriseId, value.assignedUserId);
+      const assigned = await subject(context, value.assignedUserId);
+      await communications.assertSupport(assigned, value);
+      const recipientAccess = await reportAccess(assigned, value, target.enterpriseId);
+      await reporting.readReportIn(current.store, recipientAccess, assigned.principal, target.enterpriseId, target.id);
+      return key;
     },
     async assignmentIn(context, value, target) {
       if (!target.assignedUserId) return denied("治理材料转交须明确真实接手人");

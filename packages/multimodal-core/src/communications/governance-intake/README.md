@@ -30,6 +30,12 @@
 
 企业责任人提交结果后，运营经[治理复核入口](../http.ts)按工单修订和[当前原业务投影](../../governance-sources.ts)核对原值、状态及版本。数据质量事项的来源均未更新时须退回补正。复核人按实际更正内容和证据判断是否解决。退补与重新开启沿原工单的重新开启动作，保留各轮记录、复核依据及所核来源版本。结果未知时按原操作号查询收据。
 
+## 关联报告与重算通知
+
+[原工单的关联报告](../../../admin/communications/governance-reports.tsx)按材料企业查询。[关联规则](reports.ts)只匹配快照中同企业、同类型、同编号的合同、运单、费用和票据引用，以及明确的客户筛选条件。客户筛选只表示查询范围。报告还须经过[报表服务](../../reporting/service.ts)逐项核对全部引用的读取权，再计算可见总数和分页。
+
+运营复核关闭后可通知当前责任人核对关联报告。提交时重新核对原业务、关闭依据、报告修订、接手关系和双方报表读权。每次关闭对同一份报告只登记一次通知，沿[原工单](../service.ts)与[站内收件](../platform.ts)同事务提交。责任人停订或失去收件资格时回滚本次通知，仍可查回原关闭记录。共享历史保存关联摘要，企业另按原报表权限生成新版，历史报告保留原截止与快照。
+
 ## 必要验证与固定范围
 
 2026-12-05：原 `scripts/check-selected-prisma-types.cjs --deps D:/工作文件/Zelo/node_modules --mode platform --config packages/multimodal-core/tsconfig.json packages/multimodal-core/src/communications/governance-intake/index.ts` 通过：1 根入口、465 源文件、0 诊断、0 磁盘输出。短 stdin 冒烟 7 项通过：合法权威、缺独立读权拒绝、错释放受众拒绝、来源变更拒绝、失效岗位拒绝、缺生产者拒绝、返回收据但未保存拒绝。fixture 仅说明参加者分支，不证明原权威/中心生产者已接通。

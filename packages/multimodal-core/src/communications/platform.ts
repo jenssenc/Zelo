@@ -68,7 +68,8 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     const receipt = operation.receipt, value = await repository.communications.supportVersion(receipt.communications.id, receipt.communications.revision);
     const types: Record<string, CommunicationEvent["type"]> = { create: "support_opened", create_assign: "support_assigned", reply: "support_replied", assign: "support_assigned",
       accept_assignment: "support_assignment_accepted", reject_assignment: "support_assignment_rejected", resolve: "support_resolved",
-      follow_up: "support_followed_up", close: "support_closed", reopen: "support_reopened", approve_suggestion: "suggestion_decided", revoke_suggestion: "suggestion_decided" };
+      follow_up: "support_followed_up", close: "support_closed", reopen: "support_reopened", request_recalculation: "support_recalculation_requested",
+      approve_suggestion: "suggestion_decided", revoke_suggestion: "suggestion_decided" };
     const type = types[receipt.communications.action];
     if (!value || !type || receipt.tenantId !== event.tenantId || receipt.enterpriseId !== value.enterpriseId) throw new Error("客服原事件缺少对应业务版本");
     const original = communicationEnvelope({ tenantId: value.tenantId, enterpriseId: value.enterpriseId, operationId: reference, type, requesterUserId: value.requesterUserId,
@@ -120,8 +121,14 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     if (state !== "recorded") throw new Error("原业务事件顺序待核，不能自动通知");
     const type = communicationEventType(event.type), publishing = readPublishingEvent(event); if (!type && !publishing) throw new Error("未登记的多式联运通知类型");
     const repository = input.repository(tx, event.tenantId, true), candidates: Array<{ userId: string; audience: CommunicationAudience }> = [];
+    let requiredRecipient: string | undefined;
     if (event.object.objectType === "support") {
       const value = await repository.communications.support(event.object.objectId); if (!value) throw new Error("客服通知缺少原业务");
+      if (type === "support_recalculation_requested") {
+        if (!value.governance || !value.assignedUserId || value.state !== "closed" || String(value.revision) !== event.object.revision)
+          throw new MultimodalError("state_conflict", "治理事项的重算通知缺少当前责任人或关闭依据");
+        requiredRecipient = value.assignedUserId;
+      }
       candidates.push({ userId: value.requesterUserId, audience: value.requesterAudience });
       if (value.assignedUserId) candidates.push({ userId: value.assignedUserId, audience: "operator" });
       else if (value.enterpriseId) for (const member of await repository.members(value.enterpriseId)) {
@@ -147,7 +154,10 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
         if (preference ? !preference.enabled || !preference.channels.includes("in_app") : communicationEvents[type!].topic === "news") continue;
       }
       await repository.communications.receive(event, receiver.userId, receiver.audience);
+      if (receiver.audience === "operator" && receiver.userId === requiredRecipient) requiredRecipient = undefined;
     }
+    // 通知本身就是此次操作。责任人撤权或停订时回滚通知与收据，已完成的复核仍然有效。
+    if (requiredRecipient) throw new MultimodalError("state_conflict", "责任人当前无法接收重算通知，请核对站内订阅和在岗权限");
   } };
   const retention: AutomationEventRetention<Tx> = { id: "multimodal.inbox", async retain(tx, tenantId, eventId) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>(...mmSqlArguments(mmSql`SELECT id FROM "multimodal_message_recipients" WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`));

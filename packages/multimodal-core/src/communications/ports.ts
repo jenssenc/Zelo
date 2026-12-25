@@ -3,6 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
 import type { PlatformOperationsReadAccess } from "../reporting/operations/access";
+import type { GovernanceReportPage, GovernanceReportQuery, GovernanceReportTarget, GovernanceReview } from "./governance-contracts";
 import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, Message, MessageQuery, MessageSubscription, SupportCase, SupportEntry, SupportQuery } from "./contracts";
 export type CommunicationAccess = EnterpriseAccess & PlatformOperationsReadAccess & { communicationPermissions: readonly CommunicationPermission[] };
 export type CommunicationStore = EnterpriseRepository & { communications: CommunicationRepository };
@@ -45,7 +46,9 @@ export interface CommunicationSources {
     prepareIn(context: CommunicationContext, input: import("./governance-intake/ports").CreateAssignedGovernanceSupport): Promise<import("./governance-contracts").GovernanceSupportReference>;
     /** 原已提交材料每次读取都重核当前对象及字段；不能凭原草稿或待接手关系释放权限。 */
     readIn(context: CommunicationContext, value: SupportCase): Promise<import("./governance-contracts").GovernanceSupportView>;
-    reviewIn?(context: CommunicationContext, value: SupportCase): Promise<import("./governance-contracts").GovernanceReview | undefined>;
+    reviewIn?(context: CommunicationContext, value: SupportCase): Promise<GovernanceReview | undefined>;
+    reportsIn?(context: CommunicationContext, value: SupportCase, query: GovernanceReportQuery): Promise<GovernanceReportPage>;
+    noticeIn?(context: CommunicationContext, value: SupportCase, review: GovernanceReview, target: GovernanceReportTarget): Promise<string>;
     assignmentIn(context: CommunicationContext, value: SupportCase, target: { enterpriseId: string | null; assignedUserId: string | null }): Promise<void>;
   };
   publishedMessage?(context: CommunicationContext, event: CoreEventEnvelope): Promise<import("./publishing/contracts").PublishedMessage | undefined>;

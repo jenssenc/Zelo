@@ -8,6 +8,7 @@ import { ChangeMessages, CommunicationEvent, CommunicationReceipt, CreateSupport
 import { communicationEvents, communicationEventType } from "./events";
 import type { CommunicationAccess, CommunicationContext, CommunicationExecution, CommunicationSources, CommunicationStore, InboxRecord, StoredCommunicationReceipt } from "./ports";
 import type { CreateAssignedGovernanceSupport } from "./governance-intake/ports";
+import { GovernanceReportQuery } from "./governance-contracts";
 const denied = (message = "当前身份无权办理该消息或客服事项"): never => { throw new MultimodalError("denied", message); };
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const expected = (actual: number, input: number) => { if (actual !== input) throw new MultimodalError("revision_conflict", "资料已变化，请刷新后重新办理"); };
@@ -247,6 +248,16 @@ export class MultimodalCommunicationService {
       return { rows: rows.slice(query.offset, query.offset + query.limit), total: rows.length };
     });
   }
+  governanceReports(principal: CorePrincipal, id: string, input: unknown) {
+    const query = GovernanceReportQuery.parse(input);
+    return this.read(principal, "support:read", async context => {
+      const value = await context.store.communications.support(id);
+      if (!value?.governance || principal.audience !== "operator") return denied();
+      await this.assertSupport(context, value);
+      if (!this.sources.governance?.reportsIn) return conflict("治理报告读取接点尚未装配");
+      return this.sources.governance.reportsIn(context, value, query);
+    });
+  }
   supportDetail(principal: CorePrincipal, id: string) {
     return this.read(principal, "support:read", async context => {
       const value = await context.store.communications.support(id); if (!value) throw new MultimodalError("not_found", "客服工单不存在或不可见");
@@ -401,7 +412,9 @@ export class MultimodalCommunicationService {
     const previous = await context.store.communications.support(id); if (!previous) throw new MultimodalError("not_found", "客服工单不存在或不可见");
     const assigning = parsed.action === "assign";
     const deciding = parsed.action === "accept_assignment" || parsed.action === "reject_assignment";
-    const reviewing = !!previous.governance && (parsed.action === "close" || parsed.action === "reopen");
+    const notifying = parsed.action === "request_recalculation";
+    if (notifying !== Boolean(parsed.report) || notifying && !previous.governance) return conflict("仅重算通知须指定关联治理报告");
+    const reviewing = !!previous.governance && (parsed.action === "close" || parsed.action === "reopen" || notifying);
     if (reviewing !== Boolean(parsed.reviewVersion) || reviewing && requesterAction) denied("请从原治理事项核对复核版本");
     if (previous.governance && assigning && !internalHandoff) {
       if (!this.governanceOperator(context) || !context.access.communicationPermissions.includes("support:manage")) denied();
@@ -421,6 +434,10 @@ export class MultimodalCommunicationService {
       if (parsed.action === "close" && review.correctionRequired) conflict("原数据尚未更正，请退回责任方补充");
       governanceReview = { version: review.version, sources: review.sources.map(({ enterpriseId, dataset, id, revision, sourceVersion }) =>
         ({ enterpriseId, dataset, id, revision, sourceVersion })) };
+      if (notifying) {
+        if (previous.state !== "closed" || !parsed.report || !this.sources.governance?.noticeIn) return conflict("须先复核关闭，再通知责任企业重算");
+        governanceReview.reportNoticeKey = await this.sources.governance.noticeIn(context, previous, review, parsed.report);
+      }
     }
     if (previous.governance && !assigning && !deciding && !reviewing && previous.assignedUserId !== context.access.userId)
       denied("须由工单当前责任人答复或登记处理结果");
@@ -431,7 +448,7 @@ export class MultimodalCommunicationService {
     const own = role === "requester";
     if (requesterAction && !own) denied("该入口仅办理本人发起的工单");
     if (own && !["reply", "close", "reopen"].includes(parsed.action) || context.principal.audience === "client" && parsed.visibility !== "shared") denied();
-    if (previous.state === "closed" && parsed.action !== "reopen") conflict("已关闭工单须先重新开启");
+    if (previous.state === "closed" && parsed.action !== "reopen" && !notifying) conflict("已关闭工单须先重新开启");
     const now = this.clock().toISOString(), occurredAt = parsed.occurredAt ?? now;
     if (Date.parse(occurredAt) > this.clock().getTime() || Date.parse(occurredAt) < Date.parse(previous.createdAt)) conflict("实际办理时间不能早于工单或位于未来");
     let value: SupportCase = { ...previous, revision: previous.revision + 1, updatedAt: now, updatedBy: context.access.userId };
@@ -469,6 +486,8 @@ export class MultimodalCommunicationService {
     else if (parsed.action === "follow_up") {
       if (!parsed.occurredAt || !parsed.phoneOutcome || parsed.visibility !== "shared") conflict("电话回访须填写实际时间、接通结果及可回读依据");
       kind = "follow_up"; type = "support_followed_up";
+    } else if (notifying) {
+      kind = "recalculation_requested"; type = "support_recalculation_requested";
     } else if (parsed.action === "close") {
       const closure = await this.closureIn(context, previous, await context.store.communications.entries(id));
       if (closure.status !== "ready") conflict("处理结果、接手、回访或关联争议退款尚未核清，不能关闭工单");
