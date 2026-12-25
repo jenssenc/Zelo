@@ -8,7 +8,8 @@ import type { SystemDataScope } from '@rental-os/platform-contracts';
 import { AI_TASK_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
 import type { AiProposalPayloadDraft } from '@rental-os/platform-contracts';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
-import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects } from '@rental-os/ai-native-server/task-observation';
+import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects,
+  aiTaskHasUnsettledExecution } from '@rental-os/ai-native-server/task-observation';
 import { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
 import { createAiProposalBinding, AiApprovalRepositoryError } from '@rental-os/ai-native-server/approval-persistence';
 import { bindAiBodyStorageTransaction, createAiBodyStorageDatabase } from '@rental-os/ai-native-server/task-persistence';
@@ -19,6 +20,7 @@ import { createPublicAiCollaborationPersistence, observeAiCollaborationSessionOn
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
   CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, CrmRenewalParticipantResultSchema, crmRenewalProgressBlocker,
+  canPrepareCrmRenewalTakeover, crmRenewalBudgetBlocker,
   type CrmRenewalTaskRecord, type CrmRenewalObservation } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
@@ -561,14 +563,14 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         const blocker = crmRenewalProgressBlocker(record);
         const available = open && !blocker && control.state === 'active';
         // 人工办理保留独立的 CRM 准入，模型额度耗尽不应遮住已接管的事项。
-        const manual = open && control.state === 'taken_over_by_human' && (!blocker || blocker === 'exhausted' || blocker === 'reauthorize');
-        if (blocker && blocker !== 'working' && !manual) {
+        const manual = canPrepareCrmRenewalTakeover(record);
+        const pendingTakeover = open && control.state === 'taken_over_by_human' && !manual;
+        if ((blocker && blocker !== 'working' || pendingTakeover) && !manual) {
           deliveries.push('unresolved');
           attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
         }
         if (!record.modelUsage || !record.resourceUsage || business.state === 'unknown' && business.reason) incomplete = true;
-        if (manual && control.revision > 0
-          && approval?.state !== 'approved' && ['queued', 'waiting_input', 'waiting_confirmation'].includes(status)) {
+        if (manual) {
           // 手动保存不依赖模型成果。打开事项前先核对本人接管版本、客户与当前待办资格。
           try {
             const basis = await withMember(request, principal, bound => db.$transaction(async tx => {
@@ -705,6 +707,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
               || run.steps.some(step => step.status === 'UNKNOWN' || !held && (step.status === 'RUNNING' || step.effect === 'POSSIBLE'))
               || !held && (item.status === 'RUNNING' && node.role !== 'coordinator' || !!run.leaseOwnerId || !!run.leaseExpiresAt));
             participants.push({ role: node.role, roleVersion: node.roleVersion, generation: node.generation, required: node.required,
+              dispatched: !!dispatch,
               ...(item && { taskId: item.id, needsReconciliation, inProgress, interruptedStop }),
               ...(item && verified && interrupted && dispatch && dispatch.leaseExpiresAt <= now
                 && { reconcileRevision: item.revision }),
@@ -720,9 +723,10 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         const effect = taskId === rootId ? await readEffect(tx, principal, taskId, scopeId, tasks, clock())
           : { approval: null, business: { state: 'unconfirmed' } };
         const fence = await createPrismaGuiFenceStore({ db: tx, clock }).get(principal.tenantId, rootId);
-        if (fence && (fence.activeOwnerSubjectId !== principal.subjectId || fence.controlState === 'cancelled')) throw denied();
+        const state = fence?.controlState ?? 'active';
+        if (state === 'cancelled' || fence && fence.activeOwnerSubjectId !== principal.subjectId) throw denied();
         const changes = Object.values(fence?.observedBusinessObjects ?? {});
-        const control = { state: fence?.controlState ?? 'active', revision: fence?.controlRevision ?? 0, manualSaved: changes.length > 0 };
+        const control: CrmRenewalTaskRecord['control'] = { state, revision: fence?.controlRevision ?? 0, manualSaved: changes.length > 0 };
         if (control.manualSaved && taskId === rootId) {
           const [saved] = changes;
           if (changes.length !== 1 || saved.coreId !== 'crm' || saved.resourceType !== 'customer-followup'
@@ -754,6 +758,20 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           }
         }
         const { modelUsage, resourceUsage } = usage ?? { modelUsage: null, resourceUsage: null };
+        if (taskId === rootId && control.state === 'taken_over_by_human' && !control.manualSaved && !root.cancelRequestedAt) {
+          // 接管只拦新派发。待办录入前，按与人工提交相同的原运行和占用检查核实是否还有在途工作。
+          const budget = crmRenewalBudgetBlocker({ modelUsage, resourceUsage }, false);
+          control.executionSettled = !incomplete && (!budget || budget === 'exhausted')
+            && !participants.some(item => item.inProgress || item.needsReconciliation);
+          if (control.executionSettled) {
+            for (const id of tasksToVerify) {
+              if (await aiTaskHasUnsettledExecution(tx, scopeId, id, { kind: 'TENANT', tenantId: principal.tenantId, workspaceId: null })) {
+                control.executionSettled = false;
+                break;
+              }
+            }
+          }
+        }
         if (settlement === 'settled' && (!modelUsage || !resourceUsage || resourceUsage.some(row => row.reserved || row.pending))) {
           settlement = 'pending';
         }

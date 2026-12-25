@@ -234,11 +234,12 @@ export const CrmRenewalTaskRecordSchema = z.object({
   roleUsage: z.object({ professional: resourceUsage, roles: z.array(z.object({ role: z.enum(AI_COLLABORATION_ROLES),
     resources: resourceUsage }).strict()).min(1).max(4) }).strict().optional(),
   control: z.object({ state: CrmRenewalControlReceiptSchema.shape.state, revision: z.number().int().nonnegative(),
-    manualSaved: z.boolean() }).strict(),
+    manualSaved: z.boolean(), executionSettled: z.boolean().optional() }).strict(),
   participants: z.array(z.object({ role: z.enum(AI_COLLABORATION_ROLES), roleVersion: CrmRevisionSchema,
     generation: z.union([z.literal(1), z.literal(2)]),
     taskId: CrmIdSchema.optional(), runId: CrmIdSchema.optional(), stepId: CrmIdSchema.optional(),
-    inProgress: z.boolean().optional(), needsReconciliation: z.boolean().optional(), reconcileRevision: CrmRevisionSchema.optional(),
+    dispatched: z.boolean().optional(), inProgress: z.boolean().optional(), needsReconciliation: z.boolean().optional(),
+    reconcileRevision: CrmRevisionSchema.optional(),
     interruptedStop: interruptedStop.optional(),
     required: z.boolean(), status: taskStatus.nullable() }).strict()).max(7),
   approval: z.object({ proposalId: CrmIdSchema, revision: CrmRevisionSchema, payloadHash, expiresAt: timestamp,
@@ -251,6 +252,15 @@ export const CrmRenewalTaskRecordSchema = z.object({
   checkedAt: timestamp, visibleUntil: timestamp,
 }).strict();
 export type CrmRenewalTaskRecord = z.infer<typeof CrmRenewalTaskRecordSchema>;
+
+/** 人工填表不消耗模型额度。只有本人已接管且原执行已核清才可进入，保存时由原事务再次核权。 */
+export function canPrepareCrmRenewalTakeover(task: CrmRenewalTaskRecord) {
+  const { control } = task;
+  return task.role === "coordinator" && control.state === "taken_over_by_human" && control.revision > 0
+    && control.executionSettled === true && !control.manualSaved && !task.cancellationRequested
+    && task.business.state === "unconfirmed" && task.approval?.state !== "approved" && task.expiresAt > task.checkedAt
+    && ["queued", "waiting_input", "waiting_confirmation"].includes(task.status);
+}
 
 type UsageReview = Pick<CrmRenewalTaskRecord, "modelUsage" | "resourceUsage" | "roleUsage"> & {
   participants?: readonly Pick<CrmRenewalTaskRecord["participants"][number], "role" | "required" | "status">[];

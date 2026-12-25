@@ -3,12 +3,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard,
-  useAgentPreparationReturn, useOriginalTaskRoute, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+  useAgentPreparationReturn, useOriginalTaskRoute, useOriginalTaskReadLifetime, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS,
+  useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableStatus, DataTableText, FormSection, ListFilterBar, ListSection, Table } from "@rental-os/platform-admin/ui";
-import { useAdminSession } from "@rental-os/platform-admin/runtime";
+import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { CRM_CORE_ID, CRM_RENEWAL_PRESET, CrmIdSchema, CrmCustomerSchema, CreateCrmCustomerTaskSchema, ChangeCrmCustomerTaskSchema,
-  CrmRenewalBasisSchema, CrmRenewalTaskRecordSchema, CrmRenewalManualSchema,
+  CrmRenewalBasisSchema, CrmRenewalTaskRecordSchema, CrmRenewalManualSchema, canPrepareCrmRenewalTakeover,
   CreateCrmManualCustomerTaskSchema, CrmRenewalReferenceSchema, type CrmRenewalCheck,
   CrmCustomerTaskPageSchema, CrmCustomerTaskHistorySchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskReceiptLookupSchema,
   CrmLeadSchema, CrmLeadTaskPageSchema, CrmLeadTaskHistorySchema, CrmLeadTaskReceiptSchema, CrmLeadTaskReceiptLookupSchema,
@@ -61,6 +62,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   const cores = useCoreSession();
   const origin = useAgentPreparationReturn();
   const taskRoute = useOriginalTaskRoute("renewals");
+  const lifetime = useOriginalTaskReadLifetime(useAdminRuntime());
   const takeoverTaskId = !isLead ? CrmIdSchema.safeParse(taskRoute.takeoverTaskId).data : undefined;
   const handoff = !isLead && origin?.presetId === CRM_RENEWAL_PRESET.presetId ? origin : undefined;
   const original = CrmRenewalReferenceSchema.safeParse(handoff?.reference).data;
@@ -185,15 +187,18 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   };
   // 导航只给出原任务号。先从服务端核对当前接管修订和获权订单，保存时再在同一事务核验。
   const startTakeover = () => withLock(async () => {
-    if (!takeoverTaskId || disabled || document.hidden || !active.current) throw Error("CRM task unavailable");
+    if (!takeoverTaskId || disabled || !lifetime.current() || !active.current) throw Error("CRM task unavailable");
+    const started = performance.now();
     const path = "/agent/renewals/" + encodeURIComponent(takeoverTaskId);
     const task = CrmRenewalTaskRecordSchema.parse(await request(path));
-    if (task.taskId !== takeoverTaskId || task.cancellationRequested || task.control.state !== "taken_over_by_human"
-      || task.control.manualSaved || task.role !== "coordinator" || task.business.state !== "unconfirmed"
-      || task.approval?.state === "approved" || task.expiresAt <= task.checkedAt) throw Error("CRM takeover unavailable");
+    const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS,
+      Math.min(Date.parse(task.visibleUntil), Date.parse(task.expiresAt)) - Date.parse(task.checkedAt));
+    if (task.taskId !== takeoverTaskId || !canPrepareCrmRenewalTakeover(task) || !lifetime.current()
+      || !active.current || performance.now() >= until) throw Error("CRM takeover unavailable");
     const basis = CrmRenewalBasisSchema.parse(await request(path + "/basis"));
     if (basis.taskId !== task.taskId || basis.orders.customerId !== parentId || basis.orders.revision !== parent.data?.revision
-      || !active.current || document.hidden) throw Error("CRM task sources changed");
+      || !active.current || !lifetime.current() || performance.now() >= until
+      || performance.now() - started >= Date.parse(basis.visibleUntil) - Date.parse(basis.limits.checkedAt)) throw Error("CRM task sources changed");
     begin({ action: "create", renewal: { expectedRevision: basis.orders.revision, selection: basis.selection },
       takeover: { taskId: task.taskId, operationId: basis.operationId, reviewedHash: basis.limits.reviewedHash,
         expectedRevision: task.collaborationRevision, expectedControlRevision: task.control.revision } }, text("续租回访", "Renewal follow-up"));

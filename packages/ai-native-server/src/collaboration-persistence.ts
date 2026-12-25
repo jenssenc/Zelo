@@ -667,6 +667,9 @@ export function createPublicAiCollaborationPersistence(input: {
         const operationId = requestFingerprint([identity, command]);
         if (current?.lastControlOperationId === operationId) return current;
         if (row.revision !== command.expectedRevision || (current?.controlRevision ?? 0) !== command.expectedControlRevision) throw conflict();
+        // 批准写在原提案上，协作修订可能未变。持有根锁后核实决定，避免并发接管把已批准的动作交给人工重填。
+        if (command.action === 'human_takeover' && await tx.aiApproval.findFirst({ where: {
+          scopeId: row.scopeId, taskId: row.rootTaskId, decision: 'APPROVED' }, select: { id: true } })) throw conflict();
         const args = { identity, taskId: row.id, operationId, expectedControlRevision: command.expectedControlRevision };
         if (command.action === 'resume') {
           await currentGrant(tx, row, 'resume');

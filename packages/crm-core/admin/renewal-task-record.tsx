@@ -6,7 +6,7 @@ import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { useQuery } from "@tanstack/react-query";
 import { CRM_CORE_ID, CrmIdSchema, CrmRenewalTaskRecordSchema, CrmRenewalApprovalReviewSchema, CrmRenewalBasisSchema,
   CRM_RENEWAL_SCENE, CRM_FOLLOWUP_TOOL, CrmRenewalPlanSchema, CrmRenewalVerificationSchema,
-  CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema, CrmRenewalParticipantResultSchema,
+  CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema, CrmRenewalParticipantResultSchema, canPrepareCrmRenewalTakeover,
   CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
 import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
@@ -50,6 +50,25 @@ const reference = CrmRenewalDecisionSchema.omit({ decision: true });
 const storage = () => { try { return window.localStorage; } catch { return undefined; } };
 const sameProposal = (item: ReturnType<typeof reference.parse>, approval: Approval) => item.proposalId === approval.proposalId
   && item.proposalRevision === approval.revision && item.reviewedPayloadHash === approval.payloadHash;
+
+/** 根任务在首次派发前已存在，按原派发记录区分领取和待核，不能只根据任务号推断。 */
+function HandoffStatus({ task }: { task: CrmRenewalTaskRecord }) {
+  const en = useLocale().locale === "en-US";
+  const sent: string[] = [], pending: string[] = [], unsent: string[] = [];
+  for (const row of task.participants) {
+    const name = roleNames[row.role][en ? 1 : 0] + (row.generation === 2 ? (en ? " (supplement)" : "（补充）") : "");
+    if (row.needsReconciliation || row.inProgress || row.dispatched === undefined) pending.push(name);
+    else if (row.dispatched) sent.push(name);
+    else unsent.push(name);
+  }
+  const join = (roles: string[]) => roles.join(en ? ", " : "、");
+  return <RecordFacts items={[
+    ...(sent.length ? [{ key: "sent", label: en ? "Dispatched" : "已派发", value: join(sent) }] : []),
+    ...(unsent.length ? [{ key: "unsent", label: en ? "Not dispatched" : "尚未派发", value: join(unsent) }] : []),
+    ...(pending.length ? [{ key: "pending", label: en ? "In progress or unverified" : "在途或待核", value: join(pending) }] : []),
+    { key: "effect", label: en ? "CRM follow-up" : "CRM 跟进待办", value: en ? "No confirmed receipt" : "尚无已核实的创建收据" },
+  ]} />;
+}
 
 /** 仅比较原审批读口返回的相邻版本。跟进时间按编辑时使用的 CRM 时区显示。 */
 function ApprovalFields({ review }: { review: Review }) {
@@ -432,17 +451,20 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
   const human = task?.control.state === "taken_over_by_human", paused = task?.control.state === "paused";
   const canTakeOver = canOpen && host.canAccess(CRM_CORE_ID, [{ resource: "task", action: "create" }, { resource: "task", action: "process" }])
     && task?.business.state === "unconfirmed" && approval?.state !== "approved";
+  const readyForManual = canTakeOver && canPrepareCrmRenewalTakeover(task);
   const control = async (action: "pause" | "human_takeover" | "resume") => {
     if (!task || !allowStop || !available()) throw Error("AI_SCOPE_CHANGED");
     try {
       const result = CrmRenewalControlReceiptSchema.parse(await request("/agent/renewals/" + encodeURIComponent(taskId) + "/control", {
         method: "post", data: { action, expectedRevision: task.collaborationRevision, expectedControlRevision: task.control.revision },
         retryAuthentication: false }));
-      if (result.taskId !== taskId || result.revision !== task.control.revision + 1) throw Error("AI_RESULT_UNKNOWN");
+      const expected = { pause: "paused", human_takeover: "taken_over_by_human", resume: "active" };
+      if (result.taskId !== taskId || result.revision !== task.control.revision + 1 || result.state !== expected[action])
+        throw Error("AI_RESULT_UNKNOWN");
     } finally { if (current()) await refresh(); }
   };
   const openManual = async () => {
-    if (!human || !canTakeOver || !available()) throw Error("AI_SCOPE_CHANGED");
+    if (!readyForManual || !available()) throw Error("AI_SCOPE_CHANGED");
     const data = CrmRenewalBasisSchema.parse(await request("/agent/renewals/" + encodeURIComponent(taskId) + "/basis"));
     if (data.taskId !== taskId || !available() || !route.openTakeover("customer-tasks", { customerId: data.orders.customerId }))
       throw Error("AI_SCOPE_CHANGED");
@@ -508,17 +530,20 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
           ]} /> : <p>{text("原调用与预算记录尚未核清。", "The original model usage is still being reconciled.")}</p>}
         </ListSection>}
         {task.role === "coordinator" && <ResourceUsage task={task} />}
-        {task.control.manualSaved && <Alert type="info" title={text("已由本人在 CRM 办理", "Handled manually in CRM")} />}
+        {task.control.manualSaved && receipt && <Alert type="info" title={text("已由本人在 CRM 办理", "Handled manually in CRM")} />}
+        {allowStop && canTakeOver && <HandoffStatus task={task} />}
         {(human || paused) && !task.control.manualSaved && !task.cancellationRequested && <Alert type="info"
           title={human ? text("人工已接管，助手已停止新派发", "Human takeover in effect") : text("已暂停新派发", "New dispatches paused")}
-          description={text("在途操作仍需核对。恢复前将重核原授权、订单、资源与已提交的动作。", "Check pending results. Resuming requires current access, sources and settled operations.")} />}
+          description={human && canTakeOver && !readyForManual
+            ? text("先核清各岗位的原运行和用量，再进入 CRM 填写待办。", "Check outstanding runs and usage before preparing the follow-up in CRM.")
+            : text("恢复前将重核原授权、订单、资源与已提交的动作。", "Resuming requires current access, sources and settled operations.")} />}
         {allowStop && <div className="crm-uxd-row-actions">
           {!human && !paused && <ConfirmAction label={text("暂停", "Pause")}
             prompt={text("暂停新的派发并保留在途结果？", "Pause new dispatches and retain pending results?")} onConfirm={() => control("pause")} />}
           {canTakeOver && !human && <ConfirmAction label={text("人工接管", "Take over")}
             prompt={text("CRM 待办尚未确认创建。停止助手新派发，改由本人在 CRM 核对并保存？", "Stop new dispatches and handle this follow-up in CRM?")}
             onConfirm={() => control("human_takeover")} />}
-          {human && canTakeOver && <ActionButton label={text("在 CRM 办理", "Handle in CRM")} onAction={openManual} />}
+          {readyForManual && <ActionButton label={text("在 CRM 办理", "Handle in CRM")} onAction={openManual} />}
           {(human || paused) && task.business.state === "unconfirmed" && !progress.blocker && <ConfirmAction label={text("恢复办理", "Resume")}
             prompt={text("按原任务和剩余额度恢复后续办理？", "Resume with the original task and remaining limits?")} onConfirm={() => control("resume")} />}
           <ConfirmAction label={text("停止后续办理", "Stop future work")}
