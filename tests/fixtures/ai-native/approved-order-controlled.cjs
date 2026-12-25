@@ -1,11 +1,12 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { Prisma } = require('../../../apps/api/node_modules/@prisma/client');
-const { AI_TOOL_DRAFT_VERSION, AI_PROPOSAL_DRAFT_VERSION, AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION } = require('../../../packages/shared/src/index.ts');
+const { prismaRuntime: Prisma } = loadRental('@rental-os/platform-server/prisma-runtime');
+const { AI_TOOL_DRAFT_VERSION, AI_PROPOSAL_DRAFT_VERSION, AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION } = loadRental('@rental-os/shared');
 const { persistedApprovedOrderHarness } = require('./approved-order-persisted.cjs');
 const { clone, matches } = require('./task-input-store.cjs');
-const { composeControlledApprovedOrder } = require('../../../apps/api/src/modules/ai-native/approval-execution/controlled-approved-order.composition');
+const { composeControlledApprovedOrder } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/controlled-approved-order.composition');
 
 // Actual formal publisher/plan/registration, authorization, preparation, approval,
 // Core confirmation and idempotency. Database and Core business facts remain doubles.
@@ -14,7 +15,7 @@ async function controlledApprovedOrderHarness({ prepare = true, initializeOnly =
   state.user.permissions.push('system:params:manage');
   state.records.aiTaskActionPolicy.push({ scopeId: 'scope-a', taskId: 'task-a', operation: 'decide_approval', revision: 1,
     requiredPermissions: ['rental-os:order:create'], expiresAt: new Date('2099-01-01') });
-  for (const table of ['aiStep', 'aiProposal', 'aiProposalVersion', 'aiProposalAction', 'aiApproval', 'aiApprovalConsumption',
+  for (const table of ['systemParameterSet', 'aiStep', 'aiProposal', 'aiProposalVersion', 'aiProposalAction', 'aiApproval', 'aiApprovalConsumption',
     'aiApprovedOrderSnapshot', 'aiTaskActionInput', 'aiTaskPlanPolicy', 'aiTaskRunPlan', 'aiTaskEvent', 'aiTaskResultArtifact', 'aiApprovalReprepare',
     'aiTaskOriginalRequest', 'aiTaskQuoteSelection',
     'aiTaskExecutionBudget', 'aiTaskExecutionCharge', 'aiTaskRunPreparation', 'aiTaskRunOverhead',
@@ -45,6 +46,11 @@ async function controlledApprovedOrderHarness({ prepare = true, initializeOnly =
           if (!Array.isArray(tenants) || !Array.isArray(values) || values.length !== 1)
             throw Error('tenant lock facts not configured');
           return tenants.filter(row => row.id === values[0]).map(row => ({ id: row.id }));
+        }
+        if (query.sql.trim() === 'SELECT id, "scopeId" FROM ai_tasks WHERE "scopeId" = ? AND id = ? FOR UPDATE') {
+          assert.ok(inTransaction);
+          const [scopeId, id] = query.values;
+          return rows('aiTask').filter(row => row.scopeId === scopeId && row.id === id).map(row => ({ id: row.id, scopeId: row.scopeId }));
         }
         if (!query.sql.includes('FROM ai_approval_reprepares')) return [];
         await before('aiApprovalReprepare', 'read', query);

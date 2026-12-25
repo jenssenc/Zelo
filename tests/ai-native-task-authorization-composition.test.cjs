@@ -1,32 +1,24 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', target: 'es2022', experimentalDecorators: true, emitDecoratorMetadata: true } });
-// This test is executed from the worktree without installing or mutating
-// dependencies. Resolve the shared source from this checkout instead of a
-// possibly stale parent-worktree dist package.
-const Module = require('node:module'), path = require('node:path');
-const originalResolve = Module._resolveFilename;
-Module._resolveFilename = function(request, parent, ...rest) {
-  if (request === '@rental-os/shared') return path.resolve(__dirname, '../packages/shared/src/index.ts');
-  return originalResolve.call(this, request, parent, ...rest);
-};
-const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-const { SubscriptionService } = require('../apps/api/src/modules/subscription/subscription.service');
-const { aiPersistenceScopeColumns } = require('../apps/api/src/modules/ai-native/persistence-scope');
+
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { SubscriptionService } = loadRental('@rental-os/platform-server/subscription');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
 const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
-const { AI_TASK_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } = require('@rental-os/shared');
-const { Prisma } = require('@prisma/client');
-const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-const { SecretBox } = require('../apps/api/src/common/secret-box');
-const { AiTaskCurrentIdentityAuthority } = require('../apps/api/src/modules/ai-native/task-current-identity.authority');
-const { TenantModelConfigurationAuthority } = require('../apps/api/src/modules/ai-native/tenant-model-config.authority');
-const { createPersistedTenantModelConfiguration } = require('../apps/api/src/modules/ai-native/tenant-model-config.composition');
+const { AI_TASK_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } = loadRental('@rental-os/shared');
+const { prismaRuntime: Prisma } = loadRental('@rental-os/platform-server/prisma-runtime');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { SecretBox } = loadRental('@rental-os/platform-server/secret-box');
+const { AiTaskCurrentIdentityAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-current-identity.authority');
+const { TenantModelConfigurationAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tenant-model-config.authority');
+const { createPersistedTenantModelConfiguration } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tenant-model-config.composition');
 const now = new Date('2026-10-06T12:00:00Z');
 const scene = 'rental.order.explain';
 const rejected = error => ['AI_RESOURCE_UNAVAILABLE', 'AI_ACCESS_DENIED', 'AI_STORAGE_UNAVAILABLE', 'AI_SCOPE_CHANGED'].includes(error.code);
 
 test('client SQL unsigned revision normalizes bigint without relaxing current policy bounds', async () => {
-  const { AiClientPolicyAuthority } = require('../apps/api/src/modules/ai-native/scenes/client-task.authority');
+  const { AiClientPolicyAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/client-task.authority');
   const expiresAt = new Date(now.getTime() + 60000);
   let policy = { id: '11111111-1111-4111-8111-111111111111', tenantId: 'tenant-a', workspaceId: 'workspace-a',
     channel: 'web', customerType: 'personal', sceneCode: 'client.history', sceneVersion: '1', enabled: 1,
@@ -52,14 +44,16 @@ test('client SQL unsigned revision normalizes bigint without relaxing current po
   policy.enabled = 0;
   await assert.rejects(authority.authorize(subject, 'read'), rejected);
 
-  const { PrismaClientSceneMaterialRepository } = require('../apps/api/src/modules/ai-native/scenes/prisma-client-scene-material.repository');
-  const { PrismaClientTaskInputRepository, clientTaskInputHash } = require('../apps/api/src/modules/ai-native/scenes/prisma-client-task-input.repository');
+  const { PrismaClientSceneMaterialRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/prisma-client-scene-material.repository');
+  const { PrismaClientTaskInputRepository, clientTaskInputHash } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/prisma-client-task-input.repository');
   const scope = { tenantId: 'tenant-a', workspaceId: 'workspace-a', channel: 'web', principalKind: 'personal', principalHash: '0'.repeat(64) };
   let material = { ...scope, id: '22222222-2222-4222-8222-222222222222', bindingHash: '1'.repeat(64), publicationHash: '2'.repeat(64),
     operationKey: 'original-material', inputHash: '3'.repeat(64), materialHash: '4'.repeat(64), command: { kind: 'order', orderId: 'order-a' },
     material: {}, publication: {}, revision: 1n, createdAt: now, expiresAt };
   const unread = async () => { throw Error('Decoder read must not write or resolve a new scope'); };
-  const materials = new PrismaClientSceneMaterialRepository({ $queryRaw: async () => [structuredClone(material)],
+  const { AI_BODY_STORAGE, AiBodyStorageCodec } = loadRental('@rental-os/rental-legacy-ai-server/runtime/privacy/ai-body-storage.codec');
+  const codec = new AiBodyStorageCodec(new SecretBox({ get: key => key === 'INTEGRATION_ENCRYPTION_KEY' ? 'synthetic-task-gate-encryption' : undefined }));
+  const materials = new PrismaClientSceneMaterialRepository({ [AI_BODY_STORAGE]: codec, $queryRaw: async () => [structuredClone(material)],
     $executeRaw: unread, $transaction: unread, tenant: { findFirst: unread }, businessWorkspace: { findFirst: unread } });
   assert.equal((await materials.findSource(scope, material.id)).revision, 1);
   material.revision = 2n;
@@ -86,7 +80,8 @@ test('client internal read revalidation keeps current Auth and public HTTP quota
   const client = { tenantId: 'tenant-a', workspaceId: 'workspace-a', customerId: 'customer-a', sessionId: 'client-session',
     tenantCode: 'tenant-a', workspaceCode: 'workspace-a', workspaceName: 'Synthetic', categoryCode: 'CAMERA',
     customerType: 'personal', membershipStatus: 'active', displayName: 'Synthetic', phone: 'synthetic' };
-  const clientAuth = { authenticate: async () => { authReads++; if (!active) throw Error('revoked client session'); return structuredClone(client); } };
+  const authenticate = async () => { authReads++; if (!active) throw Error('revoked client session'); return structuredClone(client); };
+  const clientAuth = { authenticate, authenticateReadOnly: authenticate };
   const guard = new ApiAuthGuard(undefined, undefined, clientAuth, { assertAllowed: async () => { quotaReads++; } });
   const request = (method, path) => ({ method, url: '/api'+path, originalUrl: '/api'+path,
     headers: { authorization: 'Bearer synthetic-client' }, query: {}, body: {}, internalClientRead: true });
@@ -162,7 +157,7 @@ function harness() {
   const tokenExpiresAt = Math.floor(Date.now() / 1000) + 600;
   const credentials = { current: async () => ({ requestId: 'auth-request', audience: 'operator', authorization: `Bearer ${auth.signAccessToken({ sub: state.user.id, tid: state.user.tenantId, sid: 'session-a', wid: 'workspace-a', aud: 'operator', exp: tokenExpiresAt })}` }) };
   const input = { db, auth, credentials, subscriptions: new SubscriptionService(db), clock: () => new Date(state.time) };
-  const compose = () => require('../apps/api/src/modules/ai-native/task-authorization.composition').composePersistedTaskAuthorization(input);
+  const compose = () => loadRental('@rental-os/rental-legacy-ai-server/runtime/task-authorization.composition').composePersistedTaskAuthorization(input);
   const management = new TenantModelConfigurationAuthority(new ApiAuthGuard(auth, undefined, undefined, undefined, {}),
     credentials, new AiTaskCurrentIdentityAuthority(auth, credentials, input.clock));
   const configuration = createPersistedTenantModelConfiguration({ db, authorize: management.authorize.bind(management),
@@ -210,7 +205,7 @@ test('organization task context equals the real HTTP Guard projection without ch
   const credentials = await h.input.credentials.current();
   const request = { url: '/api/rental/v1/orders', originalUrl: '/api/rental/v1/orders', method: 'GET',
     headers: { authorization: credentials.authorization }, query: {} };
-  const { runWithRequestIdentity, getRequestIdentity } = require('../apps/api/src/common/request-identity');
+  const { runWithRequestIdentity, getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
   const guard = new ApiAuthGuard(h.input.auth, undefined, undefined, undefined, h.input.db, h.input.subscriptions);
   const stored = await runWithRequestIdentity({}, async () => {
     assert.equal(await guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) }), true);
@@ -246,9 +241,9 @@ test('organization narrowing, reassignment and revocation invalidate execution a
 });
 
 test('current task authorization rejects location narrowing while metadata, empty events or retained results are buffered', async () => {
-  const { AiTaskEventRepository } = require('../apps/api/src/modules/ai-native/ai-task-event.repository');
-  const { AiTaskResultRepository } = require('../apps/api/src/modules/ai-native/runner/ai-task-result.repository');
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
+  const { AiTaskEventRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task-event.repository');
+  const { AiTaskResultRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/ai-task-result.repository');
+  const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
   for (const observation of ['metadata', 'events', 'result']) {
     const h = harness(), root = h.compose();
     Object.assign(h.state.task, { createdAt: now, updatedAt: now, eventCursor: 0n });
@@ -275,7 +270,7 @@ test('current task authorization rejects location narrowing while metadata, empt
 });
 
 test('current authorization binding includes rights but ignores correlation time and retains the exact historical owner tuple', async () => {
-  const { aiTaskAccessFromContext } = require('../apps/api/src/modules/ai-native/ai-task.repository');
+  const { aiTaskAccessFromContext } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task.repository');
   const h = harness(), context = await h.compose().authority.resolve('task-a', 'read_metadata');
   const initial = aiTaskAccessFromContext(context, 'task-a', now);
   assert.equal(initial.ownershipBindingKey, JSON.stringify([aiPersistenceScopeColumns(context.scope), context.audience, 'USER', 'operator-a', null]));
@@ -294,8 +289,8 @@ test('current authorization binding includes rights but ignores correlation time
 });
 
 test('historical creation fingerprints remain byte-compatible after current rights change without granting a new creation', async () => {
-  const { AiTaskCreationRepository } = require('../apps/api/src/modules/ai-native/ai-task-creation.repository');
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
+  const { AiTaskCreationRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task-creation.repository');
+  const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
   const h = harness(), root = h.compose(), context = await root.authority.resolve('task-a', 'read_metadata');
   const scope = aiPersistenceScopeColumns(context.scope);
   const ownership = JSON.stringify([scope, context.audience, 'USER', 'operator-a', null]);
@@ -395,8 +390,8 @@ test('missing real subscription dependency cannot construct a ready execution co
 
 test('platform request, SaaS approval and workspace allocation reach original task admission without manual scene budgets', async () => {
   const h = harness(); await h.saveSettings(); h.state.user.isPlatformAdmin = true;
-  const { AiCreditService } = require('../apps/api/src/modules/ai-native/budget/ai-credit.service');
-  const { assertPlatformCreditLimit } = require('../apps/api/src/modules/ai-native/budget/platform-credit-limit');
+  const { AiCreditService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/ai-credit.service');
+  const { assertPlatformCreditLimit } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/platform-credit-limit');
   const rows = [], accounts = [], operations = [], locks = [], db = h.input.db;
   const same = (row, where) => row && Object.entries(where).every(([key, value]) => row[key] === value);
   const hydrate = row => row && { ...row, tenant: { name: 'Synthetic tenant', status: 'ACTIVE' } };
@@ -422,7 +417,8 @@ test('platform request, SaaS approval and workspace allocation reach original ta
   };
   db.operationLog = { findUnique: async ({ where }) => operations.find(row => same(row, where)) ?? null,
     create: async ({ data }) => { operations.push(data); return data; } };
-  db.businessWorkspace = { findMany: async ({ where }) => where.tenantId === 'tenant-a' && where.id.in.includes('workspace-a')
+  db.businessWorkspace = { count: async ({ where }) => { assert.deepEqual(where, { tenantId: 'tenant-a' }); return 1; },
+    findMany: async ({ where }) => where.tenantId === 'tenant-a' && where.id.in.includes('workspace-a')
     ? [{ id: 'workspace-a', status: 'ACTIVE' }] : [] };
   db.aiBudgetReservation = { groupBy: async () => [] };
   const credit = new AiCreditService(db, h.input.auth), authorization = async () => (await h.input.credentials.current()).authorization;

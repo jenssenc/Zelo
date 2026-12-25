@@ -1,11 +1,10 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-process.env.TS_NODE_COMPILER_OPTIONS = JSON.stringify({ module: 'CommonJS', moduleResolution: 'Node' });
-require('ts-node/register/transpile-only');
 
-const { PersistentGatewayBudget } = require('../apps/api/src/modules/ai-native/budget/persistent-gateway-budget.ts');
+const { PersistentGatewayBudget } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/persistent-gateway-budget');
 
 const call = {
   context: { tenantId: 'tenant-1', workspaceId: 'workspace-1', actorId: 'actor-1' },

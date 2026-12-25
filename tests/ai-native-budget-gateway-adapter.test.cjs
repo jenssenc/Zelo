@@ -1,9 +1,10 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', experimentalDecorators: true, emitDecoratorMetadata: true } });
-const { BudgetGatewayAdapter } = require('../apps/api/src/modules/ai-native/budget/budget-gateway-adapter');
-const { BudgetError } = require('../apps/api/src/modules/ai-native/budget/budget.ports');
+
+const { BudgetGatewayAdapter } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/budget-gateway-adapter');
+const { BudgetError } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/budget.ports');
 const context = { tenantId: 'tenant-1', workspaceId: 'space-1', actorId: 'actor-1' };
 const association = {
   requestId: 'request-1', runId: 'run-1', stepId: 'step-1', actionId: 'action-1', idempotencyKey: 'call-1',

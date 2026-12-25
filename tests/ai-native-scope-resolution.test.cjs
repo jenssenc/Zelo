@@ -1,9 +1,10 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
 const base = require('./fixtures/ai-native/contract-consumer.cjs'); base.blockNetwork(test);
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node' } });
-const { AiScopeRepository } = require('../apps/api/src/modules/ai-native/ai-scope.repository');
-const { aiPersistenceScopeColumns } = require('../apps/api/src/modules/ai-native/persistence-scope');
+
+const { AiScopeRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-scope.repository');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
 const now = new Date('2026-10-03T12:00:00Z');
 function setup(context = base.contexts[0]) {
   const state = { context: structuredClone(context), row: { id: 'actual-database-id', ...aiPersistenceScopeColumns(context.scope) }, calls: [], count: 0, hook: null, dbError: false };

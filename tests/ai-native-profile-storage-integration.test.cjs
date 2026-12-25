@@ -1,9 +1,10 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./fixtures/ai-native/contract-consumer.cjs').blockNetwork(test);
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', experimentalDecorators: true } });
-const { PrismaProviderProfileRepository } = require('../apps/api/src/modules/ai-native/provider-profile.repository');
+
+const { PrismaProviderProfileRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/provider-profile.repository');
 const scope = { id: 'scope-1', kind: 'TENANT', tenantId: 'tenant-1' };
 const row = { id: 'profile-1', scopeId: scope.id, scopeKind: scope.kind, profileKey: 'default', role: 'DEFAULT',
   serviceMode: 'tenant_managed', protocol: 'openai_chat_completions', provider: 'compatible', model: 'model-1',

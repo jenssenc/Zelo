@@ -79,6 +79,35 @@ jobs:
             tests/tenant-admin-privilege-write.test.cjs tests/auth-login-lockout.test.cjs \
             tests/saas-subscription-calendar.test.cjs tests/saas-subscription-service.test.cjs \
             tests/saas-subscription-admin.test.cjs tests/saas-subscription-framework.test.cjs
+      - name: 核 Rental 兼容运行时授权、人工检查点与原单恢复
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline
+          mkdir -p output/.tmp
+          test "$(realpath output/.tmp)" = "$GITHUB_WORKSPACE/output/.tmp"
+          AI_OFFLINE_WRITE_ROOT=$(mktemp -d "$GITHUB_WORKSPACE/output/.tmp/rental-ai.XXXXXXXX")
+          export AI_OFFLINE_WRITE_ROOT AI_OFFLINE_AUDIT="$AI_OFFLINE_WRITE_ROOT/denied.log"
+          cleanup_rental_ai() {
+            if [[ -f "$AI_OFFLINE_AUDIT" && ! -L "$AI_OFFLINE_AUDIT" ]]; then unlink "$AI_OFFLINE_AUDIT"; fi
+            rmdir "$AI_OFFLINE_WRITE_ROOT"
+          }
+          trap cleanup_rental_ai EXIT
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
+            tests/ai-native-ain07-approval-consumption.test.cjs \
+            tests/ai-native-b03-composition-factory.test.cjs \
+            tests/ai-native-budget-gateway-adapter.test.cjs \
+            tests/ai-native-c04-task-outcome-adapter.test.cjs \
+            tests/ai-native-composition.test.cjs \
+            tests/ai-native-confirmation-checkpoint.test.cjs \
+            tests/ai-native-gateway-budget-composition.test.cjs \
+            tests/ai-native-profile-storage-integration.test.cjs \
+            tests/ai-native-provider-profile.test.cjs \
+            tests/ai-native-scope-resolution.test.cjs \
+            tests/ai-native-task-list.test.cjs \
+            tests/ai-native-task-list-composition.test.cjs \
+            tests/ai-native-task-authorization-composition.test.cjs
+          test ! -e "$AI_OFFLINE_AUDIT"
       - name: 核 CRM、多式联运包与独占 PG17 并发读取
         env:
           MM_POSTGRES_PLATFORM_SOURCE: ${{ github.sha }}
