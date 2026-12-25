@@ -1,16 +1,13 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { module: "commonjs", moduleResolution: "node" }
-});
-
 const {
   paymentProviderSupportsCurrency,
   paymentProvidersForCurrency,
   findTenantIntegrationProvider
 } = require("@rental-os/shared");
-const { TenantIntegrationService } = require("../apps/api/src/modules/integrations/tenant-integration.service");
+const { TenantIntegrationService } = require("@rental-os/platform-server/tenant-integration");
+
+const { RentalIntegrationBusinessParticipant } = require("../packages/rental-core/dist/integration-business-participant.js");
 
 // —— 纯函数:按结算币种筛收单平台(唯一事实源) ——
 const alipayDef = findTenantIntegrationProvider("payment", "alipay");
@@ -43,7 +40,7 @@ function serviceFor(currency) {
   };
   const secretBox = { encrypt: (v) => JSON.stringify(v), decrypt: (v) => JSON.parse(v) };
   const operationLog = { record: async () => undefined };
-  return new TenantIntegrationService(client, secretBox, operationLog);
+  return new TenantIntegrationService(client, secretBox, operationLog, new RentalIntegrationBusinessParticipant(client));
 }
 
 const user = (tenantId) => ({ tenantId, account: "admin", displayName: "管理员", isSaasAdmin: false });

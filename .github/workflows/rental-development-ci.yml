@@ -63,6 +63,12 @@ jobs:
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
           npm run dev:check
           npm run dev:prepare
+      - name: 核 Rental 资金、锁序、原收据与授权
+        run: |
+          node --test --test-concurrency=1 packages/rental-core/test/*.test.cjs \
+            tests/rental-return-charge-race.test.cjs tests/rental-cancel-lock-order.test.cjs \
+            tests/rental-order-transaction-order.test.cjs tests/rental-extension-funding.test.cjs \
+            tests/stripe-payment.test.cjs tests/payment-provider-currency.test.cjs
       - name: 在 PG17 独占临时库核 Outbox、物理结构与认证热路径
         env:
           ZELO_OUTBOX_PG_SMOKE: '1'

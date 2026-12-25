@@ -1,16 +1,11 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
 // ORDER-CLOSE-01 §4.1-2/4/6：同一业务动作必须「先进事务并锁订单 → 再在该事务下加载事实
 // → 最后计算与写入」。锁之前读到的东西只能用于展示，不能作为生效依据。
 //
 // 这里钉住三件事：结算的锁在两处查询之前、续租申请在事务内加载而试算不加锁、
 // 以及客户端 DTO 不给出可以直接决定终态或最终应付的字段。
-const { RentalCoreController } = require("../apps/api/src/modules/rental-core/rental-core.controller");
+const { RentalCoreController } = require("../packages/rental-core/dist/http-core.controller.js");
 
 let passed = 0;
 const ok = (message) => { passed += 1; console.log(`  PASS  ${message}`); };
@@ -23,7 +18,8 @@ const req = () => ({ user: { tenantId, displayName: "运营" }, headers: {} });
 function settleController({ exceptions = [] } = {}) {
   const trace = [];
   const instance = Object.create(RentalCoreController.prototype);
-  instance.committed = (_tenantId, value) => value;
+  // 当前入口在同事务完成奖励并直接交付原收据，后续刷新失败不能掩盖已结算的结果。
+  instance.committed = (_tenantId, value) => { trace.push("receipt"); return value; };
   instance.context = () => ({ profile: {}, settings: {} });
   instance.business = {
     completeCustomerOrderEventInTransaction: async () => { trace.push("customer-event"); },
@@ -85,8 +81,10 @@ void (async () => {
 
 {
   const { instance, trace } = settleController();
-  await instance.settle(req(), orderId);
-  assert.deepEqual(trace, ["lock", "inspections", "funding", "settle", "customer-event", "refresh"],
+  const receipt = await instance.settle(req(), orderId);
+  assert.equal(receipt.id, orderId);
+  assert.equal(receipt.status, "completed");
+  assert.deepEqual(trace, ["lock", "inspections", "funding", "settle", "customer-event", "receipt"],
     "顺序必须是先锁订单，再查待审异常与资金余额，最后才结算");
   assert.ok(trace.indexOf("lock") < trace.indexOf("inspections"),
     "修复前异常查询排在锁之前：并发的费用裁定可以插在中间，结算按旧事实关掉欠款订单");
