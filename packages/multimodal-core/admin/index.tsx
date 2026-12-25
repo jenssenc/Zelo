@@ -296,7 +296,7 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
   PlatformCoreAdminContribution<ComponentType> {
   const reporting: ReportingAdminContext = { timeZone: "Asia/Shanghai", ...input.reporting,
     renderSupervisionSupplement: value => <OriginalEventWorkItems origin={{ kind: "supervision", enterpriseId: value.enterpriseId,
-      caseId: value.caseId, revision: value.revision }} disabled={value.disabled} /> };
+      caseId: value.caseId, revision: value.revision, responsibility: value.responsibility }} disabled={value.disabled} /> };
   return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION,
     agentPreview: createMultimodalAgentPreview, pages: groupMultimodalAdminPages<ComponentType>([
     ...carrierPages(),

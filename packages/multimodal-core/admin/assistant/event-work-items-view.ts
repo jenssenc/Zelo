@@ -50,9 +50,9 @@ const copy = {
     currentRevision: "当前对象版本", businessState: "当前业务状态", responsibility: "当前责任",
     responsibilityMissing: "未提供，请在原详情核对", enterprise: "企业范围", publicScope: "平台责任范围",
     audience: "处理受众", operator: "当前企业或责任方成员", client: "本人货主", delivery: "站内收件",
-    received: "本人收件已记录", notReceived: "未记录本人收件", notConnected: "投递尚未接入",
+    received: "本人收件已记录", notReceived: "当前无本人收件", notConnected: "无法核实站内收件",
     receivedDetail: "站内收件不代表业务已办理，也不证明短信等其他渠道已送达。",
-    notReceivedDetail: "当前未记录本人站内收件，请在原业务核对进展。",
+    notReceivedDetail: "个人清空后仍可在原业务核对办理进展。",
     notConnectedDetail: "请在原业务查看当前进展；目前不能确认该通知已投递。",
     changedDetail: "对象或业务状态已变化，请到原详情核对后再办理。",
     resolvedDetail: "本次待办已结束，业务最终结果请查看原详情。", noNavigation: "原业务入口尚未接入",
@@ -71,9 +71,9 @@ const copy = {
     currentRevision: "Current object revision", businessState: "Current business state", responsibility: "Current responsibility",
     responsibilityMissing: "Not provided; check the original detail", enterprise: "Enterprise scope", publicScope: "Platform responsibility scope",
     audience: "Audience", operator: "Current enterprise or responsible member", client: "Current shipper", delivery: "In-app receipt",
-    received: "Your in-app receipt is recorded", notReceived: "No in-app receipt for you is recorded", notConnected: "Delivery is not connected",
+    received: "Your in-app receipt is recorded", notReceived: "No current inbox entry", notConnected: "In-app receipt unavailable",
     receivedDetail: "An in-app receipt does not complete the business or confirm delivery through SMS or other channels.",
-    notReceivedDetail: "No in-app receipt for you is recorded. Check progress in the original business.",
+    notReceivedDetail: "You can still check progress on the original record after clearing a message.",
     notConnectedDetail: "Check progress in the original business; notification delivery is not confirmed.",
     changedDetail: "The object or business state has changed. Review the original detail before acting.",
     resolvedDetail: "This follow-up has ended. Check the original detail for the final business result.", noNavigation: "The original business entry is not connected",
@@ -147,10 +147,19 @@ export function eventWorkItemBusinessState(item: EventWorkItem, locale: ClientLo
   const labels: Readonly<Record<string, string>> = businessStates[locale];
   return Object.hasOwn(labels, item.currentState) ? labels[item.currentState] : item.currentState;
 }
-export function eventWorkItemResponsibility(props: EventWorkItemsProps, item: EventWorkItem) {
+const responsibilities = {
+  "zh-CN": { unclaimed: "责任企业 · 待认领", mine: "由我办理", handoff: "待接手", supervision_review: "待监管复核",
+    operations_review: "待运营复核", closed: "已办结" },
+  "en-US": { unclaimed: "Enterprise · Awaiting claim", mine: "Assigned to me", handoff: "Awaiting handover acceptance",
+    supervision_review: "Awaiting supervision review", operations_review: "Awaiting operations review", closed: "Closed" }
+} as const;
+export function eventWorkItemResponsibility(props: EventWorkItemsProps, item: EventWorkItem, locale: ClientLocale = "zh-CN") {
+  if (item.responsibility) return responsibilities[locale][item.responsibility];
   const sources = props.responsibilities?.filter(source => source?.target && source.readKey === props.current.readKey && source.workItemKey === item.key
     && source.tenantId === item.tenantId && source.audience === item.audience && source.enterpriseId === item.enterpriseId
     && source.target.kind === item.target.kind && source.target.id === item.target.id && source.currentRevision === item.currentRevision);
+  if (!sources?.length && item.scenario === "demand" && item.state === "pending")
+    return locale === "zh-CN" ? "待本企业受理" : "Awaiting your enterprise's review";
   if (sources?.length !== 1 || typeof sources[0].label !== "string" || !sources[0].label.trim() || sources[0].label.length > 160) return undefined;
   return sources[0].label;
 }

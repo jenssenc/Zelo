@@ -37,7 +37,7 @@ export function EventWorkItemsPanel(props: EventWorkItemsProps) {
                 {display.note && <Alert type={item.state === "changed" ? "warning" : "info"} title={display.note} />}
                 <RecordFacts items={[
                   { key: "target", label: text.target, value: `${text[item.target.kind]} · ${item.target.id}` },
-                  { key: "responsibility", label: text.responsibility, value: eventWorkItemResponsibility(props, item) ?? text.responsibilityMissing },
+                  { key: "responsibility", label: text.responsibility, value: eventWorkItemResponsibility(props, item, locale) ?? text.responsibilityMissing },
                   { key: "business-state", label: text.businessState, value: eventWorkItemBusinessState(item, locale) },
                   { key: "current-revision", label: text.currentRevision, value: item.currentRevision },
                   { key: "source", label: text.source, value: `${text[item.source.kind]} · ${item.source.id}` },

@@ -8,6 +8,8 @@
 
 监管详情也可按原事项进入。在同一 Native 核当前事项与往返，选取最新真实要求的准确修订，再从对应报告收据定位原操作。原号缺失或重复即拒绝。认领或转办后，本轮待办只交给[当前经办人](../../reporting/reply-work.ts)。[监管要求与催办消息](../../reporting/supervision-events.ts)按同一要求修订定位待办，各自核验本人收件。重新要求补充会沿新要求修订产生原意图，已回复／办结只反映当前状态。
 
+[后台消息与事项](../../../admin/communications/work-items.tsx)用 `include=responsibility` 读取当前监管或治理责任。服务端按本轮经办、接手邀请及复核阶段返回有限状态。企业内审、人员标识和姓名留在原业务。经办变动参与释放前复查，原意图键及分析输入摘要沿用原对象和修订。省略参数时沿用原严格响应结构。
+
 [natives.ts](./natives.ts)沿原仓储登记取得同一 SQL／Automation Native，异步前后复核原主体和范围。[postgres.ts](./postgres.ts)只读已确认的原事件、统一索引及本人收件；[receipt-sources.ts](./receipt-sources.ts)继续核原正文、身份、企业、请求指纹和存储域。缺索引或正文、混域和换版均拒绝，不能据此判未执行或换号重办。
 
 三类来源分别位于 [orders.ts](./orders.ts)、[governance.ts](./governance.ts)和[supervision.ts](./supervision.ts)，复用根已有订单、客服及报告权威。[services.ts](./services.ts)只组合这些原实例；根创建一次并交 [module.ts](./module.ts)贡献。结果沿唯一 [contracts.ts](./contracts.ts)，浏览器通过正式 `@rental-os/multimodal-core/event-work-items` 出口消费，包含原对象／修订、当前状态、原号、本人收件及缺件。

@@ -31,10 +31,13 @@ export async function governanceEventItems(context: EventContext, original: Comm
       ? current.assignedUserId !== target.assignedUserId : current.assignedUserId !== context.access.userId)) return [];
     await services.core.communications.assertSupport(context, current, true);
   }
+  // 发出转交后原责任方仍须负责。只有核过本次接手邀请的目标人看到待接手。
+  const responsibility = current.state === "closed" ? "closed" : current.state === "resolved" ? "operations_review"
+    : fixed.pendingAssignment && current.pendingAssignment ? "handoff" : "mine";
   return [eventWorkItem({ scenario: "governance", origin: { kind: "communication", eventId: event.id }, tenantId: context.access.tenantId,
     audience: "operator", enterpriseId: target.enterpriseId,
     source: { kind: "support", id: fixed.id, revision: fixed.revision, operationId, occurredAt: event.occurredAt, fingerprint: original.fingerprint },
     target: { kind: "support", id: fixed.id, revision: fixed.revision }, intent: fixed.pendingAssignment ? "governance_assignment" : "governance_reply",
-    currentRevision: current.revision, currentState: current.state, state: ["resolved", "closed"].includes(current.state) ? "resolved"
+    responsibility, currentRevision: current.revision, currentState: current.state, state: ["resolved", "closed"].includes(current.state) ? "resolved"
       : current.revision !== fixed.revision ? "changed" : "pending", delivery })];
 }

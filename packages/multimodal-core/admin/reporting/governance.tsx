@@ -134,7 +134,7 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
           { key: "source", label: "原关联记录", value: <RowAction onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</RowAction> }
         ]} /></ListSection>
         {desk && (!desk.assignment || desk.assignment.mine) && context?.renderSupervisionSupplement?.({ enterpriseId, caseId: recordId,
-          revision: value.record.revision, disabled: work.locked })}
+          revision: value.record.revision, responsibility: desk.assignment ? "mine" : "unclaimed", disabled: work.locked })}
         {editable && <QueryState loading={workQuery.isPending || workQuery.isFetching} error={workQuery.error}
           onRetry={() => workQuery.refetch({ throwOnError: true })}>{work.panel}</QueryState>}
         {reminders.length > 0 && <ListSection title="站内催办记录"><Table rowKey={entry => entry.caseRevision + ":" + entry.revision}

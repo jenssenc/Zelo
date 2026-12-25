@@ -22,7 +22,8 @@ export function useReportingNavigation() {
 }
 export interface ReportingAdminContext {
   timeZone: string;
-  renderSupervisionSupplement?: (input: { enterpriseId: string; caseId: string; revision: number; disabled: boolean }) => ReactNode;
+  renderSupervisionSupplement?: (input: { enterpriseId: string; caseId: string; revision: number;
+    responsibility: "unclaimed" | "mine"; disabled: boolean }) => ReactNode;
   upload?: (file: File, context: { enterpriseId: string; signal: AbortSignal }) => Promise<{ attachmentId: string; fileName: string; sha256: string }>;
   download?: (attachment: { attachmentId: string; fileName: string }, context: { enterpriseId: string; signal: AbortSignal }) => Promise<void>;
 }

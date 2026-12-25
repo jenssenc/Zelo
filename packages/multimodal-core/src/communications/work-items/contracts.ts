@@ -19,6 +19,8 @@ export const EventWorkItem = z.object({ key: z.string().regex(/^mm24:[a-f0-9]{64
     operationId: Id, occurredAt: z.string().datetime(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   target: z.object({ kind: z.enum(["inquiry", "quote", "support", "supervision_case"]), id: Id, revision: Revision }).strict(),
   intent: z.enum(["inquiry_review", "quote_review", "supervision_reply", "governance_assignment", "governance_reply"]),
+  // 只投影当前主体与原业务的关系，不携带其他经办人身份或企业内部材料。
+  responsibility: z.enum(["unclaimed", "mine", "handoff", "supervision_review", "operations_review", "closed"]).optional(),
   currentRevision: Revision, currentState: Key, state: z.enum(["pending", "changed", "resolved"]), title: z.string().max(100),
   delivery: z.object({ state: z.enum(["in_app_recorded", "not_received", "not_connected"]), messageId: Id.nullable() }).strict(),
   businessExecution: z.literal(false)
