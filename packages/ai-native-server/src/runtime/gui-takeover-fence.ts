@@ -10,7 +10,6 @@
  *   marking pre-mutation plans/approvals stale (`AI_STALE_DUE_TO_GUI_MUTATION`) so commit is refused.
  * - `cancelled` is terminal and cannot resume; resuming after takeover/pause requires fresh
  *   live authorization, CAS revision match, and zero blocking unresolved `unknown` steps. */
-import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 
 export type GuiTaskControlState = 'active' | 'paused' | 'taken_over_by_human' | 'cancelled';
 
@@ -119,6 +118,7 @@ export interface GuiTakeoverFenceCoordinator {
     readonly expectedControlRevision: number | null;
     readonly action: 'human_takeover' | 'pause' | 'cancel';
     readonly reason: string;
+    /** Compatibility hints may add blockers. They cannot authorize a lookup or a resume. */
     readonly inFlightUnknownKeys?: readonly string[];
   }): Promise<GuiFenceMutationResult>;
 
@@ -137,6 +137,7 @@ export interface GuiTakeoverFenceCoordinator {
     readonly operationId: string;
     readonly expectedControlRevision: number;
     readonly acknowledgedBusinessObjects: readonly Pick<GuiBusinessObjectFingerprint, 'coreId' | 'resourceType' | 'resourceId' | 'revision' | 'stateHash'>[];
+    /** @deprecated Only a fresh server-side read can establish that nothing is pending. */
     readonly remainingUnknownKeys?: readonly string[];
   }): Promise<GuiFenceMutationResult>;
 
@@ -238,7 +239,13 @@ export function createGuiTakeoverFenceCoordinator(deps: {
         rawCurrent ? rawCurrent.controlRevision : null,
         next,
       );
-      return { ok: true, record: saved.saved ? saved.record : next };
+      if (saved.saved) return { ok: true, record: saved.record };
+      // A concurrent takeover wins over the read-only visit. Never return the unsaved state.
+      const latest = await deps.store.get(identity.tenantId, taskId);
+      if (!latest || !await deps.authority.authorizeTaskControl(identity, taskId, 'inspect')) {
+        return { ok: false, code: 'AI_ACCESS_DENIED' };
+      }
+      return { ok: true, record: latest };
     },
 
     async applyControlAction({ identity, taskId, operationId, expectedControlRevision, action, reason, inFlightUnknownKeys }) {
@@ -333,7 +340,6 @@ export function createGuiTakeoverFenceCoordinator(deps: {
       operationId,
       expectedControlRevision,
       acknowledgedBusinessObjects,
-      remainingUnknownKeys,
     }) {
       const allowed = await deps.authority.authorizeTaskControl(identity, taskId, 'resume');
       if (!allowed) {
@@ -366,9 +372,7 @@ export function createGuiTakeoverFenceCoordinator(deps: {
           detail: '只有已暂停或已接管的任务可以续接',
         });
       }
-      const unresolved = deps.readOriginalInFlightKeys
-        ? await deps.readOriginalInFlightKeys(identity, taskId)
-        : remainingUnknownKeys;
+      const unresolved = await deps.readOriginalInFlightKeys?.(identity, taskId);
       if (!unresolved || unresolved.length > 0) {
         return rejectAndPersist(identity, taskId, operationId, current, {
           ok: false,
@@ -472,16 +476,16 @@ export function createGuiTakeoverFenceCoordinator(deps: {
     },
 
     async canReconcileInFlightOperation({ identity, taskId, originalIdempotencyKey }) {
-      if (!originalIdempotencyKey.trim()) return false;
+      if (!deps.readOriginalInFlightKeys || !originalIdempotencyKey.trim()) return false;
       const allowed = await deps.authority.authorizeTaskControl(identity, taskId, 'reconcile');
       if (!allowed) return false;
       const current = await deps.store.get(identity.tenantId, taskId);
-      if (!current) return true;
-      // Reconciliation of an existing original key is explicitly preserved across takeover/pause/cancel
-      return (
-        current.inFlightUnknownKeys.includes(originalIdempotencyKey) ||
-        requestFingerprint(originalIdempotencyKey).length === 64
-      );
+      if (current && (current.tenantId !== identity.tenantId || current.taskId !== taskId
+        || current.activeOwnerSubjectId !== identity.subjectId)) return false;
+      // The fence may be absent before takeover or stale after settlement. Only the
+      // original operation ledger can establish the live key for this exact task.
+      const keys = await deps.readOriginalInFlightKeys(identity, taskId);
+      return keys.includes(originalIdempotencyKey);
     },
 
     async assertEvidenceFreshForCommit({ tenantId, taskId, evidenceSnapshots }) {
