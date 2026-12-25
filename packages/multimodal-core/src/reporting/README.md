@@ -38,6 +38,8 @@
 
 [运营页](../../admin/reporting/operations.tsx)默认查询获权企业目录。企业名称检索在当前运营授权集合内、分页前执行，查询业务和期间指标使用选中的原企业标识。只有企业目录与名称字段均获权才返回归属企业名称。清除企业筛选恢复当前运营范围，不改变登录账号的企业岗位。
 
+[业务记录](../../admin/reporting/operations-records.tsx)按原项目、合同、运单和异常的状态与更新时间筛选，结束时间不含在内。字段许可在筛选和计数前核对，合同与项目货位按原所属或保管企业读取。进入[治理材料](../../admin/reporting/operations-cases.tsx)时携带原企业、对象和修订，关联多项来源须逐项核对。拟接手人沿[客服受理规则](../communications/governance-intake/participant.ts)从当前企业在岗人员中选择，保存与分派仍核每项材料的接收范围。
+
 [企业目录分页](operations/enterprise-directory.ts)在当前租户读取同一授权集合的登记名称和修订，每批一百家，先核总数与唯一归属，再按名称和原企业号筛选。本页仍从原字段来源逐家核实，缺页或修订漂移时停止返回。单次跨企业统计、其他业务查询的处理上限不限制目录翻页，运营查询权不产生经营岗位。
 
 `createOperationsSources(authority, other, reporting)` 的第三参数取原 `MultimodalReportingService`。`statisticsIn` 通过 `previewOperationsIn(store, access, principal, enterpriseIds, reportQuery)` 在同一 Native 共用原期间、时区、筛选、同比、收入确认和金额算法；不在当前记录页加总收入，不保存另一报告。`OperationsAuthority.metrics` 必须明确当前获权指标，查询前后重核版本；企业集合取原权威。结果分页不改变指标总值，缺金额仍null；统一来源更新时间没有原事实时保持null，读取时间和数据截止单列。每行来源/事实最多50条，并返回原总数，不能把截断显示当全量。

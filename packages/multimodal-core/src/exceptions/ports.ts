@@ -16,11 +16,17 @@ export interface ExceptionsExecution {
     work: (store: ExceptionsStore, access: ExceptionsAccess) => Promise<Result>): Promise<Result>;
 }
 export interface StoredExceptionsReceipt extends ExceptionsReceipt { actorId: string; fingerprint: string }
+export interface IncidentPageQuery {
+  recordId: string | null; offset: number; limit: number; from?: string; until?: string;
+  orderId?: string; waybillId?: string; state?: ExceptionRecordOf<"incident">["state"]; category?: ExceptionRecordOf<"incident">["category"];
+}
 export interface ExceptionsRepository {
   get<K extends ExceptionRecordKind>(kind: K, id: string): Promise<ExceptionRecordOf<K> | undefined>;
   version<K extends ExceptionRecordKind>(kind: K, id: string, revision: number): Promise<ExceptionRecordOf<K> | undefined>;
   records<K extends ExceptionRecordKind>(orderId: string, kind: K): Promise<ExceptionRecordOf<K>[]>;
   policies(orderId: string, projectId: string | null): Promise<InsurancePolicy[]>;
+  operationsIncidents?(enterpriseId: string, query: IncidentPageQuery):
+    Promise<{ rows: ExceptionRecordOf<"incident">[]; total: number }>;
   page(query: OperatorExceptionsQuery, operatorEnterpriseId?: string, drafts?: { userId: string; enterpriseId: string | null }): Promise<{ rows: ExceptionRecord[]; total: number }>;
   save(record: ExceptionRecord, expectedRevision: number): Promise<void>;
   operation(operationId: string): Promise<{ status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredExceptionsReceipt }>;

@@ -5,7 +5,7 @@
 ## 调用与权威
 
 - [createGovernanceIntake](index.ts) 接收原 `OperationsCaseExecution`，返回 `{ sources, service }`。普通后台和 Agent 共用原 [OperationsCaseService](../../reporting/operations-cases/service.ts) 的 `save/prepare/submit/observe`；`observe` 只读原操作，不能换号重做。
-- [createGovernanceIntakeSources](participant.ts) 精确满足原 [OperationsCaseSources](../../reporting/operations-cases/ports.ts)：`authority/page/responsibilityIn/submitIn/assertCaseIn`。`submitIn(context, command, draft)` 不再次进入 execution。
+- [createGovernanceIntakeSources](participant.ts) 精确满足原 [OperationsCaseSources](../../reporting/operations-cases/ports.ts)：`authority/page/responsibilityCandidates/responsibilityIn/submitIn/assertCaseIn`。接手候选逐个通过原客服账号权威核验，列表只供当前企业获权分派人选择；保存、预览及正式提交仍再次核对。`submitIn(context, command, draft)` 不再次进入 execution。
 - [authority.ts](authority.ts) 每次核独立 `operationsRead + platform-operations:read + dataScope=all`，按原 `OperationsSources` 回读登记企业、数据集和对象；岗位消费原 `communication.sources.assignee`，并回读 MM02 当前企业及成员。岗位存在不等于材料可分享。
 - [ports.ts](ports.ts) 的 `GovernanceIntakeAuthorities.responsibilityIn` 必须提供原责任来源、版本、内容摘要、现任及拟接收责任；`materialIn` 必须逐项提供原版本快照、内容摘要和完整共享受众的当前释放许可。二者不是客户端参数，必须由原权威在相同 Native 内读取。缺原权威拒绝，不填恒真。
 - [contracts.ts](contracts.ts) 将释放受众绑定为原提交人、现任责任企业/人员、待接手企业/人员及 `support_shared`。该语义包含原 MM20 对这些企业获权客服的共享可见范围，不能仅检查目标用户名就返回许可。原内部意见不在此自动变为共享材料；没有附件输入，不将文本或 URL 当附件。

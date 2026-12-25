@@ -67,6 +67,35 @@ export class PostgresTransportPlansRepository implements TransportPlansRepositor
     if (!rows.length) throw new Error("运输分页缺少总数观察");
     return { rows: rows.filter(row => row.id).map(row => this.decode(row)), total: Number(rows[0].total) };
   }
+  /** 单合同按原所属企业，项目货位按当时保管企业。两个来源在同一张原账上排序和分页。 */
+  async operationsPositions(enterpriseId: string, query: { recordId: string | null; offset: number; limit: number }) {
+    const rows = await this.tx.$queryRaw<Array<Indexed & { projectId: string | null; total: number | bigint }>>(sql`
+      WITH visible AS (
+        SELECT ${columns}, c."project_id" AS "projectId", c."updated_at" AS "updatedAt"
+        FROM "multimodal_plan_records" c JOIN "multimodal_plan_versions" v
+          ON v."tenant_id" = c."tenant_id" AND v."id" = c."id" AND v."revision" = c."revision"
+        WHERE c."tenant_id" = ${this.tenantId} AND c."kind" = 'position'
+          AND ((c."project_id" IS NULL AND c."enterprise_id" = ${enterpriseId})
+            OR (c."project_id" IS NOT NULL AND v."body" #>> '{value,custodianEnterpriseId}' = ${enterpriseId}))
+          ${query.recordId ? sql`AND c."id" = ${query.recordId}` : empty}
+      )
+      SELECT page.*, totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
+        (SELECT * FROM visible ORDER BY "updatedAt" DESC, "id" DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE
+      ORDER BY page."updatedAt" DESC, page."id" DESC`);
+    if (!rows.length) throw new Error("运营货位分页缺少原总数");
+    const positions = rows.filter(row => row.id).map(row => {
+      if (!row.projectId) {
+        const record = this.decode(row);
+        if (record.kind !== "position" || record.value.enterpriseId !== enterpriseId) throw new Error("原合同货位不属于当前企业");
+        return record.value;
+      }
+      if (row.kind !== "position") throw new Error("运营货位分页类型不符");
+      const record = this.projects.decode({ ...row, kind: row.kind, projectId: row.projectId });
+      if (record.kind !== "position" || record.value.custodianEnterpriseId !== enterpriseId) throw new Error("项目货位与原保管企业不符");
+      return record.value;
+    });
+    return { rows: positions, total: Number(rows[0].total) };
+  }
   async lockPositions(ids: readonly string[]) {
     this.write(); const ordered = [...new Set(ids)].sort(); if (!ordered.length) return;
     const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "multimodal_plan_records" WHERE tenant_id=${this.tenantId}

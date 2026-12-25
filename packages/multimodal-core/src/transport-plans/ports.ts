@@ -7,6 +7,7 @@ import type { PlanFlow, PlanSegment } from "./contracts";
 import type { ReversePlanContinuation } from "./reverse-continuation-contracts";
 import type { ReversePlanChangeImpact } from "../exceptions/reverse-plan-change-contracts";
 import type { ProjectPlansDependencies, ProjectPlansRepository } from "./project-ports";
+import type { ProjectPosition } from "./project-contracts";
 
 export type PlansAccess = OrdersAccess & { planPermissions: readonly PlanPermission[] };
 export type PlansStore = OrdersStore & { transportPlans: TransportPlansRepository };
@@ -18,6 +19,8 @@ export interface StoredPlansReceipt extends PlansReceipt { actorId: string; fing
 export type PlansOperation = { status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredPlansReceipt };
 export interface TransportPlansRepository {
   readonly projects: ProjectPlansRepository;
+  operationsPositions?(enterpriseId: string, query: { recordId: string | null; offset: number; limit: number }):
+    Promise<{ rows: (PlanRecordOf<"position"> | ProjectPosition)[]; total: number }>;
   get<Kind extends PlanRecordKind>(kind: Kind, id: string): Promise<PlanRecordOf<Kind> | undefined>;
   version<Kind extends PlanRecordKind>(kind: Kind, id: string, revision: number): Promise<PlanRecordOf<Kind> | undefined>;
   page(enterpriseId: string, query: PlansQuery, side: "owner" | "supplier", executionOnly?: boolean): Promise<{ rows: PlanRecord[]; total: number }>;

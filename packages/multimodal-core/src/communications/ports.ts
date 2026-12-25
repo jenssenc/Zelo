@@ -54,7 +54,8 @@ export interface CommunicationSources {
   event?(context: CommunicationContext, event: CoreEventEnvelope): Promise<void>;
   /** 文件ID仍须原文件／对象ACL核权，不接任意URL或把文本当附件已上传。 */
   attachments?(context: CommunicationContext, value: SupportCase, fileIds: readonly string[]): Promise<void>;
-  assignee?(context: CommunicationContext, enterpriseId: string | null, userId: string): Promise<void>;
+  /** 原账号与客服责任核验，可附带向获权分派人展示的姓名。旧宿主仍可只返回核验结果。 */
+  assignee?(context: CommunicationContext, enterpriseId: string | null, userId: string): Promise<void | { displayName: string }>;
   /** 当前原业务的争议/退款事实；只有完整读取才能表示无阻断，不返回资金明细。 */
   closure?(context: CommunicationContext, value: SupportCase): Promise<{ complete: boolean; disputed: boolean; refundPending: boolean }>;
 }

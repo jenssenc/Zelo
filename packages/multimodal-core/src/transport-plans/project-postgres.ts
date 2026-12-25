@@ -24,7 +24,7 @@ export class PostgresProjectPlansRepository implements ProjectPlansRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean,
     private readonly original: { enterprise(id: string): Promise<Enterprise | undefined>; audit?: (receipt: StoredProjectPlansReceipt) => Promise<void> }) {}
   private write(tenantId = this.tenantId) { if (!this.writable || tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能修改项目货物"); }
-  private decode(row: Row): ProjectPlanRecord {
+  decode(row: Row): ProjectPlanRecord {
     const record = ProjectPlanRecordSchema.parse(row.body), value = record.value;
     if (record.kind !== row.kind || value.id !== row.id || value.tenantId !== this.tenantId || value.projectId !== row.projectId || value.revision !== Number(row.revision)) throw new Error("项目货物版本与原索引不符");
     return record;

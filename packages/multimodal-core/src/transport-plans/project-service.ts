@@ -3,6 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
 import { ProjectCargoView, ProjectPlansOverview } from "./project-contracts";
 import type { PlansWorkflow } from "./context";
+import type { PlansContext } from "./ports";
 import { planDenied } from "./context";
 import { ProjectPlansWorkflow } from "./project-context";
 import { ProjectPlansVersions } from "./project-plans";
@@ -87,13 +88,27 @@ export class MultimodalProjectPlansService {
       if (!coordinates && !(context.access.supervisionRead && context.access.dataScope === "all")) planDenied("完整共同计划仅向当前协调方开放，承接方请读自己的计划范围"); return plan;
     });
   }
+  private async cargoScopeIn(context: PlansContext, enterpriseId: string, projectId: string) {
+    const { orders, coordinates } = await this.workflow.authority(context, enterpriseId, projectId, false, true);
+    const contracts = new Set(orders.filter(value => value.enterpriseId === enterpriseId).map(value => value.id));
+    const all = coordinates || context.access.supervisionRead && context.access.dataScope === "all";
+    const visible = (position: { custodianEnterpriseId: string; contractId: string }) =>
+      all || position.custodianEnterpriseId === enterpriseId && contracts.has(position.contractId);
+    return { all, contracts, visible };
+  }
+  async assertPositionReadIn(context: PlansContext, enterpriseId: string, positionId: string) {
+    await this.workflow.original.enterprise(context, enterpriseId, "plans:read");
+    const position = await this.workflow.get(context, "position", positionId);
+    const scope = await this.cargoScopeIn(context, enterpriseId, position.projectId);
+    if (position.custodianEnterpriseId !== enterpriseId || !scope.visible(position)) planDenied("原项目货位不在当前企业保管和合同范围");
+  }
   ledger(principal: CorePrincipal, enterpriseId: string, projectId: string) {
     return this.read(principal, enterpriseId, async context => {
-      const { orders, coordinates } = await this.workflow.authority(context, enterpriseId, projectId, false, true), ledger = await this.cargo.ledgerIn(context, projectId);
-      if (coordinates || context.access.supervisionRead && context.access.dataScope === "all") return ProjectCargoView.parse({ visibility: "coordination", ledger });
-      const contracts = new Set(orders.filter(value => value.enterpriseId === enterpriseId).map(value => value.id)), positions = ledger.positions.filter(value => value.custodianEnterpriseId === enterpriseId && contracts.has(value.contractId)), ids = new Set(positions.map(value => value.id));
+      const scope = await this.cargoScopeIn(context, enterpriseId, projectId), ledger = await this.cargo.ledgerIn(context, projectId);
+      if (scope.all) return ProjectCargoView.parse({ visibility: "coordination", ledger });
+      const positions = ledger.positions.filter(scope.visible), ids = new Set(positions.map(value => value.id));
       return ProjectCargoView.parse({ visibility: "contract", projectId, positions,
-        reservations: ledger.reservations.filter(value => value.executorEnterpriseId === enterpriseId && contracts.has(value.contractId)), holds: ledger.holds.filter(value => ids.has(value.positionId)) });
+        reservations: ledger.reservations.filter(value => value.executorEnterpriseId === enterpriseId && scope.contracts.has(value.contractId)), holds: ledger.holds.filter(value => ids.has(value.positionId)) });
     });
   }
 }

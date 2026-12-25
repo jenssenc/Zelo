@@ -5,7 +5,7 @@ import { multimodalSql as sql } from "../postgres-sql";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { TransportProjectSchema, type TransportProject } from "./project-contracts";
-import type { ProjectDirectoryQuery } from "./project-directory-contracts";
+import type { ProjectPageQuery } from "./ports";
 type Row = { id: string; demandId: string; sourceShareId: string; requesterUserId: string; revision: number | bigint; body: unknown };
 const columns = sql`p.id,p.demand_id AS "demandId",p.source_share_id AS "sourceShareId",p.requester_user_id AS "requesterUserId",v.revision,v.body`;
 export class OrderProjectsPostgres {
@@ -36,7 +36,7 @@ export class OrderProjectsPostgres {
       ON v.tenant_id=p.tenant_id AND v.id=p.id AND v.revision=p.revision WHERE p.tenant_id=${this.tenantId} AND p.source_share_id=${sourceShareId}`);
     return rows[0] ? this.decode(rows[0]) : undefined;
   }
-  async page(enterpriseId: string, query: ProjectDirectoryQuery, at: Date): Promise<{ rows: TransportProject[]; total: number }> {
+  async page(enterpriseId: string, query: ProjectPageQuery, at: Date): Promise<{ rows: TransportProject[]; total: number }> {
     const recipient = sql`p.mode='MULTI_DIRECT' AND COALESCE((v.body #>> '{coordinator,enterpriseId}'), jsonb_typeof((v.body #> '{coordinator,enterpriseId}')))=${enterpriseId}
       AND COALESCE((v.body #>> '{coordinator,scope}'), jsonb_typeof((v.body #> '{coordinator,scope}')))='plan_and_progress'`,
       coordinate = sql`(${recipient}) AND COALESCE((v.body #>> '{coordinator,response,decision}'), jsonb_typeof((v.body #> '{coordinator,response,decision}')))='accept'
@@ -58,7 +58,12 @@ export class OrderProjectsPostgres {
     const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},p.updated_at AS "updatedAt"
       FROM "multimodal_transport_projects" p JOIN "multimodal_transport_project_versions" v
         ON v.tenant_id=p.tenant_id AND v.id=p.id AND v.revision=p.revision
-      WHERE p.tenant_id=${this.tenantId} AND (${visibility}) ${query.mode ? sql`AND p.mode=${query.mode}` : empty}
+      WHERE p.tenant_id=${this.tenantId} AND (${visibility})
+        ${query.recordId ? sql`AND p."id" = ${query.recordId}` : empty}
+        ${query.state ? sql`AND p."state" = ${query.state}` : empty}
+        ${query.from ? sql`AND p."updated_at" >= ${new Date(query.from)}` : empty}
+        ${query.until ? sql`AND p."updated_at" < ${new Date(query.until)}` : empty}
+        ${query.mode ? sql`AND p.mode=${query.mode}` : empty}
         ${query.search ? sql`AND strpos(COALESCE((v.body #>> '{number}'), jsonb_typeof((v.body #> '{number}'))), ${query.search})>0` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*)::int AS total FROM visible) totals LEFT JOIN
         (SELECT * FROM visible ORDER BY "updatedAt" DESC NULLS LAST,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page."updatedAt" DESC NULLS LAST,page.id DESC`);

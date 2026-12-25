@@ -5,11 +5,10 @@ import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
-import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderRecordKind, type OrderRecordOf, type OrdersQuery } from "./contracts";
-import type { OrdersReadScope, OrdersRepository, StoredOrdersReceipt } from "./ports";
+import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderRecordKind, type OrderRecordOf } from "./contracts";
+import type { OrderPageQuery, OrdersReadScope, OrdersRepository, ProjectPageQuery, StoredOrdersReceipt } from "./ports";
 import { OrderProjectsPostgres } from "./project-postgres";
 import type { TransportProject } from "./project-contracts";
-import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 
 type Indexed = { id: string; kind: OrderRecordKind; revision: bigint | number; enterpriseId: string | null; requesterUserId: string; body: unknown };
 export interface OrdersOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; ordersResult: unknown }
@@ -31,7 +30,7 @@ export class PostgresOrdersRepository implements OrdersRepository {
   project(id: string) { return this.projects().get(id); }
   projectVersion(id: string, revision: number) { return this.projects().version(id, revision); }
   projectForSource(id: string) { return this.projects().forSource(id); }
-  projectPage(enterpriseId: string, query: ProjectDirectoryQuery, at: Date) { return this.projects().page(enterpriseId, query, at); }
+  projectPage(enterpriseId: string, query: ProjectPageQuery, at: Date) { return this.projects().page(enterpriseId, query, at); }
   lockProject(id: string) { return this.projects().lock(id); }
   saveProject(value: TransportProject, revision: number) { return this.projects().save(value, revision); }
   projectShares(id: string) { return this.related("share", sql`COALESCE((v.body #>> '{value,projectScope,projectId}'), jsonb_typeof((v.body #> '{value,projectScope,projectId}')))=${id}`); }
@@ -57,7 +56,7 @@ export class PostgresOrdersRepository implements OrdersRepository {
       WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind} AND v.revision=${revision}`);
     return rows[0] ? this.decode(rows[0]).value as OrderRecordOf<Kind> : undefined;
   }
-  async page(query: OrdersQuery, scope: OrdersReadScope) {
+  async page(query: OrderPageQuery, scope: OrdersReadScope) {
     const visibility = scope.kind === "customer" ? sql`c.requester_user_id=${scope.userId} AND c.kind<>'inquiry'
       AND (c.kind<>'quote' OR c.state IN ('approved','accepted','expired','superseded') AND jsonb_typeof((v.body #> '{value,releasedAt}'))='string')
       AND (c.enterprise_id IS NULL OR EXISTS (SELECT 1 FROM "multimodal_customer_members" member JOIN "multimodal_parties" party
@@ -71,6 +70,15 @@ export class PostgresOrdersRepository implements OrdersRepository {
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS "updatedAt"
       FROM "multimodal_order_records" c JOIN "multimodal_order_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND ${visibility}
+        ${query.recordId ? sql`AND c."id" = ${query.recordId}` : empty}
+        ${query.from ? sql`AND c."updated_at" >= ${new Date(query.from)}` : empty}
+        ${query.until ? sql`AND c."updated_at" < ${new Date(query.until)}` : empty}
+        ${query.search ? sql`AND strpos(v."body" #>> '{value,internalNumber}', ${query.search}) > 0` : empty}
+        ${query.projectId ? sql`AND v."body" #>> '{value,projectScope,projectId}' = ${query.projectId}` : empty}
+        ${query.mode ? sql`AND v."body" #>> '{value,projectScope,mode}' = ${query.mode}` : empty}
+        ${query.customerId ? sql`AND c."customer_id" = ${query.customerId}` : empty}
+        ${query.region ? sql`AND (v."body" #>> '{value,payload,origin,region}' = ${query.region}
+          OR v."body" #>> '{value,payload,destination,region}' = ${query.region})` : empty}
         ${query.enterpriseId ? sql`AND c.enterprise_id=${query.enterpriseId}` : empty} ${query.demandId ? sql`AND c.demand_id=${query.demandId}` : empty}
         ${query.shareId ? sql`AND c.share_id=${query.shareId}` : empty} ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty}
         ${query.recurringTemplateId ? sql`AND c.template_id=${query.recurringTemplateId}` : empty}

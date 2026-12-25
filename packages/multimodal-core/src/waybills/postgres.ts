@@ -6,8 +6,8 @@ import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, Id, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
-import { WaybillRecordSchema, WaybillReceiptSchema, type WaybillRecord, type WaybillRecordKind, type WaybillRecordOf, type WaybillsQuery } from "./contracts";
-import type { StoredWaybillReceipt, WaybillsRepository } from "./ports";
+import { WaybillRecordSchema, WaybillReceiptSchema, type WaybillRecord, type WaybillRecordKind, type WaybillRecordOf } from "./contracts";
+import type { StoredWaybillReceipt, WaybillPageQuery, WaybillsRepository } from "./ports";
 import type { BookingQuery } from "./booking-contracts";
 
 type Indexed = { id: string; kind: WaybillRecordKind; enterpriseId: string; operatorEnterpriseId: string; revision: number | bigint; body: unknown;
@@ -48,12 +48,17 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
       WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind} AND v.revision=${revision}`);
     return rows[0] ? this.decode(rows[0]).value as WaybillRecordOf<Kind> : undefined;
   }
-  async page(enterpriseId: string, query: WaybillsQuery) {
+  async page(enterpriseId: string, query: WaybillPageQuery) {
     const search = query.search?.replace(/[\\%_]/g, character => `\\${character}`);
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS "updatedAt"
       FROM "multimodal_waybill_records" c JOIN "multimodal_waybill_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND c.state<>'deleted'
         AND (c.operator_enterprise_id=${enterpriseId} OR c.kind='waybill' AND c.enterprise_id=${enterpriseId} AND c.state<>'draft')
+        ${query.recordId ? sql`AND c."id" = ${query.recordId}` : empty}
+        ${query.projectId ? sql`AND c."project_id" = ${query.projectId}` : empty}
+        ${query.numberContains ? sql`AND strpos(c."live_number", ${query.numberContains}) > 0` : empty}
+        ${query.region ? sql`AND (v."body" #>> '{value,sender,region}' = ${query.region}
+          OR v."body" #>> '{value,receiver,region}' = ${query.region})` : empty}
          ${query.bookingType ? sql`AND c.kind='booking' AND ((v.body #> '{value,railwayRequest}') IS NOT NULL)=${query.bookingType === "railway_bulk"}` : empty}
         ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty} ${query.tripId ? sql`AND c.trip_id=${query.tripId}` : empty}
         ${query.commissionId ? sql`AND c.commission_id=${query.commissionId}` : empty} ${query.mode ? sql`AND c.mode=${query.mode}` : empty}

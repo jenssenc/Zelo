@@ -22,10 +22,11 @@ export interface WaybillsExecution {
 }
 export interface StoredWaybillReceipt extends WaybillReceipt { actorId: string; fingerprint: string }
 export type WaybillOperation = { status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredWaybillReceipt };
+export type WaybillPageQuery = WaybillsQuery & { recordId?: string | null; projectId?: string; region?: string; numberContains?: string };
 export interface WaybillsRepository {
   get<Kind extends WaybillRecordKind>(kind: Kind, id: string): Promise<WaybillRecordOf<Kind> | undefined>;
   version<Kind extends WaybillRecordKind>(kind: Kind, id: string, revision: number): Promise<WaybillRecordOf<Kind> | undefined>;
-  page(enterpriseId: string, query: WaybillsQuery): Promise<{ rows: WaybillRecord[]; total: number }>;
+  page(enterpriseId: string, query: WaybillPageQuery): Promise<{ rows: WaybillRecord[]; total: number }>;
   waybills(filter: { orderId?: string; tripId?: string; commissionId?: string; planId?: string; projectId?: string }): Promise<Waybill[]>;
   capacities(filter: { targetIds?: readonly string[]; tripId?: string; waybillId?: string; bookingId?: string }): Promise<CapacityReservation[]>;
   /** 仅核本页已结束趟次的原发运、释放记录。旧仓储未提供时不能推定空载。 */

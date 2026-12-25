@@ -24,7 +24,8 @@ const bind = (context: CommunicationContext): Context => ({ ...context, store: c
   access: { ...context.access, principal: context.principal } as MultimodalAccess });
 export function createGovernanceSources(input: {
   operations: OperationsSources;
-  services(): Pick<MultimodalService, "communications" | "orders" | "waybills" | "directory" | "assertEnterpriseReadIn">;
+  services(): Pick<MultimodalService, "communications" | "orders" | "transportPlans" | "waybills" | "exceptions" | "carrierPolicies" | "directory" | "assertEnterpriseReadIn">;
+  connectionRead?(context: Context, enterpriseId: string, id: string): Promise<void>;
   subject?: GovernanceSubjectAuthority;
   /** 只调用原领域ContextRunner.context/authorize；不进入第二次execution，不复制财务岗位规则。 */
   financeRead(context: Context, enterpriseId: string, domain: "settlements" | "invoices"): Promise<void>;
@@ -59,11 +60,30 @@ export function createGovernanceSources(input: {
         const order = await store.settlements.paymentOrders.order(source.enterpriseId, source.id);
         if (!order || order.items.some(item => item.enterpriseId !== source.enterpriseId)) return denied("跨主体付款材料须按获权原子单另行处理");
       }
+    } else if (source.dataset === "projects") {
+      const workflow = service.transportPlans.projects.workflow;
+      await workflow.original.enterprise(context, source.enterpriseId, "plans:read");
+      await workflow.authority(context, source.enterpriseId, source.id, false, true);
+    } else if (source.dataset === "cargo") {
+      const position = await store.transportPlans.get("position", source.id);
+      if (position) await service.transportPlans.assertReadIn(context, { kind: "position", value: position }, source.enterpriseId, "owner");
+      else await service.transportPlans.projects.assertPositionReadIn(context, source.enterpriseId, source.id);
+    } else if (source.dataset === "exceptions") {
+      const incident = await store.exceptions.get("incident", source.id);
+      if (!incident) return denied("原异常不可见");
+      await service.exceptions.assertReadIn(context, { kind: "incident", value: incident }, source.enterpriseId);
+    } else if (source.dataset === "integrations") {
+      if (!input.connectionRead) return denied("原承运接口读权尚未装配");
+      await input.connectionRead(context, source.enterpriseId, source.id);
+    } else if (source.dataset === "automation") {
+      const policy = await store.carrierPolicies.get(source.id);
+      if (!policy || policy.enterpriseId !== source.enterpriseId) return denied("原自动经营政策不可见");
+      await service.carrierPolicies.assertReadIn(context, policy);
     } else if (source.dataset === "contracts") {
       const order = await store.orders.get("order", source.id); if (!order) return denied("原合同不可见");
       await service.orders.assertReadIn(context, { kind: "order", value: order }, "enterprise", source.enterpriseId);
     } else if (source.dataset === "waybills") {
-      const waybill = await store.waybills.get("waybill", source.id); if (!waybill) return denied("原运单不可见");
+      const waybill = await store.waybills.get("waybill", source.id); if (!waybill || waybill.state === "deleted") return denied("原运单不可见");
       await service.waybills.assertReadIn(context, source.enterpriseId, { kind: "waybill", value: waybill });
     } else if (source.dataset === "support") {
       const value = await store.communications.support(source.id);

@@ -494,6 +494,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         if (!enterprise || enterprise.tenantId !== current.tenantId || enterprise.state !== "active" || !scoped || !member
           || !["administrator", "business", "operations"].includes(member.role)) throw new MultimodalError("denied", "目标客服不具备该企业当前受理关系");
       } else if (current.dataScope !== "all" || !current.communicationPermissions.includes("support:assign")) throw new MultimodalError("denied", "目标账号没有公共客服受理权");
+      return { displayName: user.displayName };
     })
   }, {
     websiteBrandIn: readAppearance && (({ tenantId, store }) => withMultimodalNative(store as import("./service").MultimodalRepository, async native => {

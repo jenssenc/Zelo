@@ -23,12 +23,15 @@ export interface OrdersExecution {
 }
 export interface OrdersContext { store: OrdersStore; access: OrdersAccess; principal: CorePrincipal }
 export type OrdersReadScope = { kind: "customer"; userId: string } | { kind: "enterprise"; enterpriseId: string } | { kind: "pool" };
+type CurrentRecords = { recordId?: string | null; from?: string; until?: string };
+export type OrderPageQuery = OrdersQuery & CurrentRecords & { search?: string; projectId?: string; customerId?: string; region?: string; mode?: TransportProject["mode"] };
+export type ProjectPageQuery = ProjectDirectoryQuery & CurrentRecords & { state?: TransportProject["state"] };
 export interface StoredOrdersReceipt extends OrdersReceipt { actorId: string; fingerprint: string }
 export type OrdersOperation = { status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredOrdersReceipt };
 export interface OrdersRepository {
   get<Kind extends OrderRecordKind>(kind: Kind, id: string): Promise<OrderRecordOf<Kind> | undefined>;
   version<Kind extends OrderRecordKind>(kind: Kind, id: string, revision: number): Promise<OrderRecordOf<Kind> | undefined>;
-  page(query: OrdersQuery, scope: OrdersReadScope): Promise<{ rows: OrderDocument[]; total: number }>;
+  page(query: OrderPageQuery, scope: OrdersReadScope): Promise<{ rows: OrderDocument[]; total: number }>;
   save(document: OrderDocument, expectedRevision: number): Promise<void>;
   lockShare(id: string): Promise<void>;
   /** 仅查本页受邀份额的原事实，缺该能力的仓储不提供列表摘要。 */
@@ -51,7 +54,7 @@ export interface OrdersRepository {
   project(id: string): Promise<TransportProject | undefined>;
   projectVersion(id: string, revision: number): Promise<TransportProject | undefined>;
   projectForSource(sourceShareId: string): Promise<TransportProject | undefined>;
-  projectPage(enterpriseId: string, query: ProjectDirectoryQuery, at: Date): Promise<{ rows: TransportProject[]; total: number }>;
+  projectPage(enterpriseId: string, query: ProjectPageQuery, at: Date): Promise<{ rows: TransportProject[]; total: number }>;
   projectShares(projectId: string): Promise<OrderRecordOf<"share">[]>;
   projectOrders(projectId: string): Promise<Order[]>;
   lockProject(id: string): Promise<void>;

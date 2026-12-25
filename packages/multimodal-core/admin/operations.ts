@@ -61,11 +61,11 @@ export function useEnterpriseOperation(enterpriseId?: string) {
     void cache.invalidateQueries({ queryKey, refetchType: "none" });
     return parsed;
   };
-  const execute = async (path: string, data: Record<string, unknown>) => {
+  const execute = async (path: string, data: Record<string, unknown>, preparedOperationId?: string) => {
     const opening = loaded.current;
     if (!ready || !storageKey || !isCurrent(opening)) throw new Error("请先核对当前会话及原操作定位");
     if (inFlight.current || original.current || finished.current) throw new Error("请先核对原操作或查看已保存结果");
-    const operationId = crypto.randomUUID();
+    const operationId = preparedOperationId === undefined ? crypto.randomUUID() : Id.parse(preparedOperationId);
     sessionStorage.setItem(storageKey, JSON.stringify({ operationId }));
     original.current = { operationId };
     inFlight.current = true; setBusy(true); setFailure(undefined);

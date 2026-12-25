@@ -5,7 +5,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { MultimodalError } from "../../contracts";
 import { CommunicationReceipt, SupportCase } from "../../communications/contracts";
 import { OperationsRow, OperationsSourcePage } from "../operations/contracts";
-import { OperationsCaseContent, OperationsCaseDetail, OperationsCaseDraft, OperationsCaseDraftReceipt, OperationsCasePage, OperationsCasePreview, OperationsCaseQuery,
+import { OperationsCaseAssignee, OperationsCaseAssigneePage, OperationsCaseAssigneeQuery, OperationsCaseContent, OperationsCaseDetail, OperationsCaseDraft, OperationsCaseDraftReceipt, OperationsCasePage, OperationsCasePreview, OperationsCaseQuery,
   OperationsCaseSubmissionResult, PrepareOperationsCaseSubmission, SaveOperationsCaseDraft, SubmitOperationsCase } from "./contracts";
 import { assertOperationsCaseDraft, operationsCaseContentHash } from "./postgres";
 import type { OperationsCaseAccess, OperationsCaseContext, OperationsCaseExecution, OperationsCaseSources, OperationsCaseStore, StoredOperationsCaseDraftReceipt } from "./ports";
@@ -95,6 +95,35 @@ export class OperationsCaseService {
       const authority = await this.sources.authority(context.store, context.access);
       if (authority.tenantId !== context.access.tenantId || authority.userId !== context.access.userId || !authority.enterpriseIds.includes(query.enterpriseId)) return denied();
       const page = await context.store.operationsCases.page(query); for (const value of page.rows) await this.draft(context, query.enterpriseId, value.id); return OperationsCasePage.parse(page);
+    });
+  }
+  assignees(principal: CorePrincipal, enterpriseId: string, input: unknown = {}) {
+    OperationsCaseDraft.shape.enterpriseId.parse(enterpriseId);
+    const query = OperationsCaseAssigneeQuery.parse(input);
+    return this.run(principal, false, async context => {
+      const permitted = () => {
+        this.context(principal, context.store, context.access, true);
+        if (!context.access.communicationPermissions.includes("support:assign")) return denied();
+      };
+      permitted();
+      const authority = await this.sources.authority(context.store, context.access), enterprise = await context.store.find(enterpriseId);
+      if (authority.tenantId !== context.access.tenantId || authority.userId !== context.access.userId || !authority.enterpriseIds.includes(enterpriseId)
+        || !authority.version || authority.version.length > 191 || new Set(authority.enterpriseIds).size !== authority.enterpriseIds.length
+        || !enterprise || enterprise.tenantId !== context.access.tenantId || enterprise.id !== enterpriseId || enterprise.state !== "active") return denied();
+      if (!this.sources.responsibilityCandidates) throw new MultimodalError("state_conflict", "原客服接手候选尚未装配");
+      const candidates = (await this.sources.responsibilityCandidates(context, enterpriseId)).map(row => OperationsCaseAssignee.parse(row));
+      if (new Set(candidates.map(row => row.userId)).size !== candidates.length) conflict("原接手候选重复，请重新核对企业成员");
+      const term = query.search?.toLocaleLowerCase();
+      const selected = candidates.filter(row => !term || row.userId.toLocaleLowerCase().includes(term) || row.name?.toLocaleLowerCase().includes(term))
+        .sort((a, b) => a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0);
+      await context.access.revalidate?.();
+      permitted();
+      const latest = await this.sources.authority(context.store, context.access);
+      if (requestFingerprint(latest) !== requestFingerprint(authority)) throw new MultimodalError("revision_conflict", "运营范围或接手规则已变化，请重新读取");
+      const rows = selected.slice(query.offset, query.offset + query.limit), next = query.offset + rows.length;
+      return OperationsCaseAssigneePage.parse({ tenantId: context.access.tenantId, enterpriseId, enterpriseRevision: enterprise.revision,
+        authorityVersion: requestFingerprint({ authority: authority.version, enterpriseRevision: enterprise.revision, candidates }),
+        query, rows, total: selected.length, nextOffset: next < selected.length ? next : null });
     });
   }
   detail(principal: CorePrincipal, enterpriseId: string, id: string) {

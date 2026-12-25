@@ -37,7 +37,11 @@ function Submission() {
   else if (!operation.receipt && prepared) {
     actions.push({ id: "submit", kind: "command", label: "确认提交", emphasis: "primary", permissions: permit("reporting:supervision-note"), disabled: blocked,
       confirmation: review ? "确认按所示企业回复登记复核意见？企业运输、账务更正仍由原责任方另行办理。" : "确认向所示责任企业提交说明要求及期限？",
-      execute: async () => { const { operationId: _id, ...body } = prepared.command; const receipt = await operation.execute(reportPath(enterpriseId, "supervision-submissions"), body); editor.markClean(); return receipt; } });
+      execute: async () => {
+        const { operationId, ...body } = prepared.command;
+        const receipt = await operation.execute(reportPath(enterpriseId, "supervision-submissions"), body, operationId);
+        editor.markClean(); return receipt;
+      } });
     actions.push({ id: "edit", kind: "command", label: "返回修改", disabled: blocked, execute: async () => setPrepared(undefined) });
   } else if (!operation.receipt) actions.push({ id: "preview", kind: "save", label: "核对提交材料", form, onSave: editor.submit, permissions: permit("reporting:supervision-note"), disabled: blocked, emphasis: "primary" });
   const locked = blocked || Boolean(prepared) || editor.busy, preview = prepared?.preview;

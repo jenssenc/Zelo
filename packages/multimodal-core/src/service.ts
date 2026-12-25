@@ -745,6 +745,7 @@ export class MultimodalService {
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);
     const governance = createGovernanceSources({ operations: operationsSources, services: () => this, subject: publishingHost.governanceSubject,
+      connectionRead: this.carrierManagement?.assertConnectionReadIn,
       financeRead: async (context, enterpriseId, domain) => {
         if (domain === "settlements") await settlementAuthority.authorize(await settlementAuthority.context(context.store, context.access, enterpriseId), "settlements:read");
         else await invoiceAuthority.authorize(await invoiceAuthority.context(context.store, context.access, enterpriseId), "invoices:read");

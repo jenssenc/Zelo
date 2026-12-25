@@ -145,6 +145,13 @@ export class MultimodalController {
   operationsCaseDraft(@Param() params: unknown) { return this.invoke(who => {
     const p = HTTP.operationsCaseDraft.params.parse(params); return this.service.operationsCases.detail(who, p.enterpriseId, p.id);
   }); }
+  operationsCaseAssignees(params: unknown, query: Record<string, unknown>): ReturnType<MultimodalService["operationsCases"]["assignees"]>;
+  @Get(HTTP.operationsCaseAssignees.path) @Header("Cache-Control", "no-store")
+  operationsCaseAssignees(@Param() params: unknown, @Query() query: Record<string, unknown>) {
+    const number = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+    return this.invoke(who => this.service.operationsCases.assignees(who, HTTP.operationsCaseAssignees.params.parse(params).enterpriseId, { ...query,
+      ...(query.offset !== undefined ? { offset: number(query.offset) } : {}), ...(query.limit !== undefined ? { limit: number(query.limit) } : {}) }));
+  }
   saveOperationsCaseDraft(body: unknown): ReturnType<MultimodalService["operationsCases"]["save"]>;
   @Post(HTTP.saveOperationsCaseDraft.path) @HttpCode(200)
   saveOperationsCaseDraft(@Body() body: unknown) { return this.invoke(who => this.service.operationsCases.save(who, body)); }

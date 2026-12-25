@@ -30,6 +30,16 @@ export interface OperationsSources {
   statisticsIn?(context: { principal: CorePrincipal; store: ReportingStore; access: OperationsAccess }, enterpriseIds: readonly string[], query: ReportQuery): Promise<ReportOutput>;
 }
 const denied = (message: string): never => { throw new MultimodalError("denied", message); };
+// 筛选本身也能披露字段是否命中，须在统计总数之前核对投影权限。
+function requireFilterFields(filter: NonNullable<OperationsQuery["filter"]>, fields: readonly OperationsField[]) {
+  const required: Record<string, OperationsField[]> = {
+    search: ["name"], mode: [filter.dataset === "waybills" ? "mode" : "transaction_mode"], region: ["origin", "destination"],
+    customerId: ["counterparty_id"], projectId: ["project_id"], orderId: ["business_id"], category: ["business_kind"], waybillId: ["document_id"]
+  };
+  for (const [key, value] of Object.entries(filter)) {
+    if (value && required[key]?.some(field => !fields.includes(field))) return denied("筛选条件超出当前运营字段许可");
+  }
+}
 export class MultimodalOperationsReadService {
   constructor(private readonly execution: OperationsExecution, private readonly sources: OperationsSources, private readonly clock: () => Date = () => new Date()) {}
   statistics(principal: CorePrincipal, input: unknown): Promise<OperationsStatisticsResult> {
@@ -65,6 +75,7 @@ export class MultimodalOperationsReadService {
       detail.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
       if (new Set(detail.map(row => row.key)).size !== detail.length || detail.some(row => row.references.some(reference => !enterpriseIds.includes(reference.enterpriseId))))
         throw new MultimodalError("state_conflict", "原统计明细重复或越出当前企业");
+      await access.revalidate?.();
       if (requestFingerprint(await authorize()) !== requestFingerprint(authority)) return denied("读取期间运营授权已变化，请重新核原范围");
       const rows = detail.slice(query.offset, query.offset + query.limit), observedAt = this.clock().toISOString();
       return OperationsStatisticsResult.parse({ query, scope: { tenantId: access.tenantId, role: "operations", authorityVersion: authority.version,
@@ -77,6 +88,9 @@ export class MultimodalOperationsReadService {
   analyze(principal: CorePrincipal, input: unknown): Promise<OperationsResult> {
     const query = OperationsQuery.parse(input);
     if (principal.audience !== "operator") return denied("运营查询须经当前后台运营身份");
+    const filter = query.filter;
+    if (filter && (filter.dataset !== query.dataset || filter.from && filter.until && Date.parse(filter.from) >= Date.parse(filter.until)))
+      throw new MultimodalError("state_conflict", "筛选条件须匹配登记数据集，结束时间须晚于开始时间");
     return this.execution.run({ principal, permission: "platform-operations:read", purpose: "business" }, async (store, access) => {
       if (access.tenantId !== principal.tenantId || access.userId !== principal.subjectId || !access.operationsRead
         || !access.operationsPermissions?.includes("platform-operations:read") || access.dataScope !== "all") return denied("缺少独立运营全平台业务读权");
@@ -85,11 +99,15 @@ export class MultimodalOperationsReadService {
         || !authority.datasets.includes(query.dataset) || new Set(authority.enterpriseIds).size !== authority.enterpriseIds.length)
         return denied("当前运营授权或登记数据集不可用");
       if (query.enterpriseId && !authority.enterpriseIds.includes(query.enterpriseId)) return denied("企业不在当前平台运营范围");
+      if (filter) requireFilterFields(filter, authority.fields);
       const names = authority.datasets.includes("enterprises") && authority.fields.includes("name");
       if (query.enterpriseSearch && (!names || query.dataset !== "enterprises"))
         return denied("企业名称检索仅供获权运营企业目录使用");
-      if (query.dataset === "enterprises" && authority.directory)
-        return enterpriseDirectoryPage(store, access, authority, authority.directory, query, this.sources.page.bind(this.sources), this.clock);
+      if (query.dataset === "enterprises" && authority.directory) {
+        const result = await enterpriseDirectoryPage(store, access, authority, authority.directory, query, this.sources.page.bind(this.sources), this.clock);
+        if (requestFingerprint(await this.sources.authority(store, access)) !== requestFingerprint(authority)) return denied("读取期间企业目录或运营权限已变化");
+        return result;
+      }
       const enterprises = (query.enterpriseId ? [query.enterpriseId] : [...authority.enterpriseIds]).sort();
       // 用有限企业过滤缩小大范围，不能截断授权集合后声称全量。
       if (enterprises.length > 1000) throw new MultimodalError("state_conflict", "当前范围过大，请指定企业后分页");
@@ -119,6 +137,8 @@ export class MultimodalOperationsReadService {
         remainingOffset = Math.max(0, remainingOffset - page.total);
       }
       if (new Set(rows.map(row => `${row.enterpriseId}:${row.dataset}:${row.id}`)).size !== rows.length) throw new MultimodalError("state_conflict", "运营来源返回重复原对象");
+      await access.revalidate?.();
+      if (requestFingerprint(await this.sources.authority(store, access)) !== requestFingerprint(authority)) return denied("读取期间运营来源或授权已变化");
       const observedAt = this.clock().toISOString();
       if (rows.some(row => row.sourceUpdatedAt && Date.parse(row.sourceUpdatedAt) > Date.parse(observedAt))) throw new MultimodalError("state_conflict", "原来源时间晚于本次读取");
       return OperationsResult.parse({ query, scope: { tenantId: access.tenantId, role: "operations", authorityVersion: authority.version, enterpriseCount: enterprises.length, observedAt },

@@ -1,6 +1,11 @@
 /** 运营只读目录独立于政府监管；查询和字段均闭合登记，不能以数据集名传SQL或读取凭据、私人会话。 */
 import { z } from "zod";
 import { BillingMoney } from "../../billing/contracts";
+import { IncidentKind, IncidentSchema } from "../../exceptions/contracts";
+import { OrderSchema } from "../../orders/contracts";
+import { ProjectMode, TransportProjectSchema } from "../../orders/project-contracts";
+import { TransportMode } from "../../transport-resources/contracts";
+import { CommissionWaybillSchema } from "../../waybills/contracts";
 import { MetricId, ReportMetric, ReportQuery, ReportReference } from "../contracts";
 const Id = z.string().uuid(), Time = z.string().datetime(), Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const OperationsDataset = z.enum(["enterprises", "customers", "relationships", "projects", "contracts", "waybills", "cargo", "exceptions",
@@ -10,7 +15,21 @@ export const OperationsField = z.enum(["name", "business_kind", "business_id", "
   "counterparty_id", "document_id", "colour", "movement_id", "payment_order_id", "item_count", "occurred_at", "due_at", "created_at", "channel_status",
   "owner_enterprise_id", "source_version", "quantity", "quantity_unit", "mode", "origin", "destination", "relationship", "coverage", "quality", "status_reason"]);
 export type OperationsField = z.infer<typeof OperationsField>;
+const term = z.string().trim().min(1).max(160).optional();
+const updated = { from: Time.optional(), until: Time.optional() };
+/** 业务记录按原修订更新时间筛选。各数据集只接受能在原仓储计数前裁定的字段。 */
+export const OperationsRecordFilter = z.discriminatedUnion("dataset", [
+  z.object({ dataset: z.literal("projects"), ...updated, state: TransportProjectSchema.shape.state.optional(), search: term, mode: ProjectMode.optional() }).strict(),
+  z.object({ dataset: z.literal("contracts"), ...updated, state: OrderSchema.shape.state.optional(), search: term, mode: ProjectMode.optional(),
+    projectId: Id.optional(), customerId: Id.optional(), region: term }).strict(),
+  z.object({ dataset: z.literal("waybills"), ...updated, state: CommissionWaybillSchema.shape.state.exclude(["deleted"]).optional(),
+    search: term, mode: TransportMode.optional(), orderId: Id.optional(), projectId: Id.optional(), region: term }).strict(),
+  z.object({ dataset: z.literal("exceptions"), ...updated, state: IncidentSchema.shape.state.optional(), category: IncidentKind.optional(),
+    orderId: Id.optional(), waybillId: Id.optional() }).strict()
+]);
+export type OperationsRecordFilter = z.infer<typeof OperationsRecordFilter>;
 export const OperationsQuery = z.object({ dataset: OperationsDataset, enterpriseId: Id.nullable(), recordId: Id.nullable().default(null),
+  filter: OperationsRecordFilter.optional(),
   enterpriseSearch: z.string().trim().min(1).max(160).optional(),
   offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(50).default(20) }).strict();
 export type OperationsQuery = z.infer<typeof OperationsQuery>;

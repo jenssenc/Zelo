@@ -113,6 +113,11 @@ export function createCarrierManagement(execution: MultimodalExecution, host: Ca
     serviceIdentityParticipants<Tx extends CarrierSourceNative & MultimodalSqlTransaction>(assertBoundIn: (native: Tx, tenantId: string) => Promise<void>) {
       return createCarrierServiceIdentityParticipants(service, assertBoundIn, { options, authority: source.logisticsAuthority });
     },
+    async assertConnectionReadIn(current: { store: MultimodalRepository; access: MultimodalAccess; principal: CorePrincipal }, enterpriseId: string, id: string) {
+      const joined = context(current.store, current.access, current.principal);
+      await service.enterprise(joined, enterpriseId, "carrier-integrations:read");
+      await service.connection(joined, enterpriseId, id);
+    },
     async exchangeReceiptIn(current: { store: MultimodalRepository; access: MultimodalAccess; principal: CorePrincipal }, operationId: string) {
       const joined = context(current.store, current.access, current.principal), id = Id.parse(operationId);
       if (!options.discrepancy) throw new MultimodalError("state_conflict", "原MM20差异受理与收据来源尚未装配");

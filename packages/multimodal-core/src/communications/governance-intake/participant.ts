@@ -2,7 +2,8 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import { CommunicationReceipt, SupportCase } from "../contracts";
-import { OperationsCaseDraft, SubmitOperationsCase } from "../../reporting/operations-cases/contracts";
+import { OperationsCaseAssignee, OperationsCaseDraft, SubmitOperationsCase } from "../../reporting/operations-cases/contracts";
+import { EnterpriseMemberSchema } from "../../contracts";
 import { assertOperationsCaseDraft } from "../../reporting/operations-cases/postgres";
 import type { OperationsCaseContext, OperationsCaseSources } from "../../reporting/operations-cases/ports";
 import { assertGovernanceContext, createGovernanceIntakeAuthority, governanceContent } from "./authority";
@@ -43,6 +44,33 @@ export function createGovernanceIntakeSources(input: GovernanceIntakeDependencie
   return {
     authority: (store, access) => input.operations.authority(store, access),
     page: (store, access, enterpriseId, query) => input.operations.page(store, access, enterpriseId, query),
+    async responsibilityCandidates(context, enterpriseId) {
+      assertGovernanceContext(context, true);
+      const operations = await input.operations.authority(context.store, context.access);
+      const enterprise = await context.store.find(enterpriseId);
+      if (operations.tenantId !== context.access.tenantId || operations.userId !== context.access.userId || !operations.enterpriseIds.includes(enterpriseId)
+        || !enterprise || enterprise.id !== enterpriseId || enterprise.tenantId !== context.access.tenantId || enterprise.state !== "active")
+        throw new MultimodalError("denied", "目标企业不在当前治理范围");
+      const assignee = input.communication.sources.assignee;
+      if (!assignee) throw new MultimodalError("state_conflict", "原客服岗位与账号权威尚未接入");
+      const members = (await context.store.members(enterpriseId)).map(row => EnterpriseMemberSchema.parse(row));
+      if (members.some(row => row.enterpriseId !== enterpriseId) || new Set(members.map(row => row.userId)).size !== members.length)
+        throw new MultimodalError("state_conflict", "原企业成员范围或任职版本不一致");
+      const rows: Array<ReturnType<typeof OperationsCaseAssignee.parse>> = [];
+      for (const member of members) {
+        const role = OperationsCaseAssignee.shape.role.safeParse(member.role);
+        if (!member.active || !role.success) continue;
+        try {
+          const person = await assignee(context, enterpriseId, member.userId);
+          rows.push(OperationsCaseAssignee.parse({ userId: member.userId, name: person?.displayName.trim() || null,
+            role: role.data, memberRevision: member.revision, updatedAt: member.updatedAt }));
+        } catch (error) {
+          if (error instanceof MultimodalError && error.code === "denied") continue;
+          throw error;
+        }
+      }
+      return rows;
+    },
     async responsibilityIn(context, content, savedSnapshots) {
       const facts = await authority.resolveIn(context, content, false, savedSnapshots);
       return { tenantId: context.access.tenantId, userId: context.access.userId, enterpriseId: content.responsibleEnterpriseId,
