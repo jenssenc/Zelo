@@ -1,7 +1,7 @@
 /** 报表HTTP贡献明确区分只读查询、企业期间确认与监管意见；所有字段投影在原执行事务内复权。 */
 import { z } from "zod";
 import { ConfirmPeriodData, PeriodDataSchema, PeriodListQuery, PeriodPage, ReportExportSchema, ReportListQuery, ReportOutputSchema, ReportPage, ReportQuery, ReportSourceRequest, ReportSnapshotSchema,
-  ReportingId, ReportingQuery, ReportSourceDetail, SavePeriodData, SaveReport, SaveSupervisionNote, ConfirmPerformanceReview, OpenSupervisionCase, SupervisionCaseQuery, SupervisionDetailQuery,
+  ReportingId, ReportingQuery, ReportSourceDetail, ReturnPeriodData, SavePeriodData, SaveReport, SaveSupervisionNote, ConfirmPerformanceReview, OpenSupervisionCase, SupervisionCaseQuery, SupervisionDetailQuery,
   PerformancePolicyPage, PerformancePolicySchema, PerformanceReviewPage, PerformanceReviewSchema, ReplySupervisionCase, ReviewSupervisionCase, SavePerformancePolicy, SupervisionCaseDetail, SupervisionCasePage, type ReportingPermission } from "./contracts";
 import { ReportingReceiptSchema } from "./receipts";
 import { ChangeSupervisionReply, RemindSupervisionCase, SupervisionReplyDesk } from "./contracts";
@@ -9,7 +9,7 @@ const scope = z.object({ enterpriseId: ReportingId }).strict(), record = scope.e
 const business = { purpose: "business", startsNewBusiness: false } as const;
 type Route = { purpose: "business"; startsNewBusiness: false; permission: ReportingPermission; method: "GET" | "POST"; path: string; summary: string;
   params: z.AnyZodObject; response: z.ZodTypeAny; body?: z.ZodTypeAny; query?: z.AnyZodObject };
-export type ReportingHttpRouteId = "previewReport" | "supervisionReport" | "periodData" | "periodDatum" | "savePeriodData" | "confirmPeriodData"
+export type ReportingHttpRouteId = "previewReport" | "supervisionReport" | "periodData" | "periodDatum" | "savePeriodData" | "returnPeriodData" | "confirmPeriodData"
   | "reportSnapshots" | "reportSnapshot" | "saveReportSnapshot" | "reportExport" | "reportReference" | "saveSupervisionNote"
   | "supervisionCases" | "supervisionCase" | "openSupervisionCase" | "replySupervisionCase" | "reviewSupervisionCase"
   | "supervisionReplyDesk" | "changeSupervisionReply" | "remindSupervisionCase"
@@ -33,7 +33,8 @@ export const MULTIMODAL_REPORTING_HTTP: Readonly<Record<ReportingHttpRouteId, Ro
   supervisionReport: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision", permission: "reporting:read", summary: "独立政府权限读取当前全平台企业指标", params: scope, body: ReportQuery, response: ReportOutputSchema },
   periodData: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/periods", permission: "reporting:read", summary: "按核算期、状态、修订或原期间查询损益资料", params: scope, query: PeriodListQuery, response: PeriodPage },
   periodDatum: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/periods/:recordId", permission: "reporting:read", summary: "读取原期间金额和确认依据", params: record, response: PeriodDataSchema },
-  savePeriodData: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/periods", permission: "reporting:period", summary: "保存或导入期间数据草稿", params: scope, body: SavePeriodData, response: ReportingReceiptSchema },
+  savePeriodData: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/periods", permission: "reporting:period", summary: "保存、导入或按退补意见补正期间草稿", params: scope, body: SavePeriodData, response: ReportingReceiptSchema },
+  returnPeriodData: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/periods/:recordId/return", permission: "reporting:period", summary: "退回已保存的期间草稿并登记补正要求", params: record, body: ReturnPeriodData, response: ReportingReceiptSchema },
   confirmPeriodData: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/periods/:recordId/confirmation", permission: "reporting:period", summary: "人工核对原账与期间补充并确认", params: record, body: ConfirmPeriodData, response: ReportingReceiptSchema },
   reportSnapshots: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/reports", permission: "reporting:read", summary: "查询已保存周期报告，可限定原确认期间", params: scope, query: ReportListQuery, response: ReportPage },
   reportSnapshot: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/reports/:recordId", permission: "reporting:read", summary: "读取原查询截止时间与不可变报告", params: record, response: ReportSnapshotSchema },

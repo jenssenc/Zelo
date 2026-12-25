@@ -55,10 +55,15 @@ export const PeriodItem = z.object({ category: PeriodCategory, amount: BillingMo
 export const PeriodCoverage = z.object({ revenue: z.boolean(), cost: z.boolean(), expenses: z.boolean(), taxes: z.boolean(), otherPnl: z.boolean() }).strict();
 export const PeriodFields = ReportWindow.extend({ currency: z.literal("CNY"), accountingBasis: z.string().trim().min(1).max(500), coverage: PeriodCoverage,
   items: z.array(PeriodItem).min(1).max(600), replacesId: ReportingId.nullable(), evidence: BillingEvidence }).strict();
+// 退补在原草稿上办理。只记录最近一轮，过往修订及操作依据沿原收据回读。
+const PeriodReviewEntry = z.object({ revision: Revision, by: PlatformId, at: stamp.updatedAt, text: BillingEvidence }).strict();
+const PeriodSupplement = z.object({ request: PeriodReviewEntry, reply: PeriodReviewEntry.nullable() }).strict();
 export const PeriodDataSchema = PeriodFields.extend({ ...stamp, state: z.enum(["draft", "confirmed"]), confirmedBy: PlatformId.nullable(), confirmedAt: z.string().datetime().nullable(),
-  reconciliation: CoreFinancialSummary.nullable() }).strict();
+  reconciliation: CoreFinancialSummary.nullable(), supplement: PeriodSupplement.optional() }).strict();
 export type PeriodData = z.infer<typeof PeriodDataSchema>;
-export const SavePeriodData = PeriodFields.extend({ operationId: ReportingId, id: ReportingId.optional(), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict();
+export const SavePeriodData = PeriodFields.extend({ operationId: ReportingId, id: ReportingId.optional(),
+  expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1), supplementReply: BillingEvidence.optional() }).strict();
+export const ReturnPeriodData = z.object({ operationId: ReportingId, expectedRevision: Revision, reason: BillingEvidence }).strict();
 export const ConfirmPeriodData = z.object({ operationId: ReportingId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
 export const ReportCapacitySummary = z.object({ mode: ReportMode, resourceId: z.string(), unit: z.string(), window: ReportWindow,
   supply: BillingDecimal.nullable(), occupied: BillingDecimal.nullable(), utilization: z.string().nullable(), missing: z.array(z.string()), references: z.array(ReportReference) }).strict();
@@ -84,6 +89,7 @@ export type ReportingQuery = z.infer<typeof ReportingQuery>;
 // from/until 沿用创建时间。核算期按半开时间段相交，已确认更正另有独立编号。
 export const PeriodListQuery = ReportingQuery.extend({
   state: PeriodDataSchema.shape.state.optional(), replacesId: ReportingId.optional(),
+  supplementStatus: z.enum(["pending", "replied"]).optional(),
   periodFrom: ReportWindow.shape.from.optional(), periodUntil: ReportWindow.shape.until.optional(),
   revision: Revision.optional(), sourceReference: PeriodItem.shape.sourceReference.optional(), currency: PeriodFields.shape.currency.optional(),
   includeAmounts: z.literal("true").optional()

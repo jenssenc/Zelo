@@ -14,7 +14,7 @@ import { PerformancePolicyPage, PerformanceReviewPage, PeriodListQuery, PeriodPa
   type PerformancePolicy, type PerformanceReview, type PeriodListRow, type ReportSnapshot, type SupervisionFilters, type SupervisionListItem } from "../../src/reporting/contracts";
 import type { z } from "zod";
 import type { ReplyAssignmentFilter } from "../../src/reporting/contracts";
-import { PeriodPage } from "./period";
+import { PeriodPage, periodStatus } from "./period";
 import { reportSnapshotReferences } from "../../src/reporting/receipts";
 import { ReportingWorkspace } from "./workspace";
 import { replyDeadline, reportingDates, reportTime, ReportOrigin, sourceNames, supervisionFilters } from "./shared";
@@ -75,8 +75,8 @@ function replyAssignee(row: SupervisionListItem) {
   return row.assignment.mine ? "我负责" : row.assignment.name ?? "已认领";
 }
 function RecordList() {
-  const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  type Filters = Pick<PeriodListQuery, "from" | "until" | "periodFrom" | "periodUntil" | "state" | "currency" | "sourceReference"> & { revision?: string };
+  const { params, navigate, can, observer } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  type Filters = Pick<PeriodListQuery, "from" | "until" | "periodFrom" | "periodUntil" | "state" | "currency" | "sourceReference" | "supplementStatus"> & { revision?: string };
   const [range, setRange] = useMultimodalListState<Filters>(queryKey, "report-window:" + enterpriseId + ":" + kind, {});
   const applyRange = (fields: Filters) => { setOffset(0); setRange({ ...range, ...fields }); };
   const session = useCoreSession();
@@ -85,7 +85,8 @@ function RecordList() {
   type CaseFilters = SupervisionFilters & { assignment?: z.infer<typeof ReplyAssignmentFilter> };
   const [cases, setCases] = useMultimodalListState<CaseFilters>([...queryKey, canHandle], "supervision-cases:" + enterpriseId, { timing: "all" });
   const filters = kind === "supervision-cases" ? cases : undefined;
-  const selection = kind === "periods" ? { ...range, includeAmounts: "true" } : filters && showMetric ? { ...filters, includeMetric: "true" } : filters ?? range;
+  const selection = kind === "periods" ? { ...range, supplementStatus: observer ? undefined : range.supplementStatus, includeAmounts: "true" }
+    : filters && showMetric ? { ...filters, includeMetric: "true" } : filters ?? range;
   const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, selection];
   type Row = PeriodListRow | ReportSnapshot | SupervisionListItem | PerformancePolicy | PerformanceReview;
   const definitions = { periods: { title: "期间损益资料", schema: PeriodDataPage }, reports: { title: "周期报告", schema: ReportPage },
@@ -113,7 +114,7 @@ function RecordList() {
   const reportTypes = { overview: "综合", road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" };
   const rowStatus = (row: Row) => {
     if ("question" in row) return <StatusPill tone={row.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[row.state]}</StatusPill>;
-    if ("state" in row) return <StatusPill tone={row.state === "confirmed" ? "success" : "warning"}>{row.state === "confirmed" ? "已确认" : "待确认草稿"}</StatusPill>;
+    if ("state" in row) return <StatusPill tone={row.state === "confirmed" ? "success" : "warning"}>{periodStatus(row)}</StatusPill>;
     return <StatusPill tone="info">{"weights" in row || "subjectId" in row ? row.replacesId ? "更正版本" : "首次确认" : "已保存"}</StatusPill>;
   };
   const cardView: ListCard<Row> & { defaultView: "list" } = {
@@ -181,8 +182,13 @@ function RecordList() {
         </ListFilterItem>
         <ListFilterItem label="确认状态" width="select" active={!!range.state}>
           <Select aria-label="确认状态" allowClear placeholder="全部确认状态" value={range.state}
-            options={[{ value: "draft", label: "待确认草稿" }, { value: "confirmed", label: "已确认" }]} onChange={state => applyRange({ state })} />
+            options={[{ value: "draft", label: "全部草稿" }, { value: "confirmed", label: "已确认" }]} onChange={state => applyRange({ state })} />
         </ListFilterItem>
+        {!observer && <ListFilterItem label="退补状态" width="select" active={!!range.supplementStatus}>
+          <Select aria-label="退补状态" allowClear placeholder="全部退补状态" value={range.supplementStatus}
+            options={[{ value: "pending", label: "待补正" }, { value: "replied", label: "已补正" }]}
+            onChange={supplementStatus => applyRange({ supplementStatus })} />
+        </ListFilterItem>}
         {reportingDates("核算期（北京时间）", range.periodFrom, range.periodUntil, (periodFrom, periodUntil) => applyRange({ periodFrom, periodUntil }))}
         <ListFilterItem label="币种" width="select" active={!!range.currency}>
           <Select aria-label="币种" allowClear placeholder="全部币种" value={range.currency} options={[{ value: "CNY", label: "人民币（CNY）" }]}
@@ -243,7 +249,8 @@ function ReportRecord() {
   const { params, navigate, observer, can } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const lifetime = useRef(new AbortController()); useEffect(() => () => lifetime.current.abort(), []);
   const session = useCoreSession();
-  const query = useQuery({ queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
+  const query = useQuery({ queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], gcTime: 0, refetchOnMount: "always",
+    meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const saved = ReportSnapshotSchema.parse(await request(reportPath(enterpriseId, "reports/" + encodeURIComponent(recordId)), { signal }));
     if (!session.isCurrent("multimodal") || saved.tenantId !== session.data?.tenantId || saved.enterpriseId !== enterpriseId || saved.id !== recordId)
       throw new Error("原报告与当前企业或登录范围不一致");

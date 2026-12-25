@@ -53,6 +53,8 @@ export class PostgresReportingRepository implements ReportingRepository {
   periods(enterpriseId: string, query: PeriodListQuery) {
     const filters = sql`
       ${query.state ? sql`AND "state" = ${query.state}` : empty}
+      ${query.supplementStatus === "pending" ? sql`AND "body"->'supplement'->'reply' = 'null'::jsonb` : empty}
+      ${query.supplementStatus === "replied" ? sql`AND jsonb_typeof("body"->'supplement'->'reply') = 'object'` : empty}
       ${query.replacesId ? sql`AND "replaces_id" = ${query.replacesId}` : empty}
       ${query.periodFrom ? sql`AND "until_at" > ${new Date(query.periodFrom)}` : empty}
       ${query.periodUntil ? sql`AND "from_at" < ${new Date(query.periodUntil)}` : empty}
@@ -74,6 +76,8 @@ export class PostgresReportingRepository implements ReportingRepository {
       if (!previous || previous.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "原期间资料修订已变化");
       if (previous.state !== "draft") throw new MultimodalError("state_conflict", "已确认期间资料不可覆盖");
       if (value.state === "confirmed") {
+        if (previous.supplement?.reply === null || JSON.stringify(previous.supplement) !== JSON.stringify(value.supplement))
+          throw new MultimodalError("state_conflict", "确认须沿用已补正的原稿及退补依据");
         const content = (record: PeriodData) => JSON.stringify([record.from, record.until, record.timeZone, record.currency, record.accountingBasis, record.coverage, record.items, record.replacesId]);
         if (content(previous) !== content(value)) throw new MultimodalError("state_conflict", "确认时不能改写原期间金额与来源");
       }

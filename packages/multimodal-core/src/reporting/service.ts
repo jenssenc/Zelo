@@ -4,7 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id, MultimodalError } from "../contracts";
 import { ConfirmPeriodData, PeriodDataSchema, PeriodCategory, PeriodListQuery, ReportExportSchema, ReportListQuery, ReportOutputSchema, ReportQuery, type ReportReference, ReportSourceRequest, ReportSnapshotSchema, sameReportReference,
-  SavePeriodData, SaveReport, SaveSupervisionNote, SupervisionNoteSchema, type ReportMetric, type ReportSnapshot, type ReportingPermission,
+  ReturnPeriodData, SavePeriodData, SaveReport, SaveSupervisionNote, SupervisionNoteSchema, type PeriodData, type ReportMetric, type ReportSnapshot, type ReportingPermission,
   type ReportingQuery, type ReportingResult, type SupervisionCase } from "./contracts";
 import { ReportingDataset } from "./sources";
 import type { ReportingAccess, ReportingContext as Context, ReportingEnterpriseReader, ReportingExecution, ReportingSources, ReportingStore,
@@ -24,6 +24,14 @@ import { supervisionOutput } from "./statistics-scope";
 import { requireInternalPerformance } from "./trip-performance";
 import { assertReplyHandler, checkReplyMaterial } from "./reply-work";
 import { supervisionMetricSource, type SupervisionMetricSelection } from "./supervision-submissions/contracts";
+
+// 企业内审往返只随本企业期间资料读取，外部财务明细权不包含内部退补意见。
+function periodForReader({ access }: Context, value: PeriodData) {
+  if (!access.supervisionRead && !access.operationsRead) return value;
+  const { supplement: _internal, ...financials } = value;
+  return financials;
+}
+
 export class MultimodalReportingService {
   readonly supervisionCases: ReportingSupervisionService;
   readonly performance: ReportingPerformanceService;
@@ -348,9 +356,12 @@ export class MultimodalReportingService {
       reportingConflict("核算期结束时间须晚于开始时间");
     return this.read(principal, enterpriseId, async context => {
       requirePeriodAccess(context);
+      if (query.supplementStatus && (context.access.supervisionRead || context.access.operationsRead))
+        throw new MultimodalError("denied", "企业内部退补仅限本企业期间资料经办范围查询");
       const page = await context.store.reporting.periods(enterpriseId, query);
-      if (!includeAmounts) return page;
-      return { total: page.total, rows: page.rows.map(row => ({ ...row, confirmedAmounts: confirmedPeriodAmounts(row) })) };
+      const rows = page.rows.map(row => periodForReader(context, row));
+      if (!includeAmounts) return { total: page.total, rows };
+      return { total: page.total, rows: rows.map(row => ({ ...row, confirmedAmounts: confirmedPeriodAmounts(row) })) };
     });
   }
   private async periodIn(context: Context, id: string) {
@@ -362,7 +373,31 @@ export class MultimodalReportingService {
   }
   period(principal: CorePrincipal, enterpriseId: string, id: string) {
     Id.parse(id);
-    return this.read(principal, enterpriseId, context => this.periodIn(context, id));
+    return this.read(principal, enterpriseId, async context => periodForReader(context, await this.periodIn(context, id)));
+  }
+  private async checkReplacement(context: Context, draft: Pick<PeriodData, "replacesId" | "from" | "until" | "timeZone">) {
+    if (!draft.replacesId) return;
+    const original = await this.periodIn(context, draft.replacesId);
+    if (original.state !== "confirmed" || !original.confirmedAt || original.from !== draft.from || original.until !== draft.until || original.timeZone !== draft.timeZone)
+      reportingConflict("更正须对应同一核算期与业务时区的已确认资料");
+    const successors = await context.store.reporting.periods(context.enterprise.id, { replacesId: original.id, state: "confirmed", offset: 0, limit: 1 });
+    if (successors.total) reportingConflict("原期间已被替代，请打开后续版本办理");
+  }
+  returnPeriod(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    Id.parse(id);
+    const parsed = ReturnPeriodData.parse(input);
+    return this.change(principal, enterpriseId, "reporting:period", `period-return:${id}`, parsed, async context => {
+      const previous = await this.periodIn(context, id);
+      if (previous.revision !== parsed.expectedRevision) throw new MultimodalError("revision_conflict", "期间资料修订已变化");
+      if (previous.state !== "draft") reportingConflict("已确认期间只能另建更正版本");
+      if (previous.supplement?.reply === null) reportingConflict("本轮尚待补正，请先按原退补意见处理");
+      await this.checkReplacement(context, previous);
+      const stamp = this.stamp(context, previous);
+      const request = { revision: stamp.revision, by: stamp.updatedBy, at: stamp.updatedAt, text: parsed.reason };
+      const value = PeriodDataSchema.parse({ ...previous, ...stamp, supplement: { request, reply: null } });
+      await context.store.reporting.savePeriod(value, previous.revision);
+      return { kind: "period", value };
+    });
   }
   savePeriod(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = SavePeriodData.parse(input); validateWindow(parsed);
@@ -371,16 +406,18 @@ export class MultimodalReportingService {
       if ((previous?.revision ?? 0) !== parsed.expectedRevision || parsed.id && !previous) throw new MultimodalError("revision_conflict", "期间资料修订已变化");
       if (previous?.state === "confirmed") reportingConflict("已确认期间资料不可覆盖，请建立替代版本");
       if (previous && previous.replacesId !== parsed.replacesId) reportingConflict("已保存的草稿不能更换或解除被替代的期间");
-      if (parsed.replacesId) {
-        const original = await this.periodIn(context, parsed.replacesId);
-        if (original.state !== "confirmed" || !original.confirmedAt || original.from !== parsed.from || original.until !== parsed.until || original.timeZone !== parsed.timeZone)
-          reportingConflict("更正须对应同一核算期与业务时区的已确认资料");
-        const successors = await context.store.reporting.periods(enterpriseId, { replacesId: original.id, state: "confirmed", offset: 0, limit: 1 });
-        if (successors.total) reportingConflict("原期间已被替代，请打开后续版本办理");
-      }
+      await this.checkReplacement(context, parsed);
       if (new Set(parsed.items.map(value => value.sourceReference)).size !== parsed.items.length) reportingConflict("同一期间来源金额不得重复补入");
-      const { operationId: _operation, expectedRevision: _revision, id: _id, ...fields } = parsed;
-      const value = PeriodDataSchema.parse({ ...fields, ...this.stamp(context, previous), state: "draft", confirmedBy: null, confirmedAt: null, reconciliation: null });
+      const { operationId: _operation, expectedRevision: _revision, id: _id, supplementReply, ...fields } = parsed;
+      const stamp = this.stamp(context, previous);
+      // 兼容原保存入口。暂存与实际答复分开，普通保存不能消除待补正状态。
+      let supplement = previous?.supplement;
+      if (supplementReply !== undefined) {
+        if (!supplement || supplement.reply) throw new MultimodalError("state_conflict", "当前草稿没有待回复的退补意见");
+        supplement = { request: supplement.request, reply: { revision: stamp.revision, by: stamp.updatedBy, at: stamp.updatedAt, text: supplementReply } };
+      }
+      const value = PeriodDataSchema.parse({ ...fields, ...stamp, ...(supplement ? { supplement } : {}),
+        state: "draft", confirmedBy: null, confirmedAt: null, reconciliation: null });
       await context.store.reporting.savePeriod(value, parsed.expectedRevision); return { kind: "period", value };
     });
   }
@@ -390,6 +427,7 @@ export class MultimodalReportingService {
       const previous = await context.store.reporting.period(enterpriseId, id);
       if (!previous || previous.revision !== parsed.expectedRevision) throw new MultimodalError("revision_conflict", "期间资料修订已变化");
       if (previous.state !== "draft") reportingConflict("原期间资料已经确认");
+      if (previous.supplement?.reply === null) reportingConflict("请先按退补意见补正资料并提交说明，再核对原账确认");
       const active = activePeriods(await context.store.reporting.confirmedPeriods(enterpriseId)), overlaps = active.filter(value => Date.parse(value.from) < Date.parse(previous.until) && Date.parse(value.until) > Date.parse(previous.from));
       if (overlaps.length && (overlaps.length !== 1 || previous.replacesId !== overlaps[0].id || previous.from !== overlaps[0].from || previous.until !== overlaps[0].until || previous.timeZone !== overlaps[0].timeZone)
         || previous.replacesId && !overlaps.some(value => value.id === previous.replacesId)) reportingConflict("重叠期间须明确替代同一原期间版本，不能重复计入");
@@ -515,7 +553,11 @@ export class MultimodalReportingService {
     if (result) {
       // 根原收据与普通报表读取选择同一当前身份，历史结果不借写入岗位恢复。
       const context = await this.context(store, this.readAccess(access), receipt.enterprise.id); await this.authorize(context, "reporting:read");
-      if (result.kind === "period") requirePeriodAccess(context);
+      if (result.kind === "period") {
+        requirePeriodAccess(context);
+        if (result.value.supplement && (access.operationsRead || access.supervisionRead))
+          throw new MultimodalError("denied", "含内部退补意见的收据须由原办理人在本企业范围核对");
+      }
       if (result.kind === "performance_policy" || result.kind === "performance_review") requireInternalPerformance(context.access);
       if (result.kind === "report") await this.assertReportReferences(context, result.value);
       if (result.kind === "supervision_case") await readReportingReferenceIn(context, this.sources, result.value.reference, "supervision_case");

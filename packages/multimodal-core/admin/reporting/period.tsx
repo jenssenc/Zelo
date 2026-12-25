@@ -12,6 +12,31 @@ import { shortAt, columnRole } from "../list-ui";
 import { destination, options, reportTime, periodCategoryLabels, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
 import { periodAmount, periodImportChanges, periodImportItems, periodImportTemplate, previewPeriodImport, type PeriodImportRow } from "./period-import";
 import { PeriodHistory, usePeriodHistory } from "./period-history";
+type PeriodFormValues = PeriodData & { supplementReply?: string };
+
+export function periodStatus(period: PeriodData) {
+  if (period.state === "confirmed") return "已确认";
+  if (!period.supplement) return "待确认草稿";
+  return period.supplement.reply ? "已补正待确认" : "待补正";
+}
+
+function PeriodReview({ period }: { period: PeriodData }) {
+  if (!period.supplement) return null;
+  const { request, reply } = period.supplement;
+  return <ListSection title="最近一次退补"><RecordFacts items={[
+    { key: "reason", label: "退补原因", value: request.text, wide: true },
+    { key: "returned", label: "退回版本", value: "第 " + request.revision + " 版" },
+    { key: "by", label: "退回人", value: request.by },
+    { key: "at", label: "退回时间", value: shortAt(request.at) },
+    ...(reply ? [
+      { key: "reply", label: "补正说明", value: reply.text, wide: true },
+      { key: "revision", label: "补正版本", value: "第 " + reply.revision + " 版" },
+      { key: "replyBy", label: "补正人", value: reply.by },
+      { key: "replyAt", label: "补正时间", value: shortAt(reply.at) }
+    ] : [])
+  ]} /></ListSection>;
+}
+
 export function PeriodPage({ context }: { context?: ReportingAdminContext }) {
   const { params, can } = useReportingNavigation();
   if (!can("settlements:read") && !can("reporting:period"))
@@ -26,11 +51,14 @@ function AuthorizedPeriod({ context }: { context?: ReportingAdminContext }) {
   return <PeriodForm key={JSON.stringify([queryKey, params])} context={context} />;
 }
 function PeriodForm({ context }: { context?: ReportingAdminContext }) {
-  const { params, can } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<PeriodData>();
+  const { params, can } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<PeriodFormValues>();
   const readable = can("reporting:read"), readAllowed = useRef(readable); readAllowed.current = readable;
   const lifetime = useRef(new AbortController()), [importError, setImportError] = useState<unknown>(), operation = useEnterpriseOperation(enterpriseId);
   const [baseline, setBaseline] = useState<{ value: PeriodData | undefined }>();
   const [correcting, setCorrecting] = useState(false), session = useCoreSession();
+  const [returnReason, setReturnReason] = useState<string>();
+  const returning = returnReason !== undefined;
+  const supplementReply = Form.useWatch("supplementReply", form);
   const [preview, setPreview] = useState<{ filename: string; rows: PeriodImportRow[] }>(), [reading, setReading] = useState(false);
   const currentItems: unknown = Form.useWatch("items", form), changes = preview ? periodImportChanges(preview.rows, currentItems, periodCategoryLabels) : undefined;
   useEffect(() => { const controller = new AbortController(); lifetime.current = controller; return () => controller.abort(); }, []);
@@ -45,6 +73,7 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
   const originalReady = recordId === "new" || query.isSuccess && query.isFetchedAfterMount && !query.isPlaceholderData && query.fetchStatus === "idle";
   const unavailable = !context || !readable || !originalReady;
   const original = baseline?.value, confirmed = original?.state === "confirmed";
+  const pending = original?.supplement?.reply === null;
   const loaded = readable && originalReady ? query.data : undefined;
   const history = usePeriodHistory(loaded);
   const checkHistory = loaded?.state === "confirmed" || !!loaded?.replacesId;
@@ -52,8 +81,8 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
     || history.fetchStatus !== "idle" || !!history.data.successor);
   // 刷新只揭示原修订冲突；不能把当前修订套在仍来自旧版本的输入或导入明细上。
   const changed = Boolean(original && query.data && original.revision !== query.data.revision);
-  const blocked = !can("reporting:period") || !baseline || unavailable || changed || blockedByHistory || operation.busy || operation.unknown || !!operation.receipt;
-  const editor = useCoreForm({ form, permissions: permit("reporting:period"), disabled: blocked, onSave: async values => {
+  const blocked = !can("reporting:period") || !baseline || unavailable || changed || blockedByHistory || !operation.ready || operation.busy || operation.unknown || !!operation.receipt;
+  const editor = useCoreForm({ form, permissions: permit("reporting:period"), disabled: blocked || returning, onSave: async values => {
     if (!baseline || unavailable) throw new Error("请先读取当前期间资料后保存");
     if (changed) throw new Error("期间资料已更新，请保留当前输入并重新查看原版本后办理");
     const items = values.items.map(item => ({ ...item, amount: periodAmount(item.amount) }));
@@ -61,10 +90,12 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
     const fields = PeriodFields.parse({ from: values.from, until: values.until, timeZone: values.timeZone, accountingBasis: values.accountingBasis,
       currency: "CNY", replacesId: confirmed ? original!.id : original?.replacesId ?? null, coverage: values.coverage, evidence: values.evidence, items });
     const parsed = SavePeriodData.parse({ ...fields, operationId: crypto.randomUUID(),
+      ...(pending && values.supplementReply?.trim() ? { supplementReply: values.supplementReply } : {}),
       expectedRevision: confirmed ? 0 : original?.revision ?? 0, ...(original && !confirmed ? { id: original.id } : {}) });
     const { operationId: _operationId, ...body } = parsed; return operation.execute(reportPath(enterpriseId, "periods"), body);
   } });
-  const locked = blocked || editor.busy;
+  const locked = blocked || editor.busy || returning;
+  const reviewBlocked = blocked || editor.busy || editor.dirty || reading || !!preview;
   const importGeneration = useRef(0), lockedRef = useRef(locked); lockedRef.current = locked;
   useEffect(() => {
     if (baseline || unavailable) return;
@@ -74,11 +105,25 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
       items: Object.keys(periodCategoryLabels).map(category => ({ category, amount: null, coreExclusionConfirmed: false })) } as PeriodData);
     editor.markClean(); setBaseline({ value: current });
   }, [query.data, unavailable, baseline]);
-  const actions: CoreAdminPageAction<PeriodData>[] = [{ id: "back", kind: "navigate", label: "返回期间资料", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "periods" }) }];
-  if (can("reporting:period") && !operation.receipt && !operation.unknown) actions.push({ id: "save", kind: "save", label: confirmed ? "保存替代版本草稿" : "保存期间草稿", emphasis: "primary", form, onSave: editor.submit, disabled: locked, permissions: permit("reporting:period") });
-  if (original?.state === "draft" && can("reporting:period") && !operation.receipt) actions.push({ id: "confirm", kind: "command", label: "核对原账并确认", intent: "review", permissions: permit("reporting:period"), disabled: locked || editor.dirty,
-    confirmation: "确认这份已保存的期间资料？确认后如有差异，须另建更正版本。",
-    execute: () => operation.execute(reportPath(enterpriseId, `periods/${recordId}/confirmation`), { expectedRevision: original.revision, evidence: original.evidence }) });
+  const actions: CoreAdminPageAction<PeriodFormValues>[] = [{ id: "back", kind: "navigate", label: "返回期间资料", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "periods" }) }];
+  if (can("reporting:period") && !operation.receipt && !operation.unknown) {
+    const permissions = permit("reporting:period");
+    const label = pending ? (supplementReply?.trim() ? "保存并提交补正" : "暂存补正草稿") : confirmed ? "保存替代版本草稿" : "保存期间草稿";
+    if (!returning) actions.push({ id: "save", kind: "save", label, emphasis: "primary", form, onSave: editor.submit,
+      disabled: locked || reading || !!preview, permissions });
+    if (original?.state === "draft" && !pending) {
+      if (returning) actions.push(
+        { id: "cancel-return", kind: "open", label: "取消退补", permissions, disabled: operation.busy, open: () => setReturnReason(undefined) },
+        { id: "return", kind: "command", label: "确认退补", intent: "review", permissions, disabled: reviewBlocked || !returnReason.trim(),
+          confirmation: "退回这份已保存的期间草稿？补正后须重新核对原账。",
+          execute: () => operation.execute(reportPath(enterpriseId, `periods/${recordId}/return`), { expectedRevision: original.revision, reason: returnReason.trim() }) });
+      else actions.push(
+        { id: "request", kind: "open", label: "退回补正", permissions, disabled: reviewBlocked, open: () => setReturnReason("") },
+        { id: "confirm", kind: "command", label: "核对原账并确认", intent: "review", permissions, disabled: reviewBlocked,
+          confirmation: "确认这份已保存的期间资料？确认后如有差异，须另建更正版本。",
+          execute: () => operation.execute(reportPath(enterpriseId, `periods/${recordId}/confirmation`), { expectedRevision: original.revision, evidence: original.evidence }) });
+    }
+  }
   const requireRead = () => {
     lifetime.current.signal.throwIfAborted();
     if (!readAllowed.current) throw new DOMException("原期间资料读取权已变化", "AbortError");
@@ -97,7 +142,8 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
         if (!refreshed.isSuccess || refreshed.isPlaceholderData || refreshed.isFetching || refreshed.fetchStatus !== "idle"
           || !current || current.enterpriseId !== enterpriseId || current.id !== recordId || current.revision < saved.revision)
           throw new Error("尚未读到原保存版本，请保留原收据稍后核对");
-        operation.prepareNext(); form.setFieldsValue(current); editor.markClean(); setBaseline({ value: current });
+        operation.prepareNext(); form.setFieldsValue({ ...current, supplementReply: "" }); editor.markClean(); setBaseline({ value: current });
+        setReturnReason(undefined);
         importGeneration.current++; setPreview(undefined); setImportError(undefined);
       } });
     else actions.push({ id: "saved", kind: "navigate", label: "打开已保存期间资料", to: destination("reporting-period", { enterpriseId, recordId: saved.id }) });
@@ -117,7 +163,7 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
           {value && value.id === recordId && value.enterpriseId === enterpriseId && <RecordDetailStack>
             <ListSection title="期间与核对依据"><RecordFacts items={[
               { key: "window", label: "损益期间", value: reportTime(value.from, value.timeZone) + " 至 " + reportTime(value.until, value.timeZone) + "（不含）" },
-              { key: "state", label: "确认状态", value: value.state === "confirmed" ? "已确认" : "待确认草稿" },
+              { key: "state", label: "确认状态", value: periodStatus(value) },
               { key: "revision", label: "资料版本", value: "v" + value.revision },
               { key: "basis", label: "会计及税务口径", value: value.accountingBasis },
               { key: "currency", label: "币种", value: value.currency },
@@ -125,6 +171,7 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
               { key: "confirmedAt", label: "确认时间", value: shortAt(value.confirmedAt, "—") },
               { key: "evidence", label: "来源依据", value: value.evidence, wide: true }
             ]} /></ListSection>
+            <PeriodReview period={value} />
             <PeriodHistory period={value} history={history} />
             {value.reconciliation && <ListSection title="确认时的业务账"><RecordFacts items={[
               { key: "revenue", label: "未税收入（元）", value: value.reconciliation.revenueNet ?? "待核实" },
@@ -147,18 +194,28 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
         </QueryState>}
     </CorePage>;
   }
-  return <><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy || reading} />
+  return <><UnsavedChangesGuard dirty={editor.dirty || operation.unknown || !!returnReason?.trim() && !receipt} busy={editor.busy || operation.busy || reading} />
     <CorePage title={confirmed ? "更正已确认期间资料" : "期间财务资料"} actions={actions}>
       {!context && <Alert type="warning" title="业务时区尚未接入" />}
       {!readable && <Alert type="warning" title="当前无原期间资料读取权" description="输入和原操作定位继续保留，取得当前读取权限后再核对。" />}
       {readable && recordId !== "new" && query.fetchStatus === "paused" && <Alert type="info" title="期间资料读取已暂停，恢复连接后请重新核对" />}
       {readable && recordId !== "new" && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
       {readable && changed && !receipt && <Alert type="warning" title="期间资料已更新，当前输入已保留" description={`原修订${original!.revision}已更新为${query.data!.revision}。请返回期间资料重新查看后办理，当前输入不会自动合入新版本。`} />}
-      {receipt && <Alert type="success" title="期间资料已保存原结果" description={receipt.operationId} />}
-      {Boolean(operation.failure || editor.error) && <Alert type="error" title="期间资料尚未保存" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
+      {receipt?.reporting.kind === "period" && <Alert type="success" title={"期间资料已保存 · " + periodStatus(receipt.reporting.value)} description={receipt.operationId} />}
+      {operation.unknown ? <Alert type="warning" title="期间办理结果待核对" description="请核对原保存结果，取得原收据后再继续。" /> :
+        Boolean(operation.failure || editor.error) && <Alert type="error" title="期间资料尚未保存" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
       {Boolean(importError) && <Alert type="error" title="导入明细尚未填入草稿" description={importError instanceof Error ? importError.message : "请核对明细文件后重新预览"} />}
-      {loaded && !changed && <PeriodHistory period={loaded} history={history} />}
+      {returning && readable && originalReady && !receipt && <FormSection title="退补原因">
+        <Input.TextArea aria-label="退补原因" placeholder="请注明待核对的来源凭据、差异和需要补充的资料" maxLength={2000}
+          disabled={reviewBlocked} value={returnReason} onChange={event => setReturnReason(event.target.value)} />
+      </FormSection>}
+      {loaded && !changed && <><PeriodReview period={loaded} /><PeriodHistory period={loaded} history={history} /></>}
       {readable && originalReady && <Form form={form} layout="vertical" {...editor.formProps}>
+      {pending && <FormSection title="按退补意见补正">
+        <Form.Item name="supplementReply" label="补正说明" extra="留空可暂存草稿。填写说明后提交补正，再核对原账确认。">
+          <Input.TextArea disabled={locked} maxLength={2000} />
+        </Form.Item>
+      </FormSection>}
       <FormSection title="期间与依据">{[["from", "期间开始（含时区）"], ["until", "期间结束（不含）"], ["timeZone", "业务时区"], ["accountingBasis", "会计及税务口径"], ["evidence", "来源核对与确认说明"]].map(([name, label]) =>
         <Form.Item key={name} name={name} label={label} rules={[{ required: true }]}><Input disabled={locked || checkHistory && ["from", "until", "timeZone"].includes(name)} /></Form.Item>)}
         <Alert type="info" title="金额未知请留空，已核实为零请填0.00" description="补充项均须明确排除Core已记收入和成本；六类资料确认完整后才能给出企业净利润。" />
