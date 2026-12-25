@@ -2,6 +2,7 @@
 import { CoreOpenApiContributionSchema, coreOpenApiSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { z } from "zod";
 import { AI_TASK_METADATA_SCHEMAS } from "@rental-os/platform-contracts";
+import { AI_GATEWAY_MODEL_OBSERVATION_SCHEMA } from "@rental-os/platform-contracts/ai-gateway";
 import { CRM_HTTP, CRM_HTTP_BASE, CrmErrorBodySchema, crmHttpActionId } from "./http";
 import { CrmTimeZoneSchema, CrmSettingsSchema, CrmPipelineSchema } from "./contracts";
 import { CrmDuplicateQuerySchema } from "./duplicate-contracts";
@@ -18,6 +19,8 @@ function crmOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
     "x-crm-runtime-validation": "仅本人任务，状态与多状态互斥，搜索场景须有查询词，开始时间须早于截止时间"
   };
   if (schema === CRM_HTTP.renewalTaskList.response) return structuredClone(AI_TASK_METADATA_SCHEMAS.AiTaskMetadataPageDraft);
+  // 方案、审批和专业分析复用同一原网关投影。仅识别该字段的校验器，其他自定义校验仍须登记。
+  if (schema === CRM_HTTP.renewalResult.response.shape.actualModel.unwrap()) return structuredClone(AI_GATEWAY_MODEL_OBSERVATION_SCHEMA);
   if (schema instanceof z.ZodOptional) return crmOpenApiSchema(schema.unwrap());
   if (schema instanceof z.ZodNullable) {
     const value: Record<string, unknown> = { ...crmOpenApiSchema(schema.unwrap()), nullable: true };
