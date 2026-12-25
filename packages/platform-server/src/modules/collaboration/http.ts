@@ -1,7 +1,7 @@
 /** 可选协作HTTP管理；沿原Guard/会话，业务投影继续经过两个Core的当前权威。 */
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Inject, Module, Param, Post, Query,
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
-import { CollaborationIdSchema } from "@rental-os/core-contracts/collaboration";
+import { CollaborationCandidateSchema, CollaborationIdSchema } from "@rental-os/core-contracts/collaboration";
 import { COLLABORATION_HTTP_PATH, COLLABORATION_PERMISSION, COLLABORATION_REQUESTS,
   CollaborationMappingRejectionSchema, collaborationOpenApiSchema } from "@rental-os/core-contracts/collaboration/http";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
@@ -19,6 +19,9 @@ const parse = <T>(schema: { parse(value: unknown): T }, value: unknown): T => {
 export class CollaborationController {
   constructor(@Inject(PLATFORM_COLLABORATION) private readonly runtime: PlatformCollaborationRuntime) {}
   @Get("catalog") catalog() { return this.runtime.catalog(); }
+  @Post("mappings/candidate") candidate(@Body() value: unknown) {
+    return this.runtime.mappings.candidate(parse(COLLABORATION_REQUESTS.Candidate, value));
+  }
   @Post("mappings/query") mappings(@Body() value: unknown) { return this.runtime.mappings.list(parse(COLLABORATION_REQUESTS.MappingQuery, value)); }
   @Post("mappings") save(@Body() value: unknown) { return this.runtime.mappings.save(parse(COLLABORATION_REQUESTS.Save, value)); }
   @Get("mappings/:id") mapping(@Param("id") id: string, @Query() query: unknown) {
@@ -48,6 +51,7 @@ export class PlatformCollaborationModule {
 }
 const operations = [
   { method: "GET", path: "/catalog", id: "catalog", summary: "读取当前双Core获权协作目录" },
+  { method: "POST", path: "/mappings/candidate", id: "candidate", request: "Candidate", summary: "按两个明确定位核对尚未建立关联的候选依据" },
   { method: "POST", path: "/mappings/query", id: "mappings", request: "MappingQuery", summary: "按明确来源分页查询获权映射" },
   { method: "POST", path: "/mappings", id: "save", request: "Save", summary: "沿原键建立或修正显式映射" },
   { method: "GET", path: "/mappings/:id", id: "mapping", query: "Read", summary: "读取双方受权字段投影" },
@@ -76,6 +80,7 @@ let cachedCollaborationOpenApi: { schemas: Record<string, unknown>; paths: Recor
 function buildCollaborationOpenApi() {
   if (cachedCollaborationOpenApi) return cachedCollaborationOpenApi;
   const schemas: Record<string, unknown> = {
+    "Collaboration.CandidateResult": collaborationOpenApiSchema(CollaborationCandidateSchema),
     "Collaboration.MappingRejection": collaborationOpenApiSchema(CollaborationMappingRejectionSchema),
   };
   for (const [name, schema] of Object.entries(COLLABORATION_REQUESTS)) {
@@ -93,7 +98,8 @@ function buildCollaborationOpenApi() {
         ...Object.entries(query?.properties ?? {}).map(([name, schema]) => ({ name, in: "query", required: false, schema }))],
       ...("request" in operation ? { requestBody: { required: true, content: { "application/json": {
         schema: { $ref: `#/components/schemas/Collaboration.${operation.request}` } } } } } : {}),
-      responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原响应信封；业务字段仅按当前双Core投影释放" },
+      responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原响应信封；业务字段仅按当前双Core投影释放",
+        ...(operation.id === "candidate" ? { content: { "application/json": { schema: { $ref: "#/components/schemas/Collaboration.CandidateResult" } } } } : {}) },
         "400": { description: "输入不符合合同" }, "401": { description: "原会话无效" }, "403": { description: "当前一方权限不足" },
         "409": { description: "映射/对象变化或原结果待核" }, "503": { description: "所选Core版本或权威缺失" },
         ...(operation.id === "save" ? Object.fromEntries([403, 404, 409].map(status => [String(status), {

@@ -1,6 +1,7 @@
 /** 续租前核对原客户和订单。选择仅在本人工作区内交接，每次重读均核对整组依据。 */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentPreparationProps } from "@rental-os/platform-admin/application";
+import { MappingCandidate } from "@rental-os/platform-admin/collaboration";
 import { CoreAgentReference, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useOriginalTaskReadExpiry, useCoreSession, useLocale } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
@@ -517,6 +518,7 @@ function CustomerSelection(props: AgentPreparationProps) {
   const [term, setTerm] = useState("");
   const [page, setPage] = useState<CustomerPage>();
   const [customer, setCustomer] = useState<Customer>();
+  const [linkRevision, setLinkRevision] = useState(0);
   const [receipt, setReceipt] = useState<CrmCustomerTaskReceipt>();
   const [deadline, setDeadline] = useState(Infinity);
   const original = CrmRenewalReferenceSchema.safeParse(draft?.read()?.renewal).data;
@@ -615,7 +617,7 @@ function CustomerSelection(props: AgentPreparationProps) {
       {page.more && <ActionButton variant="secondary" label={text("下一页", "Next")} onAction={() => search(page.offset + 10)} />}
       {customer && <Button onClick={() => openPage("customer-detail", { customerId: customer.id })}>{text("查看客户", "Open customer")}</Button>}
     </ListFilterBar>}
-    {customer && <RenewalReview key={customer.id} customerId={customer.id} revision={customer.revision} timeZone={timeZone}
+    {customer && <RenewalReview key={customer.id + ":" + linkRevision} customerId={customer.id} revision={customer.revision} timeZone={timeZone}
       resume={original?.customerId === customer.id && original.expectedRevision === customer.revision ? original.selection : undefined}
       read={async (query, signal) => {
         if (!current()) throw Error("Renewal access changed");
@@ -634,6 +636,17 @@ function CustomerSelection(props: AgentPreparationProps) {
       assignmentControls={ownTasks && followup ? (selection, until) => followup.controls(customer, selection, until) : undefined}
       onManualFollowup={ownTasks && !operation && !assignment ? selection => openPage("customer-tasks", { customerId: customer.id },
         { customerId: customer.id, expectedRevision: customer.revision, selection }) : undefined} />}
+    {customer && !operation && cores.canAccess(CRM_CORE_ID, [{ resource: "customer", action: "link" }]) &&
+      <MappingCandidate definitionId="rental.service-followup" definitionVersion={1}
+        source={{ coreId: "rental", workSourceId: "orders", objectType: "order" }}
+        target={{ coreId: CRM_CORE_ID, objectType: "customer", objectId: customer.id, revision: String(customer.revision) }}
+        fieldLabels={{ source: { status: text("订单状态", "Order status"), completedAt: text("结算时间", "Settled") },
+          target: { name: text("客户名称", "Customer"), kind: text("客户类型", "Type"), lifecycle: text("经营阶段", "Lifecycle") } }}
+        current={current} onRecorded={() => {
+          // 原范围随映射版本失效，必须重新读取后由本人选择本次订单。
+          setLinkRevision(value => value + 1);
+          if (original?.customerId === customer.id) draft?.update(() => undefined);
+        }} />}
     {assignment && customer && !ownTasks && <Alert type="info" title={text("只能为本人负责的客户交办跟进。", "Only customers you own can be assigned for follow-up.")} />}
     {operation && <p>{text("本次已有原待办。请先核对收据，另办时移除本次引用。",
       "A task is already linked. Check its receipt or remove the reference to start a separate review.")}</p>}

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   AI_CANDIDATE_LINK_LIMITS,
   AI_CANDIDATE_LINK_VERSION,
+  isValidCrossCoreObjectRefDraft,
   validateAiCandidateLinkDraft,
   type AiCandidateLinkConfirmationRequestDraft,
   type AiCandidateLinkConfirmationResultDraft,
@@ -109,6 +110,8 @@ export interface FormalCollaborationMappingPort {
   }): Promise<FormalCollaborationMappingRecord | null>;
   saveMapping(input: {
     actor: Readonly<CrossCoreLiveActor>;
+    /** Recheck the evidence under the original mapping write lock. */
+    candidateId: string;
     operationId: string;
     id?: string;
     expectedRevision: number;
@@ -140,6 +143,10 @@ function sameObjectIdentity(a: Readonly<AiCrossCoreObjectRefDraft>, b: Readonly<
     && (a.container?.id ?? null) === (b.container?.id ?? null);
 }
 
+function matchesVersion(reference: Readonly<AiCrossCoreObjectRefDraft>, current: Readonly<AiCrossCoreObjectRefDraft>) {
+  return sameObjectIdentity(reference, current) && (reference.revision === undefined || reference.revision === current.revision);
+}
+
 /** Coordinates exploratory read-only CandidateLinks, human-confirmed promotion
  * to formal CollaborationMappings, and hard commit-time mapping gates. */
 export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidateLinkPorts) {
@@ -167,8 +174,9 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
     limit?: number;
   }): Promise<AiCandidateLinkListResultDraft> {
     const parsedSource = objectRefSchema.safeParse(input.sourceRef);
-    const limit = Math.min(Math.max(1, Math.trunc(input.limit ?? 20)), AI_CANDIDATE_LINK_LIMITS.maxCandidatesPerPage);
+    const limit = Math.min(input.limit ?? 20, AI_CANDIDATE_LINK_LIMITS.maxCandidatesPerPage);
     if (!parsedSource.success || parsedSource.data.tenantId !== input.actor.tenantId
+      || !Number.isSafeInteger(input.limit ?? 20) || limit < 1
       || !idSchema.safeParse(input.taskId).success
       || !definitionIdSchema.safeParse(input.definitionId).success
       || !positiveRevisionSchema.safeParse(input.definitionVersion).success) {
@@ -183,6 +191,9 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
       intent: 'read'
     });
     if (!sourceAccess.allowed) throw new Error('AI_SOURCE_OBJECT_ACCESS_DENIED');
+    if (parsedSource.data.revision && parsedSource.data.revision !== sourceAccess.currentRevision) {
+      throw new Error('AI_SOURCE_OBJECT_REVISION_CONFLICT');
+    }
 
     const rawPage = await ports.discovery.findCandidates({
       actor: input.actor,
@@ -195,11 +206,11 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
     });
 
     const visible: AiCandidateLinkDraft[] = [];
-    for (const candidate of rawPage.candidates.slice(0, AI_CANDIDATE_LINK_LIMITS.maxCandidatesPerPage)) {
+    for (const candidate of rawPage.candidates.slice(0, limit)) {
       if (!validateAiCandidateLinkDraft(candidate)) continue;
       if (candidate.tenantId !== input.actor.tenantId || candidate.taskId !== input.taskId
         || candidate.definitionId !== input.definitionId || candidate.definitionVersion !== input.definitionVersion
-        || !sameObjectIdentity(candidate.sourceRef, parsedSource.data)) continue;
+        || !matchesVersion(parsedSource.data, candidate.sourceRef)) continue;
 
       const targetPort = resolveAccessPort(candidate.targetRef.coreId);
       if (!targetPort) continue;
@@ -210,7 +221,11 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
         sourcePort.verifyObjectAccess({ actor: input.actor, reference: candidate.sourceRef, intent: 'read', fields: sourceFields }),
         targetPort.verifyObjectAccess({ actor: input.actor, reference: candidate.targetRef, intent: 'read', fields: targetFields })
       ]);
-      if (!recheckedSource.allowed || !targetAccess.allowed) continue;
+      // A newer version cannot vouch for facts observed on an older record.
+      if (!recheckedSource.allowed || !targetAccess.allowed
+        || (sourceAccess.currentRevision && sourceAccess.currentRevision !== recheckedSource.currentRevision)
+        || (candidate.sourceRef.revision && candidate.sourceRef.revision !== recheckedSource.currentRevision)
+        || (candidate.targetRef.revision && candidate.targetRef.revision !== targetAccess.currentRevision)) continue;
 
       visible.push(structuredClone({
         ...candidate,
@@ -220,7 +235,7 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
       }));
     }
 
-    const partial = rawPage.hasMore || rawPage.nextCursor !== null || rawPage.candidates.length > AI_CANDIDATE_LINK_LIMITS.maxCandidatesPerPage;
+    const partial = rawPage.hasMore || rawPage.nextCursor !== null || rawPage.candidates.length !== visible.length;
     return {
       contractVersion: AI_CANDIDATE_LINK_VERSION,
       coverage: partial ? 'partial' : 'complete',
@@ -261,25 +276,41 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
     ]);
     if (!sourceAccess.allowed) return { status: 'rejected', operationId: req.operationId, reason: 'source_access_denied' };
     if (!targetAccess.allowed) return { status: 'rejected', operationId: req.operationId, reason: 'target_access_denied' };
-
-    const saved = await ports.mappings.saveMapping({
-      actor: input.actor,
-      operationId: req.operationId,
-      id: req.existingMappingId,
-      expectedRevision: req.expectedRevision,
-      definitionId: req.definitionId,
-      definitionVersion: req.definitionVersion,
-      source: { ...req.sourceRef, revision: sourceAccess.currentRevision ?? req.sourceRef.revision },
-      target: { ...req.targetRef, revision: targetAccess.currentRevision ?? req.targetRef.revision },
-      active: true,
-      reason: req.reason
-    });
-
-    if (saved.status === 'unknown') {
-      return { status: 'unknown', operationId: req.operationId, retryable: false, nextAction: 'reconcile' };
+    if (sourceAccess.currentRevision !== req.sourceRef.revision || targetAccess.currentRevision !== req.targetRef.revision) {
+      return { status: 'rejected', operationId: req.operationId, reason: 'revision_conflict' };
     }
-    if (saved.status === 'conflict') {
+
+    const unknown = { status: 'unknown', operationId: req.operationId, retryable: false, nextAction: 'reconcile' } as const;
+    let saved: Awaited<ReturnType<FormalCollaborationMappingPort['saveMapping']>>;
+    try {
+      saved = await ports.mappings.saveMapping({
+        actor: input.actor,
+        candidateId: req.candidateId,
+        operationId: req.operationId,
+        id: req.existingMappingId,
+        expectedRevision: req.expectedRevision,
+        definitionId: req.definitionId,
+        definitionVersion: req.definitionVersion,
+        source: req.sourceRef,
+        target: req.targetRef,
+        active: true,
+        reason: req.reason
+      });
+    } catch {
+      // A failed response cannot distinguish a lost receipt from a rejected transaction.
+      return unknown;
+    }
+    if (saved?.status === 'conflict') {
       return { status: 'rejected', operationId: req.operationId, reason: saved.kind };
+    }
+    if (saved?.status !== 'saved' || typeof saved.replayed !== 'boolean') return unknown;
+    const { mapping } = saved;
+    if (mapping?.active !== true || !idSchema.safeParse(mapping.id).success || mapping.tenantId !== input.actor.tenantId
+      || mapping.definitionId !== req.definitionId || mapping.definitionVersion !== req.definitionVersion
+      || mapping.revision !== req.expectedRevision + 1 || (req.existingMappingId && req.existingMappingId !== mapping.id)
+      || !isValidCrossCoreObjectRefDraft(mapping.source, true) || !isValidCrossCoreObjectRefDraft(mapping.target, true)
+      || !matchesVersion(req.sourceRef, mapping.source) || !matchesVersion(req.targetRef, mapping.target)) {
+      return unknown;
     }
     return {
       status: 'confirmed',
@@ -303,7 +334,7 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
     /** Explicit guard against callers accidentally passing an exploratory candidate link. */
     candidateStatus?: 'unverified_candidate';
   }): Promise<AiCrossCoreCommitMappingGateDraft> {
-    if (input.candidateStatus === 'unverified_candidate' && !input.mappingId) {
+    if (input.candidateStatus === 'unverified_candidate') {
       return { allowed: false, reason: 'unverified_candidate_only' };
     }
     const parsedSource = objectRefSchema.safeParse(input.sourceRef);
@@ -335,16 +366,18 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
       mappingId: input.mappingId
     });
     if (!mapping) {
-      return { allowed: false, reason: input.candidateStatus === 'unverified_candidate' ? 'unverified_candidate_only' : 'mapping_missing' };
+      return { allowed: false, reason: 'mapping_missing' };
     }
     if (mapping.tenantId !== input.actor.tenantId
+      || !idSchema.safeParse(mapping.id).success || !positiveRevisionSchema.safeParse(mapping.revision).success
+      || (input.mappingId !== undefined && input.mappingId !== mapping.id)
       || mapping.definitionId !== input.definitionId
       || mapping.definitionVersion !== input.definitionVersion
-      || !sameObjectIdentity(mapping.source, parsedSource.data)
-      || !sameObjectIdentity(mapping.target, parsedTarget.data)) {
+      || !isValidCrossCoreObjectRefDraft(mapping.source, true) || !isValidCrossCoreObjectRefDraft(mapping.target, true)
+      || !matchesVersion(parsedSource.data, mapping.source) || !matchesVersion(parsedTarget.data, mapping.target)) {
       return { allowed: false, reason: 'mapping_reference_mismatch' };
     }
-    if (!mapping.active) {
+    if (mapping.active !== true) {
       return { allowed: false, reason: 'mapping_inactive' };
     }
 
@@ -354,6 +387,9 @@ export function createCrossCoreCandidateLinkCoordinator(ports: CrossCoreCandidat
     ]);
     if (!sourceAccess.allowed) return { allowed: false, reason: 'source_access_denied' };
     if (!targetAccess.allowed) return { allowed: false, reason: 'target_access_denied' };
+    if (sourceAccess.currentRevision !== mapping.source.revision || targetAccess.currentRevision !== mapping.target.revision) {
+      return { allowed: false, reason: 'mapping_reference_mismatch' };
+    }
 
     return {
       allowed: true,

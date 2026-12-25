@@ -4,7 +4,7 @@ import { z } from "zod";
 import { CoreIdSchema, type CoreManifest } from "./manifest";
 import { CoreReleaseVersionSchema } from "./version";
 import { CoreObjectReferenceSchema } from "./reference";
-import { CoreEventNameSchema, CoreEventFieldNameSchema, type CoreEventRegistry, type CoreEventValue } from "./events";
+import { CoreEventNameSchema, CoreEventFieldNameSchema, CoreEventValueSchema, type CoreEventRegistry, type CoreEventValue } from "./events";
 import type { AutomationActor, AutomationObservationPurpose, CoreAutomationRegistry } from "./automation";
 
 export const CollaborationIdSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$(?![\s\S])/);
@@ -74,14 +74,30 @@ export const CollaborationMappingSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, message: "关系两端必须属于同一当前租户" });
 });
 export type CollaborationMapping = z.infer<typeof CollaborationMappingSchema>;
+/** 交办前由人指定两端定位。只返回双方原投影，候选本身不能作为正式关联。 */
+export const CollaborationCandidateQuerySchema = z.object({
+  definitionId: CoreEventNameSchema, definitionVersion: CollaborationRevisionSchema,
+  source: CoreObjectReferenceSchema, target: CoreObjectReferenceSchema
+}).strict();
+const candidateSide = z.object({ reference: CollaborationReferenceSchema,
+  fields: z.record(CoreEventFieldNameSchema, CoreEventValueSchema) }).strict();
+export const CollaborationCandidateSchema = z.object({
+  candidateId: CollaborationIdSchema, status: z.literal("unverified_candidate"),
+  definitionId: CoreEventNameSchema, definitionVersion: CollaborationRevisionSchema,
+  source: candidateSide, target: candidateSide, observedAt: z.string().datetime({ precision: 3 })
+}).strict();
+export type CollaborationCandidate = z.infer<typeof CollaborationCandidateSchema>;
 export const SaveCollaborationMappingSchema = z.object({
   operationId: CollaborationIdSchema, id: CollaborationIdSchema.optional(),
+  candidateId: CollaborationIdSchema.optional(),
   expectedRevision: z.number().int().min(0).max(1_999_999_999), definitionId: CoreEventNameSchema,
   definitionVersion: CollaborationRevisionSchema, source: CollaborationReferenceSchema,
   target: CollaborationReferenceSchema, active: z.boolean(), reason: z.string().trim().min(1).max(300)
 }).strict().superRefine((value, context) => {
   if (Boolean(value.id) !== (value.expectedRevision > 0))
     context.addIssue({ code: z.ZodIssueCode.custom, message: "新关系从修订0开始，修正须指定原关系与版本" });
+  if (value.candidateId && (value.id || !value.active || value.expectedRevision !== 0))
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "候选仅用于从修订0确认新关联" });
 });
 export type SaveCollaborationMapping = z.infer<typeof SaveCollaborationMappingSchema>;
 

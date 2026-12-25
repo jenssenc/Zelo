@@ -17,7 +17,9 @@ import { QueryState } from "../../components/QueryState";
 import { useAgentWorkspaceControls } from "./AgentResultWorkspace";
 import { agentTaskContainerKeyForCore } from "./agent-task-sources";
 
-type WorkSourceProps = { source: CoreWorkSource; query: string; presentation?: "table" | "summary" | "featured"; sourceTitle?: string; expectedContainer?: string };
+type CandidateSelection = (id: string, container: CoreScopeReference["container"], current: () => boolean, lifetime: AbortSignal) => void;
+type WorkSourceProps = { source: CoreWorkSource; query: string; presentation?: "table" | "summary" | "featured";
+  sourceTitle?: string; expectedContainer?: string; onCandidate?: CandidateSelection };
 function useSourceContainer(source: CoreWorkSource) {
   const { getCoreContainer } = usePlatformApplication();
   const runtime = useAdminRuntime(), catalogue = useCoreSession();
@@ -30,7 +32,7 @@ function useSourceContainer(source: CoreWorkSource) {
 }
 
 /** Deliberate lookup on the business side. No result or query becomes model input. */
-export function AssistantBusinessLookup({ source }: { source: CoreWorkSource }) {
+export function AssistantBusinessLookup({ source, onCandidate }: Pick<WorkSourceProps, "source" | "onCandidate">) {
   const { key, read } = useSourceContainer(source), { locale } = useLocale();
   const [open, setOpen] = useState(false), [, retry] = useState(0);
   const en = locale === "en-US", name = corePageText(source.label, locale);
@@ -42,24 +44,25 @@ export function AssistantBusinessLookup({ source }: { source: CoreWorkSource }) 
       <Button size="small" type="text" onClick={() => setOpen(false)}>{en ? "Close" : "收起"}</Button></div>
     {key === null ? <Alert type="info" title={en ? "Workspace unavailable" : "业务空间暂不可用"}
       action={<Button onClick={() => retry(n => n + 1)}>{en ? "Retry" : "重试"}</Button>} /> :
-      <LookupForm key={key} source={source} label={label} containerKey={key} current={() => read() === key} />}
+      <LookupForm key={key} source={source} label={label} containerKey={key} current={() => read() === key} onCandidate={onCandidate} />}
   </section>;
 }
 
-function LookupForm({ source, label, containerKey, current }: {
-  source: CoreWorkSource; label: string; containerKey: string; current(): boolean;
+function LookupForm({ source, label, containerKey, current, onCandidate }: {
+  source: CoreWorkSource; label: string; containerKey: string; current(): boolean; onCandidate?: CandidateSelection;
 }) {
   const [value, setValue] = useState(""), [submitted, setSubmitted] = useState("");
   const en = useLocale().locale === "en-US";
   return <>
-    <p className="agent-desk-hint">{en ? "Only authorized records are shown. Open a record to continue manually. Nothing is sent to the assistant."
+    <p className="agent-desk-hint">{onCandidate ? en ? "Select an authorized record to review a possible link." : "选择一条有权查看的记录，核对双方资料后再确认关联。"
+      : en ? "Only authorized records are shown. Open a record to continue manually. Nothing is sent to the assistant."
       : "按本人业务权限查找，打开原记录手动办理。查询内容和结果不会传给助手。"}</p>
     <form onSubmit={event => { event.preventDefault(); if (current()) setSubmitted(value.trim()); }}>
       <Input aria-label={label} placeholder={en ? "Enter a keyword" : "输入关键词"} value={value} allowClear maxLength={160}
         onChange={event => { setValue(event.target.value); setSubmitted(""); }} />
       <Button htmlType="submit" disabled={!value.trim()}>{en ? "Find" : "查找"}</Button>
     </form>
-    {submitted && <WorkSource source={source} expectedContainer={containerKey} query={submitted} />}
+    {submitted && <WorkSource source={source} expectedContainer={containerKey} query={submitted} onCandidate={onCandidate} />}
   </>;
 }
 
@@ -74,7 +77,7 @@ export function WorkSource(props: WorkSourceProps) {
       action={<Button onClick={() => retry(n => n + 1)}>{en ? "Retry" : "重试"}</Button>} />;
   return <BoundSource key={key} {...props} catalogue={catalogue} containerKey={key} read={read} />;
 }
-function BoundSource({ source, query, presentation = "table", containerKey, read, catalogue }: WorkSourceProps & {
+function BoundSource({ source, query, presentation = "table", containerKey, read, catalogue, onCandidate }: WorkSourceProps & {
   containerKey: string; read(): string | null; catalogue: ReturnType<typeof useCoreSession>;
 }) {
   const { pages, brandName } = usePlatformApplication();
@@ -96,7 +99,7 @@ function BoundSource({ source, query, presentation = "table", containerKey, read
             && read() === containerKey
             && catalogue.canAccess(coreId, permissions), navigate }}>
           <WorkResults key={JSON.stringify([lifetimeKey, query, locale])} source={source} query={query} presentation={presentation}
-            coreScope={granted?.core.scope} sourceTitle={title} expectedContainer={containerKey} />
+            coreScope={granted?.core.scope} sourceTitle={title} expectedContainer={containerKey} onCandidate={onCandidate} />
         </CorePageHostProvider>
         : <Alert type="info" title={locale === "en-US" ? "This source is not ready" : "该工作来源尚未就绪"}
           description={locale === "en-US" ? "Open this Core to check its configuration and workspace." : "请进入该 Core 检查配置和当前空间。"} />}
@@ -105,7 +108,7 @@ function BoundSource({ source, query, presentation = "table", containerKey, read
   return presentation === "table" ? <ListSection title={title}>{content}</ListSection> : content;
 }
 
-function WorkResults({ source, query, presentation, sourceTitle, expectedContainer, coreScope }: WorkSourceProps & { coreScope?: CoreManifest["scope"] }) {
+function WorkResults({ source, query, presentation, sourceTitle, expectedContainer, coreScope, onCandidate }: WorkSourceProps & { coreScope?: CoreManifest["scope"] }) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), runtime = useAdminRuntime(), { locale } = useLocale();
   const { getCoreContainer } = usePlatformApplication();
   const [position, setPosition] = useState<{ page: number; cursors: Array<string | undefined> }>({ page: 0, cursors: [undefined] });
@@ -134,6 +137,14 @@ function WorkResults({ source, query, presentation, sourceTitle, expectedContain
       return checked;
     }, retry: false, gcTime: 0, meta: { liveRefresh: false } });
   const busy = result.isPending || result.isFetching;
+  // 离开本页、原查询重读或失权时，上一批候选依据同步失效。已发出的保存仍沿原键核对。
+  const selection = useRef<AbortController | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!onCandidate || busy || result.error || !result.data) return;
+    const lifetime = new AbortController();
+    selection.current = lifetime;
+    return () => { lifetime.abort(); selection.current = undefined; };
+  }, [!!onCandidate, busy, result.error, result.data, result.dataUpdatedAt, offset]);
   // 失败时不保留旧摘要，授权变化也不能由旧页面缓存延长。
   const rows = !result.error && current() ? (result.data?.items ?? []).filter(item => href(item.to)) : [];
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
@@ -177,8 +188,13 @@ function WorkResults({ source, query, presentation, sourceTitle, expectedContain
     <><Table rowKey="id" dataSource={rows} loading={result.isPending} refreshing={result.isFetching} onRefresh={result.refetch} pagination={false} sorting={false}
       locale={{ emptyText: text(source.kind === "tasks" ? "当前范围没有待处理事项" : "没有匹配结果", source.kind === "tasks" ? "No pending work in this scope" : "No matching results") }}
       columns={[{ title: text("事项", "Item"), key: "title", render: (_, item) => <DataTableText primary={item.title} secondary={item.description} /> },
-        { title: text("操作", "Action"), key: "actions", render: (_, item) => <Button disabled={busy}
-          onClick={() => { const target = href(item.to); if (target) host.navigate(target); }}>{text("打开", "Open")}</Button> }]} />
+        { title: text("操作", "Action"), key: "actions", render: (_, item) => <>
+          <Button disabled={busy} onClick={() => { const target = href(item.to); if (target) host.navigate(target); }}>{text("打开", "Open")}</Button>
+          {onCandidate && <Button disabled={busy} onClick={() => {
+            if (!selection.current || !href(item.to)) return;
+            onCandidate(item.id, getCoreContainer?.(source.coreId, source.pageId), () => !!href(item.to), selection.current.signal);
+          }}>{text("核对关联", "Review link")}</Button>}
+        </> }]} />
     <div className="workbench-pager" aria-label={text("来源分页", "Source pagination")}>
       <Button disabled={busy || !!result.error || offset === 0} onClick={() => setPosition(value => ({ ...value, page: Math.max(0, value.page - 1) }))}>{text("上一页", "Previous")}</Button>
       <span>{text(`第 ${offset / limit + 1} 页`, `Page ${offset / limit + 1}`)}</span>

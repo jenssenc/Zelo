@@ -1,7 +1,8 @@
 /** 协作管理沿唯一后台会话；修改只提交一次，unknown只核原操作或原步骤。 */
 import { useMemo } from "react";
-import type { CollaborationDefinition, CollaborationMapping, CollaborationRun, CollaborationReference,
-  SaveCollaborationMapping } from "@rental-os/core-contracts/collaboration";
+import { CollaborationCandidateSchema, type CollaborationDefinition, type CollaborationMapping, type CollaborationRun,
+  type CollaborationReference, type SaveCollaborationMapping } from "@rental-os/core-contracts/collaboration";
+import type { CoreObjectReference } from "@rental-os/core-contracts";
 import { COLLABORATION_HTTP_PATH, CollaborationMappingRejectionSchema,
   type CollaborationMappingRejection } from "@rental-os/core-contracts/collaboration/http";
 import { useAdminRuntime, type AdminRuntime } from "../../runtime";
@@ -19,6 +20,11 @@ export function createCollaborationApi(request: AdminRuntime["request"]) {
   const write = <T>(path: string, data: unknown) => request<T>(COLLABORATION_HTTP_PATH + path, { method: "post", data, retryAuthentication: false });
   return {
     catalog: (signal?: AbortSignal) => read<{ definitions: CollaborationDefinition[] }>("/catalog", undefined, signal),
+    async candidate(input: { definitionId: string; definitionVersion: number; source: CoreObjectReference;
+      target: CoreObjectReference }, signal: AbortSignal) {
+      return CollaborationCandidateSchema.parse(await request(COLLABORATION_HTTP_PATH + "/mappings/candidate",
+        { method: "post", data: input, signal, retryAuthentication: false }));
+    },
     runs: (cursor?: string, signal?: AbortSignal) => read<{ rows: CollaborationRun[]; nextCursor: string | null }>("/runs", { cursor }, signal),
     detail: (id: string, signal?: AbortSignal) => read<CollaborationDetail>(`/runs/${encodeURIComponent(id)}`, undefined, signal),
     mappings: (input: MappingQuery, signal?: AbortSignal) =>
