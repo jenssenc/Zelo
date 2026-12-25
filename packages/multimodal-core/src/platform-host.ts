@@ -378,8 +378,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (isRefundApplicationOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
         tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
         ...refundApplicationAuditProjection(receipt) });
-      if (isOperationsCaseReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID, tenantId: receipt.enterprise.tenantId,
-        userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint, ...operationsCaseDraftAuditProjection(receipt) });
+      if (isOperationsCaseReceipt(receipt)) {
+        const { actorId, fingerprint, ...draftReceipt } = receipt;
+        return input.audit.recordCoreBusinessReceipt(tx, {
+          coreId: MULTIMODAL_CORE_ID, tenantId: draftReceipt.enterprise.tenantId, userId: actorId,
+          operationId: draftReceipt.operationId, fingerprint, ...operationsCaseDraftAuditProjection(draftReceipt)
+        });
+      }
       if (isSupportDraftOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, supportReplyDraftAuditProjection(receipt));
       if (isStatementDisputeOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { coreId: MULTIMODAL_CORE_ID,
         tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
