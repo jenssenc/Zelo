@@ -59,6 +59,8 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
     progress(request: IncomingMessage, principal: CorePrincipal, taskId: string,
       command: z.infer<typeof CRM_HTTP.renewalProgress.body>): Promise<z.infer<typeof CRM_HTTP.renewalProgress.response>>;
     result(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalResult.response>>;
+    participantResult(request: IncomingMessage, principal: CorePrincipal, taskId: string,
+      participantTaskId: string): Promise<z.infer<typeof CRM_HTTP.renewalParticipantResult.response>>;
     plan(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalPlan.response>>;
     verification(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalVerification.response>>;
     control(request: IncomingMessage, principal: CorePrincipal, taskId: string,
@@ -271,6 +273,17 @@ export class CrmController {
       const route = CRM_HTTP.renewalResult, { taskId } = route.params.parse(params);
       const result = route.response.safeParse(await this.renewalRuntime().result(request, who, taskId));
       if (!result.success || result.data.taskId !== taskId) throw new ServiceUnavailableException("原方案暂不可核对");
+      return result.data;
+    });
+  }
+  @Get(CRM_HTTP.renewalParticipantResult.path)
+  renewalParticipantResult(@Req() request: IncomingMessage, @Param() params: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalParticipantResult, { taskId, participantTaskId } = route.params.parse(params);
+      const data = await this.renewalRuntime().participantResult(request, who, taskId, participantTaskId);
+      const result = route.response.safeParse(data);
+      if (!result.success || result.data.taskId !== taskId || result.data.participantTaskId !== participantTaskId)
+        throw new ServiceUnavailableException("原岗位分析暂不可核对");
       return result.data;
     });
   }

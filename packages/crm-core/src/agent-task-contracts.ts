@@ -6,7 +6,7 @@ import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from "@ren
 import { isAiGatewayModelObservation, type AiGatewayModelObservationDraft } from "@rental-os/platform-contracts/ai-gateway";
 import { AI_COLLABORATION_ROLES } from "@rental-os/platform-contracts/ai-collaboration";
 import { CreateCrmCustomerTaskSchema, CrmCustomerTaskReceiptSchema } from "./customer-task-contracts";
-import { CrmCustomerNameSchema, CrmRenewalCheckSchema, CrmRenewalReviewSchema, CrmRenewalSelectionSchema } from "./customer-contracts";
+import { CrmCustomerNameSchema, CrmCustomerSchema, CrmRenewalCheckSchema, CrmRenewalReviewSchema, CrmRenewalSelectionSchema } from "./customer-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
 import { CRM_AI_RESEARCH_SCENE } from "./ai-research-contracts";
@@ -174,6 +174,16 @@ const renewalAnalyses = z.array(z.object({ role: z.enum(["customer_analysis", "r
   actualModel,
   roleVersion: CrmRevisionSchema, generation: z.union([z.literal(1), z.literal(2)]), resultId: CrmIdSchema,
   planRevision: CrmRevisionSchema, generatedAt: timestamp, text: z.string().min(1).max(128000) }).strict()).max(6);
+// 单独核对专业成果时只返回该岗位的原依据，不随任务列表返回正文。
+const participantResult = renewalAnalyses.element.extend({ taskId: CrmIdSchema, participantTaskId: CrmIdSchema,
+  collaborationRevision: CrmRevisionSchema, runId: CrmIdSchema, stepId: CrmIdSchema, actualModel: actualModel.unwrap(),
+  checkedAt: timestamp, visibleUntil: timestamp });
+export const CrmRenewalParticipantResultSchema = z.discriminatedUnion("role", [
+  participantResult.extend({ role: z.literal("customer_analysis"),
+    customer: CrmCustomerSchema.pick({ id: true, kind: true, lifecycle: true, revision: true }) }),
+  participantResult.extend({ role: z.literal("rental_analysis"), orders: CrmRenewalReviewSchema, selection: CrmRenewalSelectionSchema }),
+  participantResult.extend({ role: z.literal("policy_knowledge"), knowledge: knowledgeReferences.min(1) }),
+]);
 export const CrmRenewalResultSchema = z.object({ taskId: CrmIdSchema, resultId: CrmIdSchema, contentHash: payloadHash,
   drafts: drafts.optional(),
   actualModel,

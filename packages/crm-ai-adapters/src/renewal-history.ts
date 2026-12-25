@@ -22,7 +22,8 @@ import { readAiCollaborationModelUsage } from '@rental-os/ai-native-server/colla
 import { readAiCollaborationResourceUsage } from '@rental-os/ai-native-server/collaboration-resource-budget';
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
-  CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, type CrmRenewalTaskRecord, type CrmRenewalObservation } from '@rental-os/crm-core/contracts';
+  CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, CrmRenewalParticipantResultSchema,
+  type CrmRenewalTaskRecord, type CrmRenewalObservation } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 import { CRM_RENEWAL_AI_TOOL as tool, CRM_RENEWAL_AI_ACTION_ID, renewalActionId, renewalOperationId } from './renewal-task';
@@ -387,6 +388,36 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         await assertCurrent(report.plans);
         return report;
       });
+    },
+    participantResult(request, principal, taskId, participantTaskId) {
+      return withMember(request, principal, authority => db.$transaction(async tx => {
+        if (taskId === participantTaskId) throw denied();
+        const { basis, root, original } = await assignments.originalOn(tx, authority, taskId);
+        const { scopeId } = root;
+        // 在读取正文前先核对父子关系。负责人汇总尚未完成时，专业岗位可独立交付已核实的分析。
+        await authority.readActionOn(tx, participantTaskId, 'read_step_terminal');
+        const dispatch = await tx.aiCollaborationDispatch.findFirst({ where: { scopeId, collaborationId: taskId,
+          taskId: participantTaskId, task: { status: 'SUCCEEDED', ownerId: root.ownerId, archivedAt: null } },
+          select: { nodeId: true, planRevision: true, inputHash: true } });
+        if (!dispatch || root.mode !== 'multi' || dispatch.planRevision > root.planRevision) throw denied();
+        const { sources } = coordinator(authority, principal, taskId);
+        const result = await sources.readAnalysisOn(tx, scopeId, participantTaskId);
+        const { manifest, node, runId, stepId, resultId, actualModel, generatedAt, text } = result;
+        const { role, roleVersion, generation } = node;
+        if (role === 'coordinator' || manifest.collaborationId !== taskId || manifest.goalHash !== root.confirmedInputHash
+          || manifest.nodeId !== dispatch.nodeId || manifest.planRevision !== dispatch.planRevision
+          || hash(manifest) !== dispatch.inputHash || hash(manifest.sources) !== hash(original)) throw denied();
+        await authority.readActionOn(tx, taskId, 'read_step_terminal');
+        const checkedAt = clock(), visibleUntil = new Date(Math.min(result.readUntil, Date.parse(basis.visibleUntil)));
+        if (visibleUntil <= checkedAt) throw denied();
+        const fields = original.objects.target.fields;
+        const evidence = role === 'customer_analysis' ? { customer: { id: basis.orders.customerId, revision: basis.orders.revision,
+          kind: fields.kind, lifecycle: fields.lifecycle } } : role === 'rental_analysis'
+          ? { orders: basis.orders, selection: basis.selection } : { knowledge: basis.knowledge };
+        return CrmRenewalParticipantResultSchema.parse({ taskId, participantTaskId, collaborationRevision: root.revision,
+          runId, stepId, role, roleVersion, generation, resultId, planRevision: manifest.planRevision, actualModel, generatedAt, text,
+          checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString(), ...evidence });
+      }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },
     result(request, principal, taskId) {
       return withMember(request, principal, authority => db.$transaction(async tx => {

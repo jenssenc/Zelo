@@ -277,8 +277,9 @@ export function createCrmRenewalInputParticipant(input: {
         toolCode: AI_TEXT_MODEL_STEP_CODE, toolVersion: AI_TOOL_DRAFT_VERSION }, take: 2 });
       if (!step?.resultRef || extra || step.sequence !== 1) throw denied();
       const result = await modelResult(tx, scopeId, taskId, step.resultRef);
-      const { analyses, snapshot, readUntil } = await validate(tx, taskId, result.manifest, 'read');
-      return { ...result, resultId: step.resultRef, runId: step.runId, analyses, readUntil, knowledge: snapshot.documents.selection };
+      const { node, analyses, snapshot, readUntil } = await validate(tx, taskId, result.manifest, 'read');
+      return { ...result, node, resultId: step.resultRef, runId: step.runId, stepId: step.id,
+        analyses, readUntil, knowledge: snapshot.documents.selection };
     },
     /** Called only by savePlan's original held preparation. Atomic with that Run plan. */
     async publishOn(native: Tx, command: { scopeId: string; taskId: string; runId: string; registrationRef: string;

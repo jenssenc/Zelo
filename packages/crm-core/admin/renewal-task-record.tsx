@@ -6,13 +6,13 @@ import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { useQuery } from "@tanstack/react-query";
 import { CRM_CORE_ID, CrmIdSchema, CrmRenewalTaskRecordSchema, CrmRenewalApprovalReviewSchema, CrmRenewalBasisSchema,
   CRM_RENEWAL_SCENE, CRM_FOLLOWUP_TOOL, CrmRenewalPlanSchema, CrmRenewalVerificationSchema,
-  CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema,
+  CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema, CrmRenewalParticipantResultSchema,
   CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
 import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
-import { ActionButton, Alert, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Button, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { RenewalExcerpts, RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
 import { DraftSummary, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
 
@@ -216,6 +216,57 @@ function OriginalBasis({ task, current, progress }: { task: CrmRenewalTaskRecord
   </>;
 }
 
+type Participant = CrmRenewalTaskRecord["participants"][number];
+
+function ParticipantAnalysis({ task, row, current, close }: { task: CrmRenewalTaskRecord; row: Participant;
+  current(): boolean; close(): void }) {
+  const { request, queryKey } = useCoreRequest(), { locale } = useLocale(), en = locale === "en-US";
+  const read = useQuery({ queryKey: [...queryKey, "renewal-analysis", task.taskId, task.collaborationRevision,
+    row.taskId, row.runId, row.stepId], retry: false, gcTime: 0, refetchOnWindowFocus: false, meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      if (!row.taskId || !row.runId || !row.stepId || !current()) throw Error("AI_SCOPE_CHANGED");
+      const started = performance.now();
+      const path = "/agent/renewals/" + encodeURIComponent(task.taskId) + "/participants/" + encodeURIComponent(row.taskId) + "/result";
+      const data = CrmRenewalParticipantResultSchema.parse(await request(path, { signal }));
+      const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, Date.parse(data.visibleUntil) - Date.parse(data.checkedAt));
+      const model = data.actualModel;
+      if (signal.aborted || !current() || !(until > performance.now()) || data.taskId !== task.taskId
+        || data.participantTaskId !== row.taskId || data.collaborationRevision !== task.collaborationRevision
+        || data.role !== row.role || data.roleVersion !== row.roleVersion || data.generation !== row.generation
+        || data.planRevision > task.planRevision || data.runId !== row.runId || data.stepId !== row.stepId
+        || model.state !== "observed" || model.resultStatus !== "completed" || model.evidence !== "live"
+        || model.runId !== row.runId || model.stepId !== row.stepId) throw Error("AI_SCOPE_CHANGED");
+      return { data, until };
+    } });
+  useOriginalTaskReadExpiry(read.data?.until ?? Infinity, close);
+  const result = !read.isFetching && !read.error && read.data && read.data.until > performance.now() && current() ? read.data.data : undefined;
+  const stages = { prospect: en ? "Prospect" : "潜在客户", customer: en ? "Customer" : "成交客户", inactive: en ? "Inactive" : "暂不经营" };
+  return <div className="crm-uxd-stack">
+    <div className="crm-uxd-row-actions">
+      <strong>{roleNames[row.role][en ? 1 : 0]} · v{row.roleVersion}</strong>
+      <Button onClick={close}>{en ? "Close analysis" : "收起分析"}</Button>
+    </div>
+    {read.error ? <Alert type="warning" title={en ? "Refresh the task and check access to the original sources." : "请刷新原任务，核对专业分析的来源与当前权限。"} />
+      : read.isFetching && <span role="status">{en ? "Checking the original analysis…" : "正在核对原岗位分析…"}</span>}
+    {result && <>
+      <RenewalModel observation={result.actualModel} />
+      <RecordFacts items={[
+        { key: "result", label: en ? "Original output" : "原成果", value: result.resultId },
+        { key: "plan", label: en ? "Plan version" : "原计划版本", value: "v" + result.planRevision },
+        { key: "time", label: en ? "Generated" : "生成时间", value: new Date(result.generatedAt).toLocaleString(locale) },
+      ]} />
+      <div className="crm-renewal-recommendation">{result.text}</div>
+      {result.role === "customer_analysis" && <RecordFacts items={[
+        { key: "customer", label: en ? "Customer" : "客户编号", value: result.customer.id + " · v" + result.customer.revision },
+        { key: "kind", label: en ? "Type" : "客户类型", value: result.customer.kind === "person" ? (en ? "Individual" : "个人") : (en ? "Organization" : "组织") },
+        { key: "stage", label: en ? "Lifecycle" : "经营阶段", value: stages[result.customer.lifecycle] },
+      ]} />}
+      {result.role === "rental_analysis" && <RenewalEvidence orders={result.orders} selection={result.selection} knowledge={[]} />}
+      {result.role === "policy_knowledge" && <RenewalExcerpts items={result.knowledge} />}
+    </>}
+  </div>;
+}
+
 function OriginalPlan({ task, current, refresh }: { task: CrmRenewalTaskRecord; current(): boolean; refresh(): Promise<unknown> }) {
   const { request, queryKey } = useCoreRequest();
   const source = useMemo<AgentTaskPlanSource>(() => ({
@@ -282,6 +333,8 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
   const until = query.data?.until ?? Infinity;
   const available = () => current() && host.canAccess(CRM_CORE_ID, host.page.definition.permissions) && performance.now() < until;
   const task = !query.isFetching && !query.error && available() ? query.data?.data : undefined;
+  const [participant, selectParticipant] = useState<Participant>();
+  useLayoutEffect(() => { if (!task) selectParticipant(undefined); }, [task]);
   useLayoutEffect(() => { if (task) record(task.taskId, available); }, [task, record, until]);
   useOriginalTaskReadExpiry(until, () => { if (current() && navigator.onLine && !query.isFetching && !query.error) void query.refetch(); });
   const refresh = async () => {
@@ -415,13 +468,18 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
             { key: "operation", label: text("原操作号", "Operation"), value: receipt.operationId }] : [],
         ]} /></ListSection>}
         {task.participants.length > 0 && <ListSection title={text("分工进度", "Role progress") + " · v" + task.planRevision}>
-          <Table<CrmRenewalTaskRecord["participants"][number]> rowKey={row => row.role + row.generation} pagination={false}
+          <Table<Participant> rowKey={row => row.role + row.generation} pagination={false}
             dataSource={task.participants} scroll={{ x: "max-content" }} columns={[
               { title: text("岗位", "Role"), render: (_, row) => roleNames[row.role][index] + " v" + row.roleVersion
                 + (row.generation === 2 ? text(" · 补充分析", " · Supplement") : "") },
               { title: text("要求", "Requirement"), render: (_, row) => row.required ? text("必需", "Required") : text("可选", "Optional") },
               { title: text("状态", "Status"), render: (_, row) => {
-                if (!row.needsReconciliation) return row.status ? statuses[row.status][index] : text("尚未派发", "Not dispatched");
+                if (!row.needsReconciliation) {
+                  if (task.role === "coordinator" && row.role !== "coordinator" && row.status === "succeeded"
+                    && row.taskId && row.runId && row.stepId) return <Button disabled={progress.busy} onClick={() => selectParticipant(row)}>
+                    {text("查看已完成分析", "View completed analysis")}</Button>;
+                  return row.status ? statuses[row.status][index] : text("尚未派发", "Not dispatched");
+                }
                 const { taskId, runId, stepId, reconcileRevision } = row;
                 if (!progress.canReconcile || !taskId || !runId || !stepId || !reconcileRevision)
                   return text("待核对原运行", "Check original run");
@@ -434,6 +492,8 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
               { title: text("原任务 / 运行 / 最近步骤", "Task / run / latest step"), render: (_, row) => row.taskId
                 ? <div>{[row.taskId, row.runId, row.stepId].map((id, position) => id && <div key={position}>{id}</div>)}</div> : "—" },
             ]} />
+          {participant && task.participants.includes(participant) && <ParticipantAnalysis key={participant.taskId}
+            task={task} row={participant} current={available} close={() => selectParticipant(undefined)} />}
         </ListSection>}
       </RecordDetailStack> : !query.isFetching && !query.error && <Alert type="info" title={text("请重新核对原任务", "Refresh the original task")} />}
     </QueryState>
