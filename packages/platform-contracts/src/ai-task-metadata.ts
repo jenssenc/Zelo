@@ -274,7 +274,7 @@ export function projectAiTaskMetadataWindow(window: AiTaskMetadataWindow, now: n
 
 /** Workbench projection of current original objects. A row only offers to
  * open the original task; it carries no submission, approval or claim grant. */
-export const AI_TASK_ATTENTION_KINDS = ['input', 'approval', 'exception', 'handoff'] as const;
+export const AI_TASK_ATTENTION_KINDS = ['input', 'approval', 'execution', 'exception', 'handoff'] as const;
 export type AiTaskAttentionKind = typeof AI_TASK_ATTENTION_KINDS[number];
 export const AI_TASK_ATTENTION_PAGE_SIZE = 5;
 // Task snapshots already cap steps at 1000. Keep the original Task cursor
@@ -322,6 +322,9 @@ export function isAiTaskAttentionPage(value: unknown, query: AiTaskAttentionQuer
         && new Set(originals.map(original => JSON.stringify([original.kind, original.id]))).size === originals.length
         && originals.every(original => kinds.includes(original.kind)
           && (original.kind !== 'input' || task.status === 'waiting_input' && original.expiresAt !== null)
+          // A verified human decision can still require a separate confirmation to execute.
+          && (original.kind !== 'execution' || task.cancelRequestedAt === null && original.expiresAt !== null
+            && (task.status === 'waiting_confirmation' || task.status === 'running'))
           && (original.kind !== 'approval' || task.cancelRequestedAt === null && original.expiresAt !== null
             && (task.status === 'waiting_confirmation' || approvalWhileRunning === true && task.status === 'running')));
     });

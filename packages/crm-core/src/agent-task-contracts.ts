@@ -166,6 +166,7 @@ export const CrmRenewalResultSchema = z.object({ taskId: CrmIdSchema, resultId: 
 export const CrmRenewalDecisionSchema = proposal.extend({ decision: z.enum(["approved", "rejected"]) });
 export const CrmRenewalDecisionReceiptSchema = CrmRenewalDecisionSchema.extend({ taskId: CrmIdSchema, decidedAt: timestamp });
 export const CrmRenewalApprovalReviewSchema = proposal.extend({ taskId: CrmIdSchema, planRevision: CrmRevisionSchema,
+  approvalState: z.enum(["pending", "approved"]),
   actualModel,
   ownerId: CrmMemberIdSchema, customerName: CrmCustomerNameSchema, command: CreateCrmCustomerTaskSchema,
   orders: CrmRenewalReviewSchema, selection: CrmRenewalSelectionSchema, resultId: CrmIdSchema,
@@ -198,7 +199,7 @@ export type CrmRenewalTaskRecord = z.infer<typeof CrmRenewalTaskRecordSchema>;
 /** 工作台预览只带核过的原事项定位、成果种类和有效期。正文与业务编号另行核权。 */
 export const CrmRenewalObservationSchema = CrmRenewalTaskRecordSchema.pick({ taskId: true, revision: true, status: true,
   checkedAt: true, visibleUntil: true }).extend({
-  attention: z.object({ kind: z.enum(["input", "approval", "exception"]), id: CrmIdSchema,
+  attention: z.object({ kind: z.enum(["input", "approval", "execution", "exception", "handoff"]), id: CrmIdSchema,
     revision: CrmRevisionSchema, expiresAt: timestamp.nullable() }).strict().nullable(),
   deliveries: z.array(z.enum(["original_model_output", "original_core_receipt", "unresolved"])).max(3),
   incomplete: z.boolean(),

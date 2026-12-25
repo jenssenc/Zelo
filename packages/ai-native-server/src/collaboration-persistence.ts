@@ -365,7 +365,8 @@ export function createPublicAiCollaborationPersistence(input: {
 
   /** A human decision can release only a still untouched successor. Never
    * promote a running, charged or ambiguous business operation into new work. */
-  async function assertPendingApproval(tx: Tx, row: Collaboration, expected: z.infer<typeof approvedVersion>) {
+  async function assertPendingApproval(tx: Tx, row: Collaboration, expected: z.infer<typeof approvedVersion>,
+    status: 'RUNNING' | 'WAITING_CONFIRMATION' = 'RUNNING') {
     const { proposalId, proposalRevision, reviewedPayloadHash } = expected;
     const key = { scopeId: row.scopeId, taskId: row.rootTaskId };
     const [analysis, pending, extra] = await tx.aiStep.findMany({ where: key, orderBy: { sequence: 'asc' }, take: 3 });
@@ -379,7 +380,7 @@ export function createPublicAiCollaborationPersistence(input: {
       || !await tx.aiProposal.findFirst({ where: { ...key, id: proposalId, status: 'CONFIRMED', currentRevision: proposalRevision,
         currentVersion: { payloadHash: reviewedPayloadHash, expiresAt: approval.expiresAt, actions: { some: {
           sequence: 1, actionId: pending.actionId, requestFingerprint: pending.requestFingerprint } } } }, select: { id: true } })
-      || !await tx.aiTask.findFirst({ where: { id: row.id, scopeId: row.scopeId, status: 'RUNNING', cancelRequestedAt: null } })
+      || !await tx.aiTask.findFirst({ where: { id: row.id, scopeId: row.scopeId, status, cancelRequestedAt: null } })
       || !await tx.aiRun.findFirst({ where: { ...key, id: pending.runId, status: 'RUNNING', sequence: 1,
         actorKind: 'USER', actorId: row.ownerId, leaseOwnerId: null, leaseExpiresAt: null, endedAt: null } })
       || await tx.aiApprovalConsumption.findFirst({ where: key })
@@ -586,6 +587,21 @@ export function createPublicAiCollaborationPersistence(input: {
         await verifyDispatchInput(tx, row, node, original);
         return { scopeId: row.scopeId, ownerId: row.ownerId, planRevision: plan.revision,
           planHash: requestFingerprint(plan), goalHash: row.confirmedInputHash, expiresAt: new Date(grant.expiresAt) };
+      });
+    },
+    /** Same holder and evidence checks as an approved claim. Reviewing never changes the wait or the fence. */
+    async assertApprovedReviewOn(tx: Tx, taskId: string, expected: z.infer<typeof approvedVersion>) {
+      return transactions.withHeldAiTaskTransaction(tx, { kind: 'task_control', taskId }, async () => {
+        const row = await locked(tx, taskId, 'transition_task');
+        await currentGrant(tx, row);
+        const task = await tx.aiTask.findFirst({ where: { id: taskId, scopeId: row.scopeId }, select: { status: true } });
+        if (!task || (task.status !== 'WAITING_CONFIRMATION' && task.status !== 'RUNNING')) throw conflict();
+        if (task.status === 'RUNNING') {
+          const dispatch = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_collaborationId_nodeId: {
+            scopeId: row.scopeId, collaborationId: taskId, nodeId: 'coordinator:1' } } });
+          if (!dispatch || dispatch.taskId !== taskId || dispatch.leaseExpiresAt > clock()) throw conflict();
+        }
+        await assertPendingApproval(tx, row, parse(approvedVersion, expected), task.status);
       });
     },
     async claimDispatch(value: unknown, approved?: z.infer<typeof approvedVersion>) {

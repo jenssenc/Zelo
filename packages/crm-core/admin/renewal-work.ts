@@ -63,7 +63,7 @@ export function renewalWork(runtime: AdminRuntime, list: PlatformAgentTaskSource
     return { locations, nextCursor, page: { items: entries, incomplete, hasMore: nextCursor !== null,
       readValidity: readValidity && { ...readValidity, items: readValidity.items.filter((_, index) => items[index].row.deliveries.length) } } };
   };
-  return { attentionKinds: ["input", "approval", "exception"],
+  return { attentionKinds: ["input", "approval", "execution", "exception", "handoff"],
     readAttention: ({ taskId, cursor }, signal, current) => pending(cursor ? { cursor } : {}, signal, current, taskId),
     readFilteredAttention: pending,
     readDeliveries: async (signal, current) => (await deliveries({}, signal, current)).page,

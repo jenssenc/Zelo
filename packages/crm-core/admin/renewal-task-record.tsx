@@ -78,6 +78,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
       const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS,
         Math.min(Date.parse(review.visibleUntil), Date.parse(review.expiresAt)) - Date.parse(review.checkedAt));
       if (!canReview() || review.taskId !== task.taskId || review.ownerId !== session.user?.id || !sameProposal(review, approval)
+        || review.approvalState !== approval.state
         || review.planRevision !== task.planRevision || review.expiresAt !== approval.expiresAt || until <= performance.now()) throw Error("AI_SCOPE_CHANGED");
       setPreview({ review, until });
     } catch (error) { if (active.current) setFailed(true); throw error; }
@@ -335,7 +336,10 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
           }} /> : undefined} />
           : task.business.state === "unknown" ? <Alert type="warning" title={text("待办创建结果待核实，请核对原操作，避免重复创建。",
             "The result is uncertain. Check the original operation before creating another task.")} />
-          : approval?.state === "approved" && !task.cancellationRequested && <Alert type="info" title={text("提案已批准，等待核实 CRM 待办收据", "Approved. Awaiting a verified CRM receipt.")} />}
+          : approval?.state === "approved" && !task.cancellationRequested && <Alert type="info" title={task.status === "waiting_confirmation"
+            && task.control.state === "active" && approval.expiresAt > task.checkedAt
+            ? text("已批准，请核对安排后执行创建待办。", "Approved. Check the details before creating the follow-up.")
+            : text("提案已批准，待核实 CRM 待办收据。", "Approved. Check the original CRM receipt.")} />}
         {progress.busy && <span role="status">{text("正在办理，请等待原任务更新…", "Processing the original task…")}</span>}
         {progress.failed && <Alert type="warning" title={text("本次办理尚未核实，请核对原任务、交办授权和模型预算。",
           "Check the original task, authorization and model budget.")} />}

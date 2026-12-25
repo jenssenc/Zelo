@@ -470,13 +470,31 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       let until = Date.parse(record.visibleUntil);
       if (record.role === 'coordinator') {
         if (business.state === 'recorded') deliveries.push('original_core_receipt');
-        const available = control.state === 'active' && !record.cancellationRequested && business.state === 'unconfirmed'
+        const open = !record.cancellationRequested && business.state === 'unconfirmed' && !control.manualSaved
           && record.expiresAt > record.checkedAt;
+        const available = open && control.state === 'active';
         if (business.state === 'unknown' || status === 'waiting_external' || record.settlement === 'pending') {
           deliveries.push('unresolved');
           attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
         }
         if (!record.modelUsage) incomplete = true;
+        if (open && !attention && control.state === 'taken_over_by_human' && control.revision > 0
+          && approval?.state !== 'approved' && ['queued', 'waiting_input', 'waiting_confirmation'].includes(status)) {
+          // 手动保存不依赖模型成果。打开事项前先核对本人接管版本、客户与当前待办资格。
+          try {
+            const basis = await withMember(request, principal, bound => db.$transaction(async tx => {
+              const { basis, root } = await assignments.originalOn(tx, bound, taskId);
+              const fence = await createPrismaGuiFenceStore({ db: tx, clock }).get(principal.tenantId, taskId);
+              if (root.revision !== record.collaborationRevision || root.cancelRequestedAt || !fence
+                || fence.controlState !== 'taken_over_by_human' || fence.controlRevision !== control.revision
+                || fence.activeOwnerSubjectId !== principal.subjectId || Object.keys(fence.observedBusinessObjects).length) throw conflict();
+              await tasks.verifyAssignmentOn(tx, principal, basis.orders.customerId);
+              return basis;
+            }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
+            until = Math.min(until, Date.parse(basis.visibleUntil));
+            attention = { kind: 'handoff', id: taskId, revision: control.revision, expiresAt: record.expiresAt };
+          } catch { incomplete = true; }
+        }
         if (record.hasAnalysis) {
           // 一项来源失权时保留独立核实的 CRM 收据。工作台不会预取任何客户正文。
           try {
@@ -485,12 +503,17 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             deliveries.push('original_model_output');
             if (available && !attention && status === 'waiting_input' && !approval)
               attention = { kind: 'input', id: analysis.resultId, revision, expiresAt: record.expiresAt };
-            if (available && !attention && status === 'waiting_confirmation' && approval?.state === 'pending') {
+            if (available && !attention && approval && approval.expiresAt > record.checkedAt
+              && (status === 'waiting_confirmation' && approval.state === 'pending'
+                || (status === 'waiting_confirmation' || status === 'running') && approval.state === 'approved')) {
               const review = await service.review(request, principal, taskId);
-              if (review.proposalId !== approval.proposalId || review.proposalRevision !== approval.revision
+              // 批准写原提案，Task 修订可能不变。不能用同一提案号把旧审批入口当作新执行入口。
+              if (review.approvalState !== approval.state || review.expiresAt !== approval.expiresAt
+                || review.proposalId !== approval.proposalId || review.proposalRevision !== approval.revision
                 || review.reviewedPayloadHash !== approval.payloadHash || review.resultId !== analysis.resultId) throw conflict();
               until = Math.min(until, Date.parse(review.visibleUntil), Date.parse(review.expiresAt));
-              attention = { kind: 'approval', id: review.proposalId, revision: review.proposalRevision, expiresAt: review.expiresAt };
+              attention = { kind: review.approvalState === 'approved' ? 'execution' : 'approval',
+                id: review.proposalId, revision: review.proposalRevision, expiresAt: review.expiresAt };
             }
           } catch { incomplete = true; }
         }

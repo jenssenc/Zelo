@@ -126,7 +126,9 @@ export function createCrmRenewalFollowup(input: Options) {
     const record = await registered(tx, taskId, 'PENDING');
     const head = await verifyProposal(tx, record);
     if (allowApproved && head.status === 'CONFIRMED') {
-      await verifyApprovedOn(tx, taskId, { proposalId: record.payload.proposalId,
+      // A granted decision remains visible in history even while execution is underway.
+      // Only a still idle, uncharged original may be offered for execution again.
+      await collaboration.assertApprovedReviewOn(tx, taskId, { proposalId: record.payload.proposalId,
         proposalRevision: record.payload.revision, reviewedPayloadHash: record.payloadHash });
     } else if (head.status !== 'PENDING_CONFIRMATION' || head.currentRevision !== null) throw conflict();
     const { operationId: _, ...fields } = record.value.command;
@@ -135,7 +137,7 @@ export function createCrmRenewalFollowup(input: Options) {
     if (prepared.fingerprint !== record.step.requestFingerprint) throw conflict();
     await tasks.verifyCreationOn(tx, { tenantId: record.value.tenantId, subjectId: record.value.ownerId, audience: 'operator' },
       record.value.customerId, record.value.command);
-    return { record, review: prepared.review };
+    return { record, review: prepared.review, approvalState: head.status === 'CONFIRMED' ? 'approved' as const : 'pending' as const };
   }
   const persistence = createPublicAiApprovalPersistence({ ...approval, db,
     onRejected: (tx, decision) => collaboration.stopRejectedOn(tx, decision),
@@ -160,19 +162,19 @@ export function createCrmRenewalFollowup(input: Options) {
     const result = await transactions.withAiTaskTransactionAuthority(authority.transaction, () => db.$transaction(tx =>
       transactions.withAiTaskTransaction(tx, { kind: 'task_control', taskId }, async () => {
         const context = await authority.actionOn(tx, taskId, 'read_step_terminal');
-        const { record, review } = await currentReview(tx, taskId, allowApproved);
+        const review = await currentReview(tx, taskId, allowApproved);
         await authority.actionOn(tx, taskId, 'read_step_terminal');
-        return { context, record, review };
+        return { context, ...review };
       }), options));
     authority.assertCurrent();
     return result;
   }
   async function review(taskId: string) {
-    const { record: { payload, payloadHash, value }, review } = await inspect(taskId, true);
+    const { record: { payload, payloadHash, value }, review, approvalState } = await inspect(taskId, true);
     const checkedAt = clock();
     if (Math.min(Date.parse(payload.expiresAt), Date.parse(review.visibleUntil)) <= checkedAt.getTime()) throw conflict();
     return CrmRenewalApprovalReviewSchema.parse({ taskId, proposalId: payload.proposalId, proposalRevision: payload.revision,
-      reviewedPayloadHash: payloadHash, checkedAt: checkedAt.toISOString(),
+      reviewedPayloadHash: payloadHash, approvalState, checkedAt: checkedAt.toISOString(),
       expiresAt: payload.expiresAt, ownerId: value.ownerId, planRevision: value.planRevision,
       resultId: id.parse(value.resultId), command: value.command, ...review });
   }
