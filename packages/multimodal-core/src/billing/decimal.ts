@@ -12,8 +12,19 @@ export function decimal(value: string): Exact {
   const [whole, fraction = ""] = value.split(".");
   return exact(BigInt(whole + fraction), 10n ** BigInt(fraction.length));
 }
-export const add = (left: Exact, right: Exact) => exact(left.numerator * right.denominator + right.numerator * left.denominator, left.denominator * right.denominator);
-export const subtract = (left: Exact, right: Exact) => exact(left.numerator * right.denominator - right.numerator * left.denominator, left.denominator * right.denominator);
+/** 同一批次常累加数千笔分、重量或分摊量。用最小公分母，避免分母位数随行数增长。 */
+export function add(left: Exact, right: Exact): Exact {
+  if (left.denominator === right.denominator) return exact(left.numerator + right.numerator, left.denominator);
+  let common = left.denominator, remainder = right.denominator;
+  while (remainder !== 0n) {
+    const next = common % remainder;
+    common = remainder;
+    remainder = next;
+  }
+  const leftFactor = right.denominator / common, rightFactor = left.denominator / common;
+  return exact(left.numerator * leftFactor + right.numerator * rightFactor, left.denominator * leftFactor);
+}
+export const subtract = (left: Exact, right: Exact) => add(left, exact(-right.numerator, right.denominator));
 export const multiply = (left: Exact, right: Exact) => exact(left.numerator * right.numerator, left.denominator * right.denominator);
 export const divide = (left: Exact, right: Exact) => exact(left.numerator * right.denominator, left.denominator * right.numerator);
 export const compare = (left: Exact, right: Exact) => {
