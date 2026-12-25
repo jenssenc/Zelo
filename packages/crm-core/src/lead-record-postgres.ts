@@ -15,23 +15,33 @@ export type CrmLeadRecordAttachmentReader = (scope: CrmAttachmentScope, fileId: 
   row: { contentHash: string; attachedAt: string }; display: Extract<CrmLeadRecordCandidate, { kind: "attachment" }>["attachment"];
 }>;
 
+type ActivityRow = { id: string; revision: number | bigint; occurredAt: Date;
+  revoked: number | bigint | boolean; value: unknown; version: unknown };
+
 export function createPostgresCrmLeadRecordSource(tx: CoreHostSqlTransaction, tenantId: string, leadId: string,
   readAttachment?: CrmLeadRecordAttachmentReader) {
-  const activity = async (id: string): Promise<CrmLeadRecordCandidate> => {
-    const [row] = await tx.$queryRaw<Array<{ id: string; revision: number | bigint; occurredAt: Date;
-      revoked: number | bigint | boolean; value: unknown; version: unknown }>>`
+  const activities = async (ids: readonly string[]): Promise<CrmLeadRecordCandidate[]> => {
+    if (!ids.length) return [];
+    // IDs come from the ordered page or a single original record. Do not lock the lookahead row.
+    const rows = await tx.$queryRaw<ActivityRow[]>(sql`
       SELECT a.id,a.revision,a."occurred_at" AS "occurredAt",a.revoked,a.value,v.value AS version
       FROM "crm_manual_activities" a JOIN "crm_manual_activity_versions" v ON v."tenant_id"=a."tenant_id" AND v."activity_id"=a.id AND v.revision=a.revision
-      WHERE a."tenant_id"=${tenantId} AND a."object_type"='lead' AND a."object_id"=${leadId} AND a.id=${id} FOR UPDATE`;
-    if (!row || Boolean(row.revoked)) throw new CrmError("not_found", "所选活动不在本线索的有效记录范围");
-    const value = CrmManualActivitySchema.parse(json(row.value)), version = CrmManualActivityVersionSchema.parse(json(row.version));
-    if (value.id !== row.id || value.scope.objectType !== "lead" || value.scope.objectId !== leadId || value.revoked
-      || value.revision !== Number(row.revision) || value.occurredAt !== row.occurredAt.toISOString()
-      || requestFingerprint(value) !== requestFingerprint(version.activity) || version.action === "revoked")
-      throw new CrmError("state_conflict", "原活动与其冻结修订不一致");
-    return CrmLeadRecordCandidateSchema.parse({ kind: "activity", recordId: id, sourceRevision: value.revision,
-      contentHash: requestFingerprint(value), activity: value });
+      WHERE a."tenant_id"=${tenantId} AND a."object_type"='lead' AND a."object_id"=${leadId}
+        AND a.id IN (${join(ids)}) ORDER BY a.id FOR UPDATE`);
+    return ids.map((id, at) => {
+      const row = rows[at];
+      if (!row || row.id !== id || Boolean(row.revoked)) throw new CrmError("not_found", "所选活动不在本线索的有效记录范围");
+      const value = CrmManualActivitySchema.parse(json(row.value)), version = CrmManualActivityVersionSchema.parse(json(row.version));
+      const contentHash = requestFingerprint(value);
+      if (value.id !== row.id || value.scope.objectType !== "lead" || value.scope.objectId !== leadId || value.revoked
+        || value.revision !== Number(row.revision) || value.occurredAt !== row.occurredAt.toISOString()
+        || contentHash !== requestFingerprint(version.activity) || version.action === "revoked")
+        throw new CrmError("state_conflict", "原活动与其冻结修订不一致");
+      return CrmLeadRecordCandidateSchema.parse({ kind: "activity", recordId: id, sourceRevision: value.revision,
+        contentHash, activity: value });
+    });
   };
+  const activity = async (id: string) => (await activities([id]))[0];
   const attachment = async (id: string): Promise<CrmLeadRecordCandidate> => {
     if (!readAttachment) throw new CrmError("denied", "当前宿主未装配原文件读取参加者");
     const [row] = await tx.$queryRaw<Array<{ objectType: "lead" | "activity"; objectId: string }>>`
@@ -57,8 +67,9 @@ export function createPostgresCrmLeadRecordSource(tx: CoreHostSqlTransaction, te
           AND ((b."object_type"='lead' AND b."object_id"=${leadId}) OR
             (b."object_type"='activity' AND a."object_type"='lead' AND a."object_id"=${leadId} AND a.revoked=FALSE))
         ORDER BY b."file_asset_id" LIMIT ${query.limit + 1}`;
-    const rows: CrmLeadRecordCandidate[] = [];
-    for (const { id } of ids.slice(0, query.limit)) rows.push(await (query.kind === "activity" ? activity(id) : attachment(id)));
+    const pageIds = ids.slice(0, query.limit).map(({ id }) => id);
+    const rows = query.kind === "activity" ? await activities(pageIds) : [];
+    if (query.kind === "attachment") for (const id of pageIds) rows.push(await attachment(id));
     return { rows, ...(ids.length > query.limit ? { next: rows.at(-1)!.recordId } : {}) };
   } };
 }

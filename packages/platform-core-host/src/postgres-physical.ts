@@ -75,6 +75,16 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = current_schema() AND c.relkind = 'r' AND c.relpersistence = 'p'
         AND c.relname IN (${join(tableNames)})
+        -- Fixed migrations declare ordinary tables. RLS and inheritance can change which rows readers see.
+        AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhparent = c.oid)
+        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhrelid = c.oid)
+    ), target_indexes AS (
+      SELECT t.relname, i.indrelid, i.indexrelid, i.indkey, i.indnkeyatts, i.indisunique, i.indisprimary,
+        i.indisvalid, i.indnullsnotdistinct, i.indpred IS NOT NULL AS partial, i.indexprs IS NOT NULL AS expression,
+        i.indclass, i.indcollation, i.indoption
+      FROM target_tables t
+      JOIN pg_catalog.pg_index i ON i.indrelid = t.oid
     )
     SELECT json_build_object(
       'tables', COALESCE((
@@ -98,16 +108,16 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
       ), '[]'::json),
       'indexes', COALESCE((
         SELECT json_agg(q) FROM (
-          SELECT t.relname AS "tableName", ic.relname AS "name",
+          SELECT i.relname AS "tableName", ic.relname AS "name",
             ord.pos::int AS "position",
-            (SELECT attname FROM pg_catalog.pg_attribute WHERE attrelid = i.indrelid AND attnum = ord.attnum) AS "columnName",
+            a.attname AS "columnName",
             i.indisunique AS "isUnique"
-          FROM target_tables t
-          JOIN pg_catalog.pg_index i ON i.indrelid = t.oid AND i.indisvalid AND i.indpred IS NULL
+          FROM target_indexes i
           JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
           CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS ord(attnum, pos)
-          WHERE ord.pos <= i.indnkeyatts AND ord.attnum > 0
-          ORDER BY t.relname, ic.relname, ord.pos
+          LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ord.attnum
+          WHERE i.indisvalid AND NOT i.partial AND ord.pos <= i.indnkeyatts AND ord.attnum > 0
+          ORDER BY i.relname, ic.relname, ord.pos
         ) q
       ), '[]'::json),
       -- 同一 schema 内索引名唯一。只传输偏离默认 B-tree 的属性，保留原键列摘要。
@@ -115,20 +125,20 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
         SELECT json_object_agg(q.name, q) FROM (
           SELECT ic.relname AS name, am.amname AS method, i.indoption::int2[] AS options,
             -- 固定迁移仅声明普通键。非默认操作符类和排序规则会改变可用的比较与索引扫描。
-            (i.indexprs IS NOT NULL
+            (i.expression
               OR i.indclass::oid[] && ARRAY(SELECT oid FROM pg_catalog.pg_opclass WHERE NOT opcdefault)
               OR NOT (i.indcollation::oid[] <@ ARRAY[0::oid, 'pg_catalog."default"'::regcollation::oid])) AS "customKeys"
-          FROM target_tables t
-          JOIN pg_catalog.pg_index i ON i.indrelid = t.oid AND i.indisvalid AND i.indpred IS NULL
+          FROM target_indexes i
           JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
           JOIN pg_catalog.pg_am am ON am.oid = ic.relam
+          WHERE i.indisvalid AND NOT i.partial
         ) q WHERE q.method <> 'btree' OR q."customKeys" OR 0 <> ANY(q.options)
       ), '{}'::json),
       'primaryKeys', COALESCE((
-        SELECT json_object_agg(t.relname, ic.relname)
-        FROM target_tables t
-        JOIN pg_catalog.pg_index i ON i.indrelid = t.oid AND i.indisprimary AND i.indisvalid
+        SELECT json_object_agg(i.relname, ic.relname)
+        FROM target_indexes i
         JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+        WHERE i.indisprimary AND i.indisvalid
       ), '{}'::json),
       'enumValues', COALESCE((
         SELECT json_object_agg(q.type_name, q.labels) FROM (
@@ -178,8 +188,8 @@ export async function readPostgresPhysicalData(database: Pick<CoreHostSqlTransac
           WHERE con.contype = 'x' OR con.condeferrable
             OR (con.contype = 'f' AND (NOT con.convalidated OR con.confmatchtype <> 's' OR con.confdelsetcols IS NOT NULL)))
         +
-        (SELECT count(*)::int FROM pg_catalog.pg_index i JOIN target_tables t ON t.oid = i.indrelid
-          WHERE i.indisunique AND (NOT i.indisvalid OR i.indnullsnotdistinct OR i.indpred IS NOT NULL
+        (SELECT count(*)::int FROM target_indexes i
+          WHERE i.indisunique AND (NOT i.indisvalid OR i.indnullsnotdistinct OR i.partial
             OR 0 = ANY(i.indkey::int2[])))
       )
     )::text AS "snapshot"`);
