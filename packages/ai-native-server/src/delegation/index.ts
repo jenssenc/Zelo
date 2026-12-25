@@ -1,5 +1,5 @@
-/** Public exports for long-lived DelegationMandate governance and independent EventWakeupBridge. */
-export { createPrismaDelegationMandateStore, createPrismaDelegationWakeupStore } from './prisma-delegation-mandate.store';
+/** Public exports for long-lived DelegationMandate governance. */
+export { createPrismaDelegationMandateStore } from './prisma-delegation-mandate.store';
 export {
   createDelegationMandateService,
   type DelegationAuthorityPort,
@@ -14,12 +14,3 @@ export {
   type DelegationOperationRecord,
   type DelegationReceiptReadAuthorizationResult
 } from './delegation-mandate.service';
-export {
-  createAiEventWakeupBridge,
-  type EventWakeupBridgePorts,
-  type EventWakeupBridgeStore,
-  type EventWakeupRunDispatcher,
-  type MandateSlotOccupancy,
-  type PendingCoalesceBatch,
-  type WakeupDedupeRecord
-} from './event-wakeup-bridge';

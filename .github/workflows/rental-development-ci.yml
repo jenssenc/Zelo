@@ -83,7 +83,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline
+          export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
           mkdir -p output/.tmp
           test "$(realpath output/.tmp)" = "$GITHUB_WORKSPACE/output/.tmp"
           AI_OFFLINE_WRITE_ROOT=$(mktemp -d "$GITHUB_WORKSPACE/output/.tmp/rental-ai.XXXXXXXX")
@@ -93,6 +93,23 @@ jobs:
             rmdir "$AI_OFFLINE_WRITE_ROOT"
           }
           trap cleanup_rental_ai EXIT
+          export TEMP="$AI_OFFLINE_WRITE_ROOT" TMP="$AI_OFFLINE_WRITE_ROOT" TMPDIR="$AI_OFFLINE_WRITE_ROOT"
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs <<'NODE'
+          const assert = require('node:assert/strict'), fs = require('node:fs'), ts = require('typescript');
+          const root = 'packages/ai-native-server/';
+          const { projectPublicAiServerSources, assemblePublicAiPackage } = require('./' + root + 'public-package.cjs');
+          const sources = new Map(require('./' + root + 'public-source-files.json').files.map(file => [file, fs.readFileSync(root + file)]));
+          const project = projectPublicAiServerSources(sources, ts);
+          const outputs = fs.readdirSync(root + 'dist', { recursive: true }).filter(file => file.endsWith('.js') || file.endsWith('.d.ts'));
+          const emitted = new Map(outputs.map(file => [file, fs.readFileSync(root + 'dist/' + file)]));
+          const assets = assemblePublicAiPackage('server', project, emitted, ts);
+          assert.deepEqual(JSON.parse(assets.get('package.json')), require('./' + root + 'package.json'));
+          const internal = /cross-core-candidate-link|goal-delivery-coordinator|plan-graph-replan|event-wakeup-bridge|prisma-delegation-wakeup|prisma-commit-operation/;
+          for (const files of [project, assets]) assert.deepEqual([...files.keys()].filter(file => internal.test(file)), []);
+          const delegation = require('@rental-os/ai-native-server/delegation');
+          assert.deepEqual(Object.keys(delegation).sort(), ['createDelegationMandateService', 'createPrismaDelegationMandateStore']);
+          console.log('公共 AI 源码及独立组包核验通过', project.size, assets.size);
+          NODE
           node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
             tests/ai-native-ain07-approval-consumption.test.cjs \
             tests/ai-native-authorization-baseline.test.cjs \

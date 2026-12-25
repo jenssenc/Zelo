@@ -1,5 +1,5 @@
 /** Reads the same immutable probe receipt and original financial facts used by Gateway admission. */
-import type { PrismaClient } from '@prisma/client';
+import type { AiBudgetReservation, AiGatewayAccountingReceipt, AiGatewayInvocation, AiInvocationAdmission, PrismaClient } from '@prisma/client';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import { ModelGatewayError, modelReasoningEvidenceSchema, modelEmbeddingEvidenceSchema, capabilityVerificationSchema,
   type AiLiveCapabilityEvidenceVerifier, type RecordCapabilityEvidenceInput } from '@rental-os/platform-server/ai-gateway';
@@ -41,7 +41,10 @@ export class PrismaTextCapabilityEvidenceReader implements AiLiveCapabilityEvide
     if (rows.length > 1) throw new ModelGatewayError('CONFIG_INVALID');
     return rows.length ? receipt(rows[0]) : null;
   }
-  protected async original(db: Reader, row: TextProbeReceipt, observation: TextProbeObservation, terminal: boolean) {
+  protected async original(db: Reader, row: TextProbeReceipt, observation: TextProbeObservation, terminal: boolean): Promise<{
+    accounting: AiGatewayAccountingReceipt; invocation: AiGatewayInvocation;
+    reservation: AiBudgetReservation; admission: AiInvocationAdmission;
+  } | null> {
     const d = row.descriptor, o = observation;
     // Platform receipts require platform attribution on every original row;
     // nullable tenant columns alone cannot prove the row belongs to a platform call.

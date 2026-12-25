@@ -1,7 +1,7 @@
 'use strict';
 const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
-if (process.env.DATABASE_URL !== 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline' || !process.env.AI_OFFLINE_WRITE_ROOT) {
+if (process.env.DATABASE_URL !== 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public' || !process.env.AI_OFFLINE_WRITE_ROOT) {
   throw Error('Run only with the existing offline guard and workspace sources');
 }
 

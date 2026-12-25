@@ -35,7 +35,7 @@ export function createPublicAiTaskRunnerResources(input: {
   monotonic?: () => number;
   /** Explicit bounded original-time observation; never an accounting authority. */
   diagnostic?: ConstructorParameters<typeof PrismaTaskRunOverhead>[5];
-}) {
+}): Readonly<{ plans: TaskRunPlanRepository<PrismaClient>; resources: PersistentTaskRunnerResourceGate }> {
   if (!isStrictAiTaskTransactionBoundary(input?.transactions) || typeof input.planAuthority?.authorizePreparation !== 'function'
     || typeof input.bindEffectEvidence !== 'function') throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
   const { db, scopes, transactions, planAuthority, controlResourceOrigin, monotonic } = input;

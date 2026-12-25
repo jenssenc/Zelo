@@ -1,2 +1,2 @@
-/** Public entry point for DelegationMandate governance and independent EventWakeupBridge. */
+/** Public entry point for DelegationMandate governance. */
 export * from './delegation/index';

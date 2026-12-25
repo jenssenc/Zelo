@@ -34,6 +34,8 @@
     "src/delegation/event-wakeup-bridge.ts",
     "src/delegation/index.ts",
     "src/delegation/prisma-delegation-mandate.store.ts",
+    "src/delegation/prisma-delegation-rows.ts",
+    "src/delegation/prisma-delegation-wakeup.store.ts",
     "src/execution-context-validation.ts",
     "src/gateway-admission.ts",
     "src/knowledge-persistence.ts",
