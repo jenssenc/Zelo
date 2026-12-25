@@ -1174,7 +1174,7 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .login-brand--compact.login-brand--platform img { filter: none; }
 .login-brand .zelo-brand-tile {
   display: grid; place-items: center; width: 39px; height: 39px; flex: none;
-  background: url("/brand/tandem-icon.svg") center / contain no-repeat; border-radius: 11px;
+  background: url("/brand/skylark-icon.svg") center / contain no-repeat; border-radius: 9px;
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / 8%));
 }
 /* The heading and method track stay anchored regardless of form height. */

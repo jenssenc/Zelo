@@ -60,7 +60,7 @@ export default defineConfig(({ mode, command }) => {
   const platform = platformAdminVite(), virtual = "\0crm-core-manifest";
   // Only this trusted host chooses optional imports. A manifest never supplies an executable module path.
   const crmModule = crm && collaboration
-    ? `import { createCrmAdmin, createCrmWorkSources } from "@rental-os/crm-core/admin"; export const crm = { manifest: ${JSON.stringify(crm.manifest)}, contribution: createCrmAdmin(), workSources: createCrmWorkSources() };`
+    ? `import { createCrmAdmin, createCrmWorkSources } from "@rental-os/crm-core/admin"; export const crm = { manifest: ${JSON.stringify(crm.manifest)}, contribution: createCrmAdmin({ renewalPolicy: ${aiRuntime} }), workSources: createCrmWorkSources() };`
     : "export const crm = null;";
   const multimodalModule = multimodalPin
     ? `import { createMultimodalAdmin } from "@rental-os/multimodal-core/admin"; export const multimodal = { manifest: ${JSON.stringify(multimodalPin.manifest)}, contribution: createMultimodalAdmin() };`
@@ -74,7 +74,7 @@ export default defineConfig(({ mode, command }) => {
       resolveId: (source: string) => source === "virtual:crm-core-manifest" ? virtual : undefined,
       load: (id: string) => id === virtual ? `${crmModule} ${multimodalModule} export default ${JSON.stringify(crm?.manifest ?? null)}; export const collaboration = ${collaboration}; export const aiRuntime = ${aiRuntime}; export const rental = ${JSON.stringify(rentalPin?.manifest ?? null)}; export const coreOrder = ${JSON.stringify(lock.cores.map(pin => pin.manifest.id))};` : undefined,
       transformIndexHtml: { order: "pre", handler: (html: string) => collaboration
-        ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("Zelo · CRM", "Zelo · 业务管理") : html }
+        ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("云雀SaaS · CRM", "云雀SaaS · 业务管理") : html }
     }, tailwindcss(), react()],
     css: { postcss: { plugins: platform.postcss } },
     resolve: { alias: [...source?.aliases ?? [], ...Object.entries(platform.alias).map(([find, replacement]) => ({ find, replacement }))],

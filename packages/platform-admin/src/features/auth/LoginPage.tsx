@@ -15,7 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import type { AdminLoginBranding, LoginRequest, PlatformLoginResponse } from "@rental-os/platform-contracts";
 import type { FederationDiscovery } from "@rental-os/platform-contracts/federation";
-import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, applyAdminFavicon } from "../../app/branding";
+import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, applyAdminFavicon, localizeAdminBrandName } from "../../app/branding";
 import { useLocale } from "../../app/locale";
 import { createThemeConfig, useAppearance } from "../../app/theme";
 import { applyArcThemeTokens, getArcPalette } from "../../app/arcTokens";
@@ -138,7 +138,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, 
     ? activeSubmittedBrand.brand : currentTenantBrand;
   // 锁定租户但该编码查不到品牌（未开通/已停用）时，不冒充成"平台默认"，明确提示，不让人对着错的品牌登录。
   const tenantLockedButUnresolved = isTenantLocked && Boolean(loadTenantBrand) && publicBootstrap.isFetched && !tenantBrand;
-  const loginBrandName = tenantBrand?.merchant.name?.trim() || brandName;
+  const loginBrandName = tenantBrand?.merchant.name?.trim() || localizeAdminBrandName(brandName, locale);
   const loginBrandLogo = tenantBrand?.merchant.logoUrl?.trim() || brandLogo;
   const loginBranding = tenantBrand?.adminLogin;
   const showBrandTitle = loginBranding?.showTitle !== false;
@@ -348,9 +348,9 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, 
               </div>
               <footer className={attributionStyles.footer}>
                 {locale === "en-US" ? "Made by " : "由 "}
-                <a href="https://github.com/JinPen-G" target="_blank" rel="noopener noreferrer">JinPen-G</a>
+                <a href="https://github.com/jenssenc" target="_blank" rel="noopener noreferrer">jenssenc</a>
                 {locale === "en-US" ? ". Source code on " : " 制作。源码发布在 "}
-                <a href="https://github.com/JinPen-G/Zelo" target="_blank" rel="noopener noreferrer">GitHub</a>
+                <a href="https://github.com/jenssenc/skylark-saas" target="_blank" rel="noopener noreferrer">GitHub</a>
                 {locale === "en-US" ? "." : "。"}
               </footer>
             </div>

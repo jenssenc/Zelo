@@ -4,12 +4,12 @@
       "plugins": {
         "title": "Connect the capabilities you need",
         "description": "Configure reminders and notifications through conversation, using capabilities enabled by the platform and permitted for your role.",
-        "imageAlt": "Rental OS return reminder configuration demo"
+        "imageAlt": "Skylark SaaS return reminder configuration demo"
       },
       "trace": {
         "title": "Every action, traceable",
         "description": "From understanding a request to confirming a booking, review the business evidence, actions and receipts behind every step.",
-        "imageAlt": "Rental OS booking execution trace demo"
+        "imageAlt": "Skylark SaaS booking execution trace demo"
       },
       "deliverables": {
         "title": "Beyond answers. Real work products.",

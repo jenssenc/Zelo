@@ -764,7 +764,7 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
   & .business-space-mark[data-scoped] { color: var(--ux-jade); background: var(--rental-sidebar-selected-bg); }
   & .assistant-nav-icon { width: 21px; height: 21px; flex: none; margin-inline: -2px; }
 }
-:root[data-theme="dark"] .tenant-wordmark { content: url("/brand/tandem-wordmark-white.svg"); }
+:root[data-theme="dark"] .tenant-wordmark { content: url("/brand/skylark-wordmark-white.svg"); }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors:not([data-collapsible="icon"] *) {
   & [data-sidebar="menu-button"].business-space-trigger { height: 54px; }
   & .business-space-copy[data-inline] { grid-template-columns: 1fr; gap: 0; }

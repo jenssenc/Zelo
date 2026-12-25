@@ -170,7 +170,7 @@ export function createPlatformOpenApi(options: { filterPresetContributions?: rea
         }])) : {}) } };
     (paths[`/api${item.path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")}`] ??= {})[item.method.toLowerCase()] = operation;
   }
-  return { openapi: "3.0.3", info: { title: "Tandem Platform API", version: "0.1.0", description: "公共宿主接口；业务Core另贡献同版本文档，文档可见不授予Agent业务权限。" },
+  return { openapi: "3.0.3", info: { title: "Skylark SaaS Platform API", version: "0.1.0", description: "公共宿主接口；业务Core另贡献同版本文档，文档可见不授予Agent业务权限。" },
     paths, components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } }, schemas: { ...PLATFORM_OPENAPI_SCHEMAS, ...filterSchemas } } };
 }
 
