@@ -164,25 +164,41 @@ export function useAssistantWork() {
   const filter = useContext(AssistantWorkScope);
   const taskScene = useAssistantTaskScene();
   const { assistants = [] } = useAgentWorkspaceControls();
-  const matches = (role: AssistantProfile, coreId: string, task: { sceneCode: string; sceneVersion: string }) =>
-    role.skills.some(skill => {
-      const scene = taskScene(skill);
-      return skill.coreId === coreId && scene?.code === task.sceneCode && scene.version === task.sceneVersion;
-    });
-  const profile = (coreId: string, task: { sceneCode: string; sceneVersion: string }) => {
-    const candidates = assistants.filter(role => matches(role, coreId, task));
-    return candidates.length === 1 ? candidates[0] : undefined;
+  type Task = { sceneCode: string; sceneVersion: string };
+  // 只为本次渲染中读到的业务建索引。场景和版本都可含冒号，不能拼接成单个标识。
+  const byCore = new Map<string, Map<string, AssistantProfile | undefined>>();
+  const profile = (coreId: string, task: Task) => {
+    let owners = byCore.get(coreId);
+    if (!owners) {
+      owners = new Map();
+      for (const role of assistants) {
+        const keys = new Set<string>();
+        for (const skill of role.skills) {
+          if (skill.coreId !== coreId) continue;
+          const scene = taskScene(skill);
+          if (scene) keys.add(JSON.stringify([scene.code, scene.version]));
+        }
+        // 同岗位多个技能可以对应同一场景。跨岗位命中时不推断所属岗位。
+        for (const key of keys) owners.set(key, owners.has(key) ? undefined : role);
+      }
+      byCore.set(coreId, owners);
+    }
+    return owners.get(JSON.stringify([task.sceneCode, task.sceneVersion]));
   };
   return { ...filter, profile,
     scene: (coreId: string) => {
       const codes = new Set(filter.role?.skills.flatMap(skill => {
+        if (skill.coreId !== coreId) return [];
         const scene = taskScene(skill);
-        return skill.coreId === coreId && scene ? [scene.code] : [];
+        return scene ? [scene.code] : [];
       }));
       return codes.size === 1 ? [...codes][0] : undefined;
     },
-    includes: (coreId: string, task: { sceneCode: string; sceneVersion: string }) =>
-      !filter.role || matches(filter.role, coreId, task),
+    includes: (coreId: string, task: Task) => !filter.role || filter.role.skills.some(skill => {
+      if (skill.coreId !== coreId) return false;
+      const scene = taskScene(skill);
+      return scene?.code === task.sceneCode && scene.version === task.sceneVersion;
+    }),
     roleId: (...args: Parameters<typeof profile>) => profile(...args)?.id,
     label: (...args: Parameters<typeof profile>) => profile(...args)?.name,
   };
