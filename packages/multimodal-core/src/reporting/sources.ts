@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { BillingDecimal, BillingMoney } from "../billing/contracts";
 import { BusinessReference } from "../settlements/contracts";
-import { PerformanceWeights, ReportMode, ReportReference, ReportWindow, ReportingId } from "./contracts";
+import { PerformanceWeights, ReportMode, ReportReference, ReportRow, ReportWindow, ReportingId } from "./contracts";
 const DateTime = z.string().datetime();
 /** 只读原合同保存的项目关联及当前可核来源；缺失时不能推断单主承运或一个合同一个项目。 */
 export const ReportingProjectBasis = z.object({ projectId: ReportingId, transactionMode: z.enum(["SINGLE_LEAD", "MULTI_DIRECT"]),
@@ -38,6 +38,13 @@ export const ReportingPerformanceFact = z.object({ reference: ReportReference, s
 export const ReportingTripFact = z.object({ reference: ReportReference, mode: ReportMode, businesses: z.array(BusinessReference), completedAt: DateTime,
   loadingVerified: z.boolean(), emptyThroughout: z.boolean().nullable(), emptyDistanceKm: BillingDecimal.nullable(),
   consumption: z.array(z.object({ unit: z.string().min(1).max(80), quantity: BillingDecimal.nullable() }).strict()) }).strict();
+// 原作业按统计窗口取累计量的差额。储位实收只有占用明细，不参加工序处理量累计。
+export const ReportingStationActivity = z.object({ row: ReportRow.required({ station: true }), task: z.object({
+  perHour: BillingDecimal, process: z.string(),
+  planned: z.boolean(), finished: z.boolean(), pending: z.boolean(), cancelled: z.boolean(), overrun: z.boolean(),
+  workingMs: z.number().int().nonnegative().safe()
+}).strict().nullable() }).strict();
+export type ReportingStationActivity = z.infer<typeof ReportingStationActivity>;
 const Coverage = z.enum(["complete", "incomplete", "unavailable"]);
 export const ReportingDataset = z.object({ tenantId: z.string().min(1), enterpriseIds: z.array(ReportingId), cutoff: DateTime, sourceVersion: z.string().min(1),
   // 旧来源按原整组覆盖度读取。新来源分别说明生效、履约和首接，避免一项缺证影响整组指标。
@@ -45,5 +52,6 @@ export const ReportingDataset = z.object({ tenantId: z.string().min(1), enterpri
     freight: Coverage, publications: Coverage.optional(), firstReceipts: Coverage.optional(), segments: Coverage, capacities: Coverage, transfers: Coverage,
     performance: Coverage, trips: Coverage.default("unavailable") }).strict(),
   businesses: z.array(ReportingBusinessFact), freight: z.array(z.union([ReportingFreightFact, PublicationFact])), segments: z.array(ReportingSegmentFact), capacities: z.array(ReportingCapacityFact),
-  transfers: z.array(ReportingTransferFact), performance: z.array(ReportingPerformanceFact), trips: z.array(ReportingTripFact).default([]), weights: PerformanceWeights.nullable(), missing: z.array(z.string()) }).strict();
+  transfers: z.array(ReportingTransferFact), stationActivities: z.array(ReportingStationActivity).optional(),
+  performance: z.array(ReportingPerformanceFact), trips: z.array(ReportingTripFact).default([]), weights: PerformanceWeights.nullable(), missing: z.array(z.string()) }).strict();
 export type ReportingDataset = z.infer<typeof ReportingDataset>;

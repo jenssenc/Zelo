@@ -123,6 +123,14 @@ export class MultimodalReportingService {
     for (const item of value.freight) actualDates([item.at, item.firstReceiptSource?.sourceUpdatedAt ?? null]);
     for (const item of value.segments) actualDates([item.departedAt, item.arrivedAt]);
     for (const item of value.transfers) actualDates([item.enteredAt, item.exitedAt, item.processingStartedAt, item.processingEndedAt]);
+    const activities = value.stationActivities ?? [];
+    assertUnique(activities.map(item => item.row.key));
+    assertUnique(activities.map(({ row }) => JSON.stringify([row.references[0].enterpriseId, row.references[0].id])));
+    for (const { row } of activities) {
+      actualDates([row.at]);
+      if (row.references.some(ref => ref.kind !== "transfer" || !enterpriseIds.includes(ref.enterpriseId)
+        || ref.enterpriseId !== row.references[0].enterpriseId)) reportingConflict("场站作业引用越出当前经营企业");
+    }
     for (const item of value.performance) actualDates([item.at]);
     for (const item of value.trips) actualDates([item.completedAt]);
     for (const item of value.capacities) validateWindow(item.window);

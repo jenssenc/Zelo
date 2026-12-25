@@ -15,9 +15,16 @@ export type ReportQuery = z.infer<typeof ReportQuery>;
 export const ReportReference = z.object({ enterpriseId: ReportingId, kind: z.enum(["order", "waybill", "trip", "freight", "capacity", "transfer", "performance", "charge", "revenue", "allocation", "cost", "invoice", "period"]),
   id: z.string().min(1).max(191), version: z.string().min(1).max(191) }).strict();
 export type ReportReference = z.infer<typeof ReportReference>;
+const StationBasis = z.object({ id: ReportingId, revision: Revision, title: z.string().min(1).max(160) }).strict();
 export const ReportRow = z.object({ key: z.string().min(1).max(300), label: z.string().max(300), value: z.string().nullable(), unit: z.string().max(30), at: z.string().datetime().nullable(),
+  station: StationBasis.optional(),
   region: z.string().nullable(), references: z.array(ReportReference).min(1), facts: z.array(z.object({ label: z.string(), value: z.string().nullable() }).strict()) }).strict();
 export type ReportRow = z.infer<typeof ReportRow>;
+// 同一场站版本、工序和单位才可合计。监管岗位须能回查整组作业。
+const Count = z.number().int().nonnegative();
+export const ReportStationGroup = z.object({ station: StationBasis, perHour: BillingDecimal, unreported: Count,
+  process: z.string().min(1), unit: z.string().min(1), planned: Count, finished: Count, pending: Count,
+  cancelled: Count, overruns: Count, workingHours: z.string(), handled: z.string().nullable(), references: z.array(ReportReference).min(1) }).strict();
 export const MetricId = z.enum(["orders_created", "orders_completed", "orders_in_transit", "orders_waiting", "duration_trend", "region_ranking", "order_map", "orders_trend", "latest_orders",
   "first_received_weight", "freight_publications", "route_adoptions", "online_deals", "regional_weight", "revenue", "receivables", "gross_margin", "net_profit", "revenue_share", "year_over_year", "taxes", "revenue_trend", "regional_revenue"]);
 export const ReportMetric = z.object({ id: MetricId, label: z.string(), unit: z.string(), timeBasis: z.string(), value: z.string().nullable(),
@@ -59,7 +66,8 @@ export const ReportPerformanceSummary = z.object({ enterpriseId: ReportingId, po
 export const ReportOutputSchema = z.object({ query: ReportQuery, generatedAt: z.string().datetime(), definitionVersion: z.literal("multimodal-v0.2"),
   scope: z.object({ tenantId: PlatformId, enterpriseIds: z.array(ReportingId).min(1), audience: z.literal("operator"), supervision: z.boolean() }).strict(),
   metrics: z.array(ReportMetric), financial: CoreFinancialSummary, capacities: z.array(ReportCapacitySummary), performance: z.array(ReportPerformanceSummary),
-  modeRows: z.array(ReportRow), transferRows: z.array(ReportRow), aggregates: z.array(ReportAggregate), orderComposition: ReportOrderComposition,
+  modeRows: z.array(ReportRow), transferRows: z.array(ReportRow), stationGroups: z.array(ReportStationGroup).optional(),
+  aggregates: z.array(ReportAggregate), orderComposition: ReportOrderComposition,
   trips: z.array(ReportTripSummary), missing: z.array(z.string()) }).strict();
 export type ReportOutput = z.infer<typeof ReportOutputSchema>;
 export const ReportSnapshotSchema = z.object({ ...stamp, kind: z.enum(["overview", "road", "rail", "water", "air", "transfer"]), title: z.string().trim().min(1).max(160),
