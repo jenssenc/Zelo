@@ -265,7 +265,7 @@ function AgentWorkspace() {
     <Alert type="info" title={en ? "Public AI is not installed in this Web host" : "此 Web 宿主未选装公共 AI"}
       description={en ? "Choose the public AI API and Web from the same pinned source. Apply its selected data migrations explicitly before starting it. The standard admin console remains available."
         : "从同一固定源码选择公共 AI API 与 Web，并显式核对所选数据迁移后启动。普通管理后台可继续独立使用。"} />
-    <Button href="https://github.com/JinPen-G/Zelo/blob/main/apps/platform-admin/README.md#选装公共-ai-管理" target="_blank" rel="noopener noreferrer">
+    <Button href="https://github.com/jenssenc/skylark-saas/blob/main/apps/platform-admin/README.md#选装公共-ai-管理" target="_blank" rel="noopener noreferrer">
       {en ? "Installation guide" : "查看安装说明"}</Button>{business}</>;
   const view = search.get("view");
   const partialNotice = !agentPage && directory.partial && <Alert type="warning" showIcon

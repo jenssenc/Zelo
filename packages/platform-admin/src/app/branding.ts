@@ -1,13 +1,17 @@
 import type { AuthUser, TenantIdentity } from "@rental-os/platform-contracts";
 
-export const ADMIN_BRAND_NAME = "Tandem";
+export const ADMIN_BRAND_NAME = "云雀SaaS";
+export const ADMIN_BRAND_NAME_EN = "Skylark SaaS";
+export function localizeAdminBrandName(brandName: string, locale?: string) {
+  return brandName === ADMIN_BRAND_NAME && locale === "en-US" ? ADMIN_BRAND_NAME_EN : brandName;
+}
 // Use the approved vector originals; site and browser contrast stay independent.
 // Tenant-uploaded artwork keeps priority and is never replaced by platform styling.
-export const ADMIN_DEFAULT_LOGO = "/brand/tandem-logo-black.svg";
-export const ADMIN_DEFAULT_MARK = "/brand/tandem-icon.svg";
-export const ADMIN_DEFAULT_FAVICON = "/brand/tandem-favicon.svg";
+export const ADMIN_DEFAULT_LOGO = "/brand/skylark-logo-black.svg";
+export const ADMIN_DEFAULT_MARK = "/brand/skylark-icon.svg";
+export const ADMIN_DEFAULT_FAVICON = "/brand/skylark-favicon.svg";
 export function defaultAdminBrandLogo(dark: boolean) {
-  return dark ? "/brand/tandem-logo-white.svg" : ADMIN_DEFAULT_LOGO;
+  return dark ? "/brand/skylark-logo-white.svg" : ADMIN_DEFAULT_LOGO;
 }
 export const ADMIN_LOGIN_DEFAULTS = {
   title: "你的租赁业务，\n有了 Rental Agent。",

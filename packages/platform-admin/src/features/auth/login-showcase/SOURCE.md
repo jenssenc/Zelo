@@ -20,4 +20,4 @@ Agent默认预约场景每次挂载或重播从空输入开始：逐字输入 �
 
 公共登录页与原后台使用此处同一 renderer。公开租户品牌、开发快捷入口与登录执行由宿主供给；演示组件只更换公共语言、品牌及动效偏好的相对导入，DOM、素材、五组交互和轮播时序沿原源码。`source/manifest.json` 保留迁移前来源证据，路径迁移后以固定 main 基线与此处相对导入差异核对。
 
-默认品牌现使用负责人确认的 Tandem 定稿，演示里的组合标与表单顶栏共用 `defaultAdminBrandLogo`，随站内主题选择深浅色组合原稿，不再通过 CSS 反色。原演示类名和交互保持；原稿摘要见[公共品牌来源](../../../../public/brand/tandem-source.json)。
+默认品牌现使用负责人确认的云雀SaaS（Skylark SaaS / `skylark-07-perky`）定稿，演示里的组合标与表单顶栏共用 `defaultAdminBrandLogo`，随站内主题选择深浅色组合原稿，不再通过 CSS 反色。原演示类名和交互保持；原稿摘要见[公共品牌来源](../../../../public/brand/skylark-source.json)。

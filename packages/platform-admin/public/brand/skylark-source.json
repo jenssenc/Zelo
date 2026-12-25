@@ -1,0 +1,89 @@
+{
+  "adaptations": [
+    "11枚SVG均为自包含纯矢量路径，无外部字体、外链或脚本依赖。",
+    "品牌蓝圆角云雀图标（#2563EB 圆角底配纯白昂首云雀）在浅色与深色界面保持一致品牌识别；英文与中英双语组合标按站内主题切换深色/纯白原稿。",
+    "浏览器favicon保留原图标路径并带媒体查询定义，租户自定义品牌与图标继续优先。"
+  ],
+  "brand": "云雀SaaS / Skylark SaaS",
+  "files": [
+    {
+      "file": "skylark-icon.svg",
+      "sha256": "f29cd5fe680765f7f8da9b13974d167862b85a6758c5ecbc5b171aecc601c604"
+    },
+    {
+      "file": "skylark-mark.svg",
+      "sha256": "f7a883f08d99a5357b038f3597ee1614e19cb350a8604804d620876914a1c026"
+    },
+    {
+      "file": "skylark-favicon.svg",
+      "sha256": "e80a465213333d4d8b1e146512df2d8f81cbd5eab644bb499e10501059badd42"
+    },
+    {
+      "file": "skylark-icon-black.svg",
+      "sha256": "995588fcb41ee985db36c64b1cf8790532617598b7687353fb25c42f32ae2372"
+    },
+    {
+      "file": "skylark-icon-white.svg",
+      "sha256": "b5c3d0d4295a8bf86c1e54fe2bf51668f32ca7245dd2984b42d939de7ad11df9"
+    },
+    {
+      "file": "skylark-wordmark-black.svg",
+      "sha256": "ae49b7e9b70469d65c7af3d9f305ccd43a358dc17b70ff053b62ba7f7eb511ac"
+    },
+    {
+      "file": "skylark-wordmark-white.svg",
+      "sha256": "f41fb8ef8c291e6d00e09476bcffeca4a9d175abbc4079c11160036e282d969f"
+    },
+    {
+      "file": "skylark-logo-black.svg",
+      "sha256": "d344d10c4e86654b856a7af4822ca4b99410b20e27515f1e5e49a20ba803b4e9"
+    },
+    {
+      "file": "skylark-logo-white.svg",
+      "sha256": "e79ba0fc7d59ca5b8e48dc466e35920b8228e6d17c62865b0013f9a57ae4254f"
+    },
+    {
+      "file": "skylark-bilingual-black.svg",
+      "sha256": "1f5d9d4d5c8dc94fcb1ec7569f9d61d7c626d93dcbac6623abaebf90ce1fbbd2"
+    },
+    {
+      "file": "skylark-bilingual-white.svg",
+      "sha256": "0d11342651ac455d12ae2d7ae1ace0c5d019754484b22288636fccf1bea7087c"
+    }
+  ],
+  "hashEncoding": "UTF-8, CRLF normalised to LF for Git checkout portability",
+  "source": {
+    "authorization": "负责人确认采用 skylark-07-perky 定稿并将平台品牌定名为云雀SaaS（Skylark SaaS）",
+    "selection": "skylark-07-perky 昂首云雀纯矢量图形与中英双语/英文无外部字体依赖纯矢量字标",
+    "storage": "维护者确认定稿；构建使用本目录中的纯矢量运行资源"
+  },
+  "usage": {
+    "bilingualLogo": {
+      "dark": "skylark-bilingual-white.svg",
+      "light": "skylark-bilingual-black.svg",
+      "viewBox": "0 0 432 186"
+    },
+    "favicon": "skylark-favicon.svg",
+    "logo": {
+      "dark": "skylark-logo-white.svg",
+      "height": 24,
+      "light": "skylark-logo-black.svg",
+      "viewBox": "0 0 568 124"
+    },
+    "mark": {
+      "dark": "skylark-icon.svg",
+      "light": "skylark-icon.svg",
+      "monoDark": "skylark-icon-white.svg",
+      "monoLight": "skylark-icon-black.svg",
+      "size": 35,
+      "unframed": "skylark-mark.svg",
+      "viewBox": "0 0 100 100"
+    },
+    "wordmark": {
+      "dark": "skylark-wordmark-white.svg",
+      "height": 22,
+      "light": "skylark-wordmark-black.svg",
+      "viewBox": "0 0 432 140"
+    }
+  }
+}

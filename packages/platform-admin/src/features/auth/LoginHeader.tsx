@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, Globe } from "lucide-react";
-import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO } from "../../app/branding";
+import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, localizeAdminBrandName } from "../../app/branding";
 import { useLocale } from "../../app/locale";
 import { useAppearance } from "../../app/theme";
 import { AppearanceSwitcher } from "../../components/AppearanceSwitcher";
@@ -17,7 +17,7 @@ export function LoginHeader({ name: loginBrandName, logo: loginBrandLogo = ADMIN
       <div className={`login-brand login-brand--compact${platformBrand ? " login-brand--platform" : " login-brand--tenant"}`}>
         {platformBrand ? <>
           <span className="zelo-brand-tile" aria-hidden="true" />
-          <img src={mode === "dark" ? "/brand/tandem-wordmark-white.svg" : "/brand/tandem-wordmark-black.svg"} alt={ADMIN_BRAND_NAME} />
+          <img src={mode === "dark" ? "/brand/skylark-wordmark-white.svg" : "/brand/skylark-wordmark-black.svg"} alt={localizeAdminBrandName(ADMIN_BRAND_NAME, locale)} />
         </> : <img key={loginBrandLogo} src={loginBrandLogo} alt={loginBrandName} onError={() => setFailedLogo(loginBrandLogo)} />}
       </div>
       <div className="login-appearance">

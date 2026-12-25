@@ -26,7 +26,7 @@ import { isTransientRefreshError, useAdminRuntime, useAdminSession } from "./run
 import { useCoreSession } from "./core/useCoreSession";
 import type { CoreRouteComponent } from "./core/CoreRoutes";
 import { ADMIN_SHELL_METRICS } from "./app/designTokens";
-import { ADMIN_BRAND_NAME } from "./app/branding";
+import { ADMIN_BRAND_NAME, localizeAdminBrandName } from "./app/branding";
 import { useLocale } from "./app/locale";
 import { useAdminBrandIcon } from "./app/BrandIconProvider";
 import { AppearanceSwitcher } from "./components/AppearanceSwitcher";
@@ -953,7 +953,9 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   // does not make a platform page or the shared Agent belong to that Core.
   const businessName = selectedCoreId ? businessPresentation?.[selectedCoreId]?.name ?? selectedCore?.name : undefined;
   const documentContext = agent ? "Agent" : registered ? businessName : undefined;
-  const platformIdentity = !saas && brandIcon.isPlatformMark && session.tenant?.tenantName && session.tenant.tenantName !== brandName;
+  const displayBrandName = localizeAdminBrandName(brandName, locale);
+  const platformIdentity = !saas && brandIcon.isPlatformMark && session.tenant?.tenantName
+    && session.tenant.tenantName !== brandName && session.tenant.tenantName !== displayBrandName;
   const businessAgent = !saas && !agent && session.sessionVerified && !!workbenchIntegrated && panel == null
     && !layout?.wrapContent && layout?.headerPanelControl == null && registered?.definition.purpose !== "original_read";
   const companion = useBusinessAgent(businessAgent, registered?.coreId, setPanelOpen,
@@ -1054,7 +1056,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     ? agentAttention.view : null;
   const layoutWidthScope = `${session.tenant?.tenantId ?? "platform"}:${session.user?.id ?? "anonymous"}`;
   if (spacePhase) return <div className="workspace-check">
-    <header><strong>{brandName}</strong><AppearanceSwitcher iconOnly /></header>
+    <header><strong>{displayBrandName}</strong><AppearanceSwitcher iconOnly /></header>
     <main role="status" aria-busy={spacePhase !== "unknown"}>
     <Result status={spacePhase === "unknown" ? "warning" : "info"}
       icon={<span className="uxd-symbol" data-tone={spacePhase === "unknown" ? "warning" : "neutral"}>
@@ -1071,7 +1073,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     </main>
   </div>;
   return <WorkspaceDocumentTitle scopeKey={JSON.stringify([identity, location.pathname, location.search, selectedWorkspace?.value])}
-    title={documentTitle} brandName={brandName} context={documentContext}>
+    title={documentTitle} brandName={displayBrandName} context={documentContext}>
     <BusinessAgentProvider value={companion.bridge}>
     <AgentWorkspaceControls.Provider value={{ open: agentPanelOpen, toggle: () => setAgentPanelOpen(value => !value),
     draft: agentDraft, setDraft: setAgentDraft, mandateNote, contextDraft, beginDraftHandoff, demoStage, demoController,
@@ -1172,13 +1174,13 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     reportNavigationMatches: setAgentNavigationMatches }}>
     <BusinessShell fullWidth={!saas} referenceSidebar identity={identity} storageScope={layoutWidthScope}
       selectedKey={agent ? (location.pathname + location.search) : (current?.path ?? location.pathname)}
-    brand={corePicker && !sidebarPicker ? <NativeContextSwitcher title={session.tenant?.tenantName || brandName}
+    brand={corePicker && !sidebarPicker ? <NativeContextSwitcher title={session.tenant?.tenantName || displayBrandName}
       subtitle={[selectedCore?.name, selectedWorkspace?.options.find(option => option.id === selectedWorkspace.value)?.name
         ?? (selectedCore?.scope.kind === "tenant" ? t("整个企业") : undefined)].filter(Boolean).join(" · ") || t("管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact label={t("业务 Core")} value={selectedCoreId ?? ""}
       options={permittedCoreIds.map(id => ({ id, name: cores.data!.cores.find(entry => entry.core.id === id)!.core.name }))}
       onChange={async id => { await chooseBusiness(id); }} secondary={workspaceSwitch} onError={notifyWorkspaceFailure} />
-      : (sidebarPicker ? undefined : contextSwitcher) ?? <NativeContextSwitcher title={saas || platformIdentity ? brandName : session.tenant?.tenantName || brandName}
+      : (sidebarPicker ? undefined : contextSwitcher) ?? <NativeContextSwitcher title={saas || platformIdentity ? displayBrandName : session.tenant?.tenantName || displayBrandName}
       subtitle={platformIdentity ? session.tenant!.tenantName : t(saas ? "平台管理面" : "管理后台")}
       brand={brand} platformLogo={brandIcon.isPlatformMark && brandName === ADMIN_BRAND_NAME} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
     account={<><NativeAccountMenuView version={versionInfo} role={session.user?.roleNames?.filter(Boolean).join(" · ") || session.user?.organizationName} name={session.user?.displayName ?? ""} account={session.user?.account ?? ""}

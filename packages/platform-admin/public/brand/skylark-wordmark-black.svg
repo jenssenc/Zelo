@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="140" viewBox="0 0 432 140" fill="none" role="img" aria-labelledby="skylark-title skylark-desc">
+  <title id="skylark-title">Skylark 纯文字标（深色字）</title>
+  <desc id="skylark-desc">Skylark 纯矢量轮廓字标（无外部字体依赖），透明底深色字。</desc>
+  <g id="skylark-wordmark" transform="translate(8 28)" fill-rule="evenodd" shape-rendering="geometricPrecision">
+    <g transform="translate(0 0)"><path fill="#101d38" d="M63 10L53 24C47 19 40 16 31 16C24 16 19 19 19 24C19 38 65 28 65 58C65 74 52 84 33 84C20 84 8 79 0 71L11 58C17 64 25 68 34 68C42 68 47 65 47 60C47 46 1 55 1 26C1 10 14 0 32 0C44 0 55 3 63 10Z"/></g>
+    <g transform="translate(74 0)"><path fill="#101d38" d="M0 0H17V47L39 23H60L36 48L61 83H40L24 60L17 67V83H0Z"/></g>
+    <g transform="translate(140 0)"><path fill="#101d38" d="M0 23H19L34 64L48 23H66L40 89C35 102 29 108 16 108Q8 108 1 104L7 91C16 95 21 94 24 86L25 83Z"/></g>
+    <g transform="translate(212 0)"><path fill="#101d38" d="M0 0H17V83H0Z"/></g>
+    <g transform="translate(238 0)"><path fill="#101d38" d="M4 29Q16 22 31 22C48 22 58 30 58 48V83H42V76Q35 84 22 84C9 84 0 77 0 65C0 51 11 45 26 45Q34 45 41 48C41 40 37 36 27 36Q18 36 9 41Z M41 59Q35 56 28 56C21 56 16.5 59 16.5 64C16.5 69 20.5 72 27 72C34 72 41 67 41 61Z"/></g>
+    <g transform="translate(307 0)"><path fill="#101d38" d="M0 23H17V35Q23 20 39 22V40C24 40 17 47 17 62V83H0Z"/></g>
+    <g transform="translate(354 0)"><path fill="#101d38" d="M0 0H17V47L39 23H60L36 48L61 83H40L24 60L17 67V83H0Z"/></g>
+  </g>
+</svg>

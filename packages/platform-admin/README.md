@@ -104,7 +104,7 @@ Rental 的[租户网站](../../apps/tenant-website/README.md)、[企业门户](.
 
 [外观与音效](src/features/appearance/AppearancePage.tsx)复用原主题、账户色、租户圆角、动效与音效四组设置，保留乐观修订和账户/租户/浏览器各自归属；旧后台通过可选配置面板和会话回调消费同一页。原首次改密由[同源组件](src/features/auth/PasswordChangeGate.tsx)呈现。
 
-独立 Web 宿主将公共 Vite 接点的 `publicDir` 用作品牌和登录演示素材目录。默认名称与资源由 [branding](src/app/branding.ts) 单一维护，采用 Tandem 蓝青双翼圆角纯矢量定稿；[来源与摘要](public/brand/tandem-source.json)登记全部九枚原稿。登录与侧栏采用圆角白底彩色双翼徽章配深浅色纯矢量字标；favicon 独立随浏览器明暗适配。租户名称、专属登录及自有图片仍优先，失败回退各自处理。源码导出包含公共包 `public` 目录，不依赖仓库外部设计文件。类型和离线断言通过后仍需用同一固定发行在实际浏览器核对布局及交互。
+独立 Web 宿主将公共 Vite 接点的 `publicDir` 用作品牌和登录演示素材目录。默认名称与资源由 [branding](src/app/branding.ts) 单一维护（中文「云雀SaaS」/ 英文「Skylark SaaS」），采用 `skylark-07-perky` 品牌蓝昂首云雀纯矢量定稿；[来源与摘要](public/brand/skylark-source.json)登记全部 11 枚原稿（含中英双语组合标）。登录与侧栏采用圆角品牌蓝云雀徽章配深浅色纯矢量字标；favicon 独立随浏览器明暗适配。租户名称、专属登录及自有图片仍优先，失败回退各自处理。源码导出包含公共包 `public` 目录，不依赖仓库外部设计文件。类型和离线断言通过后仍需用同一固定发行在实际浏览器核对布局及交互。
 
 ## 宿主接入
 

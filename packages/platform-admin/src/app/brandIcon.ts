@@ -1,12 +1,12 @@
 /** Shared image-only branding. Never inject uploaded SVG into the document DOM.
  * Simple neutral artwork can be recolored; complex/multicolor SVG stays original.
  * This is a conservative paint classifier, not a general-purpose SVG sanitizer. */
-import defaultIcon from "../../public/brand/tandem-icon.svg?raw";
+import defaultIcon from "../../public/brand/skylark-icon.svg?raw";
 
 const svgDataUrl = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 const ink = (dark: boolean) => dark ? "#ffffff" : "#000000";
 export function defaultAdminBrandIcon(_dark: boolean) {
-  // The approved Tandem squircle mark carries its own tri-tone blue wings and white base across light/dark surfaces.
+  // The approved Skylark squircle mark carries its own brand-blue tile and white skylark across light/dark surfaces.
   return svgDataUrl(defaultIcon);
 }
 

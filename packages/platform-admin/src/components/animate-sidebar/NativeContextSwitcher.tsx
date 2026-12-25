@@ -1,6 +1,7 @@
 /** Controlled context picker. Hosts provide permitted options and their original
  * switch command; presentation never creates an authenticated identity. */
 import { useRef, useState, type ReactNode } from "react";
+import { ADMIN_BRAND_NAME, ADMIN_BRAND_NAME_EN } from "../../app/branding";
 import { Check, ChevronDown } from "lucide-react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { UnfoldMoreIcon } from "@hugeicons/core-free-icons";
@@ -27,9 +28,9 @@ export function NativeContextSwitcher({ title, fullTitle = title, subtitle, bran
   const popupSide = !isMobile && state === "collapsed" ? "right" : "bottom";
   const popupOffset = popupSide === "right" ? 8 : 6;
   const identity = <><div data-sidebar="brand-mark" data-platform-logo={platformLogo || undefined} data-brand-unframed={brandUnframed || undefined}
-    className={`flex aspect-square size-8 items-center justify-center${platformLogo ? " zelo-brand-tile" : brandUnframed ? "" : " rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"}`}>{platformLogo ? <img src="/brand/tandem-icon.svg" alt="" /> : brand}</div>
+    className={`flex aspect-square size-8 items-center justify-center${platformLogo ? " zelo-brand-tile" : brandUnframed ? "" : " rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"}`}>{platformLogo ? <img src="/brand/skylark-icon.svg" alt="" /> : brand}</div>
     {compact ? <span className="rental-workspace-identity">
-      <span className="rental-workspace-tenant-name" title={fullTitle}>{platformLogo && title === "Tandem" ? <img className="tenant-wordmark" src="/brand/tandem-wordmark-black.svg" alt={title} /> : title}</span>
+      <span className="rental-workspace-tenant-name" title={fullTitle}>{platformLogo && (title === ADMIN_BRAND_NAME || title === ADMIN_BRAND_NAME_EN) ? <img className="tenant-wordmark" src="/brand/skylark-wordmark-black.svg" alt={title} /> : title}</span>
       <span className="rental-workspace-name" title={subtitle}>{subtitle}</span>
     </span> : <div className="grid flex-1 text-left text-sm leading-tight"><span className="truncate font-medium" title={fullTitle}>{title}</span><span className="truncate text-xs">{subtitle}</span></div>}</>;
   const change = async (group: ShellContextGroup, id: string) => {

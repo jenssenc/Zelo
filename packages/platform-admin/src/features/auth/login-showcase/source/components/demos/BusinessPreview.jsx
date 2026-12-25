@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { getBusinessStyles } from '../shared/styleNames.js';
 import { useLocale } from '../../../locale';
-import { ADMIN_BRAND_NAME, defaultAdminBrandLogo } from '../../../../../../app/branding';
+import { ADMIN_BRAND_NAME, ADMIN_BRAND_NAME_EN, defaultAdminBrandLogo } from '../../../../../../app/branding';
 import { useAppearance } from '../../../../../../app/theme';
 import { usePrefersReducedMotion } from '../../../../../../lib/usePrefersReducedMotion';
 export function BusinessPreview({ paused = false, initialScene = 'booking' } = {}) {
@@ -12,6 +12,7 @@ export function BusinessPreview({ paused = false, initialScene = 'booking' } = {
   const { mode: appearanceMode } = useAppearance();
   const css = getBusinessStyles();
   const en = useLocale() === 'en';
+  const brandName = en ? ADMIN_BRAND_NAME_EN : ADMIN_BRAND_NAME;
   const text = (zh, english) => (en ? english : zh);
   const [view, setView] = React.useState(initialScene);
   const [mode, setMode] = React.useState('ai');
@@ -125,14 +126,14 @@ export function BusinessPreview({ paused = false, initialScene = 'booking' } = {
     );
   const scenes = {
     overview: {
-      title: text(`认识 ${ADMIN_BRAND_NAME}`, `Meet ${ADMIN_BRAND_NAME}`),
+      title: text(`认识 ${brandName}`, `Meet ${brandName}`),
       question: text(
         '我能怎样通过对话经营租赁业务？',
         'How can I run my rental business through conversation?',
       ),
       intro: text(
-        `${ADMIN_BRAND_NAME} 是 AI Native 的租赁业务平台。说出你的经营目标，AI 将理解业务上下文，协调不同任务，并通过 Rental Core 连接预约、库存、履约与结算。`,
-        `${ADMIN_BRAND_NAME} is an AI Native rental platform. Describe your goal: AI understands the business context, coordinates work, and connects bookings, inventory, fulfillment and settlement through Rental Core.`,
+        `${brandName} 是 AI Native 的租赁业务平台。说出你的经营目标，AI 将理解业务上下文，协调不同任务，并通过 Rental Core 连接预约、库存、履约与结算。`,
+        `${brandName} is an AI Native rental platform. Describe your goal: AI understands the business context, coordinates work, and connects bookings, inventory, fulfillment and settlement through Rental Core.`,
       ),
       lead: text(
         '不同业务，可以交给不同的对话：',
@@ -1629,8 +1630,8 @@ export function BusinessPreview({ paused = false, initialScene = 'booking' } = {
       className: css.viewport,
       role: 'region',
       'aria-label': text(
-        `${ADMIN_BRAND_NAME} AI Native 业务平台交互演示`,
-        `${ADMIN_BRAND_NAME} AI Native business platform demo`,
+        `${brandName} AI Native 业务平台交互演示`,
+        `${brandName} AI Native business platform demo`,
       ),
       'data-rentalos-preview': true,
       'data-demo-stage': actionView ? sequenceStage : undefined,
@@ -1667,10 +1668,10 @@ export function BusinessPreview({ paused = false, initialScene = 'booking' } = {
           },
           h('img', {
             src: defaultAdminBrandLogo(appearanceMode === 'dark'),
-            alt: ADMIN_BRAND_NAME,
+            alt: brandName,
             className: 'rentalos-preview-logo',
-            width: 910,
-            height: 236,
+            width: 568,
+            height: 124,
           }),
         ),
         h(

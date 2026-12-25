@@ -4,12 +4,12 @@
       "plugins": {
         "title": "按需连接业务能力",
         "description": "启用平台已开放的业务能力，通过对话配置提醒和通知，在你的权限范围内，让经营方式更合适。",
-        "imageAlt": "Rental OS 归还提醒配置演示"
+        "imageAlt": "云雀SaaS 归还提醒配置演示"
       },
       "trace": {
         "title": "每次执行，有据可查",
         "description": "从理解需求、查询库存到确认提交，查看业务依据、操作过程与执行回执，每一步都清楚。",
-        "imageAlt": "Rental OS 预约业务执行轨迹演示"
+        "imageAlt": "云雀SaaS 预约业务执行轨迹演示"
       },
       "deliverables": {
         "title": "不止回答，交付结果",

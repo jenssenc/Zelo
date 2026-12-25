@@ -1,14 +1,14 @@
-# Tandem
+# 云雀SaaS（Skylark SaaS）
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="packages/platform-admin/public/brand/tandem-logo-white.svg">
-  <img src="packages/platform-admin/public/brand/tandem-logo-black.svg" alt="Tandem" width="228">
+  <source media="(prefers-color-scheme: dark)" srcset="packages/platform-admin/public/brand/skylark-bilingual-white.svg">
+  <img src="packages/platform-admin/public/brand/skylark-bilingual-black.svg" alt="云雀SaaS Skylark" width="216">
 </picture>
 
 **面向自主业务 Core 协同、以 Agent 为主入口的开源多租户企业业务操作系统底座。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/JinPen-G/Zelo?label=Base&color=0F766E)](https://github.com/JinPen-G/Zelo/releases/latest)
+[![Release](https://img.shields.io/github/v/release/jenssenc/skylark-saas?label=Base&color=0F766E)](https://github.com/jenssenc/skylark-saas/releases/latest)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933.svg)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6.svg)](package-lock.json)
 [![NestJS](https://img.shields.io/badge/NestJS-10-E0234E.svg)](apps/platform-api/README.md)
@@ -18,17 +18,17 @@
 
 ---
 
-基础模型解决通用推理问题；**Tandem** 解决智能如何安全、受控、可核验地进入企业真实业务。
+基础模型解决通用推理问题；**云雀SaaS（Skylark SaaS）** 解决智能如何安全、受控、可核验地进入企业真实业务。
 
-Tandem 提供零行业耦合的多租户内核（身份认证、组织 RBAC、跨 Core 对象引用、同事务可靠事件、Model Gateway 与统一前端外壳），让租赁（Rental）、CRM、多式联运／TMS、工单等垂直业务以独立 **Business Core（业务包）** 插装运行。每个安装到 Tandem 的 Core 同时承担两重职责：
+云雀SaaS 提供零行业耦合的多租户内核（身份认证、组织 RBAC、跨 Core 对象引用、同事务可靠事件、Model Gateway 与统一前端外壳），让租赁（Rental）、CRM、多式联运／TMS、工单等垂直业务以独立 **Business Core（业务包）** 插装运行。每个安装到云雀SaaS 的 Core 同时承担两重职责：
 
 1. **面向 Agent 的结构化能力扩展包** — 在企业受控配置与标准模板约束下，暴露强类型的 `read / simulate / draft / commit` 能力、领域刚性检查点与版本化审批目标。
 2. **面向人的完整业务管理 GUI** — 在同一外壳下与 Agent 主工作台并存（上方 Agent 导航、下方业务管理折叠菜单组、左上角切换 Core 与经营空间、右侧按需展开独立成果侧窗），随时支持审批、监督、手工接管或无 AI 独立运行。
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/media/zelo-agent-workbench-dark.png">
-    <img src=".github/media/zelo-agent-workbench-light.png" alt="Tandem 工作台" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/media/skylark-agent-workbench-dark.png">
+    <img src=".github/media/skylark-agent-workbench-light.png" alt="云雀SaaS 工作台" width="100%">
   </picture>
 </p>
 
@@ -42,7 +42,7 @@ flowchart TD
   Runtime --> Cap[受控能力层 · 能力发现、实时 ACL、版本化审批与 OAuth MCP]
   GUI --> Cap
   Cap --> Cores[自主业务 Core · Rental / CRM / 工单 / 行业扩展包]
-  Kernel[Tandem 内核 · 多租户身份、组织 RBAC、CoreObjectReference、可靠事件、Model Gateway、审计]
+  Kernel[云雀SaaS 内核 · 多租户身份、组织 RBAC、CoreObjectReference、可靠事件、Model Gateway、审计]
   Kernel -.统一底座权威.-> Runtime
   Kernel -.统一底座权威.-> Cap
   Kernel -.统一底座权威.-> Cores
@@ -137,7 +137,7 @@ npm run dev                    # Web: http://127.0.0.1:5175 | API: http://127.0.
 npm run build -w @rental-os/core-contracts
 node packages/core-contracts/dist/capabilities.js --query SaveButton --json
 node packages/core-contracts/dist/check.js <Core目录> --host <宿主版本JSON> --json
-npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zelo --commit <完整SHA> --out zelo-platform.tgz
+npm run export:platform -- --repo . --repository https://github.com/jenssenc/skylark-saas --commit <完整SHA> --out skylark-saas-platform.tgz
 ```
 
 ## 验证与兼容约定
@@ -145,10 +145,10 @@ npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zel
 日常主线 CI 使用触发提交的完整 SHA，覆盖零 Core、公共 AI、工单 AI/MCP、同仓三 Core 的 PG17 宿主和四个客户端入口。固定独立 Rental 组合与跨正式 PG17 Release 升级通过手动工作流参数选择，继续核验完整 SHA、版本、Tag、真实 Release 和原迁移。[底座与发行升级](.github/workflows/zelo-platform-ci.yml) · [同仓与固定双仓宿主](.github/workflows/rental-development-ci.yml) · [客户端入口](.github/workflows/zelo-client-ci.yml)
 
 - **静态与构建校验**：`npm run lint` · `npm run build` · `npm run contract:validate` · `npm run dto:validate` · `node scripts/check-selected-prisma-types.cjs --mode <platform|rental|rental-ai>` · 独立打包与部署规程见 [scripts/ops/deployment](scripts/ops/deployment/README.md)。
-- **发行与包名兼容**：生态发现统一使用 GitHub Topic `zelo-core`；官方底座发行清单保留 `https://github.com/JinPen-G/Nativark` 作为稳定 `source.repository`、`zelo-*` 协议格式及 `@rental-os/*` workspace 作用域以兼容存量部署锁（详见[稳定发行来源](packages/core-contracts/README.md#stable-release-source)）。
+- **发行与包名兼容**：内部 workspace 包作用域与部署锁元数据保持既有兼容约定，保障存量安装与独立升级（详见[稳定发行来源](packages/core-contracts/README.md#stable-release-source)）。
 
 ## 贡献、安全与许可
 
 - **开发协作**：请保持底座零行业耦合（`platform-*` 与 `core-*` 不得反向依赖具体业务 Core）；使用 AI 编码工具前须先阅读 [AGENTS.md](AGENTS.md)（[CLAUDE.md](CLAUDE.md)）。
 - **安全报告**：鉴权、跨租户隔离、凭据或 Core 越权问题请通过 **GitHub Private Vulnerability Reporting** 私密提交，切勿开启公开 Issue。
-- **开源许可**：自有公开源码与文档采用 **[MIT License](LICENSE)**（原名 Zelo / Nativark）。第三方组件保留原许可：[UIArc](packages/ui-arc/LICENSE) · [Motiq](packages/ui-motiq/LICENSE) · [Tablecn](packages/ui-tablecn/README.md) · [Animate UI](packages/platform-admin/src/components/animate-sidebar/LICENSE.md)。
+- **开源许可**：自有公开源码与文档采用 **[MIT License](LICENSE)**。第三方组件保留原许可：[UIArc](packages/ui-arc/LICENSE) · [Motiq](packages/ui-motiq/LICENSE) · [Tablecn](packages/ui-tablecn/README.md) · [Animate UI](packages/platform-admin/src/components/animate-sidebar/LICENSE.md)。
