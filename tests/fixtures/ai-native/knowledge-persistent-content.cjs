@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 // Only Prisma execution is substituted; lifecycle, repository, authorization
 // consumers and retrieval are real product classes. No network or clock work.
 exports.dbFactory = function dbFactory() {
@@ -41,8 +42,8 @@ exports.dbFactory = function dbFactory() {
         return doc && Object.entries(where.version.document).every(([k, value]) => doc[k] === value)
           && version.documentId === where.version.documentId && version.contentHash === where.version.contentHash
           && (!where.text || row.text.includes(where.text.contains))
-          && (!where.state || (where.state.path === '$.chunkId' && row.state?.chunkId === where.state.equals)
-            || (where.state.path === '$.chunk.chunkId' && row.state?.chunk?.chunkId === where.state.equals));
+          && (!where.state || (isDeepStrictEqual(where.state.path, ['chunkId']) && row.state?.chunkId === where.state.equals)
+            || (isDeepStrictEqual(where.state.path, ['chunk', 'chunkId']) && row.state?.chunk?.chunkId === where.state.equals));
       }).sort((a, b) => a.chunkIndex - b.chunkIndex || a.id.localeCompare(b.id)).slice(0, take);
       const result = clone(rows); if (db.afterRead) db.afterRead(); return result;
     }

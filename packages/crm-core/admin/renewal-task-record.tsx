@@ -13,7 +13,7 @@ import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { ActionButton, Alert, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
-import { RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
+import { RenewalExcerpts, RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
 import { RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
 
 const statuses = {
@@ -191,9 +191,8 @@ function OriginalBasis({ task, current, progress }: { task: CrmRenewalTaskRecord
       { key: "customer", label: en ? "Customer" : "客户", value: data.customerName },
       { key: "period", label: en ? "Selected dates" : "选定日期", value: at(data.selection.from) + " – " + at(new Date(Date.parse(data.selection.until) - 1).toISOString()) },
       { key: "orders", label: en ? "Orders / workspaces" : "订单 / 空间", value: data.orders.orders.map(row => row.orderId + " / " + row.workspaceId).join("、") },
-      ...(data.knowledge?.length ? [{ key: "knowledge", label: en ? "Policy excerpts" : "政策知识片段",
-        value: data.knowledge.map(item => item.documentId + " · " + item.documentVersion + " · " + item.chunkId).join("；") }] : []),
     ]} />
+    <RenewalExcerpts items={data.knowledge} />
     {data.orders.mappingCoverage === "partial" && <Alert type="warning" title={en ? "Only part of the order history is covered." : "本次只覆盖部分订单关联。"} />}
     <RenewalLimits review={data.limits} />
     {data.needsReauthorization && progress.canRenew

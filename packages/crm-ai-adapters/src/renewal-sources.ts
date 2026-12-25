@@ -1,12 +1,21 @@
 /** 将原客户/显式订单与已发布知识放入服务器来源快照；不持久化正文、不生成模型结论或授予派发权。 */
 import type { Prisma } from '@prisma/client';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { createPublicAiKnowledgeSourceReader, unselectedAiKnowledgeSources } from '@rental-os/ai-native-server/knowledge-persistence';
+import { createPublicAiKnowledgeSourceReader, unselectedAiKnowledgeSources, type AiKnowledgeSourceSnapshot } from '@rental-os/ai-native-server/knowledge-persistence';
 import { createCrmRenewalMappingReader, selectCrmRenewalOrders } from '@rental-os/crm-core/collaboration';
 import { CrmError, CrmIdSchema, CrmRenewalSelectionSchema, type CrmRenewalSelection } from '@rental-os/crm-core/contracts';
 
 type Tx = Prisma.TransactionClient;
 type Principal = { tenantId: string; subjectId: string; audience: 'operator' };
+
+/** 仅用于当前有原文读取权的审阅响应。正文不写入提案、操作回执或目录。 */
+export function projectRenewalExcerpts(documents: AiKnowledgeSourceSnapshot) {
+  return documents.chunks.map(({ scope, documentId, documentVersion, chunkId, locator, text }) => {
+    if (scope.kind !== 'workspace') throw new CrmError('state_conflict', '知识所属空间已变化');
+    return { workspaceId: scope.workspaceId, documentId, documentVersion, chunkId, locator, excerpt: text };
+  });
+}
+
 export function createCrmRenewalSources(input: {
   mapping: Parameters<typeof createCrmRenewalMappingReader<Tx>>[0] | ReturnType<typeof createCrmRenewalMappingReader<Tx>>;
   knowledge?: Parameters<typeof createPublicAiKnowledgeSourceReader>[0];

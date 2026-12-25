@@ -44,6 +44,8 @@ export interface AiKnowledgeSelectablePage {
   workspaceId: string;
   items: readonly AiKnowledgeSelectableChunk[];
   nextAfter: string | null;
+  nextChunk?: WorkspaceDocumentSource;
+  partial?: boolean;
   truncated: boolean;
 }
 const unavailable = () => new KnowledgeError('unavailable');
@@ -253,7 +255,8 @@ export function createPublicAiKnowledgeSourceReader(input: {
     native: Tx,
     principal: AiKnowledgeSourceSubject,
     workspaceId: string,
-    after?: string
+    after?: string,
+    afterChunk?: WorkspaceDocumentSource
   ): Promise<AiKnowledgeSelectablePage> => {
     const targetWorkspace = knowledgeId.parse(workspaceId);
     const cursor = after === undefined ? undefined : knowledgeId.parse(after);
@@ -261,36 +264,48 @@ export function createPublicAiKnowledgeSourceReader(input: {
     const context = structuredClone(await input.authority.resolveOn(native, structuredClone(subject), targetWorkspace));
     check(context, targetWorkspace);
     const before = contextKey(context);
-    const selected = await selectionAdapter.select(context, cursor);
-    if (!selected) return { workspaceId: targetWorkspace, items: [], nextAfter: null, truncated: false };
+    const anchor = afterChunk && documentSourceSchema.parse(afterChunk);
+    if (anchor && (!sameScope(anchor.scope, context.scope) || anchor.documentId !== cursor)) throw unavailable();
+    // The scan cursor must never advance past a document or chunk omitted by the response limit.
+    const selected = await selectionAdapter.select(context, cursor, 10, !!anchor);
+    if (!selected || (anchor && selected.documents[0]?.documentId !== cursor)) throw unavailable();
     const items: AiKnowledgeSelectableChunk[] = [];
-    let truncated = false;
-    const maxDocs = 20, maxItems = 60, perDoc = 6;
-    if (selected.documents.length > maxDocs) truncated = true;
-    for (const ref of selected.documents.slice(0, maxDocs)) {
-      if (items.length >= maxItems) { truncated = true; break; }
+    let nextAfter = selected.nextAfter ?? null;
+    let nextChunk: WorkspaceDocumentSource | undefined;
+    let partial = false;
+    const maxItems = 60;
+    for (const [index, ref] of selected.documents.entries()) {
+      const resume = index === 0 ? anchor : undefined;
+      if (resume && (resume.documentVersion !== ref.documentVersion || resume.aclRevision !== ref.aclRevision)) throw unavailable();
       try {
         const record = await documents.load(context, ref.documentId, 'snippet');
         if (!visible(record.document, input.clock.now())
           || record.document.documentVersion !== ref.documentVersion
-          || record.document.aclRevision !== ref.aclRevision) continue;
-        const listed = await content.listSources(context, record.document, perDoc);
-        if (listed.truncated) truncated = true;
+          || record.document.aclRevision !== ref.aclRevision) throw unavailable();
+        const listed = await content.listSources(context, record.document, Math.min(20, maxItems - items.length), resume?.chunkId);
         for (const source of listed.refs) {
-          if (items.length >= maxItems) { truncated = true; break; }
           if (source.scope.kind !== 'workspace' || source.scope.tenantId !== subject.tenantId
-            || source.scope.workspaceId !== targetWorkspace) continue;
+            || source.scope.workspaceId !== targetWorkspace) throw unavailable();
           items.push({ title: record.document.title, source: { ...source, scope: source.scope } });
         }
+        if (listed.truncated) {
+          nextAfter = ref.documentId;
+          nextChunk = items[items.length - 1].source;
+          break;
+        }
+        if (items.length === maxItems) {
+          if (index + 1 < selected.documents.length) nextAfter = ref.documentId;
+          break;
+        }
       } catch (error) {
-        if (error instanceof KnowledgeError) continue;
-        throw error;
+        if (resume || !(error instanceof KnowledgeError)) throw error;
+        partial = true;
       }
     }
     const current = await input.authority.resolveOn(native, structuredClone(subject), targetWorkspace);
     check(current, targetWorkspace);
     if (contextKey(current) !== before) throw unavailable();
-    return { workspaceId: targetWorkspace, items, nextAfter: selected.nextAfter ?? null, truncated };
+    return { workspaceId: targetWorkspace, items, nextAfter, nextChunk, partial, truncated: partial || nextAfter !== null };
   };
   return Object.freeze({ readOn, listSelectableOn, async revalidateOn(native: Tx, principal: AiKnowledgeSourceSubject, original: AiKnowledgeSourceSnapshot) {
     original = structuredClone(original);

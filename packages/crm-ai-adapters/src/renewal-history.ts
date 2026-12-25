@@ -330,15 +330,15 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           const workspaces = [...await input.workspacePrincipal!.listWorkspacesOn(tx, subject)];
           const selectedWorkspaceId = query.workspaceId ?? workspaces[0]?.id ?? null;
           if (!selectedWorkspaceId || !workspaces.some(item => item.id === selectedWorkspaceId)) {
-            return { workspaces, selectedWorkspaceId: null, items: [], nextAfter: null, truncated: false, unavailable: false };
+            return { workspaces, selectedWorkspaceId: null, items: [], nextAfter: null, truncated: false, unavailable: !!query.workspaceId };
           }
           try {
-            const page = await knowledgeReader.listSelectableOn(tx, subject, selectedWorkspaceId, query.after);
+            const page = await knowledgeReader.listSelectableOn(tx, subject, selectedWorkspaceId, query.after, query.afterChunk);
             return { workspaces, selectedWorkspaceId: page.workspaceId, items: [...page.items],
-              nextAfter: page.nextAfter, truncated: page.truncated, unavailable: false };
+              nextAfter: page.nextAfter, nextChunk: page.nextChunk, partial: page.partial, truncated: page.truncated, unavailable: false };
           } catch (error) {
             if (error instanceof KnowledgeError) {
-              return { workspaces, selectedWorkspaceId, items: [], nextAfter: null, truncated: false, unavailable: false };
+              return { workspaces, selectedWorkspaceId, items: [], nextAfter: null, truncated: false, unavailable: true };
             }
             throw error;
           }
@@ -374,18 +374,19 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
     },
     result(request, principal, taskId) {
       return withMember(request, principal, authority => db.$transaction(async tx => {
-        const { basis, root } = await assignments.originalOn(tx, authority, taskId);
+        const { basis, root, original } = await assignments.originalOn(tx, authority, taskId);
         const { sources } = coordinator(authority, principal, taskId);
         const result = await sources.readAnalysisOn(tx, root.scopeId, taskId);
         if (result.manifest.nodeId !== 'coordinator:1' || result.manifest.collaborationId !== taskId
-          || result.manifest.goalHash !== root.confirmedInputHash || result.manifest.planRevision !== root.planRevision) throw denied();
+          || result.manifest.goalHash !== root.confirmedInputHash || result.manifest.planRevision !== root.planRevision
+          || hash(result.knowledge) !== hash(original.documents.selection)) throw denied();
         const checkedAt = clock();
         const visibleUntil = new Date(Math.min(result.readUntil, Date.parse(basis.visibleUntil)));
         if (visibleUntil <= checkedAt) throw denied();
         return CrmRenewalResultSchema.parse({ taskId, resultId: result.resultId, contentHash: result.contentHash,
           recommendation: result.text, generatedAt: result.generatedAt, sources: basis.orders, goal: basis.goal,
           selection: basis.selection, analyses: result.analyses, actualModel: result.actualModel,
-          knowledge: result.knowledge.map(({ documentId, documentVersion, chunkId }) => ({ documentId, documentVersion, chunkId })),
+          knowledge: basis.knowledge ?? [],
           customerName: basis.customerName, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },

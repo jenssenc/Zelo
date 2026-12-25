@@ -18,8 +18,9 @@ export class PrismaKnowledgeSelectionAdapter implements KnowledgeSearchAuthoriza
     requiredPort(repository, ['read']); requiredPort(authorization, ['authorize']);
   }
 
-  async select(context: AiExecutionContext, after?: string) {
+  async select(context: AiExecutionContext, after?: string, scanLimit = 100, includeAnchor = false) {
     try {
+      if (!Number.isInteger(scanLimit) || scanLimit < 1 || scanLimit > 100 || (includeAnchor && !after)) unavailable();
       const initial = fingerprint(context), snapshot = structuredClone(context);
       const current = () => { if (fingerprint(context) !== initial || fingerprint(snapshot) !== initial) unavailable(); };
       if (snapshot.scope.kind !== 'workspace') return null;
@@ -27,15 +28,16 @@ export class PrismaKnowledgeSelectionAdapter implements KnowledgeSearchAuthoriza
       const grant = structuredClone(await authorize(this.authorization, snapshot, { action: 'search', scope }));
       current();
       const rows = await this.db.aiKnowledgeDocument.findMany({
-        where: { tenantId: scope.tenantId, workspaceId: scope.workspaceId, status: 'published', ...(after ? { id: { gt: id.parse(after) } } : {}) },
-        orderBy: { id: 'asc' }, take: 101,
+        where: { tenantId: scope.tenantId, workspaceId: scope.workspaceId, status: 'published',
+          ...(after ? { id: includeAnchor ? { gte: id.parse(after) } : { gt: id.parse(after) } } : {}) },
+        orderBy: { id: 'asc' }, take: scanLimit + 1,
         select: { id: true, tenantId: true, workspaceId: true, status: true },
       });
       current();
-      if (!Array.isArray(rows) || rows.length > 101 || new Set(rows.map(row => row.id)).size !== rows.length) unavailable();
+      if (!Array.isArray(rows) || rows.length > scanLimit + 1 || new Set(rows.map(row => row.id)).size !== rows.length) unavailable();
       const seen = new Set<string>();
       const documents: KnowledgeDocumentConstraint[] = [];
-      for (const row of rows.slice(0, 100)) {
+      for (const row of rows.slice(0, scanLimit)) {
         if (!id.safeParse(row.id).success || seen.has(row.id) || row.tenantId !== scope.tenantId
           || row.workspaceId !== scope.workspaceId || row.status !== 'published') unavailable();
         seen.add(row.id);
@@ -62,7 +64,7 @@ export class PrismaKnowledgeSelectionAdapter implements KnowledgeSearchAuthoriza
       const latest = await authorize(this.authorization, snapshot, { action: 'search', scope });
       current();
       if (fingerprint(latest) !== fingerprint(grant)) unavailable();
-      return { grant, documents, ...(rows.length > 100 ? { nextAfter: rows[99].id } : {}) };
+      return { grant, documents, ...(rows.length > scanLimit ? { nextAfter: rows[scanLimit - 1].id } : {}) };
     } catch { return unavailable(); }
   }
 }

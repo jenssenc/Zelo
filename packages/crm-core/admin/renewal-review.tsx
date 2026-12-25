@@ -209,9 +209,27 @@ export function RenewalLimits({ review }: { review: CrmRenewalPreparationReview 
     { key: "resources", label: en ? "Task limits" : "任务资源上限", value: en
       ? review.resources.steps + " steps · " + review.resources.calls + " calls"
       : review.resources.steps + " 步 · " + review.resources.calls + " 次调用" },
+    { key: "active", label: en ? "Active time / output limit" : "执行时长 / 输出上限",
+      value: seconds(review.resources.active_ms) + " / " + review.resources.output_bytes.toLocaleString(locale) + " B" },
     { key: "deadline", label: en ? "Time limit / queue limit" : "总时限 / 排队上限", value: seconds(review.maxWallMs) + " / " + seconds(review.maxQueueMs) },
     { key: "policy", label: en ? "Policy expiry" : "政策到期", value: new Date(review.policyExpiresAt).toLocaleString(locale) + " · v" + review.policyRevision },
   ]} />;
+}
+
+const formatLocator = (locator: CrmRenewalKnowledgeRef["locator"], en: boolean) => locator.kind === "page"
+  ? (en ? "Page " + locator.page + ", para " + locator.paragraph : "第 " + locator.page + " 页 · 第 " + locator.paragraph + " 段")
+  : (en ? "Section " + locator.sectionId + ", para " + locator.paragraph : "章节 " + locator.sectionId + " · 第 " + locator.paragraph + " 段");
+
+export function RenewalExcerpts({ items }: { items: CrmRenewalPreparationReview["knowledge"] }) {
+  const en = useLocale().locale === "en-US";
+  if (!items?.length) return null;
+  return <ListSection title={en ? "Policy excerpts" : "政策知识片段"}>
+    {items.map(item => <div key={JSON.stringify([item.workspaceId, item.documentId, item.documentVersion, item.chunkId])}>
+      <DataTableText primary={[item.workspaceId, item.documentId, item.locator && formatLocator(item.locator, en)].filter(Boolean).join(" · ")}
+        secondary={item.documentVersion + " · " + item.chunkId} />
+      {item.excerpt && <blockquote>{item.excerpt}</blockquote>}
+    </div>)}
+  </ListSection>;
 }
 
 function AssignmentConfirmation({ command, until, current, assign }: {
@@ -233,7 +251,14 @@ function AssignmentConfirmation({ command, until, current, assign }: {
     try {
       const review = CrmRenewalPreparationReviewSchema.parse(await runtime.request("/cores/crm/agent/renewals/prepare",
         { method: "post", data: command, signal, retryAuthentication: false }));
-      const expires = Math.min(until, started + Date.parse(review.policyExpiresAt) - Date.parse(review.checkedAt));
+      const expires = Math.min(until, started + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, started + Date.parse(review.policyExpiresAt) - Date.parse(review.checkedAt));
+      const selected = command.knowledge ?? [];
+      const excerpts = review.knowledge ?? [];
+      if (excerpts.length !== selected.length || selected.some((ref, index) => {
+        const item = excerpts[index];
+        return !item.excerpt || item.workspaceId !== ref.scope.workspaceId || item.documentId !== ref.documentId
+          || item.documentVersion !== ref.documentVersion || item.chunkId !== ref.chunkId;
+      })) throw Error("AI_SOURCES_CHANGED");
       if (!current() || document.hidden || signal.aborted || performance.now() >= expires || review.mode !== command.mode
         || review.roles[0] !== "coordinator" || (review.roles.length === 1) !== (command.mode === "single")) throw Error("AI_SCOPE_CHANGED");
       setChecked({ review, expires });
@@ -244,6 +269,7 @@ function AssignmentConfirmation({ command, until, current, assign }: {
   };
   return checked ? <div className="crm-uxd-stack">
     <RenewalLimits review={checked.review} />
+    <RenewalExcerpts items={checked.review.knowledge} />
     <p>{command.knowledge?.length
       ? (en
         ? `Use the selected orders, customer record and ${command.knowledge.length} published knowledge excerpts. Review the proposal before creating a follow-up.`
@@ -261,22 +287,24 @@ function AssignmentConfirmation({ command, until, current, assign }: {
 }
 
 type KnowledgeItem = CrmRenewalKnowledgeCatalog["items"][number];
+type KnowledgeCursor = { after?: string; afterChunk?: CrmRenewalKnowledgeRef };
 const knowledgeKey = (source: CrmRenewalKnowledgeRef) =>
   JSON.stringify([source.scope.workspaceId, source.documentId, source.documentVersion, source.chunkId, source.aclRevision]);
 
-function KnowledgeSelection({ selected, onChange, current }: {
-  selected: readonly CrmRenewalKnowledgeRef[];
-  onChange(next: CrmRenewalKnowledgeRef[]): void;
+function KnowledgeSelection({ current, confirmation }: {
+  confirmation(selected: CrmRenewalKnowledgeRef[], validUntil: number): ReactNode;
   current(): boolean;
 }) {
   const runtime = useAdminRuntime(), { locale } = useLocale(), en = locale === "en-US";
+  const [selected, setSelected] = useState<CrmRenewalKnowledgeRef[]>([]);
+  const [pages, setPages] = useState<KnowledgeCursor[]>([{}]);
   const [catalog, setCatalog] = useState<CrmRenewalKnowledgeCatalog>();
   const [deadline, setDeadline] = useState(Infinity);
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   const flight = useRef<AbortController | undefined>(undefined);
   const clear = () => {
     flight.current?.abort(); flight.current = undefined;
-    setCatalog(undefined); setDeadline(Infinity); setBusy(false);
+    setCatalog(undefined); setSelected([]); setPages([{}]); setDeadline(Infinity); setBusy(false);
   };
   useOriginalTaskReadExpiry(deadline, clear);
   useLayoutEffect(() => {
@@ -284,71 +312,85 @@ function KnowledgeSelection({ selected, onChange, current }: {
     document.addEventListener("visibilitychange", hide);
     return () => { document.removeEventListener("visibilitychange", hide); flight.current?.abort(); };
   }, []);
-  const load = async (workspaceId?: string) => {
+  const load = async (workspaceId?: string, history: KnowledgeCursor[] = [{}]) => {
     if (!current() || document.hidden) throw Error("AI_SCOPE_CHANGED");
     flight.current?.abort();
     const controller = new AbortController(), started = performance.now();
+    const switched = workspaceId !== catalog?.selectedWorkspaceId;
+    if (switched) setCatalog(undefined);
     flight.current = controller; setBusy(true); setFailed(false);
     const signal = AbortSignal.any([controller.signal, runtime.currentSessionSignal()]);
     try {
       const data = CrmRenewalKnowledgeCatalogSchema.parse(await runtime.request("/cores/crm/agent/renewals/knowledge-sources", {
-        method: "post", data: workspaceId ? { workspaceId } : {}, signal
+        method: "post", data: workspaceId ? { workspaceId, ...history[history.length - 1] } : {}, signal
       }));
       const until = started + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS;
       if (signal.aborted || !current() || document.hidden || performance.now() >= until) throw Error("AI_SCOPE_CHANGED");
-      setCatalog(data); setDeadline(until);
+      if (data.unavailable || (workspaceId && data.selectedWorkspaceId !== workspaceId)
+        || selected.some(ref => !data.workspaces.some(space => space.id === ref.scope.workspaceId))) setSelected([]);
+      setCatalog(data); setPages(data.unavailable ? [{}] : history);
+      // 翻页不能延长其他页摘录的有效期。
+      setDeadline(selected.length ? Math.min(deadline, until) : until);
     } catch (error) {
-      if (!signal.aborted) setFailed(true);
+      if (flight.current === controller) { clear(); setFailed(true); }
       throw error;
     } finally {
       if (flight.current === controller) { flight.current = undefined; setBusy(false); }
     }
   };
   const selectedKeys = new Set(selected.map(knowledgeKey));
-  const formatLocator = (source: CrmRenewalKnowledgeRef) => source.locator.kind === "page"
-    ? (en ? `Page ${source.locator.page}, para ${source.locator.paragraph}` : `第 ${source.locator.page} 页 · 第 ${source.locator.paragraph} 段`)
-    : (en ? `Section ${source.locator.sectionId}, para ${source.locator.paragraph}` : `章节 ${source.locator.sectionId} · 第 ${source.locator.paragraph} 段`);
   const activeCatalog = catalog && deadline > performance.now() && current() ? catalog : undefined;
+  const workspace = activeCatalog?.selectedWorkspaceId ?? undefined;
+  const next = activeCatalog?.nextAfter ? { after: activeCatalog.nextAfter, afterChunk: activeCatalog.nextChunk } : undefined;
   return <div className="crm-uxd-stack">
     <ListFilterBar>
       <ActionButton variant="secondary" disabled={busy}
         label={activeCatalog ? (en ? "Refresh policy excerpts" : "刷新政策知识片段") : (en ? "Select policy excerpts (optional)" : "选择政策知识片段（可选）")}
-        onAction={() => load(activeCatalog?.selectedWorkspaceId ?? undefined)} />
+        onAction={() => load(workspace, pages)} />
       {selected.length > 0 && <>
         <span>{en ? `Selected ${selected.length} / 6` : `已选 ${selected.length} / 6 份`}</span>
-        <Button disabled={busy} onClick={() => onChange([])}>{en ? "Clear selection" : "清空知识选择"}</Button>
+        <Button disabled={busy} onClick={() => setSelected([])}>{en ? "Clear selection" : "清空知识选择"}</Button>
       </>}
     </ListFilterBar>
     {failed && <Alert type="warning" title={en ? "Could not load authorized policy excerpts." : "暂时无法读取当前有权引用的政策知识片段。"} />}
-    {activeCatalog && (activeCatalog.unavailable ? <Alert type="info"
-      title={en ? "Workspace knowledge reader is not enabled on this host." : "当前宿主尚未接入经营空间知识读取，可继续按订单办理。"} />
-      : <div className="crm-uxd-stack">
+    {activeCatalog && <div className="crm-uxd-stack">
         {activeCatalog.workspaces.length > 0 && <ListFilterBar>
           <Select<string> aria-label={en ? "Knowledge workspace" : "知识所属经营空间"}
-            value={activeCatalog.selectedWorkspaceId ?? undefined}
+            value={workspace} disabled={busy}
             options={activeCatalog.workspaces.map(item => ({ value: item.id, label: item.name }))}
             onChange={workspaceId => { void load(workspaceId).catch(() => {}); }} />
         </ListFilterBar>}
-        {!activeCatalog.items.length ? <Alert type="info"
-          title={en ? "No authorized published policy excerpts in this workspace." : "当前空间没有您有权引用的已发布政策知识片段。"} />
+        {activeCatalog.unavailable ? <Alert type="warning"
+          title={en ? "Access or source changed. Refresh or choose a workspace." : "知识读取暂不可用，请刷新或重新选择经营空间。"} />
+          : !activeCatalog.items.length ? <Alert type="info"
+          title={en ? "No selectable excerpts on this page." : "本页暂无可选的政策片段。"} />
           : <Table<KnowledgeItem> rowKey={row => knowledgeKey(row.source)} dataSource={[...activeCatalog.items]}
             pagination={false} scroll={{ x: "max-content" }}
             rowSelection={{
               selectedRowKeys: [...selectedKeys],
-              getCheckboxProps: row => ({ disabled: !selectedKeys.has(knowledgeKey(row.source)) && selected.length >= 6 }),
+              getCheckboxProps: row => ({ disabled: busy || !selectedKeys.has(knowledgeKey(row.source)) && selected.length >= 6 }),
               onChange: (_, rows) => {
-                const currentWorkspace = activeCatalog.selectedWorkspaceId;
-                const otherWorkspaces = selected.filter(item => item.scope.workspaceId !== currentWorkspace);
-                const next = [...otherWorkspaces, ...rows.map(row => row.source)].slice(0, 6);
-                onChange(next);
+                if (busy || !current() || performance.now() >= deadline) return;
+                const pageKeys = new Set(activeCatalog.items.map(item => knowledgeKey(item.source)));
+                const retained = selected.filter(item => !pageKeys.has(knowledgeKey(item)));
+                const additions = rows.filter(item => pageKeys.has(knowledgeKey(item.source))).map(item => item.source);
+                setSelected([...retained, ...additions].slice(0, 6));
               }
             }}
             columns={[
               { title: en ? "Document" : "文档标题", render: (_, row) => <DataTableText primary={row.title} secondary={row.source.documentId + " · " + row.source.documentVersion} /> },
-              { title: en ? "Excerpt" : "片段位置", render: (_, row) => <DataTableText primary={formatLocator(row.source)} secondary={row.source.chunkId} /> },
+              { title: en ? "Excerpt" : "片段位置", render: (_, row) => <DataTableText primary={formatLocator(row.source.locator, en)} secondary={row.source.chunkId} /> },
             ]} />}
-        {activeCatalog.truncated && <p>{en ? "Showing the first bounded page of authorized excerpts." : "仅展示首批有界片段，请按需筛选。"}</p>}
-      </div>)}
+        {activeCatalog.partial && <Alert type="warning" title={en ? "Some documents could not be verified." : "部分文档暂时无法核实。"} />}
+        {(pages.length > 1 || next) && <ListFilterBar>
+          <ActionButton variant="secondary" disabled={busy || pages.length === 1} label={en ? "Previous" : "上一页"}
+            onAction={() => load(workspace, pages.slice(0, -1))} />
+          <span>{en ? "Page " + pages.length : "第 " + pages.length + " 页"}</span>
+          {next && <ActionButton variant="secondary" disabled={busy} label={en ? "Next" : "下一页"}
+            onAction={() => load(workspace, [...pages, next])} />}
+        </ListFilterBar>}
+      </div>}
+    {!busy && (!selected.length || activeCatalog) && confirmation(selected, selected.length ? deadline : Infinity)}
   </div>;
 }
 
@@ -361,7 +403,6 @@ function useRenewalAssignment({ assignment, configuration, isCurrent }: AgentPre
   const [journal, setJournal] = useState(read);
   const [receipt, setReceipt] = useState<AssignmentReceipt>();
   const [mode, setMode] = useState<"single" | "multi">("single");
-  const [knowledge, setKnowledge] = useState<CrmRenewalKnowledgeRef[]>([]);
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   const live = useRef<AbortController | undefined>(undefined);
   useLayoutEffect(() => {
@@ -369,7 +410,7 @@ function useRenewalAssignment({ assignment, configuration, isCurrent }: AgentPre
     const refresh = () => {
       live.current?.abort();
       live.current = document.hidden ? undefined : new AbortController();
-      setJournal(read()); setReceipt(undefined); setKnowledge([]); setBusy(false); setFailed(false);
+      setJournal(read()); setReceipt(undefined); setBusy(false); setFailed(false);
     };
     const changed = (event: StorageEvent) => { if (!event.key || event.key === key) refresh(); };
     refresh();
@@ -407,9 +448,7 @@ function useRenewalAssignment({ assignment, configuration, isCurrent }: AgentPre
   const controls = (customer: Customer, selection: CrmRenewalSelection, until: number) => {
     if (busy || receipt || journal.blocked || pending) return null;
     const goal = assignment.goal.trim();
-    const draft: CrmRenewalPreparation = { customerId: customer.id, expectedRevision: customer.revision, selection, configuration, goal, mode,
-      ...(knowledge.length ? { knowledge } : {}) };
-    const assign = (reviewedHash: string, expires: number) => run(async signal => navigator.locks.request(key, { ifAvailable: true }, async lock => {
+    const assign = (draft: CrmRenewalPreparation, reviewedHash: string, expires: number) => run(async signal => navigator.locks.request(key, { ifAvailable: true }, async lock => {
       const prior = read();
       if (!lock || prior.pending || prior.blocked || !isCurrent() || signal.aborted || document.hidden || performance.now() >= expires)
         throw Error("AI_SCOPE_CHANGED");
@@ -435,9 +474,14 @@ function useRenewalAssignment({ assignment, configuration, isCurrent }: AgentPre
       ]} />
       {!goal && <span>{text("请先填写任务目标", "Enter a goal first")}</span>}
     </ListFilterBar>
-      <KnowledgeSelection selected={knowledge} onChange={setKnowledge} current={isCurrent} />
-      {goal && navigator.locks && <AssignmentConfirmation key={JSON.stringify(draft)} command={draft}
-        current={isCurrent} until={until} assign={assign} />}
+      <KnowledgeSelection key={JSON.stringify([customer.id, customer.revision, selection])} current={isCurrent}
+        confirmation={(knowledge, validUntil) => {
+          if (!goal || !navigator.locks) return null;
+          const draft: CrmRenewalPreparation = { customerId: customer.id, expectedRevision: customer.revision, selection, configuration, goal, mode,
+            ...(knowledge.length ? { knowledge } : {}) };
+          return <AssignmentConfirmation key={JSON.stringify(draft)} command={draft} current={isCurrent} until={Math.min(until, validUntil)}
+            assign={(reviewedHash, expires) => assign(draft, reviewedHash, expires)} />;
+        }} />
     </div>;
   };
   return { controls, status: <>

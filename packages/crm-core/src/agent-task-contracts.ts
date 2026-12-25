@@ -65,12 +65,15 @@ export type CrmRenewalKnowledgeRef = z.infer<typeof CrmRenewalKnowledgeRefSchema
 export const CrmRenewalKnowledgeQuerySchema = z.object({
   workspaceId: knowledgeId.optional(),
   after: knowledgeId.optional(),
+  afterChunk: CrmRenewalKnowledgeRefSchema.optional(),
 }).strict();
 export const CrmRenewalKnowledgeCatalogSchema = z.object({
   workspaces: z.array(z.object({ id: knowledgeId, name: z.string().min(1).max(256) }).strict()).max(50),
   selectedWorkspaceId: knowledgeId.nullable(),
   items: z.array(z.object({ title: z.string().min(1).max(256), source: CrmRenewalKnowledgeRefSchema }).strict()).max(60),
   nextAfter: knowledgeId.nullable(),
+  nextChunk: CrmRenewalKnowledgeRefSchema.optional(),
+  partial: z.boolean().optional(),
   truncated: z.boolean(),
   unavailable: z.boolean(),
 }).strict();
@@ -107,8 +110,12 @@ const modelLimit = z.discriminatedUnion("unit", [
   z.object({ unit: z.literal("money"), amount: z.string().regex(/^(0|[1-9][0-9]{0,17})\.[0-9]{6}$/),
     currency: z.string().regex(/^[A-Z]{3}$/), scale: z.literal(6) }).strict(),
 ]);
+const knowledgeReferences = z.array(z.object({ documentId: z.string().min(1).max(191), documentVersion: z.string().min(1).max(191),
+  chunkId: z.string().min(1).max(191), workspaceId: knowledgeId.optional(), locator: knowledgeLocator.optional(),
+  excerpt: z.string().min(1).max(2000).optional() }).strict()).max(6);
 export const CrmRenewalPreparationReviewSchema = z.object({
   reviewedHash: payloadHash, mode: CrmRenewalPreparationSchema.shape.mode,
+  knowledge: knowledgeReferences.optional(),
   organizationModel: renewalRoute.omit({ routeRef: true }).optional(),
   roles: z.array(z.enum(AI_COLLABORATION_ROLES)).min(1).max(4),
   policyRevision: CrmRevisionSchema, policyExpiresAt: timestamp, checkedAt: timestamp,
@@ -120,8 +127,7 @@ export type CrmRenewalPreparationReview = z.infer<typeof CrmRenewalPreparationRe
 export const CrmRenewalBasisSchema = z.object({ taskId: CrmIdSchema, customerName: CrmCustomerNameSchema,
   operationId: CrmIdSchema,
   goal: CrmRenewalPreparationSchema.shape.goal, selection: CrmRenewalSelectionSchema, orders: CrmRenewalReviewSchema,
-  knowledge: z.array(z.object({ documentId: z.string().min(1).max(191), documentVersion: z.string().min(1).max(191),
-    chunkId: z.string().min(1).max(191) }).strict()).max(6).optional(),
+  knowledge: knowledgeReferences.optional(),
   limits: CrmRenewalPreparationReviewSchema, visibleUntil: timestamp, needsReauthorization: z.boolean().optional() }).strict();
 export const CrmRenewalStopReceiptSchema = z.object({ taskId: CrmIdSchema, revision: CrmRevisionSchema,
   cancellationRequested: z.literal(true) }).strict();
@@ -151,8 +157,6 @@ export const CrmRenewalProgressSchema = z.discriminatedUnion("action", [
 export type CrmRenewalProgress = z.infer<typeof CrmRenewalProgressSchema>;
 export const CrmRenewalProgressReceiptSchema = z.object({ taskId: CrmIdSchema,
   state: z.enum(["read_original", "awaiting_approval", "reauthorized"]) }).strict();
-const knowledgeReferences = z.array(z.object({ documentId: z.string().min(1).max(191), documentVersion: z.string().min(1).max(191),
-  chunkId: z.string().min(1).max(191) }).strict()).max(6);
 const actualModel = z.custom<AiGatewayModelObservationDraft>(isAiGatewayModelObservation).optional();
 const renewalAnalyses = z.array(z.object({ role: z.enum(["customer_analysis", "rental_analysis", "policy_knowledge"]),
   actualModel,

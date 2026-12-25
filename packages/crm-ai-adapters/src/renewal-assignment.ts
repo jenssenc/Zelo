@@ -20,7 +20,7 @@ import { CrmError, CRM_RENEWAL_SCENE as scene, CrmRenewalAssignmentSchema, CrmRe
   CrmRenewalPreparationReviewSchema,
   type CrmRenewalPreparation, type CrmRenewalPreparationReview, type CrmRenewalAssignment } from '@rental-os/crm-core/contracts';
 import { CrmRenewalSourceManifestSchema, type createCrmRenewalInputParticipant } from './renewal-inputs';
-import { createCrmRenewalSources } from './renewal-sources';
+import { createCrmRenewalSources, projectRenewalExcerpts } from './renewal-sources';
 import { renewalOperationId } from './renewal-task';
 
 type Tx = Prisma.TransactionClient;
@@ -124,11 +124,11 @@ export function createRenewalAssignments(input: {
 
   async function prepare(authority: Authority, raw: CrmRenewalPreparation): Promise<CrmRenewalPreparationReview> {
     const command = CrmRenewalPreparationSchema.parse(raw);
-    const { policy, limits, inputHash, payload } = await db.$transaction(tx => currentOn(tx, authority, command),
+    const { policy, limits, inputHash, payload, original } = await db.$transaction(tx => currentOn(tx, authority, command),
       { isolationLevel: 'ReadCommitted', maxWait: 2500, timeout: 5000 });
     const now = clock();
     if (policy.expiresAt <= now) throw denied();
-    return projectLimits(payload, limits, policy.revision, inputHash, now);
+    return { ...projectLimits(payload, limits, policy.revision, inputHash, now), knowledge: projectRenewalExcerpts(original.documents) };
   }
 
   /** 历史正文走单独的当前权限和原来源复核。任何来源变化均不影响独立的元数据和原收据读取。 */
@@ -167,8 +167,7 @@ export function createRenewalAssignments(input: {
       const now = clock(), visibleUntil = task.actionPolicies[0].expiresAt;
       if (visibleUntil <= now) throw denied();
       const basis = CrmRenewalBasisSchema.parse({ taskId, goal: command.goal, selection: command.selection, orders,
-        ...(original.documents.selection.length ? { knowledge: original.documents.selection.map(({ documentId, documentVersion, chunkId }) =>
-          ({ documentId, documentVersion, chunkId })) } : {}),
+        ...(original.documents.selection.length ? { knowledge: projectRenewalExcerpts(original.documents) } : {}),
         operationId: renewalOperationId({ tenantId, ownerId, collaborationId: taskId, customerId: command.customerId }),
         customerName: original.objects.target.fields.name, limits: projectLimits(payload, limits, policyRevision, inputHash, now),
         visibleUntil: visibleUntil.toISOString() });

@@ -7,7 +7,7 @@ import { Form, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequ
   useOriginalTaskReadExpiry } from "@rental-os/platform-admin/core";
 import { ActionButton, Alert, ConfirmAction, Input, ListSection, QueryState, RecordDisclosure, RecordFacts } from "@rental-os/platform-admin/ui";
 import { taskTimeFromZone, useCrmTaskSchedule } from "./task-schedule-time";
-import { renewalRoleNames } from "./renewal-review";
+import { RenewalExcerpts, renewalRoleNames } from "./renewal-review";
 
 type Result = ReturnType<typeof CrmRenewalResultSchema.parse>;
 type Action<T> = T extends CrmRenewalProgress ? Omit<T, "expectedRevision" | "taskRevision"> : never;
@@ -115,7 +115,7 @@ export function RenewalEvidence({ orders, selection, knowledge }: {
       { key: "revision", label: text("订单修订", "Order updated"), value: at(row.revision) },
       { key: "mapping", label: text("关联版本", "Mapping version"), value: row.mappingRevision },
     ]} />)}
-    {knowledge.map(item => <p key={JSON.stringify(item)}>{item.documentId} · {item.documentVersion} · {item.chunkId}</p>)}
+    <RenewalExcerpts items={knowledge} />
   </>;
 }
 

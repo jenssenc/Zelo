@@ -88,7 +88,7 @@ export class PrismaKnowledgeReadAdapter implements KnowledgeContentPort, Knowled
 
   /** Bounded references for a human preview. The caller must still use chunk()
    * for each body read, so a reference list never grants body access. */
-  async listSources(context: AiExecutionContext, document: AiKnowledgeDocumentDraft, limit: number) {
+  async listSources(context: AiExecutionContext, document: AiKnowledgeDocumentDraft, limit: number, afterChunkId?: string) {
     try {
       if (!Number.isInteger(limit) || limit < 1 || limit > 20) return unavailable();
       if (!sameScope(context.scope, document.scope)) return unavailable();
@@ -99,10 +99,12 @@ export class PrismaKnowledgeReadAdapter implements KnowledgeContentPort, Knowled
       const after = await this.head(document.scope, document.documentId);
       const current = await authorize(this.authorization, context, { action: 'read_body', scope: context.scope, document: after.document });
       if (fingerprint(record) !== fingerprint(after) || fingerprint(grant) !== fingerprint(current)) return unavailable();
-      const refs = chunks.slice(0, limit).map(chunk => ({ kind: 'document' as const, documentId: chunk.documentId,
+      const start = afterChunkId === undefined ? 0 : chunks.findIndex(chunk => chunk.chunkId === afterChunkId) + 1;
+      if (afterChunkId !== undefined && !start) return unavailable();
+      const refs = chunks.slice(start, start + limit).map(chunk => ({ kind: 'document' as const, documentId: chunk.documentId,
         documentVersion: chunk.documentVersion, chunkId: chunk.chunkId, scope: chunk.scope,
         aclRevision: chunk.aclRevision, locator: chunk.locator }));
-      return { refs, truncated: chunks.length > limit };
+      return { refs, truncated: chunks.length > start + limit };
     } catch { return unavailable(); }
   }
 

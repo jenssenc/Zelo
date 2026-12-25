@@ -17,7 +17,7 @@ import { aiPersistenceScopeColumns, aiStepActionId } from '@rental-os/ai-native-
 import { projectCrmRenewalReview } from '@rental-os/crm-core/collaboration';
 import { CrmRevisionSchema, CrmRenewalQuerySchema, CRM_FOLLOWUP_PRESET, CRM_RENEWAL_SCENE, type CrmRenewalResultSchema } from '@rental-os/crm-core/contracts';
 import { prepareCrmRenewalAiAction, CrmRenewalAiActionSchema, CRM_RENEWAL_AI_TOOL, type CrmRenewalAiAction } from './renewal-task';
-import { createCrmRenewalSources } from './renewal-sources';
+import { createCrmRenewalSources, projectRenewalExcerpts } from './renewal-sources';
 
 type Tx = Prisma.TransactionClient;
 type Principal = { tenantId: string; subjectId: string; audience: 'operator' };
@@ -227,7 +227,7 @@ export function createCrmRenewalInputParticipant(input: {
     return { ...prepared, review: { customerName: objects.target.fields.name, recommendation, analyses, actualModel,
       visibleUntil: new Date(readUntil).toISOString(),
       orders: projectCrmRenewalReview(objects, customerId, { expectedRevision }), selection: orderSelection,
-      knowledge: documents.selection.map(({ documentId, documentVersion, chunkId }) => ({ documentId, documentVersion, chunkId })) } };
+      knowledge: projectRenewalExcerpts(documents) } };
   }
   /** 人工审批沿原负责人已冻结动作追到计量成果，不能据此派发新节点。 */
   async function assertReviewInputOn(tx: Tx, scopeId: string, taskId: string, source: { inputHash: string; inputRevision: number }) {
