@@ -24,6 +24,9 @@ import { forecastAuditProjection } from "./optimization/forecast-ports";
 import { PostgresForecastOriginalRepository } from "./optimization/forecast-source-postgres";
 import { PostgresCarrierPolicyRepository } from "./optimization/policy-postgres";
 import { policyAuditProjection } from "./optimization/policy-ports";
+import { decodeOptimizationOperationReceipt } from "./optimization/receipts";
+import { decodeIndependentCarrierPolicyReceipt, decodeIndependentCarrierPolicyInterventionReceipt, type CarrierPolicyReceiptRow, type CarrierPolicyInterventionReceiptRow } from "./optimization/policy-operations";
+import { PostgresSupervisionTermsRepository } from "./reporting/supervision-submissions/postgres";
 import { PostgresContainerUsageRepository } from "./handovers/container-usage/postgres";
 import { PostgresDeliveredUnpackingRepository } from "./handovers/delivered-unpacking/postgres";
 import { decodeMultimodalOperationIndex, findMultimodalOperationIndex, saveMultimodalOperationIndex } from "./operation-index";
@@ -158,6 +161,7 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
   readonly invoiceRequestSplits: PostgresInvoiceRequestSplitRepository;
   readonly invoiceRedTasks: PostgresInvoiceRedTaskRepository;
   readonly reporting: PostgresReportingRepository;
+  readonly supervisionTerms: PostgresSupervisionTermsRepository;
   readonly directory: PostgresDirectoryRepository;
   readonly billing: PostgresBillingRepository;
   readonly transportResources: PostgresTransportResourcesRepository;
@@ -240,6 +244,7 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
     this.invoiceRequestSplits = new PostgresInvoiceRequestSplitRepository(tx, tenantId, writable, audit);
     this.invoiceRedTasks = new PostgresInvoiceRedTaskRepository(tx, tenantId, writable);
     this.reporting = new PostgresReportingRepository(tx, tenantId, writable);
+    this.supervisionTerms = new PostgresSupervisionTermsRepository(tx, tenantId, writable);
     this.directory = new PostgresDirectoryRepository(tx, tenantId, writable);
     this.billing = new PostgresBillingRepository(tx, tenantId, writable);
     this.transportResources = new PostgresTransportResourcesRepository(tx, tenantId, writable, { enterprise: id => this.find(id), audit });
@@ -358,7 +363,7 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
   }
   async receipt(operationId: string) {
     const receipt = await this.operationReceipt(operationId);
-    if (receipt && ("etaId" in receipt || isInvoiceRequestSplitOperationReceipt(receipt) || isCarrierConnectionScopeOperationReceipt(receipt) || "value" in receipt || isKnowledgeBindingOperationReceipt(receipt) || isRefundApplicationOperationReceipt(receipt) || isPrepaidOperationReceipt(receipt) || "bindingId" in receipt || "verificationReference" in receipt || isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
+    if (receipt && ("etaId" in receipt || "runId" in receipt || "policyId" in receipt || "interventionId" in receipt || "forecastId" in receipt || "routeSearchId" in receipt || "routePlanId" in receipt || "routePreferenceId" in receipt || isInvoiceRequestSplitOperationReceipt(receipt) || isCarrierConnectionScopeOperationReceipt(receipt) || "value" in receipt || isKnowledgeBindingOperationReceipt(receipt) || isRefundApplicationOperationReceipt(receipt) || isPrepaidOperationReceipt(receipt) || "bindingId" in receipt || "verificationReference" in receipt || isOperationsCaseReceipt(receipt) || "profile" in receipt || "record" in receipt || "safety" in receipt || "communications" in receipt || "records" in receipt)) throw new MultimodalError("operation_conflict", "操作号已用于其他业务，请核对原结果");
     return receipt;
   }
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
@@ -527,7 +532,58 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
     const additionalReceipt = decodeIndependentAdditionalChargeReceipt(this.tenantId, operationId, rows[0]);
     const planEtaReceipt = decodeIndependentPlanEtaReceipt(this.tenantId, operationId, rows[0]);
     const negotiationReceipt = decodeQuoteNegotiationReceipt(this.tenantId, operationId, rows[0]);
-    if ([planEtaReceipt, negotiationReceipt, refundApprovalReceipt, revenueStageReceipt, procurementReceivableReceipt, additionalReceipt, refundFollowupReceipt, directCostBasisReceipt, applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt, statementDisputeReceipt, exceptionReceipt, claimAccountingReceipt, transportEventDraftReceipt, carrierScopeReceipt, invoiceSplitReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    let optimizationReceipt: ReturnType<typeof decodeOptimizationOperationReceipt> | undefined;
+    if (index.storageKind === "optimization") {
+      const optRows = await this.tx.$queryRaw<Array<{
+        optTenantId: string; optOperationId: string; optEnterpriseId: string; optSchemaVersion: number | bigint; optResult: unknown;
+      }>>(sql`SELECT tenant_id AS "optTenantId",operation_id AS "optOperationId",enterprise_id AS "optEnterpriseId",
+        schema_version AS "optSchemaVersion",result_json AS "optResult"
+        FROM "multimodal_optimization_receipts" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
+      if (optRows.length !== 1) throw new MultimodalError("state_conflict", "原优化收据与全域操作索引不一致");
+      const opt = optRows[0];
+      if (opt.optTenantId !== this.tenantId || opt.optOperationId !== operationId
+        || opt.optEnterpriseId !== index.enterpriseId || Number(opt.optSchemaVersion) !== 1 || !index.result)
+        throw new MultimodalError("state_conflict", "原优化收据与全域操作索引不一致");
+      optimizationReceipt = decodeOptimizationOperationReceipt(this.tenantId, operationId, { actorId: index.actorId, fingerprint: index.fingerprint,
+        enterpriseId: index.enterpriseId, result: index.result, optimizationResult: opt.optResult });
+    }
+    let policyReceipt: ReturnType<typeof decodeIndependentCarrierPolicyReceipt> | undefined;
+    if (index.storageKind === "carrier_policy") {
+      const policyRows = await this.tx.$queryRaw<Array<Pick<CarrierPolicyReceiptRow,
+        "policyResultTenantId" | "policyResultOperationId" | "policyResultEnterpriseId" | "policyResultId" | "policyResultRevision" | "policyResultSchemaVersion" | "policyResult">>>(sql`
+        SELECT tenant_id AS "policyResultTenantId",operation_id AS "policyResultOperationId",enterprise_id AS "policyResultEnterpriseId",
+          policy_id AS "policyResultId",revision AS "policyResultRevision",schema_version AS "policyResultSchemaVersion",result AS "policyResult"
+        FROM "multimodal_carrier_policy_results" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
+      if (policyRows.length > 1) throw new MultimodalError("state_conflict", "原政策收据与全域操作号或独立结果不一致");
+      const empty = { policyResultTenantId: null, policyResultOperationId: null, policyResultEnterpriseId: null,
+        policyResultId: null, policyResultRevision: null, policyResultSchemaVersion: null, policyResult: null };
+      policyReceipt = decodeIndependentCarrierPolicyReceipt(this.tenantId, operationId, { ...rows[0], ...(policyRows[0] ?? empty) });
+    }
+    let policyInterventionReceipt: ReturnType<typeof decodeIndependentCarrierPolicyInterventionReceipt> | undefined;
+    if (index.storageKind === "carrier_policy_intervention") {
+      const interventionRows = await this.tx.$queryRaw<Array<Pick<CarrierPolicyInterventionReceiptRow,
+        "interventionResultTenantId" | "interventionResultOperationId" | "interventionResultEnterpriseId" | "interventionResultId" | "interventionResultRevision" | "interventionResultSchemaVersion" | "interventionResult">>>(sql`
+        SELECT tenant_id AS "interventionResultTenantId",operation_id AS "interventionResultOperationId",enterprise_id AS "interventionResultEnterpriseId",
+          intervention_id AS "interventionResultId",revision AS "interventionResultRevision",schema_version AS "interventionResultSchemaVersion",result AS "interventionResult"
+        FROM "multimodal_carrier_policy_intervention_results" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
+      if (interventionRows.length > 1) throw new MultimodalError("state_conflict", "原政策收据与全域操作号或独立结果不一致");
+      const empty = { interventionResultTenantId: null, interventionResultOperationId: null, interventionResultEnterpriseId: null,
+        interventionResultId: null, interventionResultRevision: null, interventionResultSchemaVersion: null, interventionResult: null };
+      policyInterventionReceipt = decodeIndependentCarrierPolicyInterventionReceipt(this.tenantId, operationId, { ...rows[0], ...(interventionRows[0] ?? empty) });
+    }
+    if ([optimizationReceipt, policyReceipt, policyInterventionReceipt, planEtaReceipt, negotiationReceipt, refundApprovalReceipt, revenueStageReceipt, procurementReceivableReceipt, additionalReceipt, refundFollowupReceipt, directCostBasisReceipt, applicationReceipt, prepaidReceipt, smsReceipt, knowledgeReceipt, statementDisputeReceipt, exceptionReceipt, claimAccountingReceipt, transportEventDraftReceipt, carrierScopeReceipt, invoiceSplitReceipt].filter(Boolean).length > 1) throw new Error("原操作包含多个独立领域收据");
+    if (optimizationReceipt) {
+      if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原优化操作包含其他领域结果");
+      return optimizationReceipt;
+    }
+    if (policyReceipt) {
+      if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原企业政策操作包含其他领域结果");
+      return policyReceipt;
+    }
+    if (policyInterventionReceipt) {
+      if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原政策人工接管操作包含其他领域结果");
+      return policyInterventionReceipt;
+    }
     if (additionalReceipt) {
       if (domainResults.some(value => value !== null)) throw new MultimodalError("state_conflict", "原附加费核准操作包含其他领域结果");
       return additionalReceipt;

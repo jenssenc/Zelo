@@ -3,11 +3,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard,
-  useAgentPreparationReturn, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+  useAgentPreparationReturn, useOriginalTaskRoute, useCoreForm, useCorePageHost, useCoreRequest, useCoreSession, useLocale, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableStatus, DataTableText, FormSection, ListFilterBar, ListSection, Table } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { CRM_CORE_ID, CRM_RENEWAL_PRESET, CrmIdSchema, CrmCustomerSchema, CreateCrmCustomerTaskSchema, ChangeCrmCustomerTaskSchema,
+  CrmRenewalBasisSchema, CrmRenewalTaskRecordSchema, CrmRenewalManualSchema,
   CreateCrmManualCustomerTaskSchema, CrmRenewalReferenceSchema, type CrmRenewalCheck,
   CrmCustomerTaskPageSchema, CrmCustomerTaskHistorySchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskReceiptLookupSchema,
   CrmLeadSchema, CrmLeadTaskPageSchema, CrmLeadTaskHistorySchema, CrmLeadTaskReceiptSchema, CrmLeadTaskReceiptLookupSchema,
@@ -22,7 +23,8 @@ type Values = { title: string; dueAt: string; remindAt: string; reason: string }
 type Task = CrmCustomerTask | CrmLeadTask;
 type Version = CrmCustomerTaskVersion | CrmLeadTaskVersion;
 type Receipt = CrmCustomerTaskReceipt | CrmLeadTaskReceipt;
-type Draft = { action: "create"; renewal?: CrmRenewalCheck } | { action: "reschedule" | "complete" | "cancel"; task: Task };
+type Takeover = { taskId: string; operationId: string; reviewedHash: string; expectedRevision: number; expectedControlRevision: number };
+type Draft = { action: "create"; renewal?: CrmRenewalCheck; takeover?: Takeover } | { action: "reschedule" | "complete" | "cancel"; task: Task };
 type State = "all" | Task["state"];
 const permissions = [{ resource: "customer", action: "read" }, { resource: "task", action: "read" }];
 const storage = () => { try { return window.localStorage; } catch { return undefined; } };
@@ -58,6 +60,8 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   const isLead = objectType === "lead";
   const cores = useCoreSession();
   const origin = useAgentPreparationReturn();
+  const taskRoute = useOriginalTaskRoute("renewals");
+  const takeoverTaskId = !isLead ? CrmIdSchema.safeParse(taskRoute.takeoverTaskId).data : undefined;
   const handoff = !isLead && origin?.presetId === CRM_RENEWAL_PRESET.presetId ? origin : undefined;
   const original = CrmRenewalReferenceSchema.safeParse(handoff?.reference).data;
   const renewalOperation = useRef<{ operationId: string; check: CrmRenewalCheck } | undefined>(undefined);
@@ -126,7 +130,9 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   const save = (values: Values) => withLock(async () => {
     const original = readJournal();
     if (original.blocked || original.pending || !draft || !parent.isSuccess || parent.data.archived) throw Error("CRM task cannot be dispatched");
-    const reference = { operationId: crypto.randomUUID() };
+    const takeover = draft.action === "create" ? draft.takeover : undefined;
+    if (takeover && (takeover.taskId !== takeoverTaskId || document.hidden)) throw Error("CRM task scope changed");
+    const reference = { operationId: takeover?.operationId ?? crypto.randomUUID() };
     const scheduling = draft.action === "create" || draft.action === "reschedule";
     if (scheduling && !parent.data.active) throw Error("CRM parent does not accept new follow-up");
     if (scheduling && !draftZone) throw Error("CRM task schedule is unavailable");
@@ -139,10 +145,13 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
     if (draft.action === "create" && draft.renewal?.configuration && !handoff) throw Error("Renewal skill changed");
     const createSchema = isLead ? CreateCrmCustomerTaskSchema : CreateCrmManualCustomerTaskSchema;
     const command = draft.action === "create" ? createSchema.parse({ operationId: reference.operationId, title: values.title, dueAt, ...reminder,
-      ...(draft.renewal ? { renewal: draft.renewal } : {}) })
+      ...(draft.renewal && !takeover ? { renewal: draft.renewal } : {}) })
       : ChangeCrmCustomerTaskSchema.parse({ operationId: reference.operationId, expectedRevision: draft.task.revision,
         action: draft.action, reason: values.reason, ...(scheduling ? { title: values.title, dueAt, ...reminder } : {}) });
-    const path = draft.action === "create" ? base : `${base}/records/${encodeURIComponent(draft.task.id)}/${draft.action === "reschedule" ? "change" : "resolve"}`;
+    const path = takeover ? "/agent/renewals/" + encodeURIComponent(takeover.taskId) + "/manual"
+      : draft.action === "create" ? base : `${base}/records/${encodeURIComponent(draft.task.id)}/${draft.action === "reschedule" ? "change" : "resolve"}`;
+    const data = takeover ? CrmRenewalManualSchema.parse({ command, customerId: parentId, reviewedHash: takeover.reviewedHash,
+      expectedRevision: takeover.expectedRevision, expectedControlRevision: takeover.expectedControlRevision }) : command;
     const expectedAction = draft.action === "create" ? "created" : draft.action === "reschedule" ? "rescheduled" : draft.action === "complete" ? "completed" : "cancelled";
     retainSettingsReference(storage(), journalKey, reference);
     const saved = readJournal(); setJournal(saved); setConfirmed(undefined);
@@ -151,7 +160,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
       ? { operationId: reference.operationId, check: draft.renewal } : undefined;
     let result: Receipt;
     try {
-      result = receiptSchema.parse(await request(path, { method: "post", data: command, retryAuthentication: false }));
+      result = receiptSchema.parse(await request(path, { method: "post", data, retryAuthentication: false }));
       if (result.action !== expectedAction || draft.action !== "create" && result.taskId !== draft.task.id) throw Error("CRM task result mismatch");
     } catch (error) { if (rejected(error) && active.current) clear(reference); throw error; }
     return confirm(result, reference);
@@ -159,6 +168,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   const disabled = busy || journal.blocked || Boolean(journal.pending) || !parent.data || parent.isError || parent.isFetching || query.isError || parent.data.archived;
   const renewal = draft?.action === "create" && draft.renewal;
   const renewalChanged = Boolean(renewal && (parent.data?.revision !== renewal.expectedRevision || !cores.canAccess("rental", [])
+    || draft?.action === "create" && draft.takeover && draft.takeover.taskId !== takeoverTaskId
     || !host.canAccess(CRM_CORE_ID, [{ resource: "customer-field-name", action: "read" }]) || renewal.configuration && !handoff));
   const draftPermission = draft?.action === "create" ? "create" : draft?.action === "reschedule" ? "update" : "process";
   const editor = useCoreForm({ form, onSave: save, permissions: [{ resource: "task", action: draftPermission }], disabled: disabled || renewalChanged });
@@ -173,6 +183,21 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
         remindAt: zone && value.task.remindAt ? taskWallTime(value.task.remindAt, zone) : "", reason: "" });
     editor.markClean();
   };
+  // 导航只给出原任务号。先从服务端核对当前接管修订和获权订单，保存时再在同一事务核验。
+  const startTakeover = () => withLock(async () => {
+    if (!takeoverTaskId || disabled || document.hidden || !active.current) throw Error("CRM task unavailable");
+    const path = "/agent/renewals/" + encodeURIComponent(takeoverTaskId);
+    const task = CrmRenewalTaskRecordSchema.parse(await request(path));
+    if (task.taskId !== takeoverTaskId || task.cancellationRequested || task.control.state !== "taken_over_by_human"
+      || task.control.manualSaved || task.role !== "coordinator" || task.business.state !== "unconfirmed"
+      || task.approval?.state === "approved" || task.expiresAt <= task.checkedAt) throw Error("CRM takeover unavailable");
+    const basis = CrmRenewalBasisSchema.parse(await request(path + "/basis"));
+    if (basis.taskId !== task.taskId || basis.orders.customerId !== parentId || basis.orders.revision !== parent.data?.revision
+      || !active.current || document.hidden) throw Error("CRM task sources changed");
+    begin({ action: "create", renewal: { expectedRevision: basis.orders.revision, selection: basis.selection },
+      takeover: { taskId: task.taskId, operationId: basis.operationId, reviewedHash: basis.limits.reviewedHash,
+        expectedRevision: task.collaborationRevision, expectedControlRevision: task.control.revision } }, text("续租回访", "Renewal follow-up"));
+  });
   const reload = async () => { setJournal(readJournal()); await schedule.refetch(); await parent.refetch(); await query.refetch(); if (selected) await history.refetch(); };
   const readReceipt = async (reference: Reference, signal?: AbortSignal) => {
     const value = await request(`${base}/operations/${encodeURIComponent(reference.operationId)}`, { signal, retryAuthentication: false });
@@ -187,7 +212,8 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
     return confirm(await readReceipt(reference), reference);
   });
   // 从助手回看已确认的办理，只定位原历史，不清除本页可能另有的待核操作。
-  const originalOperation = original?.customerId === parentId ? original.operationId : undefined;
+  const originalOperation = original?.customerId === parentId ? original.operationId
+    : !isLead ? CrmIdSchema.safeParse(taskRoute.operationId).data : undefined;
   const originalReceipt = useQuery({ queryKey: [...pageKey, "renewal-receipt", originalOperation],
     enabled: !!originalOperation && parent.isSuccess, retry: false, gcTime: 0, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
@@ -215,12 +241,18 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
     actions.push({ id: "cancel", kind: "command", intent: "review", label: text("取消编辑", "Cancel editing"), disabled: busy || editor.busy,
       confirmation: editor.dirty ? text("放弃未保存的修改？", "Discard unsaved changes?") : undefined,
       execute: async () => { setDraft(undefined); form.resetFields(); editor.markClean(); } });
+  } else if (takeoverTaskId) {
+    if (!confirmed && can("create") && can("process")) actions.push({ id: "takeover", kind: "command", intent: "review", emphasis: "primary",
+      label: text("填写接管待办", "Prepare follow-up"), disabled: disabled || !schedule.isSuccess || !parent.data?.active,
+      execute: startTakeover });
   } else if (can("create") && can("process")) actions.push({ id: "create", kind: "command", intent: "review", emphasis: "primary", label: text("新建待办", "New task"),
     disabled: disabled || !schedule.isSuccess || !parent.data?.active,
     execute: async () => begin({ action: "create" }) });
   return <Form form={form} layout="vertical" {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(journal.pending)} busy={busy || editor.busy} />
     <CorePage<Values> summary={!parent.error && !parent.isFetching ? parent.data?.name : undefined} actions={actions}>
+      {takeoverTaskId && !confirmed && <Alert type="info" title={text("已从销售助手进入人工办理", "Manual follow-up from the sales assistant")}
+        description={text("本人保存后，返回原任务核对同一份 CRM 收据。", "After saving, return to the original task to check the CRM receipt.")} />}
       {handoff && original?.customerId === parentId && !draft && <ListFilterBar>
         <Button disabled={busy || Boolean(journal.pending)} onClick={() => {
           const submitted = renewalOperation.current;
@@ -255,7 +287,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
         {parent.data?.archived && <Button disabled={busy || Boolean(draft) || includeArchived} onClick={() => { setIncludeArchived(true); setAfter(undefined); }}>
           {text("读取归档待办", "Read archived tasks")}</Button>}
         <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
-          {!isLead && !draft && !disabled && parent.data?.active && schedule.isSuccess && !schedule.isFetching
+          {!isLead && !takeoverTaskId && !draft && !disabled && parent.data?.active && schedule.isSuccess && !schedule.isFetching
             && cores.canAccess("rental", []) && host.canAccess(CRM_CORE_ID, [{ resource: "customer-field-name", action: "read" }]) &&
             <RenewalReview key={JSON.stringify([parent.data.revision, schedule.data.timeZone, cores.data?.cores.find(item => item.core.id === "rental")])}
               customerId={parentId} revision={parent.data.revision} timeZone={schedule.data.timeZone}

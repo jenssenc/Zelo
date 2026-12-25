@@ -11,6 +11,10 @@ export interface RoutePlanRepository {
   get(id: string): Promise<RoutePlanLink | undefined>;
   version(id: string, revision: number): Promise<RoutePlanLink | undefined>;
   forSearch(enterpriseId: string, routeSearchId: string): Promise<RoutePlanLink[]>;
+  /** 按本方正式计划分页取得采用原号。缺此读取能力时统计须显示来源未接。 */
+  adoptions?(enterpriseId: string, offset: number, limit: number): Promise<{
+    rows: Array<{ id: string; revision: number; operationId: string }>; total: number;
+  }>;
   findDraftOperation(enterpriseId: string, actorId: string, kind: "contract" | "project", planId: string): Promise<string | undefined>;
   save(value: RoutePlanLink, expectedRevision: number): Promise<void>;
   operation(id: string): Promise<{ status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredRoutePlanReceipt }>;

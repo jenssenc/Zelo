@@ -21,7 +21,8 @@ export { Alert, Button, DataTableText, Form, Input, ListSection, SaveButton, Sel
 export { QueryState } from "../components/QueryState";
 export { useLocale } from "../app/locale";
 export { UnsavedChangesGuard } from "../components/UnsavedChangesGuard";
-export { useAgentTaskNavigation, usePreservedAgentTaskNavigationState } from './AgentTaskNavigation';
+export { useAgentTaskNavigation, usePreservedAgentTaskNavigationState, useOriginalTaskRoute } from './AgentTaskNavigation';
+export { useOriginalTaskReadLifetime } from './useOriginalTaskReadLifetime';
 export { useAgentPreparationReturn } from './AgentPreparationNavigation';
 export { useOriginalTaskReadRecorder, useAgentConversationTaskReadRecorder } from './useOriginalTaskReadRecorder';
 export type { AgentTaskLocator, AgentTaskNavigationState } from './AgentTaskNavigation';
@@ -67,6 +68,8 @@ export type {
   AgentContinuousMandatesPanelProps,
   AgentContinuousMandatesSource,
   AgentMandateBudgetUsageView,
+  AgentMandateCreateInput,
+  AgentMandateCreateOutcome,
   AgentMandateMutationOutcome,
   AgentMandateRoundOutcomeView,
   AgentMandateWaitState,

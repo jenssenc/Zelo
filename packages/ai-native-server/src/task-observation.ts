@@ -23,6 +23,7 @@ import type { AiTaskGoalVerificationReadDraft } from '@rental-os/platform-contra
 export { aiTaskMetadataQuerySchema, type AiTaskListAuthority } from './runtime/ai-task-list.repository';
 export { TaskEventReader, type TaskEventDatabase, type TaskResultKind } from './runtime/task-event-reader';
 export { aiTaskAccessFromContext } from './runtime/task-owner-access';
+export { aiTaskHasUnresolvedEffects } from './runtime/task-unresolved-effects';
 export { createRelatedTaskObservation, type TaskReadRelationSource, type TaskRelationSubject } from './runtime/task-related-read';
 export { createPersistedTaskReadRelationSource, type TaskReadRelationDatabase, type TaskReadRelationPolicy } from './runtime/task-read-relation.source';
 export { createTaskReadRelationManagement, readStoredTaskReadRelation, type TaskReadRelationLocator,
@@ -154,6 +155,10 @@ export class TaskPlanObservationReader {
 
 export function createPublicTaskObservation(input: { db: TaskEventDatabase;
   actions: AiTaskRepositoryAuthority; list: AiTaskListAuthority['resolveList']; resultKind: TaskResultKind; clock?: () => Date;
+  /** Only for sources using this database's own per-task read_metadata policy. */
+  observePersistedMetadataPolicy?: true;
+  /** Filter before pagination so child executions cannot consume the goal window. */
+  collaborationRootsOnly?: true;
   /** Same selected database, explicitly supplied; never an alternate store. */
   planDb?: TaskPlanObservationDatabase;
   /** Exact server-owned Core readers. This adds no HTTP route or execution permission. */
@@ -161,7 +166,8 @@ export function createPublicTaskObservation(input: { db: TaskEventDatabase;
   const { db, actions, list, resultKind } = input, clock = input.clock ?? (() => new Date());
   if (typeof actions?.resolve !== 'function' || typeof list !== 'function' || typeof resultKind !== 'function')
     throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
-  const rows = new AiTaskListRepository(db, { resolveList: list, authorizeMetadata: id => actions.resolve(id, 'read_metadata') }, clock);
+  const rows = new AiTaskListRepository(db, { resolveList: list, authorizeMetadata: id => actions.resolve(id, 'read_metadata'),
+    observePersistedMetadataPolicy: input.observePersistedMetadataPolicy, collaborationRootsOnly: input.collaborationRootsOnly }, clock);
   const access: Pick<TaskPersistenceRepository, 'resolveAccess'> = { async resolveAccess(taskId, operation) {
     try { return aiTaskAccessFromContext(await actions.resolve(taskId, operation), taskId, clock()); }
     catch { throw new AiTaskRepositoryError('AI_ACCESS_DENIED'); }

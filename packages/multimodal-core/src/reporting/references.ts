@@ -3,16 +3,36 @@ import { MultimodalError } from "../contracts";
 import { PeriodDataSchema, ReportingReferenceDetail, type ReportReference } from "./contracts";
 import type { ReportingContext, ReportingSources } from "./ports";
 
-export async function readReportingReferenceIn(context: ReportingContext, sources: Partial<ReportingSources>, reference: ReportReference) {
+export function canReadPeriod({ access }: ReportingContext) {
+  return access.settlementPermissions?.includes("settlements:read") || (!access.supervisionRead && !access.operationsRead
+    && access.reportingPermissions?.includes("reporting:period"));
+}
+
+export function requirePeriodAccess(context: ReportingContext) {
+  if (!canReadPeriod(context)) throw new MultimodalError("denied", "当前岗位未获准查阅期间财务资料");
+}
+
+export async function readReportingReferenceIn(context: ReportingContext, sources: Partial<ReportingSources>, reference: ReportReference,
+  purpose: "detail" | "supervision_case" = "detail") {
   if (reference.enterpriseId !== context.enterprise.id) throw new MultimodalError("state_conflict", "下钻须沿目标企业当前授权范围");
   // 已确认期间不可覆盖，更正另建ID；历史报告和监管事项都必须保留原确认金额。
   if (reference.kind === "period") {
+    const { access } = context;
+    // 监管说明可以核对已确认期间的身份。没有财务读权时，办理过程只使用不可变版本，不取金额、凭证或历史意见。
+    const identityOnly = purpose === "supervision_case" && access.supervisionRead && access.dataScope === "all"
+      && access.reportingPermissions?.includes("reporting:supervision-note") && !canReadPeriod(context);
+    if (!identityOnly) requirePeriodAccess(context);
     const raw = await context.store.reporting.period(context.enterprise.id, reference.id);
     if (!raw) throw new MultimodalError("not_found", "原期间资料不存在或不可见");
     const value = PeriodDataSchema.parse(raw);
     if (value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id || value.id !== reference.id)
       throw new MultimodalError("state_conflict", "原期间资料越出当前企业范围");
     if (String(value.revision) !== reference.version) throw new MultimodalError("not_found", "原期间资料版本不可见，不能以当前版本替代");
+    if (identityOnly) {
+      if (value.state !== "confirmed" || !value.confirmedAt) throw new MultimodalError("denied", "监管说明须引用已确认的期间");
+      return ReportingReferenceDetail.parse({ tenantId: value.tenantId, enterpriseId: value.enterpriseId, reference,
+        sourceVersion: reference.version, fields: [], attachments: [], notes: [] });
+    }
     return ReportingReferenceDetail.parse({ tenantId: value.tenantId, enterpriseId: value.enterpriseId, reference, sourceVersion: reference.version,
       fields: [{ label: "原期间资料", value: value.id }, { label: "修订", value: String(value.revision) }, { label: "状态", value: value.state },
         { label: "期间开始", value: value.from }, { label: "期间结束（不含）", value: value.until }, { label: "业务时区", value: value.timeZone },

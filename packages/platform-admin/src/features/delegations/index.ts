@@ -3,6 +3,8 @@ export {
   type AgentContinuousMandateItem,
   type AgentContinuousMandatesSource,
   type AgentMandateBudgetUsageView,
+  type AgentMandateCreateInput,
+  type AgentMandateCreateOutcome,
   type AgentMandateMutationOutcome,
   type AgentMandateRoundOutcomeView,
   type AgentMandateWaitState,

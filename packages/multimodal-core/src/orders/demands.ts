@@ -2,8 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { AssignInquiry, DemandSchema, DemandShareSchema, InquiryTargetSchema, SaveDemand, SaveRepeatedOrderDemand, SplitDemandShare, SubmitDemand, WithdrawDemand,
-  type Demand, type DemandShare, type InquiryTarget, type OrderDocument, type OrdersReceipt } from "./contracts";
+import { AssignInquiry, DemandSchema, DemandServiceContentSource, DemandShareSchema, InquiryTargetSchema, SaveDemand, SaveRepeatedOrderDemand, SplitDemandShare, SubmitDemand, WithdrawDemand,
+  type Demand, type DemandServiceContentReference, type DemandShare, type InquiryTarget, type OrderDocument, type OrdersReceipt } from "./contracts";
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, ordersOperationFingerprint, OrdersWorkflow } from "./context";
 import { MultimodalError } from "../contracts";
@@ -20,6 +20,18 @@ export interface DemandSubmissionPreparation {
 
 export class OrdersDemands {
   constructor(private readonly workflow: OrdersWorkflow) {}
+  private async serviceContentIn(context: OrdersContext, reference: DemandServiceContentReference, kind: Demand["payload"]["kind"], lock = false) {
+    const source = this.workflow.dependencies.serviceContent;
+    if (!source) throw new MultimodalError("state_conflict", "官网服务目录读取尚未装配，请从原目录重新办理");
+    if (lock) {
+      if (!source.lockIn) throw new MultimodalError("state_conflict", "官网服务目录的原事务锁尚未装配");
+      await source.lockIn(context, reference);
+    }
+    const value = DemandServiceContentSource.parse(await source.readIn(context, reference));
+    if (value.id !== reference.id || value.revision !== reference.revision || value.kind !== kind)
+      orderConflict("所选服务目录版本或需求类型已变化，请重新选择");
+    return value;
+  }
   private async invite(context: OrdersContext, demand: Demand, share: DemandShare, enterpriseIds: string[], evidence: string) {
     if (new Set(enterpriseIds).size !== enterpriseIds.length) orderConflict("询价企业不能重复");
     const previous = await context.store.orders.inquiries(share.id), result: InquiryTarget[] = [];
@@ -43,12 +55,24 @@ export class OrdersDemands {
       const source = parsed.sourceDemandId ? await workflow.get(context, "demand", parsed.sourceDemandId) : undefined;
       if (source) workflow.customer(context, source.requesterUserId);
       if (previous && parsed.sourceDemandId && parsed.sourceDemandId !== previous.sourceDemandId) orderConflict("不能更换已保存草稿的来源需求");
+      const selectedContent = parsed.serviceContent === undefined ? previous?.serviceContent : parsed.serviceContent;
+      const serviceContent = selectedContent ? await this.serviceContentIn(context, selectedContent, parsed.payload.kind, true) : undefined;
+      let targetEnterpriseId = parsed.targetEnterpriseId === undefined ? previous?.targetEnterpriseId : parsed.targetEnterpriseId;
+      if (serviceContent) {
+        if (targetEnterpriseId && targetEnterpriseId !== serviceContent.enterpriseId) orderConflict("询价企业须与所选服务目录的实际提供方一致");
+        targetEnterpriseId = serviceContent.enterpriseId;
+      }
+      if (targetEnterpriseId) {
+        const target = await context.store.find(targetEnterpriseId);
+        if (!target || target.tenantId !== context.access.tenantId || target.state !== "active") orderConflict("所选询价企业当前不可受理新需求");
+      }
       const resolved = await resolveDemandAddressesIn(workflow, context, parsed.payload, parsed.addressSelections, previous?.addressSnapshots ?? source?.addressSnapshots);
       const value = DemandSchema.parse({ ...workflow.stamp(context, previous), requesterUserId: context.access.userId, state: "draft",
         payload: validateDemandPayload(resolved.payload), ...(resolved.addressSnapshots ? { addressSnapshots: resolved.addressSnapshots } : {}),
         sourceDemandId: previous?.sourceDemandId ?? parsed.sourceDemandId ?? null, recurringTemplateId: previous?.recurringTemplateId ?? null,
         ...(previous?.sourceOrder ? { sourceOrder: previous.sourceOrder } : {}),
         ...(previous?.recurringTargetEnterpriseId ? { recurringTargetEnterpriseId: previous.recurringTargetEnterpriseId } : {}),
+        ...(targetEnterpriseId ? { targetEnterpriseId } : {}), ...(serviceContent ? { serviceContent } : {}),
         recurringBatch: previous?.recurringBatch ?? null, evidence: parsed.evidence, submittedAt: null });
       await context.store.orders.save({ kind: "demand", value }, parsed.expectedRevision);
       return workflow.result(context, parsed.operationId, "save_demand", null, value.requesterUserId, [{ kind: "demand", value }]);
@@ -84,12 +108,17 @@ export class OrdersDemands {
     });
   }
   /** 准备和普通提交共用真实草稿、地址和公开询价对象；只读不建立份额、询价或操作收据。 */
-  async prepareSubmissionIn(context: OrdersContext, id: string, input: unknown): Promise<DemandSubmissionPreparation> {
+  async prepareSubmissionIn(context: OrdersContext, id: string, input: unknown, lockServiceContent = false): Promise<DemandSubmissionPreparation> {
     const parsed = SubmitDemand.parse(input), workflow = this.workflow;
     workflow.context(context.principal, context);
     const demand = await workflow.get(context, "demand", id); workflow.customer(context, demand.requesterUserId); expectedOrderRevision(demand, parsed.expectedRevision);
     if (demand.state !== "draft" || (await context.store.orders.shares(id)).length) orderConflict("需求已提交或已有份额，不能重新提交");
     const resolved = await resolveDemandAddressesIn(workflow, context, demand.payload, undefined, demand.addressSnapshots), payload = validateDemandPayload(resolved.payload);
+    if (demand.serviceContent) {
+      const source = await this.serviceContentIn(context, demand.serviceContent, payload.kind, lockServiceContent);
+      if (source.enterpriseId !== demand.serviceContent.enterpriseId || source.title !== demand.serviceContent.title
+        || parsed.targetEnterpriseId !== source.enterpriseId) orderConflict("须按原服务目录及其实际提供企业提交询价");
+    }
     let serviceRoute: DemandSubmissionPreparation["serviceRoute"] = null, targetEnterprise: DemandSubmissionPreparation["targetEnterprise"] = null;
     if (payload.kind === "transport" && payload.serviceRoute) {
       const route = await context.store.transportResources.get(payload.serviceRoute.id), version = await context.store.transportResources.version(payload.serviceRoute);
@@ -113,7 +142,7 @@ export class OrdersDemands {
   submit(principal: CorePrincipal, id: string, input: unknown) {
     const parsed = SubmitDemand.parse(input), workflow = this.workflow;
     return workflow.change(principal, "orders:self", "submit_demand", id, parsed, true, async context => {
-      const { demand: previous, payload, addressSnapshots } = await this.prepareSubmissionIn(context, id, parsed);
+      const { demand: previous, payload, addressSnapshots } = await this.prepareSubmissionIn(context, id, parsed, true);
       const value = DemandSchema.parse({ ...previous, ...workflow.stamp(context, previous), state: parsed.targetEnterpriseId ? "assigned" : "submitted",
         payload, ...(addressSnapshots ? { addressSnapshots } : {}),
         evidence: parsed.evidence, submittedAt: workflow.clock().toISOString() });

@@ -26,6 +26,7 @@ const DemandLocation = z.object({ kind: z.literal("demand"), value: z.object({ i
   revision: Revision, requesterUserId: z.string(), createdBy: z.string(),
   state: z.enum(["draft", "submitted", "assigned", "partially_accepted", "accepted", "withdrawn"]),
   sourceOrder: z.object({ id: Id, revision: Revision }).optional(),
+  targetEnterpriseId: Id.optional(),
   payload: z.object({ kind: z.enum(["transport", "service"]) }) }) });
 
 export async function readSavedDemandResult(http: OrdersClientRequest, factory: SavedDemandClientFactory,
@@ -79,5 +80,6 @@ export async function readSavedDemandResult(http: OrdersClientRequest, factory: 
     || (repeated ? value.sourceOrder?.id !== target : !!value.sourceOrder)
     || value.payload.kind !== (routeId === savedDemandResultRoutes.transportDraft || action === ORDER_REPEAT_ACTIONS.transport ? "transport" : "service")) throw new ClientError("unavailable");
   return { status: "recorded", destination: { routeId: savedDemandResultRoutes.demand,
-    params: { id: value.id, ...(value.state === "draft" && targetEnterpriseId ? { targetEnterpriseId } : {}) } } } as const;
+    params: { id: value.id, ...(value.state === "draft" && (value.targetEnterpriseId ?? targetEnterpriseId)
+      ? { targetEnterpriseId: value.targetEnterpriseId ?? targetEnterpriseId! } : {}) } } } as const;
 }

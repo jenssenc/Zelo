@@ -1,0 +1,121 @@
+/** 将租户对续租模板的选择收窄到已登记的岗位、本人待办与当前文本模型。
+ * 配置沿公共 AI 的租户设置事务，成员交办仍须独立核对技能分配和业务权限。 */
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { createTenantConfigurationTransactions } from '@rental-os/ai-native-server/tenant-configuration-transactions';
+import { createPublicAiCollaborationSettings, readCollaborationTextRouteOn } from '@rental-os/ai-native-server/collaboration-settings';
+import { parseAiCollaborationPolicy, type AiCollaborationPolicyConfiguration } from '@rental-os/ai-native-server/collaboration-policy';
+import type { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
+import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
+import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
+import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
+import type { createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
+import { CrmRenewalPolicyChangeSchema, CrmRenewalPolicyLimitsSchema, CrmError,
+  type CrmRenewalPolicyChange, type CrmRenewalPolicy } from '@rental-os/crm-core/contracts';
+import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
+
+type Tx = Prisma.TransactionClient;
+type Service = Pick<NonNullable<CrmHttpApplication['renewalTasks']>, 'policy' | 'changePolicy'>;
+type Authority = ReturnType<typeof createPublicTenantTaskAuthority>;
+type Enable = Extract<CrmRenewalPolicyChange, { action: 'enable' }>;
+const denied = () => new CrmError('denied', '需要企业参数和 CRM 配置管理权限');
+const changed = () => new CrmError('revision_conflict', '续租协作配置或模型已变化，请重新核对');
+
+// 每个启用岗位最多一次模型生成，负责人另有一个需审批的 CRM 步骤。
+// 公共策略要求预留正数专业资源，关闭全部专业岗位时模型额度严格为零。
+function configuration(limits: Enable['limits'], { routeRef, routeRevision }: Pick<Enable['route'], 'routeRef' | 'routeRevision'>) {
+  const count = Number(limits.customerAnalysis) + Number(limits.rentalAnalysis) + Number(limits.policyKnowledge);
+  const pool = Math.max(1, count);
+  const resources = (slots: number, steps: number) => ({ steps, calls: slots,
+    active_ms: slots * limits.activeSeconds * 1000, output_bytes: slots * limits.outputBytes });
+  const role = (enabled: boolean, steps: number) => ({ enabled, routeRef, routeRevision, allowOptionalFailure: false,
+    contextBytes: limits.contextBytes, outputTokens: limits.outputTokens, resources: resources(1, steps) });
+  return parseAiCollaborationPolicy({ contractVersion: 'ai-collaboration-policy-v1', defaultMode: 'single',
+    maxConcurrent: 1, maxTenantConcurrent: limits.tenantConcurrency, maxQueueMs: limits.queueSeconds * 1000,
+    maxWallMs: limits.wallMinutes * 60000, maxLeaseMs: 30000, maxReadRetries: 0,
+    resources: { total: resources(1 + pool, 2 + pool), professionals: resources(pool, pool) },
+    model: { total: { unit: 'calls', value: 1 + count }, professionals: { unit: 'calls', value: count }, maximumReservations: 1 + pool },
+    roles: { coordinator: role(true, 2), customer_analysis: role(limits.customerAnalysis, 1),
+      rental_analysis: role(limits.rentalAnalysis, 1), policy_knowledge: role(limits.policyKnowledge, 1) },
+    approval: 'original_member_original_policy', businessAction: 'crm_customer_task_create_self_v1' });
+}
+
+function editableLimits(policy: AiCollaborationPolicyConfiguration) {
+  const lead = policy.roles.coordinator;
+  const parsed = CrmRenewalPolicyLimitsSchema.safeParse({ customerAnalysis: policy.roles.customer_analysis.enabled,
+    rentalAnalysis: policy.roles.rental_analysis.enabled, policyKnowledge: policy.roles.policy_knowledge.enabled,
+    tenantConcurrency: policy.maxTenantConcurrent,
+    wallMinutes: policy.maxWallMs / 60000, queueSeconds: policy.maxQueueMs / 1000,
+    activeSeconds: lead.resources.active_ms / 1000, outputBytes: lead.resources.output_bytes,
+    contextBytes: lead.contextBytes, outputTokens: lead.outputTokens });
+  // 不把其他受信版本的独立岗位额度投影成同额再覆盖。
+  return parsed.success && hash(configuration(parsed.data, lead)) === hash(policy) ? parsed.data : null;
+}
+
+export function createRenewalPolicy(input: {
+  db: PrismaClient; clock(): Date; authority: Authority;
+  crm: Parameters<typeof createCrmRenewalTaskParticipant<Tx>>[0];
+  assertDataAvailable(tx: Tx): Promise<void>;
+  entitlementOn(tx: Tx, tenantId: string): Promise<number>;
+}): Service {
+  const { db, crm, clock } = input;
+  async function manage<T>(request: Parameters<Service['policy']>[0], principal: Parameters<Service['policy']>[1],
+    work: (settings: ReturnType<typeof createPublicAiCollaborationSettings>, context: { tenantId: string; actorId: string }) => Promise<T>,
+    enable?: Enable) {
+    if (principal.audience !== 'operator') throw denied();
+    const context = { tenantId: principal.tenantId, actorId: principal.subjectId };
+    const bound = await input.authority.bind(request);
+    try {
+      const participant = createTenantConfigurationTransactions<Tx>({ principalAuthority: crm.principals,
+        requiredPermission: 'system:params:manage', async assertDataAvailable(tx) {
+          await input.assertDataAvailable(tx);
+          const lease = await crm.principals.lock(tx, principal, context.tenantId);
+          const user = await lease.revalidate();
+          if (!hasEffectivePermission(user.permissions, 'crm:settings:manage')) throw denied();
+          await crm.access.requireMember(tx, user, 'crm');
+          await crm.access.requireBusinessAdmission(tx, 'crm');
+          const binding = await crm.access.binding(tx, { tenantId: context.tenantId, coreId: 'crm' });
+          if (!binding || binding.container) throw denied();
+        } });
+      const settings = createPublicAiCollaborationSettings({ db, participant, clock,
+        async authorize(subject) {
+          const current = await bound.identities.resolve();
+          if (subject.actorId !== current.actor.userId || subject.tenantId !== current.scope.tenantId
+            || !hasEffectivePermission(current.access.permissions, 'crm:settings:manage')) throw denied();
+        },
+        async assertConfiguration(tx, subject, policy) {
+          const route = await readCollaborationTextRouteOn(tx, subject.tenantId);
+          if (!route || !enable || hash(route) !== hash(enable.route) || hash(policy) !== hash(configuration(enable.limits, route)))
+            throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+          await input.entitlementOn(tx, subject.tenantId);
+        } });
+      return await work(settings, context);
+    } catch (error) {
+      if (error instanceof AiTaskRepositoryError && error.code === 'AI_REVISION_CONFLICT') throw changed();
+      if (error instanceof AiTaskRepositoryError && error.code === 'AI_INVALID_INPUT') throw new CrmError('state_conflict', '请核对时限和各岗位资源上限');
+      if (error instanceof Error && 'code' in error && error.code === 'FORBIDDEN') throw denied();
+      throw error;
+    } finally { bound.close(); }
+  }
+  return {
+    policy(request, principal) {
+      return manage(request, principal, async (settings, context): Promise<CrmRenewalPolicy> => {
+        const value = await settings.read(context, { includeTextRoute: true });
+        const role = value.configured ? value.configuration.roles.coordinator : null;
+        return { revision: value.revision, enabled: value.enabled, currentTime: clock().toISOString(), route: value.route ?? null,
+          routeCurrent: !!value.route && role?.routeRef === value.route.routeRef && role.routeRevision === value.route.routeRevision,
+          expiresAt: value.configured ? value.expiresAt.toISOString() : null,
+          limits: value.configured ? editableLimits(value.configuration) : null };
+      });
+    },
+    changePolicy(request, principal, raw) {
+      const command = CrmRenewalPolicyChangeSchema.parse(raw), { expectedRevision } = command;
+      if (command.action === 'disable') return manage(request, principal, (settings, context) => settings.disable(context, { expectedRevision }));
+      return manage(request, principal, async (settings, context) => {
+        const previous = await settings.read(context);
+        if (previous.configured && !editableLimits(previous.configuration)) throw changed();
+        return settings.save(context, { expectedRevision, enabled: true, expiresAt: new Date(command.expiresAt),
+          configuration: configuration(command.limits, command.route) });
+      }, command);
+    }
+  };
+}

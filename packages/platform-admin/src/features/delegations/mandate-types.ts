@@ -69,6 +69,29 @@ export type AgentMandateMutationOutcome =
   | { status: 'rejected'; tenantId: string; mandateId: string; operationId: string;
       action: 'pause' | 'resume' | 'revoke'; expectedRevision: number; reason: string };
 
+export interface AgentMandateCreateInput {
+  operationId: string;
+  title: string;
+  purpose: string;
+  trigger: AiDelegationMandateDraft['triggerAllowlist'][number];
+  periodWindow: AiDelegationMandateDraft['budget']['periodWindow'];
+  perWakeupCalls: number;
+  periodCalls: number;
+  perWakeupInputTokens: number;
+  periodInputTokens: number;
+  perWakeupOutputTokens: number;
+  periodOutputTokens: number;
+  maxActiveRuns: number;
+  maxTotalPendingTasks: number;
+  coalesceWindowMs: number;
+  maxCoalescedEventsPerBatch: number;
+  expiresAt: string;
+}
+
+export type AgentMandateCreateOutcome =
+  | { status: 'ok'; mandateId: string; operationId: string; revision: number; replayed: boolean }
+  | { status: 'rejected'; reason: string };
+
 export interface AgentContinuousMandatesSource {
   list(input: {
     statusFilter: 'all' | 'active_waiting' | 'paused' | 'ended';
@@ -79,6 +102,7 @@ export interface AgentContinuousMandatesSource {
     nextCursor: string | null;
     hostReady: boolean;
   }>;
+  create?(input: AgentMandateCreateInput & { signal: AbortSignal }): Promise<AgentMandateCreateOutcome>;
   transition(input: {
     mandateId: string;
     expectedRevision: number;

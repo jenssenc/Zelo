@@ -18,6 +18,8 @@ node apps/multimodal-api/dist/prepare-deployment.js <固定底座发行JSON> <�
 
 实际启动另行明确授权及环境后，以进程环境提供 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`CORE_DEPLOYMENT_LOCK`，运行 `npm run start -w @rental-os/multimodal-api`。不读取 `.env`。启动会通过原入口登记本 Core 权限定义，但不会授予角色、执行迁移、创建租户、企业或成员。生命周期沿原示范等待权限登记及在途请求，之后断开唯一数据库池。
 
+在开发或测试环境中，官网和独立 API 使用同一份 `MULTIMODAL_WEB_TENANT_CODE` 绑定站点。[官网控制器](src/website-content.ts)提供内容列表、当前发布详情、分类、评论、版本目标和班期六个 GET 接口。服务端按站点绑定核对租户、Core 授权和数据版本，复用官网渠道限流。生产环境和缺少站点绑定时关闭这六个接口。
+
 [原服务回归](test/postgres-services.test.cjs)须显式选择已核平台源码提交 `PLATFORM_SOURCE_COMMIT`，使用本树已提交、已构建的 Core 与真实公共依赖。测试在独占 `zelo_pg_pm_mm_service_*` 临库落原迁移账，分别核对默认 schema 与 `core_multimodal` 的非 UTC 身份、准入、绑定、客户项目及合同、共同计划和运单草稿、拒绝与原收据；库和安装临目录经 finally 清理。人工测试输入不代表实物收货、调度、支付、保险或外部签署已完成，测试不执行生产发布。
 
 接口根路径 `/api/cores/multimodal`；标准 Core 管理及范围接口沿公共宿主。业务页面先通过租户授权→成员分配→绑定，使用显式 `multimodal:*` 权限。停用部署后原操作收据仍按当前身份、原绑定和企业对象权限读取。

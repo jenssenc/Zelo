@@ -11,6 +11,7 @@
     "@rental-os/ai-native-server": "0.2.1",
     "@rental-os/crm-core": "0.17.0",
     "@rental-os/platform-contracts": "0.1.0",
+    "@rental-os/platform-server": "0.1.0",
     "zod": "3.25.76"
   },
   "peerDependencies": { "@prisma/client": "5.22.0" }

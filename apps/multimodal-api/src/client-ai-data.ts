@@ -8,13 +8,68 @@ import { CORE_ARCHIVE_LIMITS, createCoreArchive } from "@rental-os/core-contract
 import { createCoreMigrationDeployment, writeCoreMigrationDeployment } from "@rental-os/core-contracts/deployment";
 import { inspectCorePackageFiles, readCorePackageFiles } from "@rental-os/core-contracts/package";
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
-import { samePrismaSchema } from "@rental-os/core-contracts/prisma";
 import { readCorePackageOrdinaryFile } from "@rental-os/platform-core-host/core-package-preflight";
 import { assertPublicAiClientAccountData, composePublicAiPrismaSchema } from "@rental-os/ai-native-data/public-data";
 import { readPublicAiDataPackage } from "@rental-os/ai-native-data/public-data-package";
 import { createPublicAiPostgresDataPlan } from "@rental-os/ai-native-data/public-postgres-data";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import type { MultimodalClientAiData } from "./assembly";
+
+function prismaSchemaTokens(schema: string): string {
+  if (typeof schema !== "string" || !schema.trim()) throw new Error("Prisma schema 缺失或为空");
+  const token = /\s+|\/\/[^\r\n]*|"(?:[^"\\\r\n]|\\[^\r\n])*"|[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|@@|[\[\]{}():,?.=@+\-]/uy;
+  const tokens: string[] = [];
+  while (token.lastIndex < schema.length) {
+    const offset = token.lastIndex, match = token.exec(schema);
+    if (!match) throw new Error("Prisma schema 包含未支持或未闭合的 token：" + offset);
+    if (!/^\s|^\/\//u.test(match[0])) tokens.push(match[0]);
+  }
+  if (!tokens.length) throw new Error("Prisma schema 缺少实际声明");
+  const normalized: string[] = [], modelAttributes = new Set(["id", "unique", "index", "map", "ignore", "fulltext", "schema"]);
+  let braceDepth = 0;
+  for (let index = 0; index < tokens.length; index++) {
+    const value = tokens[index];
+    if (braceDepth === 0 && value === "model" && tokens[index + 2] === "{") {
+      normalized.push(value, tokens[index + 1], "{");
+      const fields: string[] = [], attributes: string[][] = [];
+      let cursor = index + 3;
+      while (cursor < tokens.length && tokens[cursor] !== "}") {
+        if (tokens[cursor] !== "@@") {
+          if (tokens[cursor] === "{") throw new Error("Prisma 模型包含未支持的嵌套声明");
+          fields.push(tokens[cursor++]);
+          continue;
+        }
+        const name = tokens[cursor + 1];
+        if (!modelAttributes.has(name)) throw new Error("Prisma 模型属性未支持：" + name);
+        const attribute = [tokens[cursor++], tokens[cursor++]];
+        if (tokens[cursor] === "(") {
+          let parentheses = 0;
+          do {
+            const argument = tokens[cursor++];
+            if (argument === undefined || argument === "{" || argument === "}") throw new Error("Prisma 模型属性未闭合");
+            attribute.push(argument);
+            if (argument === "(") parentheses++;
+            else if (argument === ")") parentheses--;
+          } while (parentheses > 0);
+        } else if (name !== "ignore") throw new Error("Prisma 模型属性缺少参数：" + name);
+        attributes.push(attribute);
+      }
+      if (tokens[cursor] !== "}") throw new Error("Prisma 模型声明未闭合");
+      attributes.sort((a, b) => {
+        const left = JSON.stringify(a), right = JSON.stringify(b);
+        return left < right ? -1 : left > right ? 1 : 0;
+      });
+      normalized.push(...fields, ...attributes.flat(), "}");
+      index = cursor;
+      continue;
+    }
+    normalized.push(value);
+    if (value === "{") braceDepth++;
+    else if (value === "}") braceDepth--;
+  }
+  return JSON.stringify(normalized);
+}
+const samePrismaSchema = (actual: string, expected: string) => prismaSchemaTokens(actual) === prismaSchemaTokens(expected);
 
 const capabilityId = "ai-native";
 const agentEntry = "dist/orders/customer-transport/agent-entry";

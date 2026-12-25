@@ -616,7 +616,8 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
   }
   selectBuildClient(build, platformClient, 'platform', []);
   selectBuildClient(build, rentalClient, rentalMode,
-    [rentalWorkspace, 'apps/rental-api', 'apps/crm-api', 'packages/ai-native-server', 'packages/rental-ai-adapters', 'packages/rental-legacy-ai-server']);
+    [rentalWorkspace, 'apps/rental-api', 'apps/crm-api', 'packages/ai-native-server', 'packages/rental-ai-adapters',
+      'packages/crm-ai-adapters', 'packages/rental-legacy-ai-server']);
 
   const platformBuild = compileRentalPlatformSource({ platformFiles: input.platformFiles, release: runtimePlatform,
     selection: platformClient, dependencyDirectory: build.deps, ts: build.ts, api: { ...platformApi, ...archiveApi } });

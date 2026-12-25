@@ -39,6 +39,8 @@ export interface PlatformAgentTaskSource {
   label: CorePageText;
   mandates?: AgentContinuousMandatesSource;
   sceneLabels?: Readonly<Record<string, CorePageText>>;
+  /** 查询技能可以定位原任务；此绑定只用于岗位筛选，不启用会话或执行。 */
+  taskBinding?: Readonly<{ presetId: string; templateVersion: string; scene: { code: string; version: string } }>;
   /** Set only when the original list accepts bounded exact scene matches as part of its search. */
   registeredSceneSearch?: true;
   /** 明确原读口实际覆盖的关系；未声明沿原兼容的本人发起范围，不能当作所有参与任务。 */

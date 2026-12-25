@@ -164,6 +164,7 @@ function buildStages(publicAi, selection) {
     ...(selection.has('crm') ? [['packages/crm-core', 'tsconfig.json', 'rental-ai']] : []),
     ...(selection.has('multimodal') ? [['packages/platform-client-contracts'], ['packages/multimodal-core']] : []),
     ...(publicAi ? [
+      ...(selection.has('crm') ? [['packages/crm-ai-adapters', 'tsconfig.json', rentalMode]] : []),
       ['packages/rental-ai-adapters', 'tsconfig.json', rentalMode], ['packages/rental-legacy-ai-server', 'tsconfig.json', rentalMode],
       ['apps/rental-api', 'tsconfig.ai.json', rentalMode], ['apps/crm-api', 'tsconfig.rental-collaboration-ai.json', rentalMode],
     ] : [['apps/crm-api', 'tsconfig.rental-collaboration.json', rentalMode]]),

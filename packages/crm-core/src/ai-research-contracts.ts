@@ -12,11 +12,16 @@ import { CrmLeadTaskSchema } from "./lead-task-contracts";
 
 export const CRM_RENEWAL_PRESET = Object.freeze({ coreId: "crm", presetId: "renewal-review", templateVersion: "1.0.0" });
 export const CRM_RENEWAL_READ = Object.freeze({ id: "crm.renewal.read", version: "1.0.0" });
+export const CRM_FOLLOWUP_PRESET = Object.freeze({ coreId: "crm", presetId: "follow-up", templateVersion: "1.0.0" });
+export const CRM_FOLLOWUP_RECEIPT = Object.freeze({ id: "crm.customer-task.receipt", version: "1.0.0" });
+export const CRM_FOLLOWUP_CREATE = Object.freeze({ id: "crm.customer-task.create-self", version: "1.0.0" });
+export const CRM_FOLLOWUP_TOOL = Object.freeze({ code: CRM_FOLLOWUP_CREATE.id, version: "1" });
+export const CRM_RENEWAL_PROPOSAL_TARGET = "core:crm:customer" as const;
 export const CRM_AGENT_DIRECTORY = defineCoreAgentDirectory({ version: 1, coreId: CRM_RENEWAL_PRESET.coreId, assistants: [{
   id: "sales-followup", name: { default: "销售助手", translations: { "en-US": "Sales assistant" } },
   description: { default: "核对客户关联的租赁订单，准备回访目标和跟进安排。",
     translations: { "en-US": "Review linked rental orders and prepare customer follow-ups." } },
-  skills: ["customer-review", "follow-up", CRM_RENEWAL_PRESET.presetId],
+  skills: ["customer-review", CRM_FOLLOWUP_PRESET.presetId, CRM_RENEWAL_PRESET.presetId],
 }] });
 
 export const CRM_AI_RESEARCH_SCENE = Object.freeze({ code: "crm.agent.research", version: "1.0.0" });

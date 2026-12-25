@@ -135,10 +135,10 @@ export function PortalTrackingPage({
             {onOpenQuickSign && (
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, paddingTop: 4 }}>
                 <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  货物已到站或送达现场？收货人可免安装客户端直接核验短信签收。
+                  货物已到站或送达现场？请在货主中心核对本人原交付批次并办理签收。
                 </span>
                 <button type="button" className="mm-text-link" onClick={onOpenQuickSign}>
-                  <ClipboardCheck size={14} /> 前往现场快捷签收
+                  <ClipboardCheck size={14} /> 前往现场签收
                 </button>
               </div>
             )}

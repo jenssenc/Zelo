@@ -41,7 +41,7 @@ function buyerMatches(commission: Commission, party: Party) {
 }
 
 /** 拒绝取消会再次写 accepted；财务仍引用首次接受版本的时间和原证据。 */
-async function originalAcceptance(context: Context, current: Commission) {
+async function originalAcceptance(context: PlansContext, current: Commission) {
   let accepted = current;
   const identity = (value: Commission) => JSON.stringify([value.id, value.tenantId, value.enterpriseId, value.orderId, value.planId,
     value.segmentId, value.segment, value.cargo, value.arrangement, value.version, value.supplier, value.supplierEnterpriseId, value.pricingLines, value.calculation,
@@ -106,7 +106,7 @@ export async function procurementFeeIn(context: Context, plans: MultimodalTransp
 }
 
 /** 仅还原已核权的首次接受条款。取消后的历史对账也要核原价，不向费用办理提供合同生效结论。 */
-export async function acceptedProcurementLineIn(context: Context, enterpriseId: string, value: Commission,
+export async function acceptedProcurementLineIn(context: PlansContext, enterpriseId: string, value: Commission,
   source: FeeSourceReference): Promise<Omit<SettlementFeeFact, "contractEffective"> | undefined> {
   if (source.kind !== "commission" || value.id !== source.id || value.enterpriseId !== enterpriseId
     || value.tenantId !== context.access.tenantId || value.arrangement !== "delegated" || !value.supplier) return undefined;

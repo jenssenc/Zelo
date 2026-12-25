@@ -1,10 +1,11 @@
 /** Shared presentation of published rules and original execution facts. Callers own navigation and all commands. */
 import type { ReactNode } from "react";
 import { CalendarClock, Check, CircleAlert, Clock3, FileText, History, Info, Mail, Workflow, Zap } from "lucide-react";
-import type { AutomationExecutionSummary } from "@rental-os/platform-contracts/automation";
-import { CopyButton, DataTableStatus, DataTableText, ListSection, RecordFacts, Table } from "../../components/ui";
+import type { AutomationExecutionSummary, AutomationPublicationLabel, AutomationSchedulePreview } from "@rental-os/platform-contracts/automation";
+import { Button, CopyButton, DataTableStatus, DataTableText, Drawer, ListSection, RecordFacts, Table } from "../../components/ui";
 import type { RuleRow, ExecutionRow } from "./client";
 import { executionLabels, reasonLabels, useAutomationText } from "./labels";
+import { useCompactList } from "../../components/ui/data-table/useCompactList";
 import styles from "./Automation.module.css";
 
 export function ExecutionBadge({ state }: { state: ExecutionRow["state"] }) {
@@ -25,12 +26,47 @@ function actionLabel(info: Publication, text: ReturnType<typeof useAutomationTex
 function triggerLabel(info: Publication, text: ReturnType<typeof useAutomationText>) {
   if (!info) return "—";
   if (!info.schedule) return info.eventTitle || text("业务事件", "Business event");
-  const { weekdays, localTime, timeZone } = info.schedule;
+  return scheduleLabel(info.schedule, text);
+}
+export function scheduleLabel({ weekdays, localTime, timeZone }: NonNullable<AutomationPublicationLabel["schedule"]>, text: ReturnType<typeof useAutomationText>) {
   const days = text("日一二三四五六", "Sun Mon Tue Wed Thu Fri Sat");
   const labels = days.includes(" ") ? days.split(" ") : Array.from(days, day => `周${day}`);
   const daysKey = [...new Set(weekdays)].sort().join("");
   const interval = daysKey === "0123456" ? text("每天", "Daily") : daysKey === "12345" ? text("周一至周五", "Mon–Fri") : weekdays.map(day => labels[day]).join(" ");
   return `${interval} ${localTime} · ${timeZone}`;
+}
+export function SchedulePreviewDrawer({ preview, timeZone, open, close }: {
+  preview: AutomationSchedulePreview & { after: string; through: string }; timeZone: string; open: boolean; close: () => void;
+}) {
+  const text = useAutomationText();
+  const { narrow } = useCompactList();
+  const locale = text("zh-CN", "en-US");
+  const range = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: "medium", timeStyle: "short" });
+  const day = new Intl.DateTimeFormat(locale, { timeZone, weekday: "short", month: "numeric", day: "numeric" });
+  return <Drawer title={text("未来七天", "Next seven days")} headerDescription={timeZone}
+    headerIcon={<span className="uxd-symbol" data-tone="info"><CalendarClock size={20} /></span>}
+    placement={narrow ? "bottom" : "right"} style={narrow ? { height: "min(84dvh, 720px)", maxHeight: "100dvh" } : undefined}
+    size={580} destroyOnHidden open={open} onClose={close}
+    footer={<Button onClick={close}>{text("返回编辑", "Back to editor")}</Button>}>
+    <div className={styles.stack}>
+      <p className={styles.note}>{range.formatRange(new Date(preview.after), new Date(preview.through))}</p>
+      <div className={styles.runTitle}>
+        <h2>{text("计划时刻", "Scheduled times")} · {preview.occurrences.length}</h2>
+        <DataTableStatus variant="soft">{text("仅预览", "Preview only")}</DataTableStatus>
+      </div>
+      <ol className={styles.preview}>
+        {preview.occurrences.map((item, index) => <li key={item.at}>
+          <span className={styles.occurrence} aria-hidden>{index + 1}</span>
+          <span><strong>{day.format(new Date(item.at))}</strong><small>{item.at.slice(0, 10)} {item.at.slice(11, 16)} UTC</small></span>
+          {index === 0 && <DataTableStatus tone="info" variant="soft">{text("下一次", "Next")}</DataTableStatus>}
+          <time dateTime={item.at}>{item.localTime}</time>
+        </li>)}
+      </ol>
+      {!preview.occurrences.length && <p>{text("此范围没有计划时刻。", "No occurrences in this range.")}</p>}
+      {preview.skippedMissingDates.length > 0 && <p>{text("跳过缺失时刻：", "Skipped missing times: ")}{preview.skippedMissingDates.join(", ")}</p>}
+      {preview.truncated && <p>{text("已达到预览上限，仅显示部分时刻。", "Preview limit reached. Some times are omitted.")}</p>}
+    </div>
+  </Drawer>;
 }
 export function localTime(value: string | null) {
   if (!value) return "—";

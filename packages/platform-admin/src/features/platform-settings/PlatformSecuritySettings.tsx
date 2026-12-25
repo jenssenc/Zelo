@@ -92,12 +92,36 @@ export function PlatformSecuritySettings() {
     masking: server.masking,
     secondConfirmation: server.secondConfirmation,
   }));
+  const changedFields: string[] = [];
+  if (server && draft) {
+    const nextLogin = draft.loginRateLimit ?? server.loginRateLimit;
+    if (nextLogin.enabled !== server.loginRateLimit.enabled) changedFields.push(t("登录失败锁定"));
+    if (nextLogin.maxFailures !== server.loginRateLimit.maxFailures) changedFields.push(t("最大失败次数"));
+    if (nextLogin.windowMinutes !== server.loginRateLimit.windowMinutes) changedFields.push(t("统计窗口"));
+    if (nextLogin.lockMinutes !== server.loginRateLimit.lockMinutes) changedFields.push(t("锁定时长"));
+    const nextPassword = draft.passwordPolicy ?? server.passwordPolicy;
+    if (nextPassword.minLength !== server.passwordPolicy.minLength) changedFields.push(t("密码最小长度"));
+    if (nextPassword.expireDays !== server.passwordPolicy.expireDays) changedFields.push(t("密码有效天数"));
+    if (nextPassword.requireLetter !== server.passwordPolicy.requireLetter) changedFields.push(t("必须含字母"));
+    if (nextPassword.requireNumber !== server.passwordPolicy.requireNumber) changedFields.push(t("必须含数字"));
+    if (nextPassword.disallowDefaultPassword !== server.passwordPolicy.disallowDefaultPassword) changedFields.push(t("禁用默认密码"));
+    const nextMasking = draft.masking ?? server.masking;
+    for (const field of MASKING_FIELDS) {
+      if (nextMasking[field.key] !== server.masking[field.key]) changedFields.push(`${t("脱敏")} · ${t(field.label)}`);
+    }
+    const nextConfirm = draft.secondConfirmation ?? server.secondConfirmation;
+    if (nextConfirm.enabled !== server.secondConfirmation.enabled) changedFields.push(t("二次确认开关"));
+    if (JSON.stringify(nextConfirm.actions ?? []) !== JSON.stringify(server.secondConfirmation.actions ?? [])) changedFields.push(t("受控动作"));
+  }
+  const reloadPrompt = isDirty && changedFields.length > 0
+    ? `${t("以下未保存修改将被清除")}：${changedFields.join("、")}。${t("是否继续重新读取？")}`
+    : t("重新读取会清除尚未保存的修改，是否继续？");
 
   return <QueryState loading={security.isLoading} error={security.error} onRetry={() => security.refetch({ throwOnError: true })}>
     {server && <div className={ui.root}>
       <Form form={form} layout="vertical" disabled={!canSave || save.isPending} onFinish={values => { void submit(values).catch(() => undefined); }}>
         <WorkspacePageActions>
-          <ConfirmAction tone="neutral" label={t("重新读取")} disabled={save.isPending || security.isFetching} prompt={t("重新读取会清除尚未保存的修改，是否继续？")} onConfirm={async () => {
+          <ConfirmAction tone="neutral" label={t("重新读取")} disabled={save.isPending || security.isFetching} prompt={reloadPrompt} onConfirm={async () => {
             await security.refetch({ throwOnError: true });
             // Explicitly reloading permits discarding a stale draft; background refetch never does.
             form.resetFields(); setResetVersion(value => value + 1); save.reset();

@@ -33,6 +33,7 @@ import { createRentalFileCleanupAuthority, type RentalFileCleanupAuthorityDepend
 import { composeRentalPlatformHost } from "@rental-os/rental-core/platform-host";
 import { composeRentalCoreSessionReader, createRentalCorePermissionProjection } from "@rental-os/rental-core/core-session";
 import { createRentalAuthorization, type RentalAuthorizationGuard } from "@rental-os/rental-core/http-auth";
+import { resolveUserBusinessLocationScope } from "@rental-os/rental-core/business-location-scope";
 import { createRentalCustomerManagementApplication, type RentalCustomerManagementApplication } from "@rental-os/rental-core/customer-management";
 import { createRentalWorkspaceManagementApplication } from "@rental-os/rental-core/workspace-management";
 import { createRentalPermissionRegistrationParticipant } from "@rental-os/rental-core/public-management-compatibility";
@@ -202,6 +203,66 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     }
   });
   const bound = additional.map(item => ({ item, value: item.bind({ database, users: rental.authSource,
+    agentHistory: phasedData ? {
+      subscriptions: rental.subscriptions,
+      auth: { async resolveAccessContext(header, options) {
+        if (options?.audience && options.audience !== "operator") return;
+        const current = await rental.auth.resolveAccessContext(header, { audience: "operator", allowInvalidWorkspace: true });
+        if (!current) return;
+        // 与公共 Guard 使用同一签名会话。tenant Task 不继承经营空间的业务权限。
+        return { ...current, accessSession: { ...current.accessSession, workspaceId: current.workspaceId ?? null } };
+      } },
+      async assertDataAvailable(reader) {
+        const selected = reader === database ? catalogue : catalogueForTransaction(reader);
+        await selected.requireDataCapabilityAvailable("ai-native");
+      },
+      async requireApproval(tx, preset, action, receipt, source) {
+        const selected = await aiConfiguration.readMemberRestrictions(tx, { coreId: item.coreId,
+          presetId: preset.presetId, templateVersion: preset.templateVersion });
+        const matches = (ref: typeof action) => (candidate: typeof action) => candidate.id === ref.id && candidate.version === ref.version;
+        const write = selected.capabilities.find(matches(action));
+        const canRead = (reference: typeof source) => {
+          const read = selected.capabilities.find(matches(reference));
+          return read?.effectLevel === "read" && read.scopeKinds.includes("tenant") && read.approvalPolicy === "none"
+            && !selected.limits.requireApprovalFor.some(matches(reference));
+        };
+        if (write?.effectLevel !== "commit" || !write.scopeKinds.includes("tenant") || write.approvalPolicy !== "mandatory_proposal"
+          || !write.reconcileRead || !matches(receipt)(write.reconcileRead) || !selected.limits.requireApprovalFor.some(matches(action))
+          || !selected.limits.modelPolicies.includes("tenant-renewal-text")
+          || !canRead(receipt) || !canRead(source)) throw new ForbiddenException("当前技能无法批准该动作");
+        return { templateVersion: selected.preset.version, templateDigest: selected.configuration.templateDigest,
+          configurationRevision: selected.configuration.revision };
+      },
+      workspacePrincipal: {
+        async resolveOn(tx, subject, workspaceId) {
+          const resolved = await rental.authSource.resolveTrustedWorkspacePrincipal(
+            { userId: subject.actorId, tenantId: subject.tenantId, workspaceId }, tx
+          );
+          if (!resolved?.workspaceValid) return null;
+          const { user } = resolved;
+          if (!user.isActive || user.mustChangePassword || user.isSaasAdmin
+            || user.id !== subject.actorId || user.tenantId !== subject.tenantId) return null;
+          const location = await resolveUserBusinessLocationScope(
+            user, workspaceId, user.locationScope ?? { mode: "all", locationIds: [] }, tx
+          );
+          return {
+            userId: user.id, tenantId: user.tenantId, workspaceId,
+            permissions: [...user.permissions].sort(), dataScope: user.dataScope,
+            locationScope: { mode: location.mode, locationIds: [...location.locationIds].sort() },
+            ...(user.organizationId ? { organizationId: user.organizationId } : {})
+          };
+        },
+        async listWorkspacesOn(tx, subject) {
+          const user = await rental.authSource.findUserByIdInPostgresTransaction(subject.actorId, tx);
+          if (!user || user.tenantId !== subject.tenantId || !user.isActive || user.mustChangePassword || user.isSaasAdmin) return [];
+          const rows = await tx.workspaceMember.findMany({
+            where: { tenantId: subject.tenantId, userId: subject.actorId, isActive: true, workspace: { tenantId: subject.tenantId, status: "ACTIVE" } },
+            select: { workspace: { select: { id: true, name: true } } }, orderBy: { workspaceId: "asc" }, take: 50
+          });
+          return rows.map(row => ({ id: row.workspace.id, name: row.workspace.name }));
+        }
+      }
+    } : undefined,
     // 与原目录共用配置实例，绑定期只传回调。请求时锁定本 Core 的配置，不能用目录缓存替代。
     requireAgentRead: phasedData ? async (tx, reference, capability) => {
       const denied = () => new ForbiddenException("当前助手、技能版本或成员授权已变化");

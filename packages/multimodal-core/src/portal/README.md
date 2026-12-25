@@ -4,6 +4,8 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 
 ## 后台办理范围
 
+公共内容维护岗位直接进入内容列表与草稿。兼具企业展示权限时沿公共内容入口办理，企业展示专岗按当前有效任职进入本企业。每次读取和写入继续由原官网服务核对当前范围与岗位。
+
 [内容列表](../../admin/portal/index.tsx)按会话有效岗位进入企业展示与服务，平台保留公共信息和审核入口。企业稿修订沿原归属，由[官网服务](runtime.ts)复核租户、成员、企业状态和岗位。平台运营、入驻审核与监管读取权限不能用于代企业起草。后台评论及举报在已授权范围按原内容、原因检索，筛选先于总数和分页，不扩展官网公开检索。
 
 [办理详情](../../admin/portal/records.tsx)按申请阶段、签署、责任方及未结事项筛选动作。历史版本仅展示原快照，实施汇总只在当前版本读取。写入仍由[合作服务](cooperation.ts)核对原版本、操作号和办理资格。
@@ -17,7 +19,8 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 - [community.ts](community.ts)：本人阅读、兴趣、评论／回复／举报及审核。
 - [cooperation.ts](cooperation.ts)：原申请补件、面谈、协议、任务／培训、反馈及进展汇总。
 - [postgres.ts](postgres.ts) → [正式迁移](../../migrations/001-postgres-baseline.sql)：原 Native PostgreSQL 事务内追加版本及当前指针；收据写唯一 `multimodal_operations.portal_result`。迁移只由原数据管理入口执行。
-- [http.ts](http.ts)：请求、响应、权限及处理器；由原 Nest/Guard/OpenAPI 注册。
+- [http-contracts.ts](http-contracts.ts) 提供浏览器与宿主共用的请求、响应和权限声明，根 HTTP 及后台使用同一份 schema。
+- [http.ts](http.ts) 复用静态声明并提供原业务处理器，由原 Nest/Guard/OpenAPI 注册，公开读取继续进入宿主已绑定站点的原事务。
 - [后台贡献](../../admin/portal/index.tsx) → 公共 CorePage/CoreList/useCoreForm/RecordDetailLayout 和原操作恢复；[客户适配](client.ts) → [官网贡献](../../../../apps/multimodal-web/src/portal/index.ts) → 原 CustomerWebsite / ClientSessionPort / ClientAccessPort。
 
 ## 发布和读取约束
@@ -38,7 +41,7 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 2. 原操作表新增 `portal_result`，根原收据联合、解码、HTTP/OpenAPI和 `assertReceipt` 分派识别 `domain: "portal"`。不能根据同名 `records` 字段把它当订单。事件只暂存本次事务，`saveReceipt` 后经既有 `flushCommunications` 确认原收据并提交；审计、版本、收据、事件一起成功或回滚。
 3. 原后台页面数组加入 `portalPages()`。根路由详情 `/operations/:operationId` 需能回读 PortalReceipt，页面继续使用原公共原操作 Hook，unknown 只查原号。
 4. 正式包出口为 `./client-portal` → `dist/portal/client.js` / `.d.ts`，`./portal-contracts` → `dist/portal/contracts.js` / `.d.ts`。官网只导入这两个出口，不以跨包源码深导入或临时 paths 补齐。客户总贡献合并 `portalClientRoutes(createPortalClientPort(http))`。
-5. 公共 HTTP 与普通 client HTTP 分开装配：`MULTIMODAL_PORTAL_HTTP` 为原身份接口；`MULTIMODAL_PORTAL_PUBLIC_HTTP` / `createPortalPublicHandlers` 接宿主已核站点绑定的只读原事务 `PortalReadContext`，不从 URL/body 接 tenantId，不伪装 operator。除下述官网渠道外，当前 Core 宿主尚未选择其余匿名门户 SDK 及真实站点／Core 准入，不能将匿名访问改成client身份；宿主核齐绑定后才能挂载。
+5. 公共 HTTP 与普通 client HTTP 分开装配：`MULTIMODAL_PORTAL_HTTP` 为原身份接口；`MULTIMODAL_PORTAL_PUBLIC_HTTP` / `createPortalPublicHandlers` 接宿主已核站点绑定的只读原事务 `PortalReadContext`，不从 URL/body 接 tenantId，不伪装 operator。独立 API 在开发或测试环境配置单站租户后，经[官网控制器](../../../../apps/multimodal-api/src/website-content.ts)读取公开内容、分类、评论、核准目标和班期。评论同时受当前文章和评论所对应发布版本的受众约束。撤回后重新发布时，从新的发布版本开始展示讨论。正式环境的公开受众与媒体流仍待宿主接入。
 6. 官网只读内容组件 `MultimodalPublicPortal` 接现有公共 Shell/Router/主题区域和 `PortalPublicHost`：提供公共 HTTP、固定 HTTPS `siteOrigin`、登记导航/分享/下载/媒体路径、公共二维码渲染及进入真实客户区的入口。下载按钮和二维码使用同一个精确 `{id,revision}` 的本源绝对地址。没有核准目标时不显示有效下载或外链。二维码能力未注入时不得以空图宣称可扫码。
 7. 所有公开正文、文件、目标响应采用 `no-store`；媒体定义 `MULTIMODAL_PORTAL_MEDIA_HTTP` 的结果只供原文件流适配，`internalFilePath` 不得序列化为公共 JSON、302到私有地址或缓存为持久下载地址。客户媒体沿 `MULTIMODAL_PORTAL_CLIENT_MEDIA_HTTP` / `createPortalClientMediaHandler` 进入原 client Guard 和当前本人受众；不能借公开流提供私有内容。真实文件ACL负责版本绑定、许可、原用户与对象可见性。页面恢复前台清除旧展示再读取。
 
@@ -62,7 +65,7 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 
 - 根 [官网消息参加者](../portal-communications.ts) 将内容和合作事件送入原 MM20 队列，在原收据保存后核准确版本；内容收件来自原分类订阅，合作收件来自原申请人及实际办理人，投递和读取逐人重核当前权限。不得再把只支持内容的 `createPortalPublishingConsumer` 接到全部事件上。定时参加者已提供静态贡献和原号恢复；根唯一动作登记、真实发布者Core委托、当前Portal Native／规则权威、围栏、HTTP和实际调度仍须统一安装，原未来事件拒绝保留。未安装时保留审核稿或到时发布，不提前投递。
 - 已有 MM20 客服 `CommunicationSource` 只允许 order/service，service 指原服务委托，不是官网目录文章；当前无正式客户客服页面和目录 `{id,revision}` 关联合同。需要扩展原客服接点后提供咨询按钮，不把目录文章 ID 当服务委托 ID，不建另一工单账。
-- 已有 MM05 `createOrdersClientPort` 的 transport/service draft 准备器不消费传入的 `enterpriseId`；官网提供的是现有需求入口，**尚不证明选择目录后已绑定该企业与原目录版本**。需由 MM05 原合同接来源引用及当前企业选择，周期需求也仍沿该模块。
+- MM05 服务目录入口携原内容版本与实际提供企业。原需求保存 `serviceContent` 来源和 `targetEnterpriseId`，地址选择及原保存回执延续同一选择。保存与提交经原发布服务复核当前可见版本，写入期间锁定发布指针、分类及提供企业。客户从原需求明确提交后生成该企业的询价，报价与客户接受沿原业务分别办理。周期需求继续从原需求建立模板并按批复核。
 - MM03 当前班期没有当地时区、实际离到、完整挂靠/经停及动态剩余配额字段，现页面仅展示已有事实并明示缺失；本模块没有补造这些数据或复制其修订/运力规则。
 - MM20 当前客户订阅合同只有新闻分类和周期报告；Q07～09 的具体班次／运行日订阅尚无正式接点。公开班期已给准确原版本和 MM07 申请入口，班次订阅、变更前后值及历史比较须接 MM03 原版本与 MM20 原消息来源，不能用新闻分类订阅冒充。
 - 公共文件上传控件／合作材料下载依赖原文件ACL/客户端文件选择接点；当前表单只接真实已上传文件标识及版本，不上传本地文件、不返回私有原始链接。真实扫码、文件流、公共站点和各端完整实页仍需宿主联调。

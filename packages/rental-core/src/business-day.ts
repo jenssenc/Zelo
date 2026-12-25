@@ -20,32 +20,36 @@ import type { RentalBusinessHours, RentalTimeWindow } from "./contracts";
 
 const MS_PER_DAY = 86_400_000;
 
-
-
 /** 未配置时区时的兜底。选国内时区与既有数据的实际用法一致。 */
 export const DEFAULT_BUSINESS_TIME_ZONE = "Asia/Shanghai";
 
-const formatters = new Map<string, Intl.DateTimeFormat>();
+// 仅复用 ICU 的时区换算，按当地日期与时刻精确区分 DST 边界。
+// 时区别名和日期范围均由调用方提供，两个维度各自限量。
+const zones = new Map<string, {
+  date: Intl.DateTimeFormat;
+  wall: Intl.DateTimeFormat;
+  boundaries: Map<number, number>;
+}>();
 
-function formatterFor(timeZone: string): Intl.DateTimeFormat {
-  const cached = formatters.get(timeZone);
+function zoneFor(timeZone: string) {
+  if (typeof timeZone !== "string" || !timeZone) throw new RangeError("营业时区无效");
+  const cached = zones.get(timeZone);
   if (cached) return cached;
-  // en-CA 的 numeric 短格式即 `YYYY-MM-DD`，省掉手工拼接。
-  // 非法时区在这里就抛 RangeError，不会带着坏值算下去。
-  const created = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  });
-  formatters.set(timeZone, created);
-  return created;
+  const date = { timeZone, year: "numeric", month: "2-digit", day: "2-digit" } as const;
+  const zone = {
+    date: new Intl.DateTimeFormat("en-CA", date),
+    wall: new Intl.DateTimeFormat("en-CA", { ...date, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+    boundaries: new Map<number, number>()
+  };
+  if (zones.size >= 32) zones.delete(zones.keys().next().value!);
+  zones.set(timeZone, zone);
+  return zone;
 }
 
 /** 时区标识是否可用。用于配置保存时 fail-closed，而不是等报价时才炸。 */
 export function isValidTimeZone(timeZone: string): boolean {
   try {
-    formatterFor(timeZone);
+    zoneFor(timeZone);
     return true;
   } catch {
     return false;
@@ -105,7 +109,7 @@ export function businessHoursError(hours: RentalBusinessHours, label: string): s
 
 /** 营业日期键（`YYYY-MM-DD`），与营业日历 `RentalCalendarDay.date` 同一口径。 */
 export function businessDateKey(iso: string, timeZone: string): string {
-  return formatterFor(timeZone).format(new Date(iso));
+  return zoneFor(timeZone).date.format(new Date(iso));
 }
 
 /**
@@ -154,23 +158,19 @@ export function isCalendarDateKey(value: unknown): value is string {
  */
 export function businessInstantAt(dateKey: string, hour: number, timeZone: string): number {
   const naive = Date.parse(`${dateKey}T${String(hour).padStart(2, "0")}:00:00Z`);
-  const offsetMs = zoneOffsetMs(naive, timeZone);
-  // 用回修后的时刻再取一次偏移：跨夏令时切换时首次估计可能落在切换的另一侧。
-  return naive - zoneOffsetMs(naive - offsetMs, timeZone);
+  const { boundaries, wall } = zoneFor(timeZone);
+  const cached = boundaries.get(naive);
+  if (cached !== undefined) return cached;
+  const offsetMs = zoneOffsetMs(naive, wall);
+  // 跨夏令时切换时首次估计可能落在切换的另一侧，沿原规则再校准一次。
+  const instant = naive - zoneOffsetMs(naive - offsetMs, wall);
+  if (boundaries.size >= 512) boundaries.delete(boundaries.keys().next().value!);
+  boundaries.set(naive, instant);
+  return instant;
 }
 
-/** 指定时刻在目标时区的 UTC 偏移（毫秒）。 */
-function zoneOffsetMs(instant: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  }).formatToParts(new Date(instant));
+function zoneOffsetMs(instant: number, formatter: Intl.DateTimeFormat): number {
+  const parts = formatter.formatToParts(instant);
   const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
   const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
   return asUtc - instant;
@@ -183,26 +183,14 @@ function zoneOffsetMs(instant: number, timeZone: string): number {
  * 营业时区再比较；直接用 UTC 小时会整体偏移时区差。
  */
 export function businessTimeOfDay(iso: string, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    hourCycle: "h23",
-    hour: "2-digit",
-    minute: "2-digit"
-  }).formatToParts(new Date(iso));
+  const parts = zoneFor(timeZone).wall.formatToParts(new Date(iso));
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
   return `${get("hour")}:${get("minute")}`;
 }
 
-const localDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 /** 日期控件只编辑营业当地挂钟值；传输仍用明确偏移的绝对时刻。 */
 export function businessLocalDateTime(instant: string, timeZone: string): string {
-  let formatter = localDateTimeFormatters.get(timeZone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit",
-      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    localDateTimeFormatters.set(timeZone, formatter);
-  }
-  const parts = formatter.formatToParts(new Date(instant));
+  const parts = zoneFor(timeZone).wall.formatToParts(new Date(instant));
   const part = (key: string) => parts.find(row => row.type === key)!.value;
   return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}`;
 }

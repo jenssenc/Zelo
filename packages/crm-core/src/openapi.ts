@@ -1,6 +1,7 @@
 /** 根据实际HTTP合同生成OpenAPI贡献，不复制第三份请求字段或声明未实现的路由。 */
 import { CoreOpenApiContributionSchema, coreOpenApiSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { z } from "zod";
+import { AI_TASK_METADATA_SCHEMAS } from "@rental-os/platform-contracts";
 import { CRM_HTTP, CRM_HTTP_BASE, CrmErrorBodySchema, crmHttpActionId } from "./http";
 import { CrmTimeZoneSchema, CrmSettingsSchema, CrmPipelineSchema } from "./contracts";
 import { CrmDuplicateQuerySchema } from "./duplicate-contracts";
@@ -11,6 +12,12 @@ import { CrmDiscoveryFieldsSchema } from "./acquisition-discovery-contracts";
 
 /** 公共转换器故意拒绝 Effects；只显式记录 CRM 已知校验，不静默丢掉未来的新约束。 */
 function crmOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  // 此处直接使用工作台同一份任务列表合同，避免分页、搜索与权限期限字段分叉。
+  if (schema === CRM_HTTP.renewalTaskList.body.shape.filter) return {
+    ...structuredClone(AI_TASK_METADATA_SCHEMAS.AiTaskMetadataQueryDraft),
+    "x-crm-runtime-validation": "仅本人任务，状态与多状态互斥，搜索场景须有查询词，开始时间须早于截止时间"
+  };
+  if (schema === CRM_HTTP.renewalTaskList.response) return structuredClone(AI_TASK_METADATA_SCHEMAS.AiTaskMetadataPageDraft);
   if (schema instanceof z.ZodOptional) return crmOpenApiSchema(schema.unwrap());
   if (schema instanceof z.ZodNullable) {
     const value: Record<string, unknown> = { ...crmOpenApiSchema(schema.unwrap()), nullable: true };

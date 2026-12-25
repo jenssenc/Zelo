@@ -9,7 +9,7 @@ import { ChangeCoreDeploymentAdmissionSchema, ChangeMemberCoreAssignmentSchema, 
 import { useAdminSession, useAdminRuntime } from "../runtime";
 import { useLocale } from "../app/locale";
 import { QueryState } from "../components/QueryState";
-import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, Result } from "../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, Modal, RecordFacts, Result } from "../components/ui";
 import { useCoreManagementApi, coreManagementRejectedBeforeCommit } from "./management-client";
 import { UnsavedChangesGuard } from "../components/UnsavedChangesGuard";
 import { canManagePublicResource } from "../application-access";
@@ -17,8 +17,8 @@ import { canReadOrganizations, PLATFORM_SETTINGS_ROUTES } from "../features/plat
 import ui from "../components/platform/PlatformConsole.module.css";
 import grantStyles from "../components/settings/MemberCoreGrants.module.css";
 
-type CoreLabel = { id: string; name: string };
-type Target = { id: string; name: string; account?: string; status?: "active" | "frozen" | "disabled" };
+type CoreLabel = { id: string; name: string; version?: string };
+type Target = { id: string; name: string; tenantCode?: string; account?: string; status?: "active" | "frozen" | "disabled" };
 type Panel = { kind: "tenant"; tenant: Target; core: CoreLabel } | { kind: "member"; member: Target; core: CoreLabel; presentation?: "default" | "member-workbench" }
   | { kind: "deployment"; core: CoreLabel };
 type Original = { kind: "tenant"; input: ChangeTenantCoreGrant } | { kind: "member"; input: ChangeMemberCoreAssignment }
@@ -123,6 +123,7 @@ function CoreAccessEditor(props: Panel) {
   const [receipt, setReceipt] = useState<string>();
   const [refreshFailure, setRefreshFailure] = useState(false);
   const [blockersExpanded, setBlockersExpanded] = useState(false);
+  const [grantReview, setGrantReview] = useState<{ revision: number; version?: string }>();
   const removal = useQuery({
     queryKey: ["platform-core-removal", epoch, tenant?.tenantId, user?.id, props.core.id, JSON.stringify(query.data)],
     queryFn: async ({ signal }) => {
@@ -255,6 +256,8 @@ function CoreAccessEditor(props: Panel) {
     ? text(enabled ? "已开通" : fact ? "已停用" : "尚未开通", enabled ? "Enabled" : fact ? "Disabled" : "Not enabled")
     : text(enabled ? "已分配" : fact ? "已撤回" : "尚未分配", enabled ? "Assigned" : fact ? "Revoked" : "Not assigned");
   const disabled = busy || Boolean(original) || refreshFailure || query.isFetching || Boolean(query.error);
+  const reviewChanged = Boolean(grantReview && (grantReview.revision !== (fact?.revision ?? 0)
+    || grantReview.version !== props.core.version || enabled || !targetActive.current));
   const failureMessage = failure === "rejected"
     ? text("本次操作被拒绝，请核对当前状态和管理权限。", "The change was rejected. Check the current state and your management access.")
     : failure === "unavailable"
@@ -285,7 +288,12 @@ function CoreAccessEditor(props: Panel) {
         prompt={text(props.kind === "tenant" ? "停用后保留数据和配置，关闭该租户的普通业务使用。" : "撤回后该成员不能继续使用此 Core，原数据保留。",
           props.kind === "tenant" ? "Data and configuration are retained. Ordinary use by this tenant will close." : "This member will lose Core access. Existing data is retained.")}
         tone="danger" disabled={disabled} onConfirm={() => change(false)} />
-      : <ActionButton label={text(props.kind === "tenant" ? "开通 Core" : "分配 Core", props.kind === "tenant" ? "Enable Core" : "Assign Core")}
+      : props.kind === "tenant"
+      ? <Button type="primary" disabled={disabled || !targetActive.current}
+          onClick={() => setGrantReview({ revision: fact?.revision ?? 0, version: props.core.version })}>
+          {text("开通 Core", "Enable Core")}
+        </Button>
+      : <ActionButton label={text("分配 Core", "Assign Core")}
         intent="confirm" disabled={disabled || !targetActive.current} onAction={() => change(true)} />
   ) : null;
   const visibleBlockers = removal.data
@@ -379,6 +387,26 @@ function CoreAccessEditor(props: Panel) {
 
   return <section className={ui.panelCard} aria-label={titleText}>
     <UnsavedChangesGuard busy={busy} dirty={Boolean(original)} />
+    {props.kind === "tenant" && <Modal open={Boolean(grantReview)} width={536} destroyOnHidden
+      title={text(`为${target.name}开通 ${props.core.name}？`, `Enable ${props.core.name} for ${target.name}?`)}
+      onCancel={() => { if (!busy) setGrantReview(undefined); }} closable={!busy} keyboard={!busy} maskClosable={!busy}
+      footer={<>
+        <Button disabled={busy} onClick={() => setGrantReview(undefined)}>{text("取消", "Cancel")}</Button>
+        <ActionButton label={text("确认开通", "Confirm access")} intent="confirm" pending={busy}
+          disabled={disabled || !grantReview || reviewChanged}
+          onAction={async () => {
+            // Only the reviewed revision may enter the existing write and receipt flow.
+            if (!grantReview || disabled || reviewChanged) throw new Error("core_grant_review_expired");
+            try { await change(true); } finally { setGrantReview(undefined); }
+          }} />
+      </>}>
+      <RecordFacts items={[
+        { key: "tenant", label: text("目标企业", "Tenant"), value: `${target.name} · ${target.tenantCode ?? target.id}` },
+        { key: "core", label: text("业务 Core", "Business Core"), value: `${props.core.name} · ${grantReview?.version ?? "—"}` }
+      ]} />
+      <p className={ui.panelSubtitle}>{text("开通后，企业管理员可以为成员分配访问权限。", "After activation, tenant administrators can assign access to members.")}</p>
+      {(reviewChanged || query.error) && <Alert type="warning" showIcon title={text("授权状态已变化，请关闭窗口并重新核对。", "Access changed. Close and review the latest state.")} />}
+    </Modal>}
     <div className={ui.panelHeader}>
       <div className={ui.panelTitleBlock}>
         <div className={ui.panelTitleGroup}>

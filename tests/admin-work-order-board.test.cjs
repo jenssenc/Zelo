@@ -19,10 +19,7 @@ function evaluate(source, filename, dependencies) {
   }, loaded, loaded.exports);
   return loaded.exports;
 }
-const corePolicy = loadSource('packages/rental-core/admin/work-orders/workOrderBoardPolicy.ts');
-const policy = loadSource('apps/admin/src/features/rental-core/workOrderBoardPolicy.ts', {
-  '@rental-os/rental-core/admin/work-orders/policy': corePolicy,
-});
+const policy = loadSource('packages/rental-core/admin/work-orders/workOrderBoardPolicy.ts');
 
 test('work-order drops preserve start, submit, review, assignment and terminal gates', () => {
   const permissions = { manage: true, review: true };
@@ -50,9 +47,16 @@ test('filtered personal ordering retains hidden cards and appends newly seen rec
   assert.deepEqual(previous, ['first', 'hidden', 'second']);
 });
 
-test('work-order forms keep their target through exit, discard cancelled drafts, and lock while submitting', async () => {
+test('work-order forms keep their target through exit, discard cancelled drafts, and lock while submitting', async t => {
   const React = require('react');
-  const slots = [], forms = [], effects = [];
+  const previousWindow = global.window;
+  const slots = [], forms = [], effects = [], cleanups = [];
+  global.window = new EventTarget();
+  t.after(() => {
+    cleanups.forEach(cleanup => cleanup?.());
+    if (previousWindow === undefined) delete global.window;
+    else global.window = previousWindow;
+  });
   let cursor = 0, formCursor = 0, changed = false, pending = false;
   let executeMutation = () => { throw Error('Unexpected business write'); };
   const hooks = {
@@ -63,7 +67,12 @@ test('work-order forms keep their target through exit, discard cancelled drafts,
     },
     useEffect(effect, dependencies) {
       const index = cursor++, previous = slots[index];
-      if (!previous || dependencies.some((value, at) => !Object.is(value, previous[at]))) effects.push(effect);
+      if (!previous || dependencies.some((value, at) => !Object.is(value, previous[at]))) {
+        effects.push(() => {
+          cleanups[index]?.();
+          cleanups[index] = effect();
+        });
+      }
       slots[index] = dependencies;
     },
     useRef(initial) {
@@ -74,6 +83,13 @@ test('work-order forms keep their target through exit, discard cancelled drafts,
   };
   hooks.useLayoutEffect = hooks.useEffect;
   hooks.useCallback = callback => callback;
+  hooks.useMemo = (factory, dependencies) => {
+    const index = cursor++, previous = slots[index];
+    if (!previous || dependencies.some((value, at) => !Object.is(value, previous.dependencies[at]))) {
+      slots[index] = { value: factory(), dependencies };
+    }
+    return slots[index].value;
+  };
   const Form = Object.assign(() => null, {
     useForm() {
       const index = formCursor++;
@@ -86,16 +102,17 @@ test('work-order forms keep their target through exit, discard cancelled drafts,
   const rows = ['first', 'second'].map(id => ({ id, workNo: `WO-${id}`, status: 'pending', reason: id, updatedAt: '2026-11-09', type: 'repair', attachments: [] }));
   const dismissal = loadSource('packages/platform-admin/src/components/ui/useModalDismissal.ts', { react: hooks });
   const ui = Object.fromEntries(['ActionButton', 'AnimatedNumber', 'Segmented', 'ListFilterItem', 'ListSection', 'Empty', 'Modal', 'Alert', 'Table', 'Input', 'Button', 'DataTableRowActions', 'DataTableStatus', 'DataTableText', 'SearchField', 'Select', 'Tabs'].map(name => [name, name]));
-  const auth = { sessionVerified: true, tenant: { tenantId: 'tenant' }, user: { id: 'operator', permissions: ['*'] }, currentWorkspaceId: 'workspace', hasPermission: () => true };
-  const authStore = Object.assign(select => select(auth), { getState: () => auth });
   const router = { useNavigate: () => () => {}, useParams: () => ({}), useSearchParams: () => [new URLSearchParams(), () => {}] };
+  const permissions = require('@rental-os/rental-core/permissions');
   const pageMetadata = loadSource('packages/rental-core/admin/work-orders/pages.ts', {
-    '@rental-os/rental-core/permissions': loadSource('packages/rental-core/src/permissions.ts', {
-      './core-identity': loadSource('packages/rental-core/src/core-identity.ts'),
-    }),
+    '@rental-os/rental-core/permissions': permissions,
   });
   const coreContracts = { corePageKey: (coreId, pageId) => `${coreId}:${pageId}`, resolveCorePageLocation: () => '' };
-  let pageHost;
+  const pageHost = {
+    lifetimeKey: 'workspace', pages: new Map(),
+    page: { key: 'rental:work-orders', coreId: 'rental', definition: pageMetadata.RENTAL_WORK_ORDER_PAGES.workOrders },
+    canAccess: (coreId, required) => coreId === 'rental' && required.every(item => item.resource === 'maintenance'),
+  };
   const { useCoreForm } = loadSource('packages/platform-admin/src/core/useCoreForm.ts', {
     react: hooks,
     '../app/serverFormSnapshot': loadSource('packages/platform-admin/src/app/serverFormSnapshot.ts'),
@@ -103,9 +120,17 @@ test('work-order forms keep their target through exit, discard cancelled drafts,
     '../components/ui': { useFeedback: () => ({ toast() {} }) },
     './CorePage': { useCorePageHost: () => pageHost },
   });
-  const { MaintenanceWorkOrdersPage: CoreWorkOrdersPage } = loadSource('packages/rental-core/admin/work-orders/MaintenanceWorkOrdersPage.tsx', {
+  const { MaintenanceWorkOrdersPage } = loadSource('packages/rental-core/admin/work-orders/MaintenanceWorkOrdersPage.tsx', {
     'react/jsx-runtime': require('react/jsx-runtime'), react: hooks,
     './WorkOrderBoard': { WorkOrderBoard: 'Board' }, './workOrderBoardPolicy': policy,
+    './WorkOrderCostPanel': { WorkOrderCostPanel: 'WorkOrderCostPanel' },
+    './manual-creation': loadSource('packages/rental-core/admin/work-orders/manual-creation.ts', {
+      '@rental-os/platform-admin/forms': loadSource('packages/platform-admin/src/operation-reference.ts'),
+    }),
+    '../catalog/pages': loadSource('packages/rental-core/admin/catalog/pages.ts', {
+      '@rental-os/rental-core/permissions': permissions, '../work-orders/pages': pageMetadata,
+      './navigation-terminology': loadSource('packages/rental-core/admin/catalog/navigation-terminology.ts'),
+    }),
     '@rental-os/platform-admin/ui': { ...ui, Form, App: { useApp: () => ({ message: { success() {}, warning() {}, error() {} } }) },
       RecordDisclosure: 'Disclosure', RecordDetailLayout: 'Detail', RecordDetailStack: 'Stack', RecordFacts: 'Facts',
       QueryState: 'QueryState', ContentTransition: 'Transition', useModalDismissal: dismissal.useModalDismissal },
@@ -124,25 +149,16 @@ test('work-order forms keep their target through exit, discard cancelled drafts,
     '@rental-os/platform-admin/locale': { useLocale: () => ({ locale: 'zh-CN', t: text => text }) },
     './WorkOrderBoard.module.css': { default: {} },
   });
-  const { MaintenanceWorkOrdersPage } = loadSource('apps/admin/src/features/rental-core/MaintenanceWorkOrdersPage.tsx', {
-    'react/jsx-runtime': require('react/jsx-runtime'),
-    '@rental-os/platform-admin/core': { CorePageHostProvider: 'CorePageHostProvider' },
-    '@rental-os/core-contracts': coreContracts,
-    '@rental-os/rental-core/admin/work-orders': { ...pageMetadata, MaintenanceWorkOrdersPage: CoreWorkOrdersPage },
-    '@rental-os/rental-core/admin/work-orders/pages': pageMetadata,
-    'react-router-dom': router, '@/api/rentalCore': { rentalCoreApi: {} },
-    '@/app/branding': { resolveAdminBrandName: () => 'Rental' },
-    '@/app/queryClient': { currentSessionEpoch: () => 0 },
-    '@/features/auth/authStore': { useAuthStore: authStore },
-  });
+  const context = {
+    api: {}, scopeKey: 'workspace', currentScopeKey: () => 'workspace',
+    permissions: { manage: true, review: true, viewOrders: false, restore: false },
+  };
   const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)];
   const render = () => {
     let tree, attempts = 0;
     do {
       assert.ok(attempts++ < 10, 'Rendering must settle'); cursor = 0; formCursor = 0; changed = false;
-      const hosted = MaintenanceWorkOrdersPage();
-      pageHost = hosted.props.host;
-      tree = hosted.props.children.type(hosted.props.children.props);
+      tree = MaintenanceWorkOrdersPage(context);
       while (effects.length) effects.shift()();
     } while (changed);
     return elements(tree);
@@ -202,10 +218,7 @@ test('archived native keyboard drag commits once on drop and never on preview or
   const archive = 'packages/platform-admin/src/components/kanban-board/archive/';
   const original = fs.readFileSync(path.join(root, archive, 'reference-runtime.js'));
   assert.equal(crypto.createHash('sha256').update(original).digest('hex'), '017b7cdda46945ab120afc39ddcc833c805dac9948c73c41b84a7727b4b50e13');
-  const sharedBoardAdapter = loadSource('packages/platform-admin/config/kanbanBoardAdapter.ts');
-  const { adaptKanbanRuntime } = loadSource('apps/admin/config/kanbanBoardAdapter.ts', {
-    '@rental-os/platform-admin/vite': sharedBoardAdapter,
-  });
+  const { adaptKanbanRuntime } = loadSource('packages/platform-admin/config/kanbanBoardAdapter.ts');
   const adapted = adaptKanbanRuntime(original.toString('utf8'), '/' + archive + 'reference-runtime.js');
   assert.ok(adapted.includes('onPointerDown') && adapted.includes('460 * (m - p)') && adapted.includes('scrollLeft += l'), 'Preserve the native drag, spring and edge-scroll implementation');
   const states = [];

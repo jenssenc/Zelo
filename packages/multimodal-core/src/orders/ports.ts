@@ -7,7 +7,7 @@ import type { MultimodalBillingService } from "../billing/service";
 import type { BenefitsTransactions } from "../benefits/transactions";
 import type { TransportResourcesRepository } from "../transport-resources/ports";
 import type { OriginalPaymentGateFacts } from "./rules";
-import type { Order, OrderDocument, OrderPermission, OrderRecordKind, OrderRecordOf, OrdersQuery, OrdersReceipt } from "./contracts";
+import type { DemandServiceContentReference, DemandServiceContentSource, Order, OrderDocument, OrderPermission, OrderRecordKind, OrderRecordOf, OrdersQuery, OrdersReceipt } from "./contracts";
 import type { TransportProject } from "./project-contracts";
 import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 import type { ProfileAccess, ProfileStore } from "../customer-profile/ports";
@@ -67,6 +67,9 @@ export interface OrdersEvent {
   requesterUserId: string; record: OrdersReceipt["records"][number]; evidence: string; occurredAt: string;
 }
 export interface OrdersDependencies {
+  /** 官网目录由原发布服务在同一事务复权，缺来源时拒绝绑定所选服务。 */
+  serviceContent?: { readIn(context: OrdersContext, reference: DemandServiceContentReference): Promise<DemandServiceContentSource>;
+    lockIn?(context: OrdersContext, reference: DemandServiceContentReference): Promise<void> };
   /** 同一Native内核原明确失败并调用原取消动作；没有真实运输参加者不能解除或重开份额。 */
   trunkFailures?: {
     choicesIn?(context: OrdersContext, order: Order): Promise<TrunkFailureChoices>;

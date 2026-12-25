@@ -30,6 +30,8 @@ import { readModelNonDispatchEvidence } from './runtime/model-input/prisma-model
 import type { TaskRegisteredExecutor } from './runtime/runner/task-measured-effects';
 export type { TenantGatewayBudgetGrant, TenantGatewayInputBoundSource } from './runtime/budget/public-tenant-gateway-accounting';
 export { taskModelInputBindingSchema, taskModelIdentity } from './runtime/model-input/task-model-input-binding';
+export { readPublicTenantModelInput, tenantRouteConfiguration } from './runtime/model-input/public-tenant-model-invocation';
+export { readModelNonDispatchEvidence } from './runtime/model-input/prisma-model-nondispatch.evidence';
 
 type Tx = Prisma.TransactionClient;
 type BoundTenant = PublicAccountTaskAuthority;
@@ -50,6 +52,8 @@ export function createPublicTenantTaskGateway(input: {
   db: Database;
   authority: BoundTenant;
   transactions: AiTaskTransactionBoundary<Tx>;
+  /** A collaboration lease narrows the signed request on every invocation transaction. */
+  dispatchAuthority?: BoundTenant['transaction'];
   scene: GatewayTextIntentBinding;
   /** The registered configuration service uses the original current invocation permission. */
   selection: { selectionForInvocation(context: { tenantId: string; actorId: string }): Promise<{ mode: 'platform_managed' | 'tenant_managed'; revision: number }> };
@@ -137,7 +141,7 @@ export function createPublicTenantTaskGateway(input: {
     collaborationBudget: input.collaborationBudget,
     readCertifiedInputBound: input.readCertifiedInputBound,
     context: tx => tx ? authority.principalOn(tx) : authority.identities.resolve() });
-  const once = <T>(work: () => Promise<T>) => transactions.withAiTaskTransactionAuthority(authority.transaction, work);
+  const once = <T>(work: () => Promise<T>) => transactions.withAiTaskTransactionAuthority(input.dispatchAuthority ?? authority.transaction, work);
   const ownership = createPublicTenantGatewayAdmission({ db, identities: authority.identities, transactions, clock });
 
   async function frozenStep(taskId: string, runId: string, stepId: string, revision?: number) {

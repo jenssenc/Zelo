@@ -31,7 +31,6 @@ import { SearchField } from "@/registry/components/search-field/search-field";
 import SegmentedControl from "@/registry/components/segmented-control/segmented-control";
 import { Select } from "@/registry/components/select/select";
 import { Skeleton } from "@/registry/components/skeleton/skeleton";
-import { Textarea } from "@/registry/components/textarea/textarea";
 import {
   ContentKind,
   PortalPageQuery,
@@ -47,7 +46,6 @@ import {
 import { parseClientRichText, type ClientRichTextNode } from "@rental-os/multimodal-core/client-portal";
 import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import type { PortalPublicHost, PortalSection } from "./public";
-import { submitPublicCommentReport } from "./reserved-api";
 
 type PublicContent = ReturnType<typeof PublicPortalContent.parse>;
 type PublicPage = ReturnType<typeof PublicPortalPage.parse>;
@@ -92,7 +90,7 @@ const SECTION_META: Record<PortalSection, { badge: string; title: string; subtit
   download: {
     badge: "应用下载",
     title: "客户端版本与移动服务说明",
-    subtitle: "查看 Android 与 iOS 正式版本、更新说明、权限声明及免安装手机网页快捷签收入口。",
+    subtitle: "查看 Android 与 iOS 正式版本、更新说明、权限声明及手机网页签收入口。",
   },
   external_link: {
     badge: "外部服务",
@@ -167,11 +165,6 @@ export function PortalDirectoryPage({
   const [toNodeDraft, setToNodeDraft] = useState(location.toNodeId ?? "");
 
   const [qrOpen, setQrOpen] = useState(false);
-  const [reportingComment, setReportingComment] = useState<{ id: string; author: string } | null>(null);
-  const [reportReason, setReportReason] = useState("inaccurate");
-  const [reportDetail, setReportDetail] = useState("");
-  const [reportBusy, setReportBusy] = useState(false);
-  const [reportNotice, setReportNotice] = useState<string | undefined>();
 
   useEffect(() => {
     setSearchDraft(location.search ?? "");
@@ -283,23 +276,6 @@ export function PortalDirectoryPage({
       });
     } else {
       host.navigate({ ...location, offset: 0, search: searchDraft.trim() || undefined });
-    }
-  };
-
-  const handleReportSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!content || !reportingComment) return;
-    setReportBusy(true);
-    try {
-      const res = await submitPublicCommentReport({
-        contentId: content.id,
-        commentId: reportingComment.id,
-        reason: reportReason,
-        detail: reportDetail.trim() || undefined,
-      });
-      setReportNotice(res.message);
-    } finally {
-      setReportBusy(false);
     }
   };
 
@@ -596,15 +572,15 @@ export function PortalDirectoryPage({
             <div className="mm-surface-card mm-app-preview-card" style={{ marginBottom: 24 }}>
               <div style={{ display: "grid", gap: 14 }}>
                 <h2 style={{ margin: 0, fontSize: "clamp(20px, 2.4vw, 26px)", fontWeight: 600, letterSpacing: "-0.02em" }}>
-                  移动端在途查运与免安装现场签收
+                  移动端在途查运与现场签收
                 </h2>
                 <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.65, color: "var(--text-secondary)" }}>
-                  支持已发布的 Android 与 iOS 客户端下载，同时提供免安装手机网页快捷签收服务：收货人凭短信验证码即可在现场清点货量、拍照上传纸质回单并完成电子签名。
+                  客户端下载以当前已发布版本为准。手机浏览器可进入货主中心查运、核对待签收批次及读取原回执，短信快捷签收通道显示当前接入状态。
                 </p>
                 {onOpenQuickSign && (
                   <div style={{ paddingTop: 4 }}>
                     <Button type="button" variant="primary" size="sm" onClick={onOpenQuickSign}>
-                      <ClipboardCheck size={14} /> 打开手机网页快捷签收
+                      <ClipboardCheck size={14} /> 打开手机网页签收入口
                     </Button>
                   </div>
                 )}
@@ -755,7 +731,9 @@ export function PortalDirectoryPage({
                       type="button"
                       variant="primary"
                       size="sm"
-                      onClick={() => host.enterClient({ routeId: content.serviceRequest!.routeId, params: { enterpriseId: content.serviceRequest!.enterpriseId } })}
+                      onClick={() => host.enterClient({ routeId: content.serviceRequest!.routeId, params: {
+                        targetEnterpriseId: content.serviceRequest!.enterpriseId, contentId: content.id, contentRevision: String(content.revision),
+                      } })}
                     >
                       登录后提交定制需求
                     </Button>
@@ -831,13 +809,12 @@ export function PortalDirectoryPage({
                               <button
                                 type="button"
                                 className="mm-text-link"
-                                onClick={() => {
-                                  setReportingComment({ id: comment.id, author: comment.author });
-                                  setReportDetail("");
-                                  setReportNotice(undefined);
-                                }}
+                                onClick={() => host.enterClient({
+                                  routeId: "portal-comment",
+                                  params: { id: content.id, commentId: comment.id },
+                                })}
                               >
-                                <Flag size={12} /> 举报
+                                <Flag size={12} /> 登录后举报
                               </button>
                             </div>
                             <p style={{ margin: 0, color: "var(--foreground)" }}>{comment.body}</p>
@@ -848,47 +825,6 @@ export function PortalDirectoryPage({
                   </div>
                 )}
 
-                <Dialog open={Boolean(reportingComment)} onOpenChange={open => !open && setReportingComment(null)}>
-                  <DialogContent
-                    {...overlayProps}
-                    title="举报不当评论"
-                    description={reportingComment ? `针对 ${reportingComment.author} 的公开评论提交审核核查。` : undefined}
-                  >
-                    <form className="mm-form-stack" onSubmit={handleReportSubmit} style={{ paddingTop: 8 }}>
-                      <Select
-                        label="举报原因"
-                        value={reportReason}
-                        onValueChange={setReportReason}
-                        options={[
-                          { value: "inaccurate", label: "虚假或误导性业务信息" },
-                          { value: "spam", label: "违规广告或无关推广" },
-                          { value: "infringement", label: "侵犯企业或个人合法权益" },
-                          { value: "other", label: "其他违规内容" },
-                        ]}
-                      />
-                      <Textarea
-                        label="补充说明（选填）"
-                        placeholder="可简要说明需运营核查的具体问题"
-                        rows={3}
-                        value={reportDetail}
-                        onChange={e => setReportDetail(e.target.value)}
-                      />
-                      {reportNotice && (
-                        <Alert tone="info" title="反馈提示">
-                          {reportNotice}
-                        </Alert>
-                      )}
-                      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                        <Button type="button" variant="secondary" size="sm" onClick={() => setReportingComment(null)}>
-                          关闭
-                        </Button>
-                        <Button type="submit" variant="primary" size="sm" loading={reportBusy}>
-                          提交举报
-                        </Button>
-                      </div>
-                    </form>
-                  </DialogContent>
-                </Dialog>
               </article>
             );
           })()}
@@ -918,7 +854,7 @@ export function PortalDirectoryPage({
                           </>
                         ) : (
                           <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)" }}>
-                            {os === "android" ? "Android" : "iOS"} 原生安装包暂未发布，您可直接通过手机浏览器访问完整货主中心与现场快捷签收页面。
+                            {os === "android" ? "Android" : "iOS"} 原生安装包暂未发布，您可通过手机浏览器进入货主中心查运及办理签收。
                           </p>
                         )}
                       </div>

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, GitBranch, Plus } from "lucide-react";
 import { WebhookConnectionDefinitionSchema, webhookEventSource, type WebhookConnectionDefinition, type WebhookSubscription } from "@rental-os/core-contracts/external-webhooks";
 import type { WebhookOverview, WebhookDeliverySummary, WebhookReceiptSummary } from "@rental-os/platform-contracts/external-webhooks";
-import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, DataTableText, EmptyScene, Form, FormSection, Input, SaveButton, Segmented, Select, Table, type DataTableStatusTone } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, DataTableText, Drawer, EmptyScene, Form, FormSection, Input, RecordFacts, SaveButton, Segmented, Select, Table, useCompactList, type DataTableStatusTone } from "../../components/ui";
 import { QueryState } from "../../shell";
 import { useAdminRuntime } from "../../runtime";
 import { UnsavedChangesGuard } from "../../components/UnsavedChangesGuard";
@@ -96,7 +96,9 @@ function KeyEditor({ row, onSaved, onClose }: { row: WebhookRow; onSaved(secret?
 }
 export function Webhooks() {
   const text = useExternalText(), api = useExternalIntegrationsApi(), runtime = useAdminRuntime(), command = useExternalCommand();
+  const narrow = useCompactList();
   const [view, setView] = useState("connections"), [editor, setEditor] = useState<WebhookRow | "new">(), [keyEditor, setKeyEditor] = useState<WebhookRow>();
+  const [selectedDelivery, setSelectedDelivery] = useState<WebhookDeliverySummary | null>(null);
   const [secret, setSecret] = useState<{ id: string; value: string }>(), [cursors, setCursors] = useState<Record<string, string[]>>({});
   const cursor = cursors[view]?.at(-1), epoch = runtime.currentSessionEpoch();
   const overview = useQuery({ queryKey: ["external", epoch, "webhooks"], queryFn: ({ signal }) => api.webhooks(signal), refetchOnWindowFocus: false, meta: { liveRefresh: false } });
@@ -116,6 +118,14 @@ export function Webhooks() {
     if (["rejected", "denied", "expired", "failed"].includes(value)) return "error";
     return "neutral";
   };
+  const recoveryLabel = (value: WebhookDeliverySummary["recovery"]) => {
+    if (value === "read_original_result") return text("仅查询原结果", "Read original result only");
+    if (value === "bounded_transport_retry") return text("有限运输重试", "Bounded transport retry");
+    return text("无需重试", "No retry");
+  };
+  const activeDelivery = selectedDelivery
+    ? deliveries.data?.items.find(item => item.id === selectedDelivery.id) ?? selectedDelivery
+    : null;
   return <div className={styles.stack}><CommandError value={command.error} />{secret && <OnceSecret {...secret} onClose={() => setSecret(undefined)} />}
     <div className={styles.sectionBar}>
       <Segmented aria-label="Webhook" value={view} onChange={value => { setSecret(undefined); setView(String(value)); }}
@@ -173,8 +183,15 @@ export function Webhooks() {
         { title: text("投递编号", "Delivery ID"), dataIndex: "id" }, { title: text("目标版本", "Target version"), dataIndex: "targetVersion" },
         { title: text("运输状态", "Transport"), render: (_, row) => <DataTableStatus variant="soft" tone={stateTone(row.state)}>{state(row.state)}</DataTableStatus> },
         { title: text("业务结果", "Business result"), render: (_, row) => <DataTableStatus variant="soft" tone={stateTone(row.business)}>{state(row.business)}</DataTableStatus> },
-        { title: text("尝试", "Attempts"), dataIndex: "attempt" }, { title: text("操作", "Actions"), render: (_, row) => row.recovery === "read_original_result" && <ActionButton variant="secondary"
-          label={text("查询原结果", "Read original result")} disabled={command.locked} onAction={() => command.run(() => api.reconcileWebhook(row.id), refresh)} /> }
+        { title: text("尝试", "Attempts"), dataIndex: "attempt" },
+        {
+          title: text("操作", "Actions"),
+          render: (_, row) => <div className={styles.actions}>
+            <Button type="link" size="small" style={{ paddingInline: 4 }} onClick={() => setSelectedDelivery(row)}>{text("查看详情", "Details")}</Button>
+            {row.recovery === "read_original_result" && <ActionButton variant="secondary"
+              label={text("查询原结果", "Read original result")} disabled={command.locked} onAction={() => command.run(() => api.reconcileWebhook(row.id), refresh)} />}
+          </div>,
+        }
       ]} /> : <Table<WebhookReceiptSummary> rowKey="id" dataSource={receipts.data?.items ?? []} pagination={false} columns={[
         { title: text("回执编号", "Receipt ID"), dataIndex: "id" },
         { title: text("业务状态", "Business state"), render: (_, row) => <DataTableStatus variant="soft" tone={stateTone(row.state)}>{state(row.state)}</DataTableStatus> },
@@ -184,5 +201,31 @@ export function Webhooks() {
       ]} />}
       <Pager next={list.data?.nextCursor} previous={Boolean(cursor)} onPrevious={() => setCursors(value => ({ ...value, [view]: value[view]?.slice(0, -1) ?? [] }))}
         onNext={() => { if (list.data?.nextCursor) setCursors(value => ({ ...value, [view]: [...(value[view] ?? []), list.data!.nextCursor!] })); }} />
-    </QueryState>}</div>;
+    </QueryState>}
+    <Drawer open={Boolean(activeDelivery)} onClose={() => setSelectedDelivery(null)} destroyOnHidden
+      placement={narrow ? "bottom" : "right"} size={narrow ? "85vh" : 520}
+      title={text("出站投递详情", "Outbound delivery details")}
+      footer={activeDelivery?.recovery === "read_original_result"
+        ? <ActionButton variant="secondary" label={text("查询原结果", "Read original result")} disabled={command.locked}
+            onAction={() => command.run(() => api.reconcileWebhook(activeDelivery.id), refresh)} />
+        : undefined}>
+      {activeDelivery && <div className={styles.stack}>
+        <RecordFacts layout="rows" items={[
+          { key: "id", label: "投递编号", value: activeDelivery.id },
+          { key: "connectionId", label: "连接编号", value: activeDelivery.connectionId },
+          { key: "eventId", label: "事件编号", value: activeDelivery.eventId },
+          { key: "targetVersion", label: "目标版本", value: `v${activeDelivery.targetVersion}` },
+          { key: "state", label: "运输状态", value: <DataTableStatus variant="soft" tone={stateTone(activeDelivery.state)}>{state(activeDelivery.state)}</DataTableStatus> },
+          { key: "business", label: "业务结果", value: <DataTableStatus variant="soft" tone={stateTone(activeDelivery.business)}>{state(activeDelivery.business)}</DataTableStatus> },
+          { key: "attempt", label: "尝试次数", value: activeDelivery.attempt },
+          { key: "lastStatus", label: "最近状态码", value: activeDelivery.lastStatus ?? "—" },
+          { key: "recovery", label: "恢复方式", value: recoveryLabel(activeDelivery.recovery) },
+          { key: "originalReceiptId", label: "原回执编号", value: activeDelivery.originalReceiptId ?? "—" },
+          { key: "nextAttemptAt", label: "下次尝试", value: activeDelivery.nextAttemptAt ?? "—" },
+          { key: "expiresAt", label: "接收时效截止", value: activeDelivery.expiresAt },
+          { key: "reason", label: "状态说明", value: activeDelivery.reason || "—", wide: true },
+        ]} />
+      </div>}
+    </Drawer>
+  </div>;
 }

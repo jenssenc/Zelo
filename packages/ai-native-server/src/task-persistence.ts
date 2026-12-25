@@ -12,7 +12,9 @@ import { AiTaskRepositoryError } from './task-errors';
 export type { AiTaskRepositoryAuthority, AiTaskRepositoryOperation } from './runtime/task-persistence.repository';
 export type { AiTaskCreationAuthority, AiTaskCreationReceiptAuthority, AiTaskResultProjection, AiTaskResultSourceAuthority };
 /** Direct scene participants inherit the selected AI body's protected view. */
-export { bindAiBodyStorageTransaction } from './runtime/privacy/prisma-ai-body-storage';
+export { bindAiBodyStorageTransaction, createAiBodyStorageDatabase } from './runtime/privacy/prisma-ai-body-storage';
+export { AI_RETENTION_POLICY, retentionDeadline } from './privacy/retention-policy';
+export { PrismaSubscriptionBudgetReader } from './runtime/budget/prisma-subscription-budget-reader';
 type Database = ConstructorParameters<typeof TaskPersistenceRepository>[0] & ConstructorParameters<typeof TaskCreationPersistenceRepository>[0]
   & ConstructorParameters<typeof AiTaskResultRepository>[0];
 type Authority = AiTaskTransactionAuthority<Prisma.TransactionClient>;

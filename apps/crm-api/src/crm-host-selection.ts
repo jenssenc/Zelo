@@ -45,7 +45,7 @@ export interface CrmHostSelection {
     database: RentalHostCoreContext["database"];
     identities: RentalHostCoreContext["users"];
     source: ReturnType<typeof createRentalServiceCompletion>;
-  }): CrmHostConnection;
+  }, aiCipher?: import("@rental-os/platform-server").SecretBox): CrmHostConnection;
   openapi: NonNullable<Parameters<typeof createRentalHostOpenApi>[2]>[number];
   serviceOpenapi: { coreId: "crm"; operation: "service.recorded"; schema: ReturnType<typeof coreOpenApiSchema> };
   registerHttp<Host>(options: CrmHttpFactory<Host>): DynamicModule;

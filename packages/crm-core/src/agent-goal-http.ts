@@ -1,6 +1,16 @@
-/** 目标HTTP与原收据同源；没有运行/模型/批准端点，草稿保存不产生外部副作用。 */
+/** 本人目标草稿与续租原任务读取。原收据查询不发起运行、批准或创建待办。 */
 import { z } from "zod";
-import { CrmIdSchema } from "./contract-values";
+import { isAiTaskMetadataQuery, isAiTaskMetadataPage, type AiTaskMetadataQueryDraft, type AiTaskMetadataPageDraft } from "@rental-os/platform-contracts";
+import { CrmRenewalPreparationSchema, CrmRenewalPreparationReviewSchema, CrmRenewalAssignmentSchema,
+  CrmRenewalAssignmentReceiptSchema, CrmRenewalAssignmentLookupSchema,
+  CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema, CrmRenewalResultSchema, CrmRenewalObservationSchema,
+  CrmRenewalPolicyChangeSchema, CrmRenewalPolicyReceiptSchema, CrmRenewalPolicySchema,
+  CrmRenewalControlSchema, CrmRenewalControlReceiptSchema, CrmRenewalManualSchema, CrmRenewalManualReceiptSchema,
+  CrmRenewalTaskRecordSchema, CrmRenewalBasisSchema, CrmRenewalStopReceiptSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDecisionSchema,
+  CrmRenewalDecisionReceiptSchema, CrmRenewalKnowledgeQuerySchema, CrmRenewalKnowledgeCatalogSchema,
+  CrmRenewalMandateQuerySchema, CrmRenewalMandatePageSchema, CrmCreateRenewalMandateSchema, CrmCreateRenewalMandateReceiptSchema,
+  CrmRenewalMandateTransitionSchema, CrmRenewalMandateOutcomeSchema } from "./agent-task-contracts";
+import { CrmIdSchema, CrmRevisionSchema } from "./contract-values";
 import { CreateCrmAgentGoalSchema, SaveCrmAgentGoalSchema, SaveCrmAgentPlanSchema, ArchiveCrmAgentGoalSchema, CrmAgentGoalReadSchema,
   CrmAgentGoalReceiptSchema, CrmAgentGoalReceiptLookupSchema, CrmAgentGoalQuerySchema, CrmAgentGoalPageSchema,
   CrmAgentGoalHistoryQuerySchema, CrmAgentGoalHistorySchema, AnswerCrmAgentGoalSchema,
@@ -8,7 +18,57 @@ import { CreateCrmAgentGoalSchema, SaveCrmAgentGoalSchema, SaveCrmAgentPlanSchem
 const read = { resource: "agent", permission: "read", purpose: "business", startsNewBusiness: false } as const;
 const write = { ...read, permission: "manage", method: "POST" } as const;
 const goal = z.object({ goalId: CrmIdSchema }).strict();
+const renewal = z.object({ taskId: CrmIdSchema }).strict();
+const mandateId = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+const mandate = z.object({ mandateId }).strict();
 export const CRM_AGENT_GOAL_HTTP = {
+  renewalPolicy: { ...read, resource: "settings", permission: "manage", method: "GET", path: "settings/renewal-policy",
+    response: CrmRenewalPolicySchema, summary: "读取本企业续租协作模板、角色和已验证的文本模型" },
+  renewalPolicyChange: { ...read, resource: "settings", permission: "manage", method: "POST", path: "settings/renewal-policy",
+    body: CrmRenewalPolicyChangeSchema, response: CrmRenewalPolicyReceiptSchema, summary: "按原版本启用或关闭本企业续租协作模板" },
+  renewalKnowledgeSources: { ...read, method: "POST", path: "agent/renewals/knowledge-sources",
+    body: CrmRenewalKnowledgeQuerySchema, response: CrmRenewalKnowledgeCatalogSchema,
+    summary: "读取当前成员在经营空间内有权引用的已发布知识片段索引" },
+  renewalPrepare: { ...read, permission: "run", method: "POST", path: "agent/renewals/prepare",
+    body: CrmRenewalPreparationSchema, response: CrmRenewalPreparationReviewSchema, summary: "核对交办范围、参与角色与协作预算上限" },
+  renewalAssign: { ...read, permission: "run", method: "POST", path: "agent/renewals/assign", startsNewBusiness: true,
+    body: CrmRenewalAssignmentSchema, response: CrmRenewalAssignmentReceiptSchema, summary: "按本人选定的客户与订单登记续租协作任务" },
+  renewalAssignment: { ...read, method: "GET", path: "agent/renewals/operations/:operationId/receipt", purpose: "original_receipt",
+    params: z.object({ operationId: CrmIdSchema }).strict(), response: CrmRenewalAssignmentLookupSchema, summary: "按交办操作号核对本人原任务" },
+  renewalStop: { ...read, permission: "run", method: "POST", path: "agent/renewals/:taskId/stop", params: renewal,
+    body: z.object({ expectedRevision: CrmRevisionSchema }).strict(), response: CrmRenewalStopReceiptSchema,
+    summary: "停止原协作后续派发并保留已提交动作" },
+  renewalBasis: { ...read, method: "GET", path: "agent/renewals/:taskId/basis", params: renewal,
+    response: CrmRenewalBasisSchema, summary: "按当前来源权限重读本人交办目标、订单和原预算" },
+  renewalResult: { ...read, method: "GET", path: "agent/renewals/:taskId/result", params: renewal,
+    response: CrmRenewalResultSchema, summary: "按当前客户和订单权限读取原方案" },
+  renewalProgress: { ...read, method: "POST", path: "agent/renewals/:taskId/progress", params: renewal,
+    permission: "run", startsNewBusiness: true, body: CrmRenewalProgressSchema, response: CrmRenewalProgressReceiptSchema,
+    summary: "按原任务版本分析、提交提案、执行已批准待办或重新授权" },
+  renewalControl: { ...read, permission: "run", method: "POST", path: "agent/renewals/:taskId/control", params: renewal,
+    body: CrmRenewalControlSchema, response: CrmRenewalControlReceiptSchema, summary: "按当前版本暂停、人工接管或恢复原续租任务" },
+  renewalManual: { ...read, resource: "task", permission: "create", method: "POST", path: "agent/renewals/:taskId/manual", params: renewal, startsNewBusiness: true,
+    body: CrmRenewalManualSchema, response: CrmRenewalManualReceiptSchema, summary: "接管后沿同一业务键手动创建本人跟进待办" },
+  renewalTaskList: { ...read, method: "POST", path: "agent/renewals/query", purpose: "original_receipt", summary: "读取本人续租任务列表",
+    body: z.object({ filter: z.custom<AiTaskMetadataQueryDraft>(isAiTaskMetadataQuery) }).strict(),
+    response: z.custom<AiTaskMetadataPageDraft>(value => isAiTaskMetadataPage(value, { limit: 50 })) },
+  renewalTaskRecord: { ...read, method: "GET", path: "agent/renewals/:taskId", purpose: "original_receipt",
+    params: renewal, response: CrmRenewalTaskRecordSchema, summary: "核对本人续租协作进度、批准决定和 CRM 原收据" },
+  renewalObservation: { ...read, method: "GET", path: "agent/renewals/:taskId/observation", params: renewal, purpose: "original_receipt",
+    response: CrmRenewalObservationSchema, summary: "核对当前续租任务的待办事项与可读成果种类" },
+  renewalApprovalReview: { ...read, permission: "run", method: "GET", path: "agent/renewals/:taskId/review", params: renewal,
+    response: CrmRenewalApprovalReviewSchema, summary: "复核本人续租原提案与当前可见依据" },
+  renewalApprovalDecision: { ...read, permission: "run", method: "POST", path: "agent/renewals/:taskId/decision", params: renewal,
+    body: CrmRenewalDecisionSchema, response: CrmRenewalDecisionReceiptSchema, summary: "决定本人已核对的原提案，单独记录审批结果" },
+  renewalMandateList: { ...read, method: "POST", path: "agent/mandates/query", purpose: "original_receipt",
+    body: CrmRenewalMandateQuerySchema, response: CrmRenewalMandatePageSchema, summary: "分页读取本人销售助手持续委托与当前状态" },
+  renewalMandateCreate: { ...read, permission: "run", method: "POST", path: "agent/mandates", startsNewBusiness: true,
+    body: CrmCreateRenewalMandateSchema, response: CrmCreateRenewalMandateReceiptSchema, summary: "按有界触发与预算上限创建本人持续委托" },
+  renewalMandateTransition: { ...read, permission: "run", method: "POST", path: "agent/mandates/:mandateId/transition", params: mandate,
+    body: CrmRenewalMandateTransitionSchema, response: CrmRenewalMandateOutcomeSchema, summary: "按原版本暂停、恢复或永久撤销本人持续委托" },
+  renewalMandateOperation: { ...read, method: "GET", path: "agent/mandates/:mandateId/operations/:operationId", purpose: "original_receipt",
+    params: z.object({ mandateId, operationId: mandateId }).strict(), response: CrmRenewalMandateOutcomeSchema,
+    summary: "按原操作键只读核对持续委托控制结果" },
   agentGoalOptions: { ...read, method: "GET", path: "agent/goal-options", response: CrmAgentGoalOptionsSchema, summary: "读取宿主登记来源规格，不授连接或知识执行权" },
   agentGoalLocators: { ...read, method: "POST", path: "agent/goals/locators/query", body: CrmAgentGoalQuerySchema,
     response: CrmAgentGoalLocatorPageSchema, summary: "定位本人目标最小修订，不释放失效来源正文" },

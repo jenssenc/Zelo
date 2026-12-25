@@ -1,0 +1,546 @@
+/** 销售助手的本人任务、人工审批与原收据。审阅单独核验工具和业务来源，读取不领取任务。 */
+import { randomUUID } from 'node:crypto';
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { GatewayCapacityService } from '@rental-os/platform-server/ai-gateway';
+import type { SecretBox } from '@rental-os/platform-server/secret-box';
+import { AI_CONTRACT_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
+import type { SystemDataScope } from '@rental-os/platform-contracts';
+import { AI_TASK_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
+import type { AiCollaborationPlan } from '@rental-os/platform-contracts/ai-collaboration';
+import type { AiProposalPayloadDraft } from '@rental-os/platform-contracts';
+import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
+import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects } from '@rental-os/ai-native-server/task-observation';
+import { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
+import { createAiProposalBinding, AiApprovalRepositoryError } from '@rental-os/ai-native-server/approval-persistence';
+import { createAiBodyStorageDatabase } from '@rental-os/ai-native-server/task-persistence';
+import { authorizePublicKnowledgeReadOn, createPublicAiKnowledgeSourceReader, KnowledgeError } from '@rental-os/ai-native-server/knowledge-persistence';
+import { createAiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
+import { createPrismaGuiFenceStore } from '@rental-os/ai-native-server/runtime/gui-takeover-fence';
+import { createPublicAiCollaborationPersistence } from '@rental-os/ai-native-server/collaboration-persistence';
+import { readAiCollaborationOriginalPolicy } from '@rental-os/ai-native-server/collaboration-policy';
+import { readAiCollaborationModelUsage } from '@rental-os/ai-native-server/collaboration-model-budget';
+import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
+import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
+  CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, type CrmRenewalTaskRecord, type CrmRenewalObservation } from '@rental-os/crm-core/contracts';
+import { createCrmAgentGoalAuthority, createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
+import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
+import { CRM_RENEWAL_AI_TOOL as tool, CRM_RENEWAL_AI_ACTION_ID, renewalActionId, renewalOperationId } from './renewal-task';
+import { createCrmRenewalInputParticipant } from './renewal-inputs';
+import { createCrmRenewalFollowup } from './renewal-followup';
+import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } from './renewal-assignment';
+import { advanceRenewal, childReference } from './renewal-progress';
+import { createRenewalPolicy } from './renewal-policy';
+import { createRenewalMandates } from './renewal-mandates';
+
+type Tx = Prisma.TransactionClient;
+type Reader = NonNullable<CrmHttpApplication['renewalTasks']>;
+type Principal = Parameters<Reader['read']>[1];
+type Options = Pick<Parameters<typeof createPublicTenantTaskAuthority>[0], 'auth' | 'assertDataAvailable' | 'clock'> & {
+  db: PrismaClient; crm: Parameters<typeof createCrmRenewalTaskParticipant<Tx>>[0];
+  mapping: Parameters<typeof createCrmRenewalInputParticipant>[0]['sources']['mapping'];
+  configurationOn: NonNullable<Parameters<typeof createCrmRenewalInputParticipant>[0]['configurationOn']>;
+  cipher: SecretBox;
+  subscriptions: RenewalSubscriptions;
+  workspacePrincipal?: {
+    resolveOn(tx: Tx, subject: { tenantId: string; actorId: string }, workspaceId: string): Promise<{
+      userId: string; tenantId: string; workspaceId: string;
+      permissions: readonly string[]; dataScope: SystemDataScope;
+      locationScope: { mode: 'all' | 'selected'; locationIds: readonly string[] };
+      organizationId?: string;
+    } | null>;
+    listWorkspacesOn(tx: Tx, subject: { tenantId: string; actorId: string }): Promise<readonly { id: string; name: string }[]>;
+  };
+};
+type Bound = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
+type Permission = { kind: 'assign'; inputRef: string } | { kind: 'stop' | 'control' | 'progress'; taskId: string }
+  | { kind: 'review'; taskId: string; rejection?: Parameters<Reader['decide']>[3] };
+const denied = () => new CrmError('denied', '当前成员无法读取原续租任务');
+const conflict = () => new CrmError('state_conflict', '原任务依据不一致，请核对原记录');
+const target = (legacy: boolean) => legacy ? 'crm.customer' : CRM_RENEWAL_PROPOSAL_TARGET;
+const proposals = createAiProposalBinding({ admits(action) {
+  return action.toolCode === tool.code && action.toolVersion === tool.version
+    && action.target.resourceType === target(action.actionId === CRM_RENEWAL_AI_ACTION_ID);
+} });
+
+/** 原审批的定位来自负责人 Step。只在决定、消费及 Core 原收据三方一致时展示业务完成。 */
+async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId: string,
+  tasks: ReturnType<typeof createCrmRenewalTaskParticipant<Tx>>, now: Date) {
+  const key = { scopeId, taskId };
+  const actions = [renewalActionId({ tenantId: principal.tenantId, collaborationId: taskId }), CRM_RENEWAL_AI_ACTION_ID];
+  const steps = await tx.aiStep.findMany({ where: { ...key, OR: [{ toolCode: tool.code }, { actionId: { in: actions } }] },
+    select: { actionId: true, toolCode: true, toolVersion: true, requestFingerprint: true, effect: true, status: true }, take: 2 });
+  const waiting = { state: 'unconfirmed' } as const, unknown = { state: 'unknown' } as const;
+  if (!steps.length) return { approval: null, business: waiting };
+  const [step] = steps;
+  if (steps.length !== 1 || !actions.includes(step.actionId) || step.toolCode !== tool.code || step.toolVersion !== tool.version) throw conflict();
+  const records = await tx.aiProposalAction.findMany({ where: { ...key, actionId: step.actionId }, take: 2,
+    include: { proposalVersion: { include: { proposal: true, approvals: { take: 2 } } }, consumptions: { take: 2 } } });
+  const [record] = records;
+  const possible = step.effect !== 'NONE' || ['RUNNING', 'SUCCEEDED', 'UNKNOWN'].includes(step.status);
+  if (!record) return { approval: null, business: possible ? unknown : waiting };
+  if (records.length !== 1 || record.requestFingerprint !== step.requestFingerprint || record.sequence !== 1) throw conflict();
+  const version = record.proposalVersion, head = version.proposal, decision = version.approvals[0];
+  const payload = version.payload as unknown as AiProposalPayloadDraft<string, string>;
+  if (proposals.fingerprintAiProposalDraft(payload) !== version.payloadHash || payload.taskId !== taskId
+    || payload.proposalId !== record.proposalId || payload.revision !== record.proposalRevision
+    || payload.scope.kind !== 'tenant' || payload.scope.tenantId !== principal.tenantId || payload.audience !== 'operator'
+    || payload.actions.length !== 1 || payload.atomicity !== 'single_action' || new Date(payload.expiresAt).getTime() !== version.expiresAt.getTime()
+    || version.approvals.length > 1 || record.consumptions.length > 1) throw conflict();
+  const action = payload.actions[0], customerId = action.target.resourceId;
+  const operationId = renewalOperationId({ tenantId: principal.tenantId, ownerId: principal.subjectId, collaborationId: taskId, customerId });
+  if (action.actionId !== step.actionId || action.input.recordId !== operationId || action.input.contentHash !== step.requestFingerprint
+    || hash(action.input) !== hash(action.preview)) throw conflict();
+  if (decision && (decision.actorKind !== 'USER' || decision.actorId !== principal.subjectId || decision.audience !== 'OPERATOR'
+    || decision.payloadHash !== version.payloadHash || decision.issuedAt > now || decision.issuedAt >= decision.expiresAt
+    || decision.expiresAt.getTime() !== version.expiresAt.getTime() || head.currentRevision !== version.revision
+    || head.status !== (decision.decision === 'APPROVED' ? 'CONFIRMED' : 'CANCELLED'))) throw conflict();
+  if (!decision && head.status === 'CONFIRMED') throw conflict();
+  const approval: NonNullable<CrmRenewalTaskRecord['approval']> = {
+    proposalId: record.proposalId, revision: version.revision, payloadHash: version.payloadHash,
+    decidedAt: decision?.issuedAt.toISOString() ?? null,
+    expiresAt: version.expiresAt.toISOString(), state: decision ? decision.decision === 'APPROVED' ? 'approved' : 'rejected'
+      : version.expiresAt <= now ? 'expired' : head.status === 'PENDING_CONFIRMATION' ? 'pending' : 'closed',
+  };
+  const [consumption] = record.consumptions;
+  if (!consumption) return { approval, business: possible ? unknown : waiting };
+  if (approval.state !== 'approved' || consumption.approvalId !== decision.id || consumption.businessIdempotencyKey !== operationId
+    || consumption.actionFingerprint !== step.requestFingerprint) throw conflict();
+  if (consumption.status !== 'COMMITTED' || !consumption.resultRef) return { approval, business: unknown };
+  const original = await tasks.receiptOn(tx, principal, customerId, operationId);
+  if (original.status !== 'recorded') return { approval, business: unknown };
+  const { receipt } = original;
+  if (receipt.taskId !== consumption.resultRef || receipt.operationId !== operationId || receipt.customerId !== customerId
+    || receipt.revision !== 1 || receipt.action !== 'created') throw conflict();
+  return { approval, business: { state: 'recorded' as const, receipt } };
+}
+
+export function createCrmRenewalHistory(input: Options): Reader {
+  const { db, crm, clock = () => new Date() } = input;
+  const tasks = createCrmRenewalTaskParticipant(crm), members = createCrmAgentGoalAuthority(crm);
+  const bodyDatabase = createAiBodyStorageDatabase(db, input.cipher);
+  const transactions = createAiTaskTransactionBoundary<Tx>();
+  const knowledgeClock = { now: () => clock().getTime() };
+  const knowledge = input.workspacePrincipal ? {
+    db: bodyDatabase,
+    clock: knowledgeClock,
+    files: { async read(): Promise<never> { throw new KnowledgeError('unavailable'); } },
+    authority: {
+      async resolveOn(native: Tx, subject: { tenantId: string; actorId: string }, workspaceId: string): Promise<AiExecutionContext> {
+        const resolved = await input.workspacePrincipal!.resolveOn(native, subject, workspaceId);
+        if (!resolved || resolved.tenantId !== subject.tenantId || resolved.userId !== subject.actorId
+          || resolved.workspaceId !== workspaceId) throw new KnowledgeError('unavailable');
+        return {
+          contractVersion: AI_CONTRACT_DRAFT_VERSION, audience: 'operator', requestId: randomUUID(),
+          authorizedAt: clock().toISOString(), actor: { kind: 'user', userId: resolved.userId },
+          scope: { kind: 'workspace', tenantId: resolved.tenantId, workspaceId: resolved.workspaceId },
+          access: {
+            permissions: [...resolved.permissions], dataScope: resolved.dataScope,
+            locationScope: resolved.locationScope.mode === 'all'
+              ? { mode: 'all' as const, locationIds: [] as [] }
+              : { mode: 'selected' as const, locationIds: [...resolved.locationScope.locationIds] },
+            ...(resolved.organizationId ? { organizationId: resolved.organizationId } : {})
+          }
+        };
+      },
+      authorizeOn: (native: Tx, context: AiExecutionContext, request: Parameters<typeof authorizePublicKnowledgeReadOn>[2]) =>
+        authorizePublicKnowledgeReadOn(native, context, request, knowledgeClock)
+    }
+  } : undefined;
+  const knowledgeReader = knowledge && createPublicAiKnowledgeSourceReader(knowledge);
+  const assignments = createRenewalAssignments({ ...input, bodyDatabase, transactions, knowledge, clock });
+  const capacity = new GatewayCapacityService({ maxConcurrent: 4, maxQueued: 32, maxQueuedPerTenant: 4, maxWaitMs: 15000 });
+  const childInputs = (root: string) => ['customer_analysis:1', 'rental_analysis:1', 'policy_knowledge:1'].map(node => childReference(root, node));
+  // 本人交办仅能登记同一输入的根任务。审阅和停止分别绑定到选中的原任务。
+  const taskAuthority = (permission?: Permission) => createPublicTenantTaskAuthority({ db, clock, auth: input.auth, principals: crm.principals,
+    assertDataAvailable: input.assertDataAvailable, creationPermission: 'crm:agent:run',
+    entryPermission: operation => ['read_metadata', 'read_step_terminal'].includes(operation) ? 'crm:agent:read'
+      : permission?.kind === 'progress' && operation === 'release_run' ? 'crm:agent:read'
+      : permission?.kind === 'progress' && operation === 'claim_run' ? 'crm:agent:run'
+      : permission && (operation === 'transition_task' || permission.kind === 'review' && operation === 'claim_run') ? 'crm:agent:run' : undefined,
+    async assertReference(tx, context, reference) {
+      if (!permission) throw denied();
+      if (permission.kind === 'progress') {
+        const rootId = permission.taskId;
+        const access = aiTaskAccessFromContext(context, rootId, clock());
+        const root = await tx.aiTask.findFirst({ where: { ...access.where, sceneCode: scene.code, sceneVersion: scene.version },
+          select: { id: true, scopeId: true } });
+        if (!root) throw denied();
+        if (reference.kind === 'creation') {
+          if (reference.sceneCode !== scene.code || !childInputs(rootId).includes(reference.inputRef)) throw denied();
+        } else {
+          const taskId = reference.kind === 'step' ? (await tx.aiStep.findFirst({ where: { id: reference.stepId,
+            scopeId: root.scopeId }, select: { taskId: true } }))?.taskId
+            : reference.kind === 'invocation' ? (await tx.aiGatewayInvocation.findFirst({ where: { scopeId: root.scopeId,
+              callId: reference.callId, actorId: context.actor.userId, sceneCode: scene.code }, select: { taskId: true } }))?.taskId
+              : reference.taskId;
+          if (!taskId || taskId !== rootId && !await tx.aiCollaborationDispatch.findFirst({ where: {
+            scopeId: root.scopeId, collaborationId: rootId, taskId }, select: { taskId: true } })) throw denied();
+        }
+      } else if (permission.kind === 'assign') {
+        if (reference.kind === 'creation') {
+          if (reference.inputRef !== permission.inputRef || reference.sceneCode !== scene.code) throw denied();
+        } else {
+          if (reference.kind !== 'task_control' || reference.operation) throw denied();
+          const { where } = aiTaskAccessFromContext(context, reference.taskId, clock());
+          const root = await tx.aiTask.findFirst({ where: { ...where, inputRef: permission.inputRef, status: 'QUEUED',
+            sceneCode: scene.code, sceneVersion: scene.version }, select: { id: true } });
+          if (!root) throw denied();
+        }
+      } else if ((reference.kind !== 'task' && reference.kind !== 'task_control') || reference.taskId !== permission.taskId
+        || reference.kind === 'task_control' && reference.operation || permission.kind !== 'review' && reference.kind !== 'task_control') throw denied();
+      const member = { tenantId: context.scope.tenantId, subjectId: context.actor.userId, audience: 'operator' as const };
+      const lease = await members.human(tx, member, 'run');
+      // 停止新派发不要求重新开放付费能力或已撤下的模板。
+      if (permission.kind === 'review' || permission.kind === 'progress') {
+        await input.configurationOn(tx);
+        await assignments.entitlementOn(tx, member.tenantId);
+      }
+      await lease.revalidate();
+    },
+    async assertTaskAction(reader, context, taskId, operation, tx) {
+      const write = operation === 'transition_task' || operation === 'claim_run';
+      if (write) {
+        if (!permission || !context.access.permissions.includes('crm:agent:run')
+          || permission.kind !== 'progress' && (!tx || permission.kind !== 'assign' && taskId !== permission.taskId)) throw denied();
+      } else if (!['read_metadata', 'read_step_terminal'].includes(operation)
+        && !(permission?.kind === 'progress' && operation === 'release_run')) throw denied();
+      const access = aiTaskAccessFromContext(context, taskId, clock());
+      // 驳回和停止在同一事务内完成。只允许核准该成员刚驳回的原版本进入取消结算。
+      const rejection = permission?.kind === 'review' && operation === 'transition_task' && tx ? permission.rejection : undefined;
+      const reviewStates: Prisma.AiTaskWhereInput[] = [{ status: { in: ['WAITING_CONFIRMATION', 'RUNNING'] }, cancelRequestedAt: null }];
+      if (rejection?.decision === 'rejected') reviewStates.push({ status: 'CANCEL_REQUESTED', cancelRequestedAt: { not: null },
+        proposals: { some: { id: rejection.proposalId, status: 'CANCELLED', currentRevision: rejection.proposalRevision,
+          currentVersion: { payloadHash: rejection.reviewedPayloadHash, approvals: { some: {
+            actorId: context.actor.userId, actorKind: 'USER', audience: 'OPERATOR', decision: 'REJECTED' } } } } } });
+      const task = await reader.aiTask.findFirst({ where: { ...access.where, contractVersion: AI_TASK_DRAFT_VERSION,
+        ...(permission?.kind === 'progress' && taskId !== permission.taskId
+          ? { inputRef: { in: childInputs(permission.taskId) } } : {}),
+        ...(write && permission?.kind === 'assign' ? { inputRef: permission.inputRef, status: 'QUEUED', cancelRequestedAt: null } : {}),
+        ...(write && permission?.kind === 'review' ? { OR: reviewStates } : {}),
+        sceneCode: scene.code, sceneVersion: scene.version }, select: { id: true } });
+      if (task?.id !== taskId) throw denied();
+    } });
+  async function withMember<T>(request: Parameters<Reader['read']>[0], principal: Principal,
+    work: (bound: Bound) => Promise<T>, permission?: Permission) {
+    if (principal.audience !== 'operator') throw denied();
+    let bound: Bound | undefined;
+    try {
+      bound = await taskAuthority(permission).bind(request);
+      const member = async () => {
+        const current = await bound!.identities.resolve();
+        if (current.actor.userId !== principal.subjectId || current.scope.tenantId !== principal.tenantId) throw denied();
+        await db.$transaction(async tx => {
+          const lease = await members.human(tx, principal, 'read', 'original_receipt');
+          await lease.revalidate();
+        }, { isolationLevel: 'ReadCommitted', maxWait: 2500, timeout: 5000 });
+      };
+      await member();
+      const result = await work(bound);
+      await member();
+      bound.assertCurrent();
+      return result;
+    } catch (error) {
+      if (error instanceof AiTaskRepositoryError) {
+        if (error.code === 'AI_ACCESS_DENIED') throw denied();
+        if (error.code === 'AI_INVALID_INPUT' || error.code === 'AI_REVISION_CONFLICT') throw conflict();
+      }
+      if (error instanceof AiApprovalRepositoryError) {
+        if (error.code === 'FORBIDDEN') throw denied();
+        if (error.code === 'CONFLICT' || error.code === 'INVALID') throw conflict();
+      }
+      throw error;
+    } finally { bound?.close(); }
+  }
+  function coordinator(authority: Bound, principal: Principal, taskId: string) {
+    const sources = createCrmRenewalInputParticipant({ db: bodyDatabase, transactions, sources: { mapping: input.mapping, knowledge },
+      clock, configurationOn: input.configurationOn,
+      currentOn: (tx, id, purpose) => purpose === 'work' ? authority.actionOn(tx, id, 'transition_task')
+        : authority.readActionOn(tx, id, 'read_step_terminal') });
+    const collaboration = createPublicAiCollaborationPersistence({ db, authority, transactions, clock,
+      assertDataAvailable: input.assertDataAvailable,
+      async assertNodeInput(tx, root, node, source) {
+        if (root.id !== taskId || root.ownerId !== principal.subjectId || node.nodeId !== 'coordinator:1') throw denied();
+        await sources.assertReviewInputOn(tx, root.scopeId, taskId, source);
+      } });
+    return { collaboration, sources };
+  }
+  function approvals(authority: Bound, principal: Principal, taskId: string, dispatch?: ReturnType<typeof createPublicAiCollaborationPersistence>) {
+    const { collaboration: review, sources } = coordinator(authority, principal, taskId);
+    const collaboration = dispatch ?? review;
+    return createCrmRenewalFollowup({ db, bodyDatabase, authority, collaboration, crm, sources, approval: {
+      clock, transactions, catalogue: { admits: action => action.toolCode === tool.code && action.toolVersion === tool.version
+        && action.target.resourceType === CRM_RENEWAL_PROPOSAL_TARGET
+        && action.actionId === renewalActionId({ tenantId: principal.tenantId, collaborationId: taskId }) },
+      decisions: { async authorize(context, decision) {
+        const current = await authority.identities.resolve();
+        if (decision.taskId !== taskId || current.actor.userId !== principal.subjectId || current.scope.tenantId !== principal.tenantId
+          || !current.access.permissions.includes('crm:agent:run') || context.actor.kind !== 'user' || context.actor.userId !== current.actor.userId
+          || context.scope.kind !== 'tenant' || context.scope.tenantId !== current.scope.tenantId || context.audience !== 'operator') return null;
+        return { scopeId: decision.scopeId, actorKind: 'user', actorId: current.actor.userId, audience: 'operator' };
+      } },
+      async verifyDecisionOn(tx, decision, actor) {
+        if (decision.taskId !== taskId || actor.actorId !== principal.subjectId) throw denied();
+        await authority.actionOn(tx, taskId, 'transition_task');
+      },
+    } });
+  }
+  const service: Reader = {
+    ...createRenewalPolicy({ db, crm, clock, authority: taskAuthority(), assertDataAvailable: input.assertDataAvailable,
+      entitlementOn: assignments.entitlementOn }),
+    ...createRenewalMandates({ db, clock, crm, assertDataAvailable: input.assertDataAvailable,
+      configurationOn: input.configurationOn, entitlementOn: assignments.entitlementOn, withMember }),
+    knowledgeSources(request, principal, query) {
+      return withMember(request, principal, async () => {
+        if (!input.workspacePrincipal || !knowledgeReader) {
+          return { workspaces: [], selectedWorkspaceId: null, items: [], nextAfter: null, truncated: false, unavailable: true };
+        }
+        return bodyDatabase.$transaction(async tx => {
+          const subject = { tenantId: principal.tenantId, actorId: principal.subjectId };
+          const workspaces = [...await input.workspacePrincipal!.listWorkspacesOn(tx, subject)];
+          const selectedWorkspaceId = query.workspaceId ?? workspaces[0]?.id ?? null;
+          if (!selectedWorkspaceId || !workspaces.some(item => item.id === selectedWorkspaceId)) {
+            return { workspaces, selectedWorkspaceId: null, items: [], nextAfter: null, truncated: false, unavailable: false };
+          }
+          try {
+            const page = await knowledgeReader.listSelectableOn(tx, subject, selectedWorkspaceId, query.after);
+            return { workspaces, selectedWorkspaceId: page.workspaceId, items: [...page.items],
+              nextAfter: page.nextAfter, truncated: page.truncated, unavailable: false };
+          } catch (error) {
+            if (error instanceof KnowledgeError) {
+              return { workspaces, selectedWorkspaceId, items: [], nextAfter: null, truncated: false, unavailable: false };
+            }
+            throw error;
+          }
+        }, { isolationLevel: 'ReadCommitted', maxWait: 2500, timeout: 5000 });
+      });
+    },
+    progress(request, principal, taskId, command) {
+      return withMember(request, principal, authority => advanceRenewal({ db: bodyDatabase, transactions,
+        clock, authority, assignments, capacity, secrets: input.cipher, assertDataAvailable: input.assertDataAvailable,
+        approvals: collaboration => approvals(authority, principal, taskId, collaboration),
+        async receiptOn(tx, id, scopeId) {
+          if (id !== taskId) throw denied();
+          const { business } = await readEffect(tx, principal, id, scopeId, tasks, clock());
+          if (business.state !== 'recorded') return null;
+          return { operationId: business.receipt.operationId, taskId: business.receipt.taskId };
+        } }, taskId, command), { kind: 'progress', taskId });
+    },
+    result(request, principal, taskId) {
+      return withMember(request, principal, authority => db.$transaction(async tx => {
+        const { basis, root } = await assignments.originalOn(tx, authority, taskId);
+        const { sources } = coordinator(authority, principal, taskId);
+        const result = await sources.readAnalysisOn(tx, root.scopeId, taskId);
+        if (result.manifest.nodeId !== 'coordinator:1' || result.manifest.collaborationId !== taskId
+          || result.manifest.goalHash !== root.confirmedInputHash || result.manifest.planRevision !== root.planRevision) throw denied();
+        const checkedAt = clock();
+        const visibleUntil = new Date(Math.min(result.readUntil, Date.parse(basis.visibleUntil)));
+        if (visibleUntil <= checkedAt) throw denied();
+        return CrmRenewalResultSchema.parse({ taskId, resultId: result.resultId, contentHash: result.contentHash,
+          recommendation: result.text, generatedAt: result.generatedAt, sources: basis.orders, goal: basis.goal,
+          selection: basis.selection, analyses: result.analyses,
+          knowledge: result.knowledge.map(({ documentId, documentVersion, chunkId }) => ({ documentId, documentVersion, chunkId })),
+          customerName: basis.customerName, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
+      }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
+    },
+    prepare(request, principal, command) {
+      return withMember(request, principal, bound => assignments.prepare(bound, command));
+    },
+    basis(request, principal, taskId) {
+      return withMember(request, principal, bound => assignments.basis(bound, taskId));
+    },
+    assign(request, principal, command) {
+      const inputRef = renewalInputRef(principal, command.operationId);
+      return withMember(request, principal, bound => assignments.assign(bound, command),
+        { kind: 'assign', inputRef });
+    },
+    assignment(request, principal, operationId) {
+      return withMember(request, principal, bound => assignments.lookup(bound, operationId));
+    },
+    control(request, principal, taskId, command) {
+      return withMember(request, principal, async bound => {
+        const { collaboration } = coordinator(bound, principal, taskId);
+        const result = await collaboration.control({ collaborationId: taskId, ...command }, async tx => {
+          await assignments.basisOn(tx, bound, taskId, true);
+        });
+        if (result.controlState === 'cancelled') throw conflict();
+        return { taskId, revision: result.controlRevision, state: result.controlState };
+      }, { kind: 'control', taskId });
+    },
+    manual(request, principal, taskId, submitted) {
+      return withMember(request, principal, async bound => {
+        const { customerId, command, reviewedHash, ...revision } = submitted;
+        const { collaboration } = coordinator(bound, principal, taskId);
+        return collaboration.commitManual({ collaborationId: taskId, ...revision }, async (tx, root) => {
+          const basis = await assignments.basisOn(tx, bound, taskId);
+          if (basis.orders.customerId !== customerId || basis.limits.reviewedHash !== reviewedHash
+            || basis.operationId !== command.operationId) throw conflict();
+          const effect = await readEffect(tx, principal, taskId, root.scopeId, tasks, clock());
+          if (effect.business.state !== 'unconfirmed' || effect.approval?.state === 'approved') throw conflict();
+          // 只有持有服务端接管修订的人，才能沿原动作键走人工表单。旧审批不参与这笔保存。
+          await tasks.verifyCreationOn(tx, principal, customerId, command);
+          const receipt = await tasks.createManualOn(tx, principal, customerId, command);
+          if (receipt.action !== 'created' || receipt.revision !== 1 || receipt.operationId !== basis.operationId
+            || receipt.customerId !== customerId) throw conflict();
+          return { result: { ...receipt, action: 'created' as const }, object: { coreId: 'crm', resourceType: 'customer-followup',
+            resourceId: customerId, revision: basis.orders.revision, stateHash: hash(receipt),
+            updatedAt: clock().toISOString(), updatedBySubjectId: principal.subjectId } };
+        });
+      }, { kind: 'control', taskId });
+    },
+    stop(request, principal, taskId, expectedRevision) {
+      return withMember(request, principal, async bound => {
+        const { collaboration } = coordinator(bound, principal, taskId);
+        const result = await collaboration.cancel({ collaborationId: taskId, expectedRevision });
+        return { taskId: result.collaborationId, revision: result.revision, cancellationRequested: true as const };
+      }, { kind: 'stop', taskId });
+    },
+    review(request, principal, taskId) {
+      return withMember(request, principal, bound => approvals(bound, principal, taskId).review(taskId), { kind: 'review', taskId });
+    },
+    decide(request, principal, taskId, command) {
+      return withMember(request, principal, async bound => {
+        const result = await approvals(bound, principal, taskId).decide({ ...command, taskId });
+        return { taskId: result.taskId, proposalId: result.proposalId, proposalRevision: result.proposalRevision,
+          reviewedPayloadHash: result.payloadHash, decision: result.decision, decidedAt: result.issuedAt.toISOString() };
+      }, { kind: 'review', taskId, rejection: command.decision === 'rejected' ? command : undefined });
+    },
+    list(request, principal, query) {
+      return withMember(request, principal, async bound => {
+        if (query.relation !== undefined || query.initiatorId && query.initiatorId !== principal.subjectId) throw denied();
+        if (query.sceneCode && query.sceneCode !== scene.code) return { items: [], nextCursor: null,
+          readValidity: { checkedAt: clock().toISOString(), items: [] } };
+        const observation = createPublicTaskObservation({ db, clock, actions: bound.actions, list: bound.identities.resolve,
+          resultKind: code => code === tool.code ? 'confirmation' : undefined, observePersistedMetadataPolicy: true,
+          collaborationRootsOnly: true });
+        return observation.list({ ...query, sceneCode: scene.code, initiatorId: principal.subjectId });
+      });
+    },
+    async observe(request, principal, taskId) {
+      const record = await service.read(request, principal, taskId);
+      const { revision, status, approval, business, control } = record;
+      const deliveries: CrmRenewalObservation['deliveries'] = [];
+      let attention: CrmRenewalObservation['attention'] = null, incomplete = false;
+      let until = Date.parse(record.visibleUntil);
+      if (record.role === 'coordinator') {
+        if (business.state === 'recorded') deliveries.push('original_core_receipt');
+        const available = control.state === 'active' && !record.cancellationRequested && business.state === 'unconfirmed'
+          && record.expiresAt > record.checkedAt;
+        if (business.state === 'unknown' || status === 'waiting_external' || record.settlement === 'pending') {
+          deliveries.push('unresolved');
+          attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
+        }
+        if (record.hasAnalysis) {
+          // 一项来源失权时保留独立核实的 CRM 收据。工作台不会预取任何客户正文。
+          try {
+            const analysis = await service.result(request, principal, taskId);
+            until = Math.min(until, Date.parse(analysis.visibleUntil));
+            deliveries.push('original_model_output');
+            if (available && !attention && status === 'waiting_input' && !approval)
+              attention = { kind: 'input', id: analysis.resultId, revision, expiresAt: record.expiresAt };
+            if (available && !attention && status === 'waiting_confirmation' && approval?.state === 'pending') {
+              const review = await service.review(request, principal, taskId);
+              if (review.proposalId !== approval.proposalId || review.proposalRevision !== approval.revision
+                || review.reviewedPayloadHash !== approval.payloadHash || review.resultId !== analysis.resultId) throw conflict();
+              until = Math.min(until, Date.parse(review.visibleUntil), Date.parse(review.expiresAt));
+              attention = { kind: 'approval', id: review.proposalId, revision: review.proposalRevision, expiresAt: review.expiresAt };
+            }
+          } catch { incomplete = true; }
+        }
+      }
+      const checkedAt = clock();
+      if (until <= checkedAt.getTime()) throw denied();
+      if (attention?.expiresAt && Date.parse(attention.expiresAt) <= checkedAt.getTime()) attention = null;
+      return { taskId, revision, status, checkedAt: checkedAt.toISOString(), visibleUntil: new Date(until).toISOString(),
+        attention, deliveries, incomplete };
+    },
+    read(request, principal, taskId) {
+      return withMember(request, principal, bound => db.$transaction(async tx => {
+        const deadlines: number[] = [];
+        async function metadata(id: string, terminal = false) {
+          const context = await bound.readActionOn(tx, id, terminal ? 'read_step_terminal' : 'read_metadata');
+          const { where } = aiTaskAccessFromContext(context, id, clock());
+          const row = await tx.aiTask.findFirst({ where: { ...where, sceneCode: scene.code, sceneVersion: scene.version },
+            select: { id: true, scopeId: true, revision: true, status: true, updatedAt: true, cancelRequestedAt: true,
+              creationKey: true, inputHash: true, actionPolicies: { where: { operation: terminal ? 'read_step_terminal' : 'read_metadata' },
+                select: { expiresAt: true } } } });
+          if (!row || row.id !== id || row.actionPolicies.length !== 1) throw denied();
+          deadlines.push(row.actionPolicies[0].expiresAt.getTime());
+          return row;
+        }
+        const task = await metadata(taskId), { scopeId } = task;
+        const linked = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_taskId: { scopeId, taskId } } });
+        const rootId = linked?.collaborationId ?? taskId;
+        const rootTask = taskId === rootId ? task : await metadata(rootId);
+        const root = await tx.aiCollaboration.findUnique({ where: { scopeId_id: { scopeId, id: rootId } } });
+        if (!root || root.rootTaskId !== rootId || root.ownerId !== principal.subjectId || root.scopeKind !== 'TENANT'
+          || root.templateId !== scene.code || String(root.templateVersion) !== scene.version || root.creationKey !== rootTask.creationKey
+          || root.confirmedInputHash !== rootTask.inputHash) throw denied();
+        const participants: CrmRenewalTaskRecord['participants'] = [];
+        const tasksToVerify = new Set([rootId]);
+        let role: CrmRenewalTaskRecord['role'] | undefined = rootId === taskId ? 'coordinator' : undefined;
+        if (root.planRevision) {
+          const version = await tx.aiCollaborationPlan.findUnique({ where: { scopeId_collaborationId_revision: {
+            scopeId, collaborationId: root.id, revision: root.planRevision } } });
+          const plan = version?.content as unknown as AiCollaborationPlan;
+          if (!version || hash(plan) !== version.contentHash || plan.collaborationId !== root.id || plan.revision !== root.planRevision
+            || plan.mode !== root.mode || plan.templateId !== root.templateId || plan.templateVersion !== root.templateVersion
+            || !Array.isArray(plan.nodes) || !plan.nodes.length || plan.nodes.length > 7) throw conflict();
+          const dispatched = await tx.aiCollaborationDispatch.findMany({ where: { scopeId, collaborationId: root.id }, take: 8 });
+          if (dispatched.length > plan.nodes.length || dispatched.some(item => !plan.nodes.some(node => node.nodeId === item.nodeId))) throw conflict();
+          for (const node of plan.nodes) {
+            const dispatch = dispatched.find(row => row.nodeId === node.nodeId);
+            const item = node.role === 'coordinator' ? rootTask : dispatch ? await metadata(dispatch.taskId) : undefined;
+            if (item && (item.scopeId !== scopeId || item.creationKey !== node.taskKey)
+              || dispatch && (dispatch.taskId !== item?.id || dispatch.dispatchKey !== node.dispatchKey)) throw conflict();
+            if (item?.id === taskId) role = node.role;
+            if (item) tasksToVerify.add(item.id);
+            participants.push({ role: node.role, roleVersion: node.roleVersion, generation: node.generation, required: node.required,
+              status: item ? CrmRenewalTaskRecordSchema.shape.status.parse(item.status.toLowerCase()) : null });
+          }
+        }
+        if (!role) throw denied();
+        await metadata(taskId, true);
+        const hasAnalysis = taskId === rootId && !!await tx.aiStep.findFirst({ where: { scopeId, taskId, sequence: 1,
+          toolCode: AI_TEXT_MODEL_STEP_CODE, toolVersion: AI_TOOL_DRAFT_VERSION, status: 'SUCCEEDED', resultRef: { not: null } },
+          select: { id: true } });
+        const effect = taskId === rootId ? await readEffect(tx, principal, taskId, scopeId, tasks, clock())
+          : { approval: null, business: { state: 'unconfirmed' } };
+        const fence = await createPrismaGuiFenceStore({ db: tx, clock }).get(principal.tenantId, rootId);
+        if (fence && (fence.activeOwnerSubjectId !== principal.subjectId || fence.controlState === 'cancelled')) throw denied();
+        const changes = Object.values(fence?.observedBusinessObjects ?? {});
+        const control = { state: fence?.controlState ?? 'active', revision: fence?.controlRevision ?? 0, manualSaved: changes.length > 0 };
+        if (control.manualSaved && taskId === rootId) {
+          const [saved] = changes;
+          if (changes.length !== 1 || saved.coreId !== 'crm' || saved.resourceType !== 'customer-followup'
+            || saved.updatedBySubjectId !== principal.subjectId || control.state !== 'taken_over_by_human'
+            || effect.business.state !== 'unconfirmed') throw conflict();
+          const operationId = renewalOperationId({ tenantId: principal.tenantId, ownerId: principal.subjectId,
+            collaborationId: rootId, customerId: saved.resourceId });
+          const original = await tasks.receiptOn(tx, principal, saved.resourceId, operationId);
+          effect.business = original.status === 'recorded' && original.receipt.action === 'created' && hash(original.receipt) === saved.stateHash
+            ? { state: 'recorded', receipt: original.receipt } : { state: 'unknown' };
+        }
+        let settlement: CrmRenewalTaskRecord['settlement'] = 'unverified';
+        if (taskId === rootId && ['SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'FAILED', 'CANCELLED'].includes(rootTask.status)) {
+          settlement = 'settled';
+          for (const id of tasksToVerify) {
+            if (await aiTaskHasUnresolvedEffects(tx, scopeId, id, { kind: 'TENANT', tenantId: principal.tenantId, workspaceId: null })) {
+              settlement = 'pending';
+              break;
+            }
+          }
+        }
+        const modelUsage = taskId === rootId ? await readAiCollaborationModelUsage(tx, root, [...tasksToVerify],
+          principal.tenantId, readAiCollaborationOriginalPolicy(root).model) : null;
+        await bound.readActionOn(tx, taskId, 'read_step_terminal');
+        const checkedAt = clock(), visibleUntil = new Date(Math.min(...deadlines));
+        if (visibleUntil <= checkedAt) throw denied();
+        return CrmRenewalTaskRecordSchema.parse({ taskId, role, revision: task.revision, status: task.status.toLowerCase(),
+          updatedAt: task.updatedAt.toISOString(), expiresAt: root.expiresAt.toISOString(), mode: root.mode, planRevision: root.planRevision,
+          collaborationRevision: root.revision, cancellationRequested: Boolean(task.cancelRequestedAt || root.cancelRequestedAt), participants, ...effect,
+          control, settlement, modelUsage, hasAnalysis, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
+      }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
+    },
+  };
+  return service;
+}

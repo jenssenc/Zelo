@@ -1,6 +1,6 @@
 /** 报表复用原事务、账务及票据；政府原权限只授读取和监管意见，不授企业期间财务写入。 */
 import type { Enterprise } from "../contracts";
-import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, StoredReceipt } from "../service";
+import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, MultimodalAccess, StoredReceipt } from "../service";
 import type { SettlementRepository } from "../settlements/ports";
 import type { InvoiceRepository } from "../invoices/ports";
 import type { PerformancePolicy, PerformanceReview, PeriodData, ReportQuery, ReportReference, ReportSnapshot, ReportingPermission, ReportingQuery, ReportingResult, SupervisionCase, SupervisionCaseEvent, SupervisionNote } from "./contracts";
@@ -28,7 +28,8 @@ export interface ReportingRepository {
   performanceReview(enterpriseId: string, id: string): Promise<PerformanceReview | undefined>;
   appendPerformanceReview(value: PerformanceReview): Promise<void>;
 }
-export type ReportingAccess = EnterpriseAccess & import("./operations/access").PlatformOperationsReadAccess & { reportingPermissions?: readonly ReportingPermission[]; settlementPermissions?: readonly import("../settlements/contracts").SettlementPermission[] };
+export type ReportingAccess = EnterpriseAccess & import("./operations/access").PlatformOperationsReadAccess & Partial<Pick<MultimodalAccess,
+  "reportingPermissions" | "settlementPermissions" | "invoicePermissions" | "orderPermissions" | "waybillPermissions" | "planPermissions" | "revalidate">>;
 export type ReportingStoredReceipt = StoredReceipt & { reporting?: ReportingResult };
 export interface ReportingStore extends EnterpriseRepository {
   settlements: SettlementRepository; invoices: InvoiceRepository; reporting: ReportingRepository;

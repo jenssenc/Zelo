@@ -2,21 +2,27 @@
  * Enforces identity/scope cancellation fences, keeps single-round status distinct
  * from long-lived mandate status, never coerces missing budget ledgers to zero,
  * and locks unknown control operations to their original operationId for reconciliation. */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   ActionButton,
   Alert,
+  Button,
   ConfirmAction,
   DataTableStatus,
+  Drawer,
   EmptyScene,
+  Form,
+  Input,
   QueryState,
   Segmented,
+  Select,
   type DataTableStatusTone
 } from '../../components/ui';
 import { useLocale } from '../../app/locale';
 import type {
   AgentContinuousMandateItem,
   AgentContinuousMandatesSource,
+  AgentMandateCreateInput,
   AgentMandateWaitState
 } from './mandate-types';
 import { validateAiDelegationMandateDraft } from '@rental-os/platform-contracts';
@@ -129,6 +135,9 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpId, setCreateOpId] = useState(() => createOperationId('create', coreId));
+  const [createError, setCreateError] = useState<string | null>(null);
   const flight = useRef<AbortController | null>(null);
   const live = useRef<readonly AgentContinuousMandateItem[]>([]);
   const pending = operations(sessionSignal);
@@ -271,6 +280,19 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
           </p>
         </div>
         <div className={styles.toolbarControls}>
+          {source.create && (
+            <Button
+              type="primary"
+              disabled={busy || !hostReady}
+              onClick={() => {
+                setCreateError(null);
+                setCreateOpId(createOperationId('create', coreId));
+                setCreateOpen(true);
+              }}
+            >
+              {label('新建持续委托', 'New mandate')}
+            </Button>
+          )}
           <Segmented
             aria-label={label('委托状态筛选', 'Filter mandates by status')}
             value={filter}
@@ -459,6 +481,255 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
         }}
         onReconcile={async () => { if (selectedItem) await control(selectedItem); }}
       />
+      {source.create && (
+        <CreateMandateDrawer
+          open={createOpen}
+          operationId={createOpId}
+          busy={busy}
+          error={createError}
+          coreId={coreId}
+          onClose={() => { if (!busy) setCreateOpen(false); }}
+          onSubmit={async input => {
+            if (!source.create || flight.current || sessionSignal.aborted || !current()) return;
+            const controller = new AbortController();
+            const signal = AbortSignal.any([controller.signal, sessionSignal]);
+            flight.current = controller;
+            setBusy(true);
+            setCreateError(null);
+            try {
+              const outcome = await source.create({ ...input, signal });
+              if (signal.aborted || !current()) return;
+              if (outcome.status === 'ok') {
+                setCreateOpen(false);
+                setNotice(null);
+                reload();
+              } else {
+                setCreateError(label(`创建被拒绝：${outcome.reason}`, `Rejected: ${outcome.reason}`));
+              }
+            } catch {
+              if (!signal.aborted && current()) {
+                setCreateError(label('创建结果尚未确认，请先刷新核对已有委托，避免换键重复提交。', 'Outcome unconfirmed. Refresh to verify before submitting a new key.'));
+              }
+            } finally {
+              if (flight.current === controller) flight.current = null;
+              if (!signal.aborted && current()) setBusy(false);
+            }
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+type CreateDraft = {
+  title: string;
+  purpose: string;
+  triggerKind: 'schedule' | 'domain_event';
+  scheduleId: string;
+  eventCoreId: 'crm' | 'rental';
+  eventType: string;
+  eventVersion: number;
+  periodWindow: AgentMandateCreateInput['periodWindow'];
+  perWakeupCalls: number;
+  periodCalls: number;
+  perWakeupInputTokens: number;
+  periodInputTokens: number;
+  perWakeupOutputTokens: number;
+  periodOutputTokens: number;
+  maxActiveRuns: number;
+  maxTotalPendingTasks: number;
+  coalesceWindowMs: number;
+  maxCoalescedEventsPerBatch: number;
+  expiresLocal: string;
+};
+
+function defaultExpiryLocal(): string {
+  const target = new Date(Date.now() + 30 * 86_400_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T18:00`;
+}
+
+function CreateMandateDrawer({
+  open,
+  operationId,
+  busy,
+  error,
+  coreId,
+  onClose,
+  onSubmit
+}: {
+  open: boolean;
+  operationId: string;
+  busy: boolean;
+  error: string | null;
+  coreId: string;
+  onClose(): void;
+  onSubmit(input: AgentMandateCreateInput): Promise<void>;
+}) {
+  const { locale } = useLocale();
+  const label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
+  const [form] = Form.useForm<CreateDraft>();
+  const triggerKind = Form.useWatch('triggerKind', form) ?? 'schedule';
+  const numEvent = (event: ChangeEvent<HTMLInputElement>) => event.target.value === '' ? undefined : Number(event.target.value);
+
+  const handleConfirm = async () => {
+    const values = await form.validateFields();
+    const parsedExpiry = new Date(values.expiresLocal);
+    if (!Number.isFinite(parsedExpiry.getTime()) || parsedExpiry.getTime() <= Date.now()) {
+      throw new Error(label('请选择有效的未来到期时间', 'Choose a valid future expiry time'));
+    }
+    const trigger: AgentMandateCreateInput['trigger'] = values.triggerKind === 'domain_event'
+      ? { kind: 'domain_event', coreId: values.eventCoreId, eventType: values.eventType.trim(), eventVersion: values.eventVersion }
+      : { kind: 'schedule', scheduleId: values.scheduleId.trim() };
+    await onSubmit({
+      operationId,
+      title: values.title.trim(),
+      purpose: values.purpose.trim(),
+      trigger,
+      periodWindow: values.periodWindow,
+      perWakeupCalls: values.perWakeupCalls,
+      periodCalls: values.periodCalls,
+      perWakeupInputTokens: values.perWakeupInputTokens,
+      periodInputTokens: values.periodInputTokens,
+      perWakeupOutputTokens: values.perWakeupOutputTokens,
+      periodOutputTokens: values.periodOutputTokens,
+      maxActiveRuns: values.maxActiveRuns,
+      maxTotalPendingTasks: values.maxTotalPendingTasks,
+      coalesceWindowMs: values.coalesceWindowMs,
+      maxCoalescedEventsPerBatch: values.maxCoalescedEventsPerBatch,
+      expiresAt: parsedExpiry.toISOString(),
+    });
+  };
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      destroyOnHidden
+      width={560}
+      title={label('新建持续委托', 'New continuous mandate')}
+    >
+      <div className={styles.drawerBody}>
+        <Alert
+          type="info"
+          title={label(
+            '持续委托仅授予方案草稿准备上限；每次执行前重新核对权限与预算，创建真实 CRM 待办仍须逐条人工审批。',
+            'Mandates only prepare drafts within strict limits. Permissions and budgets are checked before each run; creating CRM tasks still requires approval.'
+          )}
+        />
+        {error && <Alert type="warning" title={error} />}
+        <Form
+          form={form}
+          layout="vertical"
+          initialValues={{
+            title: label('到期客户续租巡检', 'Renewal follow-up watch'),
+            purpose: label('按触发条件核对本人负责客户的到期租赁订单并准备跟进建议，待办创建须本人审批。', 'Review upcoming linked rental orders for my customers and prepare renewal drafts for approval.'),
+            triggerKind: 'schedule',
+            scheduleId: 'weekday-09-00',
+            eventCoreId: coreId === 'rental' ? 'rental' : 'crm',
+            eventType: 'rental.order.expiring',
+            eventVersion: 1,
+            periodWindow: 'daily',
+            perWakeupCalls: 2,
+            periodCalls: 20,
+            perWakeupInputTokens: 16000,
+            periodInputTokens: 160000,
+            perWakeupOutputTokens: 4096,
+            periodOutputTokens: 40960,
+            maxActiveRuns: 1,
+            maxTotalPendingTasks: 5,
+            coalesceWindowMs: 60000,
+            maxCoalescedEventsPerBatch: 5,
+            expiresLocal: defaultExpiryLocal(),
+          }}
+        >
+          <Form.Item name="title" label={label('委托名称', 'Title')} rules={[{ required: true, whitespace: true, max: 160 }]}>
+            <Input maxLength={160} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="purpose" label={label('持续目标与边界说明', 'Goal & boundary')} rules={[{ required: true, whitespace: true, max: 500 }]}>
+            <Input.TextArea rows={3} maxLength={500} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="triggerKind" label={label('触发方式', 'Trigger type')} rules={[{ required: true }]}>
+            <Select<'schedule' | 'domain_event'>
+              disabled={busy}
+              options={[
+                { value: 'schedule', label: label('定时计划', 'Schedule') },
+                { value: 'domain_event', label: label('业务事件', 'Domain event') },
+              ]}
+            />
+          </Form.Item>
+          {triggerKind === 'schedule' ? (
+            <Form.Item name="scheduleId" label={label('定时标识', 'Schedule ID')} rules={[{ required: true, pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/ }]}>
+              <Input maxLength={128} disabled={busy} />
+            </Form.Item>
+          ) : (
+            <>
+              <Form.Item name="eventCoreId" label={label('事件来源 Core', 'Event core')} rules={[{ required: true }]}>
+                <Select<'crm' | 'rental'> disabled={busy} options={[{ value: 'crm', label: 'crm' }, { value: 'rental', label: 'rental' }]} />
+              </Form.Item>
+              <Form.Item name="eventType" label={label('事件类型', 'Event type')} rules={[{ required: true, pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/ }]}>
+                <Input maxLength={128} disabled={busy} />
+              </Form.Item>
+              <Form.Item name="eventVersion" label={label('事件版本', 'Event version')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 100 }]}>
+                <Input type="number" min={1} max={100} step={1} disabled={busy} />
+              </Form.Item>
+            </>
+          )}
+          <Form.Item name="expiresLocal" label={label('委托到期时间', 'Expires at')} rules={[{ required: true }]}>
+            <Input type="datetime-local" disabled={busy} />
+          </Form.Item>
+          <Form.Item name="periodWindow" label={label('预算统计周期', 'Budget window')} rules={[{ required: true }]}>
+            <Select<AgentMandateCreateInput['periodWindow']>
+              disabled={busy}
+              options={[
+                { value: 'hourly', label: label('每小时', 'Hourly') },
+                { value: 'daily', label: label('每天', 'Daily') },
+                { value: 'weekly', label: label('每周', 'Weekly') },
+                { value: 'monthly', label: label('每月', 'Monthly') },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="perWakeupCalls" label={label('单次唤醒调用上限', 'Per-wakeup calls')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 10 }]}>
+            <Input type="number" min={1} max={10} step={1} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="periodCalls" label={label('周期调用上限', 'Period calls')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 200 }]}>
+            <Input type="number" min={1} max={200} step={1} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="perWakeupInputTokens" label={label('单次输入 token 上限', 'Per-wakeup input tokens')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 100, max: 200000 }]}>
+            <Input type="number" min={100} max={200000} step={100} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="periodInputTokens" label={label('周期输入 token 上限', 'Period input tokens')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 100, max: 5000000 }]}>
+            <Input type="number" min={100} max={5000000} step={1000} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="perWakeupOutputTokens" label={label('单次输出 token 上限', 'Per-wakeup output tokens')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 100, max: 32768 }]}>
+            <Input type="number" min={100} max={32768} step={100} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="periodOutputTokens" label={label('周期输出 token 上限', 'Period output tokens')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 100, max: 1000000 }]}>
+            <Input type="number" min={100} max={1000000} step={1000} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="maxActiveRuns" label={label('最大同时运行数', 'Max active runs')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 4 }]}>
+            <Input type="number" min={1} max={4} step={1} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="maxTotalPendingTasks" label={label('最大未结束任务数', 'Max open tasks')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 20 }]}>
+            <Input type="number" min={1} max={20} step={1} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="coalesceWindowMs" label={label('事件合并窗口（毫秒）', 'Coalesce window (ms)')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 0, max: 3600000 }]}>
+            <Input type="number" min={0} max={3600000} step={1000} disabled={busy} />
+          </Form.Item>
+          <Form.Item name="maxCoalescedEventsPerBatch" label={label('单批合并事件上限', 'Max coalesced events')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 20 }]}>
+            <Input type="number" min={1} max={20} step={1} disabled={busy} />
+          </Form.Item>
+          <div className={styles.actions}>
+            <Button disabled={busy} onClick={onClose}>{label('取消', 'Cancel')}</Button>
+            <ConfirmAction
+              label={label('确认创建委托', 'Create mandate')}
+              prompt={label('按以上触发条件、有效期限和独立预算上限创建持续委托？', 'Create this mandate with the specified trigger, expiry and separate limits?')}
+              disabled={busy}
+              onConfirm={handleConfirm}
+            />
+          </div>
+        </Form>
+      </div>
+    </Drawer>
   );
 }

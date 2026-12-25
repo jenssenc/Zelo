@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult, type ClientPageData,
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
-import { AcceptQuote, ConfirmServiceDelivery, CONTRACT_DELIVERY_LABELS, DemandAllocation, DemandCargo, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, RequestedService, SaveDemand, SaveRepeatedOrderDemand, SplitDemandShare, SubmitDemand, WithdrawDemand, type Demand, type DemandShare } from "./contracts";
+import { AcceptQuote, ConfirmServiceDelivery, CONTRACT_DELIVERY_LABELS, DemandAllocation, DemandCargo, DemandServiceContentReference, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, RequestedService, SaveDemand, SaveRepeatedOrderDemand, SplitDemandShare, SubmitDemand, WithdrawDemand, type Demand, type DemandShare } from "./contracts";
+import { PublicPortalContent } from "../portal/contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
 import { customerBenefitReturnDestination } from "../benefits/customer-returns/client";
 import { createOrdersProjectClient, projectCargoUnit, PROJECT_CLIENT_ROUTES, type OrdersClientBuild } from "./project-client";
@@ -13,6 +14,7 @@ import { add, compare, decimal, exact, fixed, subtract } from "../billing/decima
 import { validateDemandSplit } from "./rules";
 import { createRecurringOrdersClient, ORDER_RECURRING, recurringClientReceipt } from "./recurring-client";
 export { ORDER_RECURRING, RecurringFormBasis } from "./recurring-client";
+export { DemandServiceContentReference, DemandServiceContentSource } from "./contracts";
 export interface OrdersClientRequest {
   request(path: string, input: { method: "get" | "post"; query?: Record<string, unknown>; body?: unknown; retryAuthentication?: false }, lifetime: ClientLifetime): Promise<unknown>;
 }
@@ -104,6 +106,13 @@ const timestamp = (value: string) => {
   if (!/(Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error("请填写含时区的真实日期时间"); return new Date(value).toISOString();
 };
 const yesNo = (value: string) => ({ 是: "yes", 否: "no", 待核: "unknown" } as Record<string, string>)[value] ?? value;
+function draftServiceSelection(request: ClientPageRequest) {
+  const target = request.params.targetEnterpriseId ?? request.params.enterpriseId;
+  const id = request.params.contentId, revision = request.params.contentRevision;
+  if (Boolean(id) !== Boolean(revision)) throw new ClientError("unavailable");
+  return { ...(target ? { targetEnterpriseId: z.string().uuid().parse(target) } : {}),
+    ...(id ? { serviceContent: DemandServiceContentReference.parse({ id, revision: Number(revision) }) } : {}) };
+}
 export interface OrdersClientOptions {
   orderItems?(order: Extract<z.infer<typeof CustomerOrderDocument>, { kind: "order" }>["value"], scope: ClientScope): readonly ClientItem[];
 }
@@ -314,7 +323,11 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
     if (record.kind === "demand" && record.value.sourceOrder) items.push({ id: "repeated-order-source", title: "查看来源合同",
       detail: `复制自合同版本 ${record.value.sourceOrder.revision}。`, destination: { routeId: routes.order, params: { id: record.value.sourceOrder.id } } });
     if (record.kind === "demand") {
-      const demand = record.value, target = demandDestination(request, demand.id).params.targetEnterpriseId ?? demand.recurringTargetEnterpriseId;
+      const demand = record.value, target = demandDestination(request, demand.id).params.targetEnterpriseId ?? demand.targetEnterpriseId ?? demand.recurringTargetEnterpriseId;
+      if (demand.serviceContent) items.push({ id: "service-content-source", title: "所选服务目录",
+        detail: `${demand.serviceContent.title} · 版本 ${demand.serviceContent.revision}`,
+        destination: { routeId: "portal-article", params: { id: demand.serviceContent.id } } });
+      if (target) items.push({ id: "inquiry-enterprise", title: "本次询价企业", detail: target });
       if (demand.state !== "withdrawn") items.push({ id: "create-recurring-template", title: "从此需求建立周期模板", destination: { routeId: routes.recurring,
         params: { sourceDemandId: demand.id, ...(target ? { targetEnterpriseId: target } : {}) } } });
       if (demand.recurringTemplateId) items.push({ id: "recurring-source", title: "查看本批所属周期模板", detail: `第 ${demand.recurringBatch} 批`,
@@ -425,18 +438,33 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
     if (record.kind === "delivery") items.push({ id: "performed", title: "服务完成事实", detail: `${record.value.performedAt}，${record.value.providedBy}；${record.value.evidence}` },
       { id: "confirmed", title: "客户确认或争议", detail: record.value.customerEvidence ?? "待您核对本次服务完成量" },
       ...record.value.lines.map(line => ({ id: line.lineId, title: "本次服务完成量", detail: `${line.quantity} ${line.unit}` })));
-    return { title, items, emptyText: "尚无可见资料。", description: kind === "demand" ? request.params.targetEnterpriseId ? "本次提交将询价已选择的企业。" : "本次提交将进入待受理池，由获权人员联系候选企业。" : undefined,
+    const target = record.kind === "demand" ? request.params.targetEnterpriseId ?? record.value.targetEnterpriseId ?? record.value.recurringTargetEnterpriseId : undefined;
+    return { title, items, emptyText: "尚无可见资料。", description: kind === "demand" ? target ? "本次提交将询价已选择的企业。" : "本次提交将进入待受理池，由获权人员联系候选企业。" : undefined,
       ...(record.kind === "quote" ? { availableActionIds: mayAcceptQuote ? ["accept-quote"] : [] } : {}),
       actionBasis: JSON.stringify({ id: record.value.id, revision: record.value.revision, ...(record.kind === "quote" && mayAcceptQuote ? { shareRevision: record.value.shareRevision } : {}) }) };
   };
+  const addressClient = createOrdersAddressClient({ read, prepare });
+  const serviceDraftPage = (kind: "transport" | "service"): ClientRoute["load"] => async (request, scope, lifetime) => {
+    const page = await (kind === "transport" ? addressClient.transportDraft : addressClient.serviceDraft)(request, scope, lifetime);
+    const selection = draftServiceSelection(request);
+    if (!selection.serviceContent) return page;
+    const content = PublicPortalContent.parse(await read(`/my/portal/content/${selection.serviceContent.id}`, scope, lifetime));
+    if (content.id !== selection.serviceContent.id || content.revision !== selection.serviceContent.revision || content.archived
+      || content.contentKind !== "service" || !content.serviceRequest || content.serviceRequest.routeId !== (kind === "transport" ? routes.transportDraft : routes.serviceDraft)
+      || selection.targetEnterpriseId && content.serviceRequest.enterpriseId !== selection.targetEnterpriseId) throw new ClientError("unavailable");
+    return { ...page, description: "请核对所选服务目录和需求。保存后继续询价，提交时复核目录当前版本及实际提供企业。",
+      items: [{ id: "service-content-source", title: "所选服务目录", detail: `${content.title} · 版本 ${content.revision}` },
+        { id: "inquiry-enterprise", title: "本次询价企业", detail: content.serviceRequest.enterpriseId }, ...page.items] };
+  };
   return {
     ...createOrdersProjectClient({ read, prepare }),
-    ...createOrdersAddressClient({ read, prepare }),
+    ...addressClient, transportDraft: serviceDraftPage("transport"), serviceDraft: serviceDraftPage("service"),
     ...createRecurringOrdersClient({ read, document, prepare }),
     demands: list("demand", "我的需求", routes.demands), quotes: list("quote", "我的报价", routes.quotes), orders: list("order", "我的合同订单", routes.orders),
     demand: details("demand", "需求与询价"), quote: details("quote", "核对报价与合同"), order: details("order", "合同与履行"), delivery: details("delivery", "独立服务回执"), readReceipt,
     repeatOrder, prepareRepeatTransport: prepareRepeat("transport"), prepareRepeatService: prepareRepeat("service"), demandLines, prepareDemandLines, demandShare, prepareDemandSplit,
     prepareTransportDraft: prepare(routes.transportDraft, "save-transport-draft", (request, values, operationId) => { const addresses = draftAddressInput(request, values, "transport"); return { path: "/my/transport/demands", body: SaveDemand.parse({ operationId, expectedRevision: 0, evidence: values.evidence,
+      ...draftServiceSelection(request),
       addressSelections: addresses.selections,
       payload: { kind: "transport", cargo: values[DEMAND_DRAFT_LINES.field] !== undefined
         ? draftLineIds(lineList(DraftCargoLine).parse(draftRows(values[DEMAND_DRAFT_LINES.field], null)), []).map(line => ({ ...line, evidence: values.evidence }))
@@ -447,13 +475,18 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
         ...addresses.payload, readyFrom: timestamp(values.readyFrom), readyUntil: timestamp(values.readyUntil), requestedArrivalAt: timestamp(values.requestedArrivalAt),
         serviceRoute: null, preferredModes: [], servicePreferences: [] } }) }; }),
     prepareServiceDraft: prepare(routes.serviceDraft, "save-service-draft", (request, values, operationId) => { const addresses = draftAddressInput(request, values, "service"); return { path: "/my/transport/demands", body: SaveDemand.parse({ operationId, expectedRevision: 0, evidence: values.evidence,
+      ...draftServiceSelection(request),
       addressSelections: addresses.selections,
       payload: { kind: "service", services: values[DEMAND_DRAFT_LINES.field] !== undefined
         ? draftLineIds(lineList(DraftServiceLine).parse(draftRows(values[DEMAND_DRAFT_LINES.field], null)), [])
         : [{ lineId: crypto.randomUUID(), title: values.serviceTitle, category: ({ 保险服务: "insurance_service", 报关: "customs", 仓储: "storage", 装卸: "handling", 其他: "other" } as Record<string, string>)[values.serviceCategory] ?? values.serviceCategory,
         quantity: values.quantity, unit: values.unit, description: values.description, completionCondition: values.completionCondition }], ...addresses.payload, serviceFrom: timestamp(values.serviceFrom), serviceUntil: timestamp(values.serviceUntil), documents: [] } }) }; }),
-    prepareSubmitDemand: prepare(routes.demand, "submit-demand", (request, values, operationId) => ({ path: `/my/transport/demands/${observedBasis(request).id}/submit`, body: SubmitDemand.parse({ operationId, expectedRevision: observedBasis(request).revision,
-      targetEnterpriseId: request.params.targetEnterpriseId ?? null, evidence: values.evidence }) })),
+    prepareSubmitDemand: prepare(routes.demand, "submit-demand", async (request, values, operationId, scope, lifetime) => {
+      const basis = observedBasis(request), demand = await document("demand", request, scope, lifetime);
+      if (demand.kind !== "demand" || demand.value.revision !== basis.revision) throw new ClientError("stale");
+      return { path: `/my/transport/demands/${basis.id}/submit`, body: SubmitDemand.parse({ operationId, expectedRevision: basis.revision,
+        targetEnterpriseId: request.params.targetEnterpriseId ?? demand.value.targetEnterpriseId ?? demand.value.recurringTargetEnterpriseId ?? null, evidence: values.evidence }) };
+    }),
     prepareWithdrawDemand: prepare(routes.demand, "withdraw-demand", (request, values, operationId) => ({ path: `/my/transport/demands/${observedBasis(request).id}/withdraw`, body: WithdrawDemand.parse({ operationId, expectedRevision: observedBasis(request).revision, evidence: values.evidence }) })),
     prepareAcceptQuote: prepare(routes.quote, "accept-quote", (request, values, operationId) => {
       const basis = observedBasis(request);

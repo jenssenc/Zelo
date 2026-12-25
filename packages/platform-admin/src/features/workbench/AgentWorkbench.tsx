@@ -20,8 +20,8 @@ import { WorkEntries } from "./WorkEntries";
 import { AgentTaskCollection, supportsTaskDelivery } from './AgentTaskCollection';
 import { useAgentTaskCollectionCoreSelection, useAgentTaskCollectionViewLink } from './agent-task-collection-location';
 import { agentTaskSourcesForView, agentWorkbenchScopeCoreIds } from './agent-task-collection-scope';
-import { agentTaskContainerKeyForCore, visibleAgentTaskSources } from './agent-task-sources';
-import { AssistantWorkScope, useAgentWorkspaceControls, type RolePreferences } from "./AgentResultWorkspace";
+import { agentTaskContainerKeyForCore, resolveAgentTaskDestination, visibleAgentTaskSources } from './agent-task-sources';
+import { AssistantWorkScope, useAgentWorkspaceControls, useAssistantTaskScene, type RolePreferences } from "./AgentResultWorkspace";
 import { AgentDemoConversation } from "./AgentDemo";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { ChevronRight, LayoutDashboard, LayoutGrid, Pin, Search } from "lucide-react";
@@ -414,7 +414,8 @@ function RoleSettings({ role }: { role: AssistantProfile }) {
 
 function WorkFilters({ children, outputs = false, local = false }: { children: React.ReactNode; outputs?: boolean; local?: boolean }) {
   const en = useLocale().locale === "en-US", { assistants = [] } = useAgentWorkspaceControls();
-  const roles = assistants.filter(role => local || role.skills.some(skill => skill.configuration && skill.conversationScene));
+  const taskScene = useAssistantTaskScene();
+  const roles = assistants.filter(role => local || role.skills.some(taskScene));
   const [search, setSearch] = useSearchParams(), location = useLocation();
   const choice = workRole(search);
   const [kind, setKind] = useState(""), [term, setTerm] = useState("");
@@ -537,8 +538,12 @@ function goalStyle(preference: RolePreferences | undefined, en: boolean) {
 /** 预览只编辑目标。已配置的只读技能可在同页核对业务，正文与选择由原 Core 管理。 */
 function PrepareSkillGoal({ role, skill }: { role: AssistantProfile; skill: AgentCapabilityPreset }) {
   const workspace = useAgentWorkspaceControls(), directory = useAgentCapabilityDirectory();
-  const { pages, preparationFor } = usePlatformApplication(), cores = useCoreSession();
+  const { pages, preparationFor, agentTaskSources } = usePlatformApplication(), cores = useCoreSession();
+  const runtime = useAdminRuntime(), session = useAdminSession();
   const Panel = preparationFor?.(skill);
+  const assignment = skill.tools?.some(tool => tool.effectLevel === "commit") && agentTaskSources?.find(source =>
+    source.coreId === skill.coreId && source.taskBinding?.presetId === skill.id
+      && source.taskBinding.templateVersion === skill.configuration?.templateVersion);
   const transfer = usePreparationPage(skill);
   const navigate = useNavigate(), { locale } = useLocale(), en = locale === "en-US";
   const [conflict, setConflict] = useState(false);
@@ -546,6 +551,13 @@ function PrepareSkillGoal({ role, skill }: { role: AssistantProfile; skill: Agen
   const occupied = workspace.hasRoleGoal?.(role);
   const back = assistantPath(role.id), key = agentCapabilityKey(skill);
   const current = () => role.skills.includes(skill) && directory.isCurrent(skill) && (!skill.configuration || !!Panel);
+  const openOriginal = async (taskId: string) => {
+    if (!assignment || !pages || !current() || document.hidden) throw Error("AI_SCOPE_CHANGED");
+    const destination = await resolveAgentTaskDestination(assignment, { taskId }, { pages, presets: [],
+      isCapabilityCurrent: directory.isCurrent, canReadPage: cores.canReadPage, subjectId: session.user?.id,
+      signal: runtime.currentSessionSignal(), current: () => current() && !document.hidden && directory.matchesPageScope(skill, assignment.pageId) });
+    navigate(destination());
+  };
   const openPage = (pageId: string, params: Record<string, string>, reference?: unknown) => {
     if (!pages || !current() || !directory.matchesPageScope(skill, pageId)) return;
     const href = coreWorkLocation(skill, { coreId: skill.coreId, pageId, params }, pages,
@@ -589,9 +601,11 @@ function PrepareSkillGoal({ role, skill }: { role: AssistantProfile; skill: Agen
     {Panel && skill.configuration && current() && <>
       <AgentCapabilityScope skill={skill} />
       <Panel configuration={skill.configuration} returned={transfer.returned} draft={workspace.contextDraft}
+        assignment={assignment ? { goal: value, openOriginal } : undefined}
         isCurrent={current} openPage={openPage} />
     </>}
-    <p className="agent-desk-hint">{Panel ? en ? "This skill checks records. Follow up manually on the business page." : "当前技能可核对业务资料。跟进待办由你在原业务页办理。"
+    <p className="agent-desk-hint">{assignment ? en ? "Review the proposal in My tasks before any business action." : "交办后，在「我的任务」审阅方案并决定是否批准。"
+      : Panel ? en ? "This skill checks records. Follow up manually on the business page." : "当前技能可核对业务资料。跟进待办由你在原业务页办理。"
       : en ? "Draft only. No model or task will run. Reopen this draft in My tasks until you refresh or sign out."
       : "这里只准备目标，不会调用模型或执行任务。离开后可从「我的任务」继续编辑，刷新或退出会清除草稿。"}</p>
     <div className="agent-role-tools">
@@ -629,6 +643,7 @@ export function AssistantDesk({ id }: { id: string }) {
       !item.conversationScene && agentCapabilityKey(item) === state.preparedSkill)) ? state.preparedSkill : undefined);
   const [conflict, setConflict] = useState(false);
   const directory = useAgentCapabilityDirectory(), en = locale === "en-US";
+  const taskScene = useAssistantTaskScene();
   const role = workspace.assistants?.find(item => item.id === id);
   if (!role) return <QueryState loading={directory.isPending} error={directory.errors[0]} onRetry={directory.refetch}>
     <Empty description={en ? "Assistant unavailable" : "这位助手当前不可用"}>
@@ -641,6 +656,7 @@ export function AssistantDesk({ id }: { id: string }) {
   const style = goalStyle(preference, en);
   const withStyle = [workspace.draft, style].filter(Boolean).join("\n");
   const configured = role.skills.some(item => item.configuration && item.conversationScene);
+  const hasTasks = role.skills.some(taskScene);
   const sources = options.agentTaskSources?.filter(source => role.skills.some(item => item.configuration && item.coreId === source.coreId)) ?? [];
   const hasMandates = sources.some(item => item.mandates);
   const unfinished = role.skills.filter(item => workspace.pendingSkill?.(item));
@@ -662,7 +678,7 @@ export function AssistantDesk({ id }: { id: string }) {
     </header>
     <div className="agent-role-filter"><Segmented<DeskView> aria-label={en ? "Assistant workspace" : "助手工作区"}
       value={tab} onChange={setTab} options={[
-        { value: "desk", label: en ? "Overview" : "工作台" }, { value: "history", label: en ? "Chats" : "对话" },
+        { value: "desk", label: en ? "Overview" : "工作台" }, { value: "history", label: hasTasks && !configured ? en ? "Tasks" : "任务" : en ? "Chats" : "对话" },
         { value: "mandates", label: en ? "Delegations" : "持续委托" }, { value: "settings", label: en ? "Settings" : "设置" },
       ]} /></div>
     <AssistantWorkScope.Provider value={{role}}>
@@ -673,8 +689,9 @@ export function AssistantDesk({ id }: { id: string }) {
         <MandatePlanner role={role} connected review={() => setTab("desk")} />
       </details> : <MandatePlanner role={role} review={() => setTab("desk")} />}
     </> : tab === "history" ? <>
-      <div className="agent-role-heading"><h2>{en ? "Conversations by skill" : "按技能继续对话"}</h2></div>
+      <div className="agent-role-heading"><h2>{hasTasks && !configured ? en ? "Assignments and recent tasks" : "交办与最近任务" : en ? "Conversations by skill" : "按技能继续对话"}</h2></div>
       <p className="agent-desk-hint">{configured ? en ? "Choose a skill to start a conversation or reopen one of your own below." : "选择技能开始对话，或在下方继续自己的对话。"
+        : hasTasks ? en ? "Open the original task to review a proposal or check its receipt." : "打开原任务，审阅方案或核对收据。"
         : en ? "Drafts are only kept until refresh or sign-out." : "草稿仅保留在本次会话中，刷新或退出后清除。"}</p>
       <ul className="agent-resume-list">{role.skills.map(item => <li key={agentCapabilityKey(item)}>
         <div><strong>{title(item)}</strong><p>{unfinished.includes(item) ? en ? "Unsent draft" : "有未发送的草稿"
@@ -714,7 +731,7 @@ export function AssistantDesk({ id }: { id: string }) {
     {unfinished.length > 0 && <div className="agent-resume"><h2>{en ? "Continue editing" : "继续编辑"}</h2>
       {unfinished.map(item => <Button key={agentCapabilityKey(item)} onClick={() => openSkill(item)}>{title(item)}<ArrowRightOutlined /></Button>)}</div>}
     </>}
-    {configured && sources.length > 0 && tab === "desk" && <AgentTaskCollection view="home" summary />}
+    {hasTasks && sources.length > 0 && tab === "desk" && <AgentTaskCollection view="home" summary />}
     {(tab === "history" || tab === "desk") && role.skills.map(item => {
       const History = options.assistantHistory?.[item.coreId];
       if (!item.configuration || !item.conversationScene || !History || !directory.isCurrent(item)
@@ -732,7 +749,7 @@ export function AssistantDesk({ id }: { id: string }) {
           navigate(agentCapabilityPath(item) + "&" + query);
         }} />;
     })}
-    {configured && sources.length > 0 && tab === "history" && <AgentTaskCollection view="recent" />}
+    {hasTasks && sources.length > 0 && tab === "history" && <AgentTaskCollection view="recent" />}
     {tab === "desk" && <>
     <div className="agent-role-heading"><h2>{en ? "Common skills" : "常用技能"}</h2></div>
     {shortcuts.length ? <ul className="agent-skill-list">{shortcuts.map(item => <li key={agentCapabilityKey(item)}>

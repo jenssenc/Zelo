@@ -19,17 +19,31 @@ export function crmImportCorrectionSummary(value: CrmImportStoredRowRevision, vi
     operationId: value.row.operationId, fingerprint: value.row.fingerprint, rowKey: value.row.rowKey, recordType: value.row.recordType,
     at: value.at, reason: visible ? value.reason : undefined });
 }
-export function crmImportDependenciesMatch(row: CrmImportStoredRow, originals: CrmImportStoredRow[], effective: CrmImportStoredRow[],
-  revision?: CrmImportStoredRowRevision) {
-  const keys = new Map(effective.filter(value => value.rowKey).map(value => [value.rowKey!, value]));
-  const expected = revision?.dependencyInputs ?? row.dependencies.flatMap(key => {
-    const matches = originals.filter(value => value.rowKey === key);
-    return matches.length === 1 ? [{ rowNumber: matches[0].rowNumber, operationId: matches[0].operationId, fingerprint: matches[0].fingerprint }] : [];
-  });
-  return expected.length === row.dependencies.length && row.dependencies.every(key => {
-    const parent = keys.get(key), input = parent && expected.find(value => value.rowNumber === parent.rowNumber);
-    return Boolean(parent && input && input.operationId === parent.operationId && input.fingerprint === parent.fingerprint);
-  });
+function uniqueRows(rows: readonly CrmImportStoredRow[]) {
+  const byKey = new Map<string, CrmImportStoredRow | null>();
+  for (const row of rows) {
+    if (row.rowKey) byKey.set(row.rowKey, byKey.has(row.rowKey) ? null : row);
+  }
+  return byKey;
+}
+
+/** 只在本次锁定的批次内复用。引用必须唯一，父行修订后由子行显式确认新操作号与指纹。 */
+export function indexCrmImportDependencies(originals: readonly CrmImportStoredRow[], effective: readonly CrmImportStoredRow[]) {
+  const frozen = uniqueRows(originals);
+  const current = originals === effective ? frozen : uniqueRows(effective);
+  return {
+    parentNumber(key: string) { return current.get(key)?.rowNumber; },
+    matches(row: CrmImportStoredRow, revision?: CrmImportStoredRowRevision) {
+      if (revision && revision.dependencyInputs.length !== row.dependencies.length) return false;
+      if (row.dependencies.length > 1 && new Set(row.dependencies).size !== row.dependencies.length) return false;
+      return row.dependencies.every(key => {
+        const parent = current.get(key);
+        if (!parent) return false;
+        const input = revision ? revision.dependencyInputs.find(value => value.rowNumber === parent.rowNumber) : frozen.get(key);
+        return input?.rowNumber === parent.rowNumber && input.operationId === parent.operationId && input.fingerprint === parent.fingerprint;
+      });
+    }
+  };
 }
 type Indexed = { id: string; rowNumber: number | bigint; revision: number | bigint; parentId: string | null;
   rootOperationId: string; domainOperationId: string; fingerprint: string; value: unknown; parentRevision: number | bigint | null; previousId: string | null };

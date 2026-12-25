@@ -26,14 +26,14 @@ export const CommunicationEventType = z.enum(["demand_submitted", "inquiry_assig
   "handover_submitted", "handover_confirmed", "handover_rejected", "handover_withdrawn", "handover_correction_requested", "handover_correction_rejected", "handover_correction_withdrawn", "handover_reversed", "cargo_quality_recorded", "station_task_scheduled", "station_task_updated",
   "container_grant_offered", "container_grant_decided", "container_packed", "container_unpacked", "container_seal_changed", "tracking_point_recorded",
   "content_published", "content_corrected", "content_withdrawn", "cooperation_updated",
-  "invoice_request_split",
+  "invoice_request_split", "route_plan_adopted",
   "support_opened", "support_replied", "support_assigned", "support_assignment_accepted", "support_assignment_rejected", "support_resolved", "support_followed_up", "support_closed", "support_reopened", "suggestion_decided",
   ...ExceptionCommunicationEventType.options, ...railwayCommunicationStageTypes]);
 export const CommunicationEvent = z.object({ tenantId: UserId, enterpriseId: Id.nullable(), operationId: Id, type: CommunicationEventType,
   projectId: Id.optional(),
   requesterUserId: UserId.nullable(), actorEnterpriseId: Id.nullable().optional(), supplierEnterpriseId: Id.nullable().optional(), operatorEnterpriseId: Id.optional(), receiverEnterpriseId: Id.nullable().optional(), orderId: Id.nullable().optional(),
   railwayPhase: RailwayRequestPhase.optional(),
-  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "reverse_plan", "project_plan", "commission", "waybill", "booking", "handover", "pickup_handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation", "invoice_request_split", ...ExceptionCommunicationRecordKind.options]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
+  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "reverse_plan", "project_plan", "route_plan", "commission", "waybill", "booking", "handover", "pickup_handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation", "invoice_request_split", ...ExceptionCommunicationRecordKind.options]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
   evidence: Text, occurredAt: z.string().datetime({ precision: 3 }) }).strict();
 export type CommunicationEvent = z.infer<typeof CommunicationEvent>;
 export type CommunicationAudience = z.infer<typeof CommunicationAudience>;

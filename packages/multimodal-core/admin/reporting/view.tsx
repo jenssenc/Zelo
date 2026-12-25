@@ -18,7 +18,7 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
     <ListSection title="数据范围与口径"><RecordFacts items={[{ key: "period", label: "统计区间", value: `${time(value.query.from)} 至 ${time(value.query.until)}（不含）` },
       { key: "zone", label: "业务时区", value: value.query.timeZone }, { key: "cutoff", label: "来源截止", value: time(value.query.cutoff) },
       { key: "definition", label: "指标定义版本", value: value.definitionVersion }, { key: "generated", label: "报告生成时间", value: time(value.generatedAt) },
-      { key: "enterprises", label: "企业范围", value: value.scope.enterpriseIds.join("、"), wide: true }]} />
+      { key: "enterprises", label: "企业范围", value: value.scope.enterpriseIds.length > 1 ? "共 " + value.scope.enterpriseIds.length + " 家" : value.scope.enterpriseIds[0], wide: true }]} />
       {value.missing.length > 0 && <Alert type="warning" title="数据尚不完整" description={value.missing.join("；")} />}</ListSection>
     <Tabs className="uxd-section-tabs" activeKey={display.group} onChange={group => change({ ...display, group })} items={[
       { key: "metrics", label: "业务指标" }, { key: "orders", label: "项目与合同" }, { key: "capacity", label: "运力" },
@@ -75,12 +75,13 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
         { title: "原记录", key: "source", render: (_, row) => row.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`}
           onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</Button>) }
       ]} />}
+      {value.scope.supervision && metric.rows.length === 0 ? <Alert type="info" title="当前范围没有可查阅的原始明细" /> :
       <Table rowKey="key" scroll={{ x: "max-content" }} dataSource={metric.rows} pagination={{ pageSize: 10 }} columns={[{ title: "组成记录", dataIndex: "label" },
         { title: "原值", key: "amount", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` }, { title: "时间", dataIndex: "at", render: stamp => stamp ? time(stamp) : "—" }, { title: "区域", dataIndex: "region" },
         { title: "依据", key: "facts", render: (_, row) => row.facts.map(item => `${item.label}：${/方式|状态|类型/.test(item.label) ? term(item.value) : item.value ?? "待核"}`).join("；") },
         { title: "原记录", key: "source", render: (_, row) => row.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}),
           enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看{sourceNames[reference.kind] ?? "记录"}</Button>) }
-      ]} /></ListSection>)}
+      ]} />}</ListSection>)}
     {display.group === "capacity" && <ListSection title="四方式与中转能力"><Table rowKey={row => `${row.mode}:${row.resourceId}:${row.unit}:${row.window.from}`} scroll={{ x: "max-content" }} dataSource={value.capacities} pagination={{ pageSize: 10 }} columns={[
       { title: "方式", dataIndex: "mode", render: value => term(value) }, { title: "资源", dataIndex: "resourceId" }, { title: "单位", dataIndex: "unit" }, { title: "扣停用后额定能力", dataIndex: "supply", render: value => value ?? "待核" },
       { title: "确认占用", dataIndex: "occupied", render: value => value ?? "待核" }, { title: "利用率", dataIndex: "utilization", render: value => value === null ? "不计算" : `${value}%` },

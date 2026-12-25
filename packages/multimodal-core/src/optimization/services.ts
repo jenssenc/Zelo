@@ -50,7 +50,7 @@ export function createOptimizationModuleServices(context: OptimizationModuleCont
   const optimization = new MultimodalOptimizationService(execution, { waybills: original.waybills, costs: context.dispatchCosts }, clock);
   const carrierPolicies = new MultimodalCarrierPolicyService(execution, context.policyDependencies ?? {}, clock);
   const routeSearches = new MultimodalRouteSearchService(execution, optimization,
-    { orders: original.orders, waybills: original.waybills, costs: context.routeCosts }, clock);
+    { orders: original.orders, waybills: original.waybills, plans: original.plans, costs: context.routeCosts }, clock);
   return {
     optimization, carrierPolicies, routeSearches,
     routePlans: new MultimodalRoutePlanService(execution, routeSearches, { plans: original.plans, events: context.events }, clock),

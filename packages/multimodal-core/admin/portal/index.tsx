@@ -49,7 +49,7 @@ function portalStateText(row: PortalRecord) {
 
 function PortalHome() {
   const { can } = usePortalNavigation();
-  if (!can("portal-enterprise:manage")) return <PortalList />;
+  if (can("portal:manage") || !can("portal-enterprise:manage")) return <PortalList />;
   return <EnterpriseBusinessEntry pageId="portal" render={(_, workplace) => <PortalList workplace={workplace} />}>
     <PortalList />
   </EnterpriseBusinessEntry>;

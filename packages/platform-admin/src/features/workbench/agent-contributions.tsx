@@ -6,6 +6,7 @@ import { CoreAiCapabilityReferenceSchema, CoreAiConversationSceneSchema, CoreAiP
 import type { PlatformAdminApplicationOptions, PlatformAgentChatProps, PlatformAgentDraftContext } from "../../application-context";
 import { validateAssistantDefinitions, type AgentCapabilityPreset, type AssistantDefinition } from "./agent-capabilities";
 import type { PlatformAgentTaskSource } from "./agent-task-sources";
+import type { AdminRuntime } from "../../runtime";
 import { Fragment, type ComponentType, type ReactNode } from "react";
 import { AgentConversationHistory, type AgentHistoryProps, type AgentHistorySource } from "./AgentConversationHistory";
 import { referenceRegistry, type AgentReferenceBinding } from "./agent-reference-registry";
@@ -17,6 +18,7 @@ type PreviewGoal = Pick<AgentCapabilityPreset, "id" | "title" | "description" | 
 export interface PlatformCoreAdminContribution<TComponent> extends CoreAdminContribution<TComponent> {
   agentPreview?(pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>): PlatformAgentContribution;
   agentPreparation?(pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>): PlatformAgentContribution;
+  agentTaskSources?(runtime: AdminRuntime): readonly PlatformAgentTaskSource[];
 }
 
 export type AgentPreparationProps = {
@@ -26,7 +28,11 @@ export type AgentPreparationProps = {
   returned?: { reference: unknown; operationId?: string };
   isCurrent(): boolean;
   openPage(pageId: string, params: Record<string, string>, reference?: unknown): void;
+  /** 仅为已匹配来源、写动作和收据读口的显式交办技能提供。 */
+  assignment?: { goal: string; openOriginal(taskId: string): Promise<void> };
 };
+
+type Capability = { id: string; version: string };
 
 export interface PlatformAgentContribution {
   version: 1;
@@ -40,8 +46,9 @@ export interface PlatformAgentContribution {
   taskSources?: readonly PlatformAgentTaskSource[];
   /** Only declared sources may contribute a reference. Missing means none. */
   references?: readonly AgentReferenceBinding[];
-  /** 无会话的获权查询只在目标编辑页使用，不能接收发送、批准或 Task 回调。 */
-  preparations?: readonly { presetId: string; templateVersion: string; capability: { id: string; version: string };
+  /** 普通核对仅登记一项只读能力。显式交办另需原任务来源与完整强制审批链。 */
+  preparations?: readonly { presetId: string; templateVersion: string; capability: Capability;
+    assignment?: { action: Capability; receipt: Capability };
     Panel: ComponentType<AgentPreparationProps> }[];
   /** Transitional adapter for the original conversation and its history. */
   conversation?: {
@@ -74,7 +81,7 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
   const references = referenceRegistry(pages);
   const registered = new Set([...pages.values()].map(page => page.coreId));
   const capabilityOwners = new Set<string>();
-  const preparations = new Map<string, { id: string; version: string; Panel: ComponentType<AgentPreparationProps> }>();
+  const preparations = new Map<string, NonNullable<PlatformAgentContribution["preparations"]>[number]>();
   const adapters = new Map<string, { Chat: NonNullable<PlatformAgentContribution["conversation"]>["Chat"];
     versions: Set<string> | null }>();
   const history: Record<string, NonNullable<PlatformAdminApplicationOptions["assistantHistory"]>[string]> = Object.create(null);
@@ -96,6 +103,14 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
     if (directory && (directory.coreId !== coreId || entry.assistants) || !directory && (entry.presentation || entry.previewGoals))
       throw new Error("岗位、展示与技能必须沿同一 Core 目录登记");
     const skills = directory && new Set(directory.assistants.flatMap(role => role.skills));
+    for (const { taskBinding } of taskSources) {
+      if (!taskBinding) continue;
+      const { presetId, templateVersion, scene } = taskBinding;
+      if (!skills?.has(presetId) || !CoreAiPresetSchema.shape.version.safeParse(templateVersion).success
+        || !CoreAiConversationSceneSchema.safeParse(scene).success
+        || !entry.preparations?.some(item => item.presetId === presetId && item.templateVersion === templateVersion))
+        throw new Error("任务来源必须绑定本岗位已登记的准确核对技能版本");
+    }
     if (skills && (conversation?.bindings.some(binding => !skills.has(binding.presetId))
       || goals.some(goal => goal.coreId === coreId && !skills.has(goal.id))))
       throw new Error("会话或预览目标引用了未登记的岗位技能");
@@ -140,7 +155,13 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
         || !capability.id.startsWith(coreId + ".") || conversation?.bindings.some(binding => binding.presetId === item.presetId
           && (!binding.templateVersion || binding.templateVersion === version)))
         throw new Error("资料核对须独立绑定本 Core 的准确技能版本和只读能力");
-      preparations.set(target, { ...capability, Panel: item.Panel });
+      if (item.assignment) {
+        const refs = [capability, item.assignment.action, item.assignment.receipt].map(ref => CoreAiCapabilityReferenceSchema.parse(ref));
+        const sources = taskSources.filter(source => source.taskBinding?.presetId === item.presetId && source.taskBinding.templateVersion === version);
+        if (sources.length !== 1 || new Set(refs.map(ref => ref.id)).size !== refs.length || refs.some(ref => !ref.id.startsWith(coreId + ".")))
+          throw new Error("交办须登记同一 Core 的来源、审批动作、原收据与唯一任务入口");
+      }
+      preparations.set(target, item);
       capabilityOwners.add(coreId);
     }
     if (!conversation) continue;
@@ -187,11 +208,21 @@ export function assembleAgentContributions(input: PlatformAdminApplicationOption
     if (adapter && (!adapter.versions || adapter.versions.has(preset.configuration.templateVersion))) return adapter.Chat;
   };
   const preparationFor = (preset: AgentCapabilityPreset) => {
-    if (!preset.configuration || preset.conversationScene || preset.tools?.length !== 1) return;
+    if (!preset.configuration || preset.conversationScene || !preset.tools?.length) return;
     const panel = preparations.get(JSON.stringify([preset.coreId, preset.id, preset.configuration.templateVersion]));
-    const tool = preset.tools[0];
-    if (panel && tool.id === panel.id && tool.version === panel.version && tool.effectLevel === "read"
-      && tool.approvalPolicy === "none" && !tool.requiresApproval) return panel.Panel;
+    if (!panel || preset.tools.length !== (panel.assignment ? 3 : 1)) return;
+    const matches = (ref: Capability) => (tool?: Capability) => tool?.id === ref.id && tool.version === ref.version;
+    const readable = (ref: Capability) => {
+      const tool = preset.tools?.find(matches(ref));
+      return tool?.effectLevel === "read" && tool.approvalPolicy === "none" && !tool.requiresApproval;
+    };
+    if (!readable(panel.capability)) return;
+    if (panel.assignment) {
+      const { action, receipt } = panel.assignment, write = preset.tools.find(matches(action));
+      if (!readable(receipt) || write?.effectLevel !== "commit" || write.approvalPolicy !== "mandatory_proposal"
+        || !write.requiresApproval || !matches(receipt)(write.reconcileRead)) return;
+    }
+    return panel.Panel;
   };
   function RegisteredChat(props: PlatformAgentChatProps) {
     const Chat = resolve(props.capability);

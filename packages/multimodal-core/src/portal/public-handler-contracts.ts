@@ -4,13 +4,14 @@
 import { z } from "zod";
 import { EnterpriseFields } from "../enterprise-contracts";
 import { CargoLimits, ScheduleData, TransportCapacity, TransportQuantity, TransportQuery, TransportRecordSchema, TransportSource } from "../transport-resources/contracts";
-import { PublicWebsiteChannel, PortalCategory, PortalContentData, PortalContentFields, PortalPageQuery, PortalReference, PortalRevision,
+import { PORTAL_PUBLIC_ARRAY_LIMIT, PublicWebsiteChannel, PortalCategory, PortalContentData, PortalContentFields, PortalPageQuery, PortalReference, PortalRevision,
   PublicPortalCategory, PublicPortalCategoryPage, PublicPortalComments, PublicPortalContent, PublicPortalPage,
   PublicPortalSchedule, PublicPortalSchedules } from "./contracts";
-import { MULTIMODAL_PORTAL_PUBLIC_HTTP } from "./http";
+import { MULTIMODAL_PORTAL_PUBLIC_HTTP, PublicTrackingOutput, PublicTrackingQueryInput } from "./http";
+export { MULTIMODAL_PORTAL_MEDIA_HTTP, MULTIMODAL_PORTAL_PUBLIC_HTTP, PublicTrackingOutput, PublicTrackingQueryInput, readPublicTrackingIn, portalHttpQuery } from "./http";
 
 // 固定 SDK：assertPublicJsonSchema 的数组／文本上限；不是分类、评论或文本的领域配额。
-const wireArrayMax = 1000, wireTextMax = 100_000;
+const wireArrayMax = PORTAL_PUBLIC_ARRAY_LIMIT, wireTextMax = 100_000;
 const id = PortalReference.shape.id.max(36); // 原 UUID 格式固定为 36 字符。
 function numberMax(schema: z.ZodNumber): number {
   const maximum = schema._def.checks.find(check => check.kind === "max");
@@ -69,6 +70,7 @@ const content = PublicPortalContent.extend({
 export const PortalPublicDetailOutput = content;
 export const PortalPublicPageOutput = PublicPortalPage.extend({
   rows: z.array(content).max(pageMax), total,
+  ordering: PublicPortalPage.shape.ordering.exclude(["interest"]),
   window: PublicPortalPage.shape.window.unwrap().extend({
     from: PublicPortalPage.shape.window.unwrap().shape.from.max(wireTextMax),
     until: PublicPortalPage.shape.window.unwrap().shape.until.max(wireTextMax)
@@ -81,7 +83,7 @@ export const PortalPublicCommentsOutput = z.array(PublicPortalComments.element.e
   id, revision: PortalRevision, parentId: id.nullable(),
   createdAt: PublicPortalComments.element.shape.createdAt.max(wireTextMax),
   // 匿名 commentsIn 只投影已批准评论，作者固定为“读者”；不携带本人待审评论或真实账号。
-  author: PublicPortalComments.element.shape.author.max("读者".length),
+  author: z.literal("读者"),
   state: PublicPortalComments.element.shape.state.extract(["approved"])
 })).max(wireArrayMax);
 export const PortalPublicTargetOutput = z.discriminatedUnion("status", [
@@ -127,7 +129,8 @@ export const PORTAL_PUBLIC_HANDLER_CONTRACTS = {
   categories: { input: PortalPublicCategoriesInput, output: PortalPublicCategoriesOutput },
   comments: { input: PortalPublicCommentsInput, output: PortalPublicCommentsOutput },
   target: { input: PortalPublicTargetInput, output: PortalPublicTargetOutput },
-  schedules: { input: PortalPublicSchedulesInput, output: PortalPublicSchedulesOutput }
+  schedules: { input: PortalPublicSchedulesInput, output: PortalPublicSchedulesOutput },
+  tracking: { input: PublicTrackingQueryInput, output: PublicTrackingOutput }
 } as const;
 
 /** 有界声明通过不代表下列来源已具备领域门槛或宿主交付条件；根不得据此截断或补零。 */

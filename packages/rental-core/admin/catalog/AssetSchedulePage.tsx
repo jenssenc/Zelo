@@ -6,9 +6,9 @@ import { useQuery } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation, type CorePageLocation } from "@rental-os/core-contracts";
 import { CorePage, QueryState, useCorePageHost } from "@rental-os/platform-admin/core";
 import { useLocale } from "@rental-os/platform-admin/locale";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, CalendarCheck, Package } from "lucide-react";
 import { ActionButton, Alert, Button, CalendarOutlined, ContentTransition, DataTableStatus, DataTableText, DatePicker, Drawer, Empty, FileTextOutlined, LeftOutlined, RightOutlined,
-  ListFilterBar, ListFilterItem, ListSection, Pagination, RecordFacts, SearchField, Segmented, Select, Table } from "@rental-os/platform-admin/ui";
+  ListFilterBar, ListFilterItem, ListSection, Pagination, RecordFacts, SearchField, Segmented, Select, Table, useCompactList } from "@rental-os/platform-admin/ui";
 import { RentalAssetStatus, type RentalAssetSchedule, type RentalAssetScheduleEntry, type RentalAssetScheduleQuery, type RentalAssetScheduleRow, type RentalWorkOrderType } from "@rental-os/rental-core";
 import { businessDateKey } from "@rental-os/rental-core/business-day";
 import { rentalOrderLocation } from "../orders/pages";
@@ -37,7 +37,9 @@ export function AssetSchedulePage(context: RentalCatalogPageContext) {
 function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset }: RentalCatalogPageContext & { assetId?: string; clearAsset: () => void }) {
   const { t, locale } = useLocale(), host = useCorePageHost();
   const [zoom, setZoom] = useState<ScheduleZoom>("week"), [date, setDate] = useState<string>(), [timeZone, setTimeZone] = useState<string>();
-  const [view, setView] = useState("gantt"), [page, setPage] = useState(1);
+  const { narrow, compact, toggle } = useCompactList();
+  const [selectedView, setView] = useState<string>(), [page, setPage] = useState(1);
+  const view = selectedView ?? (narrow ? "list" : "gantt");
   const [locationId, setLocationId] = useState<string>(), [itemGroupId, setItemGroupId] = useState<string>();
   const [status, setStatus] = useState<RentalAssetStatus>(), [search, setSearch] = useState(""), [keyword, setKeyword] = useState("");
   const [initial] = useState(() => ({ startAt: new Date().toISOString(), endAt: new Date(Date.now() + 7 * 86400000).toISOString() }));
@@ -83,8 +85,34 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
   const label = (entry: RentalAssetScheduleEntry) => `${t(entry.kind === "work_order" && entry.workOrderType ? workOrderLabels[entry.workOrderType]
     : ["reservation", "rental"].includes(entry.kind) && entry.order ? orderStatusLabels[entry.order.status] : kindLabels[entry.kind])}${entry.sourceNo ? ` · ${entry.sourceNo}` : ""}${entry.overdue ? ` · ${t(entry.kind === "manual_control" ? "逾期未解除" : entry.kind === "transfer" ? "逾期未签收" : "逾期未还")}` : ""}`;
   const overlapLabel = (asset: RentalAssetScheduleRow) => t("{count} 段预占重叠", { count: asset.overlaps.length });
-  const format = (value: string | null | undefined) => value && timeZone
-    ? new Intl.DateTimeFormat(locale, { timeZone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value)) : t("时间未定");
+  const assetStatus = (status: RentalAssetStatus) => <DataTableStatus variant="soft"
+    tone={status === "available" ? "success" : status === "maintenance" || status === "inspection" ? "warning" : status === "rented" ? "info" : "neutral"}>
+    {t(statusLabels[status] ?? status)}
+  </DataTableStatus>;
+  const dateFormat = timeZone && new Intl.DateTimeFormat(locale, {
+    timeZone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+  });
+  const format = (value: string | null | undefined) => value && dateFormat ? dateFormat.format(new Date(value)) : t("时间未定");
+  const compactRow = (asset: RentalAssetScheduleRow) => {
+    if (!data) return null;
+    const conflict = asset.overlaps.length > 0;
+    const scheduled = asset.entries.some(entry => entry.kind === "reservation" || entry.kind === "rental");
+    const Icon = conflict ? AlertTriangle : scheduled ? CalendarCheck : Package;
+    return <button type="button" className={styles.mobileRow} onClick={() => setSelection({ snapshot: data, asset })}>
+      <span className="uxd-symbol" data-tone={conflict ? "warning" : scheduled ? "success" : "neutral"} aria-hidden><Icon size={18} /></span>
+      <span className={styles.mobileFacts}>
+        <strong>{asset.assetNo} · {asset.itemGroupName}</strong>
+        <span>{asset.locationName}</span>
+        {asset.entries.length === 0 && <span>{t("区间内无已登记条带")}</span>}
+        {asset.entries.map(entry => <span key={entry.id}>
+          <strong>{label(entry)}</strong> {format(entry.startAt)} — {format(entry.endAt)}
+        </span>)}
+      </span>
+      {conflict ? <DataTableStatus variant="soft" tone="warning">{t("冲突")}</DataTableStatus>
+        : scheduled && asset.status === "available" ? <DataTableStatus variant="soft" tone="success">{t("已排")}</DataTableStatus>
+        : assetStatus(asset.status)}
+    </button>;
+  };
   const canOpen = (location: CorePageLocation) => {
     if (!canRead()) return false;
     const page = live.current.host.pages.get(corePageKey(location.coreId, location.pageId));
@@ -160,16 +188,16 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
       </ListFilterBar>
       <div className={styles.controls}>
         <div className={styles.range}>
-          <Button disabled={!date} aria-label={t("上一时段")} icon={<LeftOutlined />} onClick={() => date && resetPage(() => setDate(shiftScheduleDate(date, zoom, -1)))} />
+          <Button type="text" shape="circle" disabled={!date} aria-label={t("上一时段")} icon={<LeftOutlined />} onClick={() => date && resetPage(() => setDate(shiftScheduleDate(date, zoom, -1)))} />
           <DatePicker aria-label={t("排班日期")} allowClear={false} disabled={!timeZone} value={date ? dayjs(date) : null}
             onChange={value => value && resetPage(() => setDate(value.format("YYYY-MM-DD")))} />
-          <Button disabled={!date} aria-label={t("下一时段")} icon={<RightOutlined />} onClick={() => date && resetPage(() => setDate(shiftScheduleDate(date, zoom, 1)))} />
+          <Button type="text" shape="circle" disabled={!date} aria-label={t("下一时段")} icon={<RightOutlined />} onClick={() => date && resetPage(() => setDate(shiftScheduleDate(date, zoom, 1)))} />
           <Button disabled={!timeZone} onClick={() => timeZone && resetPage(() => setDate(businessDateKey(new Date().toISOString(), timeZone)))}>{t("今天")}</Button>
         </div>
         <Segmented value={zoom} options={[{ value: "day", label: t("日") }, { value: "week", label: t("周") }, { value: "month", label: t("月") }]}
           onChange={value => resetPage(() => setZoom(value as ScheduleZoom))} />
         <ActionButton label={t("刷新")} pending={query.isFetching} onAction={refresh} />
-        <Segmented className={styles.viewSwitch} value={view} options={[
+        <Segmented iconOnly aria-label={t("排班视图")} style={{ marginInlineStart: "auto" }} value={view} options={[
           { value: "gantt", label: <span title={t("甘特")} aria-label={t("甘特")}><CalendarOutlined /></span> },
           { value: "list", label: <span title={t("列表")} aria-label={t("列表")}><FileTextOutlined /></span> }
         ]} onChange={value => setView(String(value))} />
@@ -179,13 +207,14 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
           const overlapRows = data.rows.filter(row => row.overlaps.length > 0);
           const rangeStart = Date.parse(range.startAt);
           const rangeEnd = Date.parse(range.endAt);
+          const position = (instant: string) => `${(Date.parse(instant) - rangeStart) / (rangeEnd - rangeStart) * 100}%`;
           const observedMs = Date.parse(data.observedAt);
           const nowPercent = Number.isFinite(rangeStart) && Number.isFinite(rangeEnd) && rangeEnd > rangeStart
             && Number.isFinite(observedMs) && observedMs >= rangeStart && observedMs <= rangeEnd
             ? ((observedMs - rangeStart) / (rangeEnd - rangeStart)) * 100 : undefined;
           const nowClock = timeZone ? new Intl.DateTimeFormat(locale, { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(data.observedAt)) : undefined;
           return <>
-          <div className={styles.legendBar}>
+          {view === "gantt" && <div className={styles.legendBar}>
             <p className={styles.help}>{t("显示当前有效库存事实；可拖动订单末端准备续租，也可在条带详情填写时间，再进入原订单试算确认。")}</p>
             <div className={styles.legendList} aria-label={t("排班图例")}>
               <span className={styles.legendItem}><i className={styles.legendDot} data-kind="booked" aria-hidden />{t("已排")}</span>
@@ -195,23 +224,27 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
               <span className={styles.legendItem}><i className={styles.legendDot} data-kind="conflict" aria-hidden />{t("有冲突")}</span>
               {overlapRows.length > 0 && <Button type="link" size="small" onClick={() => setSelection({ snapshot: data, asset: overlapRows[0] })}>{t("查看冲突")} {overlapRows.length}</Button>}
             </div>
-          </div>
+          </div>}
           <ContentTransition value={view}>
             {view === "gantt" ? <div className={styles.scroll} data-schedule-scroll role="region" aria-label={t("资产排班时间轴")} tabIndex={0}>
-              <table className={styles.timeline} style={{ minWidth: 200 + (zoom === "month" ? range.ticks.length * 52 : 720) }}>
+              <table className={styles.timeline} style={{ minWidth: `calc(var(--asset-column) + ${Math.max(720, range.ticks.length * 52)}px)` }}>
                 <thead><tr><th scope="col">{t("车辆或资产编号")}</th><th scope="col"><div className={styles.axis}>
-                  {range.ticks.map(tick => <span key={tick} style={{ left: `${(Date.parse(tick) - Date.parse(range.startAt)) / (Date.parse(range.endAt) - Date.parse(range.startAt)) * 100}%` }}>
+                  {range.ticks.map(tick => <span className={styles.tick} key={tick} style={{ left: position(tick) }}>
                     {new Intl.DateTimeFormat(locale, { timeZone, ...(zoom === "day" ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" as const } : { month: "2-digit", day: "2-digit" }) }).format(new Date(tick))}
                   </span>)}
-                  {nowPercent !== undefined && nowClock && <span className={styles.nowPill} style={{ left: `${nowPercent}%` }}>{nowClock}</span>}
+                  {nowPercent !== undefined && nowClock && <span className={styles.nowPill} style={{ left: `clamp(2em, ${nowPercent}%, 100% - 2em)` }}>{nowClock}</span>}
                 </div></th></tr></thead>
                 <tbody>{data.rows.map(asset => {
                   const bars = scheduleLanes(asset.entries, data.startAt, data.endAt);
                   return <tr key={asset.id}><th scope="row"><Button type="text" onClick={() => setSelection({ snapshot: data, asset })}>{asset.assetNo}</Button>
                     <span className={styles.metadata}>{asset.itemGroupName} · {asset.locationName}</span><span className={styles.metadata}>{t(statusLabels[asset.status])}</span>
                     {asset.overlaps.length > 0 && <span className={styles.metadata}><DataTableStatus variant="soft" tone="warning">{overlapLabel(asset)}</DataTableStatus></span>}</th>
-                    <td><div className={styles.track} data-schedule-track style={{ minHeight: `${Math.max(1, ...bars.map(row => row.lane + 1)) * 40 + 16}px` }}>
+                    <td>
+                      {range.ticks.slice(1).map(tick => <span key={tick} className={styles.gridLine} style={{ left: position(tick) }} aria-hidden />)}
+                      {asset.overlaps.map(period => <span key={period.startAt} className={styles.overlap} aria-hidden
+                        style={{ left: position(period.startAt), right: `calc(100% - ${position(period.endAt)})` }} />)}
                       {nowPercent !== undefined && <div className={styles.nowLine} style={{ left: `${nowPercent}%` }} aria-hidden />}
+                      <div className={styles.track} data-schedule-track style={{ minHeight: `${Math.max(1, ...bars.map(row => row.lane + 1)) * 40 + 16}px` }}>
                       {bars.length ? bars.map(({ entry, lane, left, width }) => <span key={`${data.observedAt}:${entry.id}`}><button type="button" className={styles.bar}
                         data-kind={entry.kind} data-open={!entry.endAt} style={{ left: `${left}%`, width: `${width}%`, top: `${lane * 40 + 8}px` }}
                         aria-label={`${asset.assetNo} · ${label(entry)} · ${format(entry.startAt)} — ${format(entry.endAt)}`}
@@ -227,9 +260,10 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
                 })}</tbody>
               </table>
               {!data.rows.length && <Empty description={t("没有匹配的资产")} />}
-            </div> : <Table<RentalAssetScheduleRow> rowKey="id" dataSource={data.rows} pagination={false} scroll={{ x: "max-content" }} columns={[
+            </div> : <Table<RentalAssetScheduleRow> rowKey="id" dataSource={data.rows} pagination={false} scroll={{ x: "max-content" }}
+              toolbarAction={toggle} fixedColumns={compact} compactRow={compact ? compactRow : undefined} columns={[
               { title: t("车辆或资产编号"), dataIndex: "assetNo", render: (_: unknown, asset) => <DataTableText primary={asset.assetNo} secondary={`${asset.itemGroupName} · ${asset.locationName}`} /> },
-              { title: t("资产状态"), dataIndex: "status", render: (value: string) => <DataTableStatus variant="soft" tone={value === "available" ? "success" : ["maintenance", "inspection"].includes(value) ? "warning" : value === "rented" ? "info" : "neutral"}>{t(statusLabels[value] ?? value)}</DataTableStatus> },
+              { title: t("资产状态"), dataIndex: "status", render: assetStatus },
               { title: t("排班记录"), render: (_: unknown, asset) => asset.entries.length },
               { title: t("预占重叠"), render: (_: unknown, asset) => asset.overlaps.length > 0 ? <DataTableStatus variant="soft" tone="warning">{overlapLabel(asset)}</DataTableStatus> : "—" },
               { title: t("操作"), render: (_: unknown, asset) => <Button onClick={() => setSelection({ snapshot: data, asset })}>{t("查看")}</Button> }
@@ -265,26 +299,11 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
         })()}
       </QueryState>
     </div>}
-    <Drawer open={Boolean(selected)} title={selected?.asset?.assetNo ?? t("排班详情")} onClose={() => setSelection(undefined)} destroyOnHidden>
+    <Drawer open={Boolean(selected)} title={selected?.asset?.assetNo ?? t("排班详情")} onClose={() => setSelection(undefined)} destroyOnHidden
+      placement={narrow ? "bottom" : "right"} style={narrow ? { height: "min(75dvh, 640px)", maxHeight: "100dvh" } : undefined}>
       {selected && <div className={styles.workspace}>
         {selected.asset && <RecordFacts items={[{ key: "model", label: t("型号"), value: selected.asset.itemGroupName }, { key: "location", label: t("地点"), value: selected.asset.locationName },
           { key: "status", label: t("资产状态"), value: t(statusLabels[selected.asset.status]) }]} />}
-        {selected.asset && canOpen(rentalAssetLocation(selected.asset.id)) && <Button
-          onClick={() => navigate(rentalAssetLocation(selected.asset!.id), { resource: "asset", action: "view" })}>{t("资产详情")}</Button>}
-        {selected.asset && canOpen({ coreId: "rental", pageId: "asset-transfers" }) && <Button onClick={() => {
-          if (!isCurrentSnapshot(selected.snapshot) || !canOpen({ coreId: "rental", pageId: "asset-transfers" })) return;
-          const path = resolveCorePageLocation(live.current.host.pages, { coreId: "rental", pageId: "asset-transfers" });
-          live.current.host.navigate(`${path}?${new URLSearchParams({ assetId: selected.asset!.id })}`);
-        }}>{t("该资产的调拨")}</Button>}
-        {selected.asset && canOpen({ coreId: "rental", pageId: "asset-controls" }) && <Button onClick={() => {
-          if (!isCurrentSnapshot(selected.snapshot) || !canOpen({ coreId: "rental", pageId: "asset-controls" })) return;
-          const path = resolveCorePageLocation(live.current.host.pages, { coreId: "rental", pageId: "asset-controls" });
-          live.current.host.navigate(`${path}?${new URLSearchParams({ assetId: selected.asset!.id })}`);
-        }}>{t("该资产的人工管控")}</Button>}
-        {selected.asset && canOpen(rentalWorkOrderLocation()) && <Button
-          onClick={() => navigate(rentalWorkOrderLocation(), { resource: "maintenance", action: "view" }, selected.asset!.id)}>
-          {t("该资产的养护工单")}
-        </Button>}
         {selected.asset && selected.asset.overlaps.length > 0 && <ListSection title={t("预占重叠")}>
           <Alert type="warning" showIcon title={t("同一资产存在同时生效的预占")}
             description={t("重叠区间包含原准备及周转缓冲，限当前查询时段。请进入原订单处理；本提示不会改配或释放库存。")}/>
@@ -307,6 +326,22 @@ function AssetScheduleBody({ api, scopeKey, currentScopeKey, assetId, clearAsset
           {entry.source === "order" ? renderOrderActions(entry, selected.asset) : selectableSource(entry) && <Button onClick={() => openSource(entry)}>{t(entry.source === "asset_control" ? "管控详情" : entry.source === "asset_transfer" ? "调拨详情" : "查看工单")}</Button>}
           {entry.source === "restricted" && <p className={styles.help}>{t("来源读取受限")}</p>}
         </div>)}
+        {selected.asset && canOpen(rentalAssetLocation(selected.asset.id)) && <Button
+          onClick={() => navigate(rentalAssetLocation(selected.asset!.id), { resource: "asset", action: "view" })}>{t("资产详情")}</Button>}
+        {selected.asset && canOpen({ coreId: "rental", pageId: "asset-transfers" }) && <Button onClick={() => {
+          if (!isCurrentSnapshot(selected.snapshot) || !canOpen({ coreId: "rental", pageId: "asset-transfers" })) return;
+          const path = resolveCorePageLocation(live.current.host.pages, { coreId: "rental", pageId: "asset-transfers" });
+          live.current.host.navigate(`${path}?${new URLSearchParams({ assetId: selected.asset!.id })}`);
+        }}>{t("该资产的调拨")}</Button>}
+        {selected.asset && canOpen({ coreId: "rental", pageId: "asset-controls" }) && <Button onClick={() => {
+          if (!isCurrentSnapshot(selected.snapshot) || !canOpen({ coreId: "rental", pageId: "asset-controls" })) return;
+          const path = resolveCorePageLocation(live.current.host.pages, { coreId: "rental", pageId: "asset-controls" });
+          live.current.host.navigate(`${path}?${new URLSearchParams({ assetId: selected.asset!.id })}`);
+        }}>{t("该资产的人工管控")}</Button>}
+        {selected.asset && canOpen(rentalWorkOrderLocation()) && <Button
+          onClick={() => navigate(rentalWorkOrderLocation(), { resource: "maintenance", action: "view" }, selected.asset!.id)}>
+          {t("该资产的养护工单")}
+        </Button>}
       </div>}
     </Drawer>
     {prepared && <ScheduleExtensionPreparation key={`${prepared.entry.id}:${prepared.entry.order!.effectiveEndAt}`} orderNo={prepared.entry.sourceNo ?? prepared.entry.sourceId!}

@@ -1,18 +1,51 @@
-/** 共享岗位声明。开发预览只编辑目标，正式查询须匹配本人获分配的准确只读版本。 */
-import { CRM_CORE_ID as coreId, CRM_AGENT_DIRECTORY, CRM_RENEWAL_PRESET, CRM_RENEWAL_READ } from "@rental-os/crm-core/contracts";
-import type { PlatformAgentContribution } from "@rental-os/platform-admin/application";
+/** 开发预览只编辑目标。核对与交办使用各自的技能版本，原任务读取独立核权。 */
+import { CRM_CORE_ID as coreId, CRM_AGENT_DIRECTORY, CRM_RENEWAL_PRESET, CRM_RENEWAL_READ, CRM_RENEWAL_SCENE,
+  CRM_FOLLOWUP_PRESET, CRM_FOLLOWUP_CREATE, CRM_FOLLOWUP_RECEIPT } from "@rental-os/crm-core/contracts";
+import { CORE_AI_TASK_WORKSPACE_REFERENCE_VERSION } from "@rental-os/core-contracts/ai";
+import { isAiTaskMetadataPage, isAiTaskMetadataQuery } from "@rental-os/platform-contracts";
+import type { PlatformAgentContribution, PlatformAgentTaskSource } from "@rental-os/platform-admin/application";
+import type { AdminRuntime } from "@rental-os/platform-admin/runtime";
 import { RenewalPreparation } from "./renewal-review";
+import { renewalWork } from "./renewal-work";
+import { createCrmRenewalMandatesSource } from "./renewal-mandates";
+
+export function createCrmAgentTaskSources(runtime: AdminRuntime): readonly PlatformAgentTaskSource[] {
+  const scene = CRM_RENEWAL_SCENE;
+  const list: PlatformAgentTaskSource["list"] = async (query, request, current) => {
+    const signal = AbortSignal.any([request, runtime.currentSessionSignal()]);
+    if (!isAiTaskMetadataQuery(query) || signal.aborted || !current()) throw Error("AI_SCOPE_CHANGED");
+    const result = await runtime.request("/cores/crm/agent/renewals/query", { method: "post", data: { filter: query }, signal });
+    if (signal.aborted || !current()) throw Error("AI_SCOPE_CHANGED");
+    if (!isAiTaskMetadataPage(result, query) || !result.readValidity || result.items.some(task =>
+      task.sceneCode !== scene.code || task.sceneVersion !== scene.version)) throw Error("AI_RESOURCE_UNAVAILABLE");
+    return result;
+  };
+  return [{ id: "renewals", coreId, pageId: "renewal-task", registeredSceneSearch: true,
+    ...renewalWork(runtime, list),
+    mandates: createCrmRenewalMandatesSource(runtime),
+    taskBinding: { presetId: CRM_FOLLOWUP_PRESET.presetId, templateVersion: CRM_FOLLOWUP_PRESET.templateVersion, scene },
+    label: { default: "销售跟进", translations: { "en-US": "Sales follow-ups" } },
+    sceneLabels: { [scene.code]: { default: "客户续租跟进", translations: { "en-US": "Renewal follow-up" } } },
+    list, async workspace(taskId, signal, current) {
+      const page = await list({ limit: 1, taskIds: [taskId] }, signal, current);
+      if (page.items.length !== 1 || page.nextCursor || page.items[0].taskId !== taskId) throw Error("AI_ACCESS_DENIED");
+      return { referenceVersion: CORE_AI_TASK_WORKSPACE_REFERENCE_VERSION, taskId, sceneCode: scene.code,
+        sceneVersion: scene.version, conversation: null, execution: "read_only_no_start_no_dispatch" };
+    } }];
+}
 
 const references: PlatformAgentContribution["references"] = [
   ...["customers", "customer-detail"].map(pageId => ({ pageId, kind: "record" as const,
     resourceType: "customer", skills: CRM_AGENT_DIRECTORY.assistants[0].skills })),
-  { pageId: "customer-tasks", kind: "record", resourceType: "renewal-order", skills: [CRM_RENEWAL_PRESET.presetId] },
+  { pageId: "customer-tasks", kind: "record", resourceType: "renewal-order", skills: [CRM_RENEWAL_PRESET.presetId, CRM_FOLLOWUP_PRESET.presetId] },
 ];
 
 export function createCrmAgentPreparation(): PlatformAgentContribution {
   return { version: 1, coreId, agentDirectory: CRM_AGENT_DIRECTORY, references,
     preparations: [{ presetId: CRM_RENEWAL_PRESET.presetId, templateVersion: CRM_RENEWAL_PRESET.templateVersion,
-      capability: CRM_RENEWAL_READ, Panel: RenewalPreparation }],
+      capability: CRM_RENEWAL_READ, Panel: RenewalPreparation },
+      { presetId: CRM_FOLLOWUP_PRESET.presetId, templateVersion: CRM_FOLLOWUP_PRESET.templateVersion,
+        capability: CRM_RENEWAL_READ, assignment: { action: CRM_FOLLOWUP_CREATE, receipt: CRM_FOLLOWUP_RECEIPT }, Panel: RenewalPreparation }],
     presentation: en => ({ "sales-followup": { icon: "customers", manualPages: [
       { coreId, pageId: "customers", label: en ? "Customer records" : "客户档案", icon: "customers" },
       { coreId, pageId: "my-tasks", label: en ? "My follow-ups" : "我的待办", icon: "orders" },

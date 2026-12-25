@@ -7,15 +7,16 @@ import { assertOperationsObject } from "../operations-sources";
 import type { Order } from "../orders/contracts";
 import { evaluateContractGates } from "../orders/rules";
 import type { MultimodalService } from "../service";
-import { operationsTransportCompletedAtIn, transportRevenueNodesIn } from "../settlements/revenue-performance/original";
+import { reportingTransportCompletedAtIn, transportRevenueNodesIn } from "../settlements/revenue-performance/original";
 import type { CargoMeasurement, CargoMovement } from "../transport-plans/contracts";
 import type { ProjectMovement } from "../transport-plans/project-contracts";
 import type { Trip, Waybill } from "../waybills/contracts";
 import { knownBy, reportReference, reportingConflict } from "./rules";
 import type { ReportingDataset } from "./sources";
+import { assertStatisticalObject, usesStatisticalScope } from "./statistics-scope";
 
 type Context = ReturnType<typeof financeContext>;
-export type ReportServices = Pick<MultimodalService, "orders" | "transportPlans" | "waybills" | "exceptions" | "handovers">;
+export type ReportServices = Pick<MultimodalService, "orders" | "transportPlans" | "waybills" | "exceptions" | "handovers" | "routePlans">;
 type Movement = CargoMovement | ProjectMovement;
 
 /** 接受、签署均有原时间。付款门槛和成团须有历史生效证据，不能借当前门槛状态推定日期。 */
@@ -71,9 +72,11 @@ async function receiptIn(context: Context, order: Order, movement: Movement, pro
   const { transportPlans, transportResources } = context.store;
   const project = "projectId" in movement;
   const line = movement.to[0];
+  // 首接可以事后登记。原办理时合同已获接受，统计归期仍取现场时间，不能用录入时间替换。
   if (movement.tenantId !== order.tenantId || movement.movementType !== "receive" || movement.state !== "recorded"
     || movement.source.kind !== "receipt" || movement.source.id !== movement.id || movement.source.revision !== movement.revision
-    || movement.from.length || movement.to.length !== 1 || movement.reversedMovementId || !order.acceptedAt || !knownBy(order.acceptedAt, movement.occurredAt)
+    || movement.from.length || movement.to.length !== 1 || movement.reversedMovementId || !order.acceptedAt
+    || !knownBy(order.acceptedAt, movement.createdAt) || !knownBy(movement.occurredAt, movement.createdAt)
     || !order.allocations.some(value => value.lineId === line.lineId && value.unit === line.unit)
     || (project ? movement.projectId !== projectId || movement.contractId !== order.id || movement.actorEnterpriseId !== order.enterpriseId
       : order.projectScope || movement.orderId !== order.id || movement.enterpriseId !== order.enterpriseId))
@@ -113,8 +116,9 @@ async function receiptIn(context: Context, order: Order, movement: Movement, pro
       sourceVersion: String(movement.revision), sourceUpdatedAt: movement.updatedAt } };
 }
 
-async function receiptScope(context: Context, service: ReportServices, order: Order) {
-  if (context.access.operationsRead) assertOperationsObject(context.access, order.enterpriseId, order);
+async function receiptScope(context: Context, service: ReportServices, order: Order, statistical = false) {
+  if (statistical && usesStatisticalScope(context)) assertStatisticalObject(context, order.enterpriseId, order);
+  else if (context.access.operationsRead) assertOperationsObject(context.access, order.enterpriseId, order);
   else await service.transportPlans.workflow.enterprise(context, order.enterpriseId, "plans:read");
   return (await service.orders.projects.contractScopeIn(context, order)).project.id;
 }
@@ -122,8 +126,8 @@ async function receiptScope(context: Context, service: ReportServices, order: Or
 export async function firstReceiptsIn(context: Context, service: ReportServices, order: Order, cutoff: string) {
   const rows: ReportingDataset["freight"] = [];
   if (order.kind !== "transport" || !order.acceptedAt) return { rows, complete: true };
-  if (!context.access.operationsRead && !context.access.planPermissions.includes("plans:read")) return { rows, complete: false };
-  const projectId = await receiptScope(context, service, order), { transportPlans } = context.store;
+  if (!usesStatisticalScope(context) && !context.access.planPermissions.includes("plans:read")) return { rows, complete: false };
+  const projectId = await receiptScope(context, service, order, true), { transportPlans } = context.store;
   const movements: Movement[] = order.projectScope
     ? (await transportPlans.projects.records(projectId, "movement")).filter(item => item.contractId === order.id)
     : await transportPlans.records(order.id, "movement");
@@ -163,7 +167,7 @@ export async function fulfillmentAt(context: Context, service: ReportServices, o
   const pending = { complete: false, completedAt: null, hasWaiting: null };
   if (order.kind !== "transport" || order.state !== "customer_confirmed") return { complete: true, completedAt: null, hasWaiting: false };
   const { access } = context;
-  if (access.operationsRead) assertOperationsObject(access, order.enterpriseId, order);
+  if (usesStatisticalScope(context)) assertStatisticalObject(context, order.enterpriseId, order);
   else {
     if (!access.exceptionPermissions.includes("exceptions:read")) return pending;
     await service.exceptions.workflow.owner(context, order, order.enterpriseId, "exceptions:read");
@@ -172,10 +176,10 @@ export async function fulfillmentAt(context: Context, service: ReportServices, o
   if (!knownBy(updatedAt, cutoff)) return pending;
   const hasWaiting = status.balances.some(line => decimal(line.unreceived).numerator > 0n || decimal(line.atNodes).numerator > 0n);
   if (!status.fulfillmentComplete) return { complete: true, completedAt: null, hasWaiting };
-  if ((!access.operationsRead && !access.handoverPermissions.includes("handovers:read")) || status.balances.some(line =>
+  if ((!usesStatisticalScope(context) && !access.handoverPermissions.includes("handovers:read")) || status.balances.some(line =>
     decimal(line.returned).numerator > 0n || decimal(line.lost).numerator > 0n)) return { ...pending, hasWaiting };
   const cargoIds = status.balances.filter(line => decimal(line.contracted).numerator > 0n).map(line => line.lineId);
-  const completedAt = access.operationsRead ? await operationsTransportCompletedAtIn(context, order, cargoIds)
+  const completedAt = usesStatisticalScope(context) ? await reportingTransportCompletedAtIn(context, order, cargoIds)
     : (await transportRevenueNodesIn(context, order, cargoIds, {
       contextIn: financeContext, orders: () => service.orders, exceptions: () => service.exceptions, handovers: () => service.handovers
     }))[0]?.source.completedAt;
