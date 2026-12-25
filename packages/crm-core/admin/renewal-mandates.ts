@@ -24,6 +24,7 @@ export function createCrmRenewalMandatesSource(runtime: AdminRuntime): AgentCont
   return {
     readWatch: {
       preset: CRM_RENEWAL_PRESET,
+      targetPage: { pageId: "customer-tasks", objectType: "customer", parameter: "customerId" },
       title: ["客户续租巡检", "Renewal watch"],
       purpose: CRM_RENEWAL_WATCH_PURPOSE,
       targetLabel: ["本人负责的客户", "Customers I own"],

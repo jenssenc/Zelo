@@ -3,6 +3,10 @@
  * from long-lived mandate status, never coerces missing budget ledgers to zero,
  * and locks unknown control operations to their original operationId for reconciliation. */
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { corePageText } from '@rental-os/core-contracts';
+import { usePlatformApplication } from '../../application-context';
+import { useCoreSession } from '../../core/useCoreSession';
 import {
   ActionButton,
   Alert,
@@ -20,7 +24,7 @@ import {
 } from '../../components/ui';
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from '../../operation-reference';
 import { useLocale } from '../../app/locale';
-import { AGENT_TASK_METADATA_READ_WINDOW_MS } from '../workbench/agent-task-sources';
+import { AGENT_TASK_METADATA_READ_WINDOW_MS, mandateTargetPage } from '../workbench/agent-task-sources';
 import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useAgentTaskReadExpiry } from '../workbench/useAgentTaskReadExpiry';
 import type {
   AgentContinuousMandateItem,
@@ -637,6 +641,14 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
 
       <AgentMandateDetailDrawer
         busy={busy}
+        targetAction={selectedItem?.mandate.target && source.readWatch?.targetPage && <MandateTargetAction
+          item={selectedItem} source={source} sessionSignal={sessionSignal} busy={busy}
+          current={() => current() && live.current.includes(selectedItem) && performance.now() < visibleUntil}
+          withdraw={() => {
+            setSelectedId(null);
+            setNotice(label('请重新核对委托对象和业务页面权限。', 'Check the mandate target and business page access again.'));
+            reload();
+          }} />}
         readWakeup={source.readWakeup}
         sessionSignal={sessionSignal}
         current={current}
@@ -674,6 +686,44 @@ type CreateDraft = {
   periodCalls: number;
   expiresLocal: string;
 };
+
+function MandateTargetAction({ item, source, sessionSignal, current, busy, withdraw }: {
+  item: AgentContinuousMandateItem; source: AgentContinuousMandatesSource; sessionSignal: AbortSignal;
+  current(): boolean; busy: boolean; withdraw(): void;
+}) {
+  const { locale } = useLocale(), navigate = useNavigate(), options = usePlatformApplication(), cores = useCoreSession();
+  const { mandate } = item;
+  const scope = cores.data?.cores.find(entry => entry.core.id === mandate.presetRef.coreId)?.core.scope;
+  const resolve = (value: typeof mandate) => mandateTargetPage(source, value, options, scope, cores.canAccess);
+  const link = resolve(mandate);
+  const flight = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => flight.current?.abort(), [item, source, sessionSignal, busy, link?.page, link?.path]);
+  if (!link) return null;
+  const title = corePageText(link.page.definition.title, locale);
+  return <ActionButton variant="secondary" label={locale === 'en-US' ? 'Open ' + title : '查看' + title} disabled={busy}
+    onAction={async () => {
+      if (!source.readMandate || busy || !current() || document.hidden || sessionSignal.aborted) return;
+      flight.current?.abort();
+      const controller = new AbortController();
+      flight.current = controller;
+      const signal = AbortSignal.any([controller.signal, sessionSignal]);
+      try {
+        const result = await source.readMandate({ mandateId: mandate.mandateId, signal });
+        if (signal.aborted || document.hidden || !current()) return;
+        const latest = result.items[0]?.mandate;
+        if (!result.hostReady || result.nextCursor !== null || result.items.length !== 1 || !validateAiDelegationMandateDraft(latest)
+          || latest.mandateId !== mandate.mandateId || latest.tenantId !== mandate.tenantId || latest.revision !== mandate.revision
+          || latest.principal.userId !== mandate.principal.userId || latest.principal.audience !== 'operator'
+          || latest.presetRef.templateDigest !== mandate.presetRef.templateDigest || latest.target?.revision !== mandate.target?.revision)
+          throw Error('AI_SCOPE_CHANGED');
+        const checked = resolve(latest);
+        if (checked?.page !== link.page || checked.path !== link.path) throw Error('AI_SCOPE_CHANGED');
+        navigate(checked.path);
+      } catch {
+        if (!signal.aborted && current() && !document.hidden) withdraw();
+      }
+    }} />;
+}
 
 function defaultExpiryLocal(): string {
   const target = new Date(Date.now() + 30 * 86_400_000);

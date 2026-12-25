@@ -1,7 +1,7 @@
 /** Detail drawer for an individual DelegationMandate (AGW-07.3).
  * Displays live principal re-verification rules, trigger allowlist, coalescing /
  * non-blocking slot policy, recent wakeup/loop-guard records, and guarded controls. */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ActionButton, Alert, ConfirmAction, DataTableStatus, Drawer, RecordFacts, type DataTableStatusTone } from '../../components/ui';
 import { useLocale } from '../../app/locale';
 import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useAgentTaskReadExpiry } from '../workbench/useAgentTaskReadExpiry';
@@ -23,6 +23,7 @@ export function AgentMandateDetailDrawer({
   item,
   open,
   readWakeup,
+  targetAction,
   current,
   sessionSignal,
   onClose,
@@ -33,6 +34,7 @@ export function AgentMandateDetailDrawer({
   item: AgentContinuousMandateItem | null;
   open: boolean;
   readWakeup?: AgentContinuousMandatesSource['readWakeup'];
+  targetAction?: ReactNode;
   sessionSignal?: AbortSignal;
   current?(): boolean;
   busy?: boolean;
@@ -218,6 +220,7 @@ export function AgentMandateDetailDrawer({
           </section>
 
           <div className={styles.actions}>
+            {targetAction}
             {mandate.status === 'active' && (
               <ActionButton
                 variant="secondary"

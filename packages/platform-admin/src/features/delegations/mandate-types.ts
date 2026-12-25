@@ -106,6 +106,8 @@ export interface AgentContinuousMandatesSource {
   /** The Core supplies bounded lookups and registered triggers. Choices carry no execution rights. */
   readWatch?: {
     preset: { coreId: string; presetId: string; templateVersion: string };
+    /** Only a registered page in this Core. The original read supplies the single object ID. */
+    targetPage?: { pageId: string; objectType: string; parameter: string };
     title: readonly [string, string];
     purpose: readonly [string, string];
     targetLabel: readonly [string, string];
