@@ -15,7 +15,7 @@ import { bindAiBodyStorageTransaction, createAiBodyStorageDatabase } from '@rent
 import { authorizePublicKnowledgeReadOn, createPublicAiKnowledgeSourceReader, KnowledgeError } from '@rental-os/ai-native-server/knowledge-persistence';
 import { createAiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 import { createPrismaGuiFenceStore } from '@rental-os/ai-native-server/runtime/gui-takeover-fence';
-import { createPublicAiCollaborationPersistence } from '@rental-os/ai-native-server/collaboration-persistence';
+import { createPublicAiCollaborationPersistence, observeAiCollaborationSessionOn } from '@rental-os/ai-native-server/collaboration-persistence';
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
   CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, CrmRenewalParticipantResultSchema, crmRenewalProgressBlocker,
@@ -556,7 +556,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         const blocker = crmRenewalProgressBlocker(record);
         const available = open && !blocker && control.state === 'active';
         // 人工办理保留独立的 CRM 准入，模型额度耗尽不应遮住已接管的事项。
-        const manual = open && control.state === 'taken_over_by_human' && (!blocker || blocker === 'exhausted');
+        const manual = open && control.state === 'taken_over_by_human' && (!blocker || blocker === 'exhausted' || blocker === 'reauthorize');
         if (blocker && blocker !== 'working' && !manual) {
           deliveries.push('unresolved');
           attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
@@ -745,14 +745,22 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         }
         // 旧交办没有登记事件读取政策。保留原收据入口，禁止补造计划读权。
         const events = taskId === rootId && task.actionPolicies.find(item => item.operation === 'read_events');
+        // 换会话后仍可独立核对原收据。只在尚能推进的岗位任务上提示续签。
+        const grant = taskId === rootId && !root.cancelRequestedAt && !task.cancelRequestedAt && root.expiresAt > clock()
+          && effect.business.state === 'unconfirmed' && !control.manualSaved
+          && ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)
+          ? await observeAiCollaborationSessionOn(tx, root, bound, clock) : undefined;
         await bound.readActionOn(tx, taskId, 'read_step_terminal');
-        const checkedAt = clock(), visibleUntil = new Date(Math.min(...deadlines));
+        const checkedAt = clock();
+        if (grant?.state === 'current' && grant.expiresAt > checkedAt) deadlines.push(grant.expiresAt.getTime());
+        const grantState = grant?.state === 'current' && grant.expiresAt <= checkedAt ? 'renewal_required' : grant?.state;
+        const visibleUntil = new Date(Math.min(...deadlines));
         if (visibleUntil <= checkedAt) throw denied();
         return CrmRenewalTaskRecordSchema.parse({ taskId, role, revision: task.revision, status: task.status.toLowerCase(),
           ...(events && events.expiresAt >= visibleUntil && { planCursor: task.eventCursor.toString() }),
           updatedAt: task.updatedAt.toISOString(), expiresAt: root.expiresAt.toISOString(), mode: root.mode, planRevision: root.planRevision,
           collaborationRevision: root.revision, cancellationRequested: Boolean(task.cancelRequestedAt || root.cancelRequestedAt), participants, ...effect,
-          control, settlement, modelUsage, resourceUsage, roleUsage: usage?.roleUsage, hasAnalysis,
+          control, settlement, modelUsage, resourceUsage, roleUsage: usage?.roleUsage, hasAnalysis, grantState,
           checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },

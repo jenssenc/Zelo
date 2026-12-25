@@ -226,6 +226,7 @@ export const CrmRenewalTaskRecordSchema = z.object({
   role: z.enum(AI_COLLABORATION_ROLES), mode: z.enum(["single", "multi"]), planRevision: z.number().int().min(0).max(8),
   expiresAt: timestamp, collaborationRevision: CrmRevisionSchema, cancellationRequested: z.boolean(),
   settlement: z.enum(["unverified", "pending", "settled"]), hasAnalysis: z.boolean().optional(),
+  grantState: z.enum(["current", "renewal_required", "unavailable"]).optional(),
   modelUsage: z.object({ limit: modelLimit, consumed: modelLimit, reserved: modelLimit,
     pending: modelLimit, remaining: modelLimit, professionalRemaining: modelLimit.optional(),
     reservationsRemaining: z.number().int().min(0).max(256).optional() }).strict().nullable(),
@@ -299,7 +300,10 @@ export function crmRenewalProgressBlocker(task: CrmRenewalTaskRecord) {
   if (task.participants.some(item => item.inProgress)) return "working";
   if (task.participants.some(item => item.role !== "coordinator" && item.required && item.status !== "succeeded"
     && !(task.status === "queued" && (item.status === null || item.status === "queued")))) return "specialist";
-  return crmRenewalBudgetBlocker(task, task.status === "queued");
+  if (task.grantState === "unavailable") return "grantUnavailable";
+  const budget = crmRenewalBudgetBlocker(task, task.status === "queued");
+  if (budget) return budget;
+  return task.grantState === "renewal_required" ? "reauthorize" : null;
 }
 
 /** 工作台预览只带核过的原事项定位、成果种类和有效期。正文与业务编号另行核权。 */

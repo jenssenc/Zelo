@@ -73,6 +73,28 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 
+// An expired session binding can be replaced after authentication. An explicitly
+// revoked grant or a grant from another assignment cannot be renewed.
+async function attachedGrant(tx: Tx, row: Collaboration) {
+  if (!row.activeGrantId || row.cancelRequestedAt) return null;
+  const grant = await tx.aiCollaborationGrant.findUnique({ where: { id: row.activeGrantId } });
+  if (!grant || grant.id !== row.activeGrantId || grant.scopeId !== row.scopeId || grant.collaborationId !== row.id
+    || grant.actorId !== row.ownerId || grant.confirmedInputHash !== row.confirmedInputHash
+    || grant.policyRevision !== row.policyRevision || grant.purpose !== 'crm_customer_renewal'
+    || grant.revokedAt || grant.expiresAt > row.expiresAt) return null;
+  return grant;
+}
+
+/** Only a hint for the authenticated owner of an already authorized Task. The
+ * session identifiers stay on the server. Dispatch still uses currentGrant. */
+export async function observeAiCollaborationSessionOn(tx: Tx, row: Collaboration,
+  authority: Pick<Bound, 'matchesCollaborationSession'>, clock: () => Date) {
+  const grant = await attachedGrant(tx, row);
+  if (!grant) return { state: 'unavailable' as const };
+  if (grant.expiresAt <= clock() || !authority.matchesCollaborationSession(grant)) return { state: 'renewal_required' as const };
+  return { state: 'current' as const, expiresAt: grant.expiresAt };
+}
+
 export function createPublicAiCollaborationPersistence(input: {
   db: PrismaClient;
   authority: Bound;
@@ -186,11 +208,8 @@ export function createPublicAiCollaborationPersistence(input: {
   }
 
   async function currentGrant(tx: Tx, row: Collaboration, purpose: 'work' | 'resume' = 'work') {
-    if (!row.activeGrantId || row.cancelRequestedAt || row.expiresAt <= clock()) throw denied();
-    const grant = await tx.aiCollaborationGrant.findUnique({ where: { id: row.activeGrantId } });
-    if (!grant || grant.id !== row.activeGrantId || grant.scopeId !== row.scopeId || grant.collaborationId !== row.id || grant.actorId !== row.ownerId
-      || grant.confirmedInputHash !== row.confirmedInputHash || grant.policyRevision !== row.policyRevision
-      || grant.purpose !== 'crm_customer_renewal' || grant.revokedAt || grant.expiresAt <= clock()) throw denied();
+    const grant = await attachedGrant(tx, row);
+    if (!grant || grant.expiresAt <= clock()) throw denied();
     // Reuse the original Native principal/session fence. Reading an unrelated
     // session row after the root lock would race revocation and invert Auth's
     // lock order. A new session must explicitly renew the grant instead.
@@ -1019,6 +1038,9 @@ export function createPublicAiCollaborationPersistence(input: {
         if (row.cancelRequestedAt || row.expiresAt <= clock()) throw denied();
         const source = await authority.observeCollaborationGrantSourceOn(tx, { rootTaskId: row.rootTaskId,
           operationKey: command.creationOperationKey, mode: row.mode as 'single' | 'multi', policyDeadline: row.expiresAt });
+        const prior = await attachedGrant(tx, row);
+        if (!prior || prior.actionPolicyRevision !== source.actionPolicyRevision || source.actorId !== row.ownerId
+          || source.scopeId !== row.scopeId || source.inputHash !== row.confirmedInputHash) throw denied();
         const currentPolicy = await policy(tx, row.scopeId, row.policyRevision);
         readAiCollaborationOriginalPolicy(row);
         if (currentPolicy.configurationHash !== row.policyHash) throw denied();

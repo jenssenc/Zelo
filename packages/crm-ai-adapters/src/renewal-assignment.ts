@@ -7,7 +7,8 @@ import { AI_COLLABORATION_PLAN_VERSION, type AiCollaborationNodeId, type AiColla
   type AiCollaborationPlanProposal } from '@rental-os/platform-contracts/ai-collaboration';
 import { AI_CRM_RENEWAL_TEMPLATE_V1 as template, identifyAiCollaborationCreation } from '@rental-os/ai-native-server/collaboration-plan';
 import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy, type AiCollaborationPolicyConfiguration } from '@rental-os/ai-native-server/collaboration-policy';
-import { bindPublicAiCollaborationTaskCreation, createPublicAiCollaborationPersistence } from '@rental-os/ai-native-server/collaboration-persistence';
+import { bindPublicAiCollaborationTaskCreation, createPublicAiCollaborationPersistence,
+  observeAiCollaborationSessionOn } from '@rental-os/ai-native-server/collaboration-persistence';
 import { taskModelIdentity } from '@rental-os/ai-native-server/public-tenant-gateway';
 import { readCollaborationTextRouteOn } from '@rental-os/ai-native-server/collaboration-settings';
 import type { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
@@ -180,10 +181,8 @@ export function createRenewalAssignments(input: {
   async function basis(authority: Authority, taskId: string) {
     return db.$transaction(async tx => {
       const { basis, root } = await originalOn(tx, authority, taskId);
-      const grant = root.activeGrantId && await tx.aiCollaborationGrant.findFirst({ where: {
-        scopeId: root.scopeId, collaborationId: taskId, id: root.activeGrantId, actorId: root.ownerId,
-        confirmedInputHash: root.confirmedInputHash, revokedAt: null } });
-      return { ...basis, needsReauthorization: !grant || grant.expiresAt <= clock() || !authority.matchesCollaborationSession(grant) };
+      const grant = await observeAiCollaborationSessionOn(tx, root, authority, clock);
+      return { ...basis, needsReauthorization: grant.state === 'renewal_required' && root.expiresAt > clock() };
     }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 });
   }
 

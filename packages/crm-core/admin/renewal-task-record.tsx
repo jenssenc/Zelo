@@ -12,9 +12,11 @@ import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
-import { ActionButton, Alert, Button, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, ListSection, QueryState, RecordDetailStack, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
+import { useCrmTaskSchedule } from "./task-schedule-time";
 import { RenewalExcerpts, RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
-import { DraftHistory, DraftSummary, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
+import { DraftHistory, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, renewalScheduleTime,
+  useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
 
 const statuses = {
   queued: ["已登记", "Registered"], running: ["运行中", "Running"], waiting_confirmation: ["等待确认", "Awaiting confirmation"],
@@ -33,6 +35,8 @@ const progressMessages = {
   reserved: ["原任务仍有预占，请先核对用量记录。", "Check the outstanding reservations before continuing."],
   exhausted: ["剩余额度不足，请核对模型预算与任务资源。", "Check the remaining model and task limits."],
   expired: ["交办或审批已到期，请核对原任务和待办收据。", "The assignment or approval expired. Check the task and receipt."],
+  reauthorize: ["请先打开「核对原目标与预算」，用当前会话重新授权本次交办。", "Open the original goal and limits to renew this assignment for your current session."],
+  grantUnavailable: ["原交办授权无法核实，请核对原记录。", "Assignment authorization is unavailable. Check the original records."],
   specialist: ["必要的专业分析未完成，请查看分工进度。", "Review incomplete specialist tasks before continuing."],
 };
 const resourceNames = {
@@ -47,12 +51,50 @@ const storage = () => { try { return window.localStorage; } catch { return undef
 const sameProposal = (item: ReturnType<typeof reference.parse>, approval: Approval) => item.proposalId === approval.proposalId
   && item.proposalRevision === approval.revision && item.reviewedPayloadHash === approval.payloadHash;
 
+/** 仅比较原审批读口返回的相邻版本。跟进时间按编辑时使用的 CRM 时区显示。 */
+function ApprovalFields({ review }: { review: Review }) {
+  const { locale } = useLocale(), schedule = useCrmTaskSchedule();
+  const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
+  const zone = schedule.data?.timeZone ?? "UTC";
+  const [saved, previous] = review.drafts ?? [];
+  const { command } = review;
+  const rows = [
+    { key: "title", label: text("跟进内容", "Follow-up"), value: command.title, prior: previous?.fields.title },
+    { key: "due", label: text("截止时间", "Due"), value: command.dueAt, prior: previous?.fields.dueAt },
+    { key: "remind", label: text("提醒时间", "Reminder"), value: command.remindAt, prior: previous?.fields.remindAt },
+  ];
+  type Row = typeof rows[number];
+  const show = (row: Row, value?: string) => {
+    if (row.key === "title") return value;
+    if (value) return renewalScheduleTime(value, locale, zone);
+    return row.key === "due" ? text("待补充", "To be set") : text("截止时提醒", "At deadline");
+  };
+  return <>
+    <RecordFacts items={[
+      { key: "version", label: text("审批版本", "Proposal version"), value: "v" + review.proposalRevision },
+      { key: "customer", label: text("客户", "Customer"), value: review.customerName },
+      { key: "owner", label: text("办理人", "Assigned to"), value: text("我本人", "Me") },
+      { key: "zone", label: text("排期显示时区", "Schedule time zone"), value: zone },
+      ...saved && !previous ? [{ key: "draft", label: text("提审草稿", "Submitted draft"), value: "v" + saved.revision }] : [],
+      ...previous ? [] : rows.map(row => ({ key: row.key, label: row.label, value: show(row, row.value) })),
+      { key: "impact", label: text("执行范围", "Effect"), value: text("仅创建 1 条本人待办，客户联系与订单变更需另行办理。",
+        "Creates one personal follow-up. Contacting the customer and changing orders are separate actions.") },
+    ]} />
+    {previous && <Table<Row> rowKey="key" pagination={false} dataSource={rows} scroll={{ x: "max-content" }} columns={[
+      { title: text("跟进安排", "Schedule"), dataIndex: "label" },
+      { title: text("上次草稿", "Previous draft") + " v" + previous.revision, render: (_, row) => show(row, row.prior) },
+      { title: text("本次提交", "Submitted") + " v" + saved.revision, render: (_, row) => <>
+        {show(row, row.value)} {row.prior !== row.value && <DataTableStatus tone="warning">{text("变更", "Changed")}</DataTableStatus>}
+      </> },
+    ]} />}
+  </>;
+}
+
 /** 原任务只保留提案定位。切换页面、失去会话或撤回可见资格时立即退出审阅。 */
 function ApprovalReview({ task, approval, current, refresh, progress }: { task: CrmRenewalTaskRecord; approval: Approval; progress: Progress;
   current(): boolean; refresh(): Promise<CrmRenewalTaskRecord> }) {
   const host = useCorePageHost(), { request } = useCoreRequest(), { locale } = useLocale(), session = useAdminSession();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
-  const at = (time: string | null) => time ? new Date(time).toLocaleString(locale) : text("待核对", "Unconfirmed");
   const path = "/agent/renewals/" + encodeURIComponent(task.taskId);
   const key = JSON.stringify(["core-operation", session.tenant?.tenantId, session.user?.id, CRM_CORE_ID, "renewal-approval", task.taskId]);
   const read = () => readSettingsReference(storage(), key, value => reference.safeParse(value).data ?? null);
@@ -118,7 +160,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
   const approved = approval.state === "approved";
   if ((!approved && approval.state !== "pending") || task.cancellationRequested || task.business.state !== "unconfirmed" || task.control.state !== "active"
     || !["waiting_confirmation", "running"].includes(task.status)) return null;
-  if (progress.blocker === "expired" || approved && !progress.allowed) return null;
+  if (progress.blocker === "expired" || task.grantState && task.grantState !== "current" || approved && !progress.allowed) return null;
   if (journal.pending || journal.blocked) return <Alert type="warning" title={text("请先核对这笔审批的原决定，避免重复提交。",
     "Check the original decision before submitting again.")} action={<ActionButton label={text("核对原决定", "Check decision")} onAction={refresh} />} />;
   if (!permitted) return <Alert type="info" title={text("审批需要当前跟进技能和本人待办权限。", "Review requires the follow-up skill and personal task permissions.")} />;
@@ -130,23 +172,12 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
     <ActionButton label={approved ? text("核对已批准的待办", "Check approved follow-up") : text("审阅待办与依据", "Review follow-up and evidence")}
       disabled={busy || progress.busy} onAction={inspect} />
   </div>;
-  const { command, orders, selection, knowledge } = review;
+  const { orders, selection, knowledge } = review;
   return <div className="crm-uxd-stack">
     <div className="crm-uxd-detail-grid">
       <div className="crm-uxd-main-col">
         <ListSection title={text("创建客户跟进待办", "Create a customer follow-up")}>
-          <RecordFacts items={[
-            { key: "version", label: text("审批版本", "Proposal version"), value: "v" + review.proposalRevision },
-            ...(review.drafts?.length ? [{ key: "draft", label: text("提审草稿", "Submitted draft"), value: "v" + review.drafts[0].revision }] : []),
-            { key: "customer", label: text("客户", "Customer"), value: review.customerName },
-            { key: "owner", label: text("办理人", "Assigned to"), value: text("我本人", "Me") },
-            { key: "title", label: text("跟进内容", "Follow-up"), value: command.title },
-            { key: "due", label: text("截止时间", "Due"), value: at(command.dueAt) },
-            { key: "reminder", label: text("提醒时间", "Reminder"), value: command.remindAt ? at(command.remindAt) : text("截止时提醒", "At deadline") },
-            { key: "impact", label: text("执行范围", "Effect"), value: text("仅创建 1 条本人待办，客户联系与订单变更需另行办理。",
-              "Creates one personal follow-up. Contacting the customer and changing orders are separate actions.") },
-          ]} />
-          {review.drafts?.[1] && <DraftSummary saved={review.drafts[1]} />}
+          <ApprovalFields review={review} />
         </ListSection>
         <ListSection title={text("销售助手建议", "Sales assistant recommendation")}>
           <RenewalModel observation={review.actualModel} />
@@ -163,7 +194,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
       </div>
     </div>
     <div className="crm-uxd-pager">
-      <span>{text("审批截止", "Decide by")} · {at(review.expiresAt)}</span>
+      <span>{approved ? text("批准有效期至", "Approval valid until") : text("审批截止", "Decide by")} · {renewalScheduleTime(review.expiresAt, locale)}</span>
       <span className="crm-uxd-row-actions">
         {approved ? <ConfirmAction disabled={progress.busy} label={text("执行已批准的待办", "Create approved follow-up")}
           prompt={text("按已批准内容在 CRM 创建 1 条本人待办？", "Create one personal CRM follow-up as approved?")}

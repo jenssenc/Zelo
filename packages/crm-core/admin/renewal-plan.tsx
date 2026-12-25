@@ -27,12 +27,13 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
       { resource: "customer-field-name", action: "read" }, { resource: "task", action: "read" },
       { resource: "task", action: "create" }, { resource: "task", action: "process" }]);
   const blocker = task && crmRenewalProgressBlocker(task);
-  const canDraft = authorized && task.control.state === "active" && task.status === "waiting_input" && !task.approval;
+  const sessionCurrent = !task?.grantState || task.grantState === "current";
+  const canDraft = authorized && sessionCurrent && task.control.state === "active" && task.status === "waiting_input" && !task.approval;
   const allowed = authorized && task.control.state === "active" && !blocker;
   const canReconcile = task?.role === "coordinator" && !task.control.manualSaved
     && host.canAccess(CRM_CORE_ID, [{ resource: "agent", action: "run" }]);
   // 续签只更新本次交办的会话。暂停和接管仍需成员另行恢复。
-  const canRenew = authorized && !blocker && (["queued", "waiting_input", "waiting_confirmation"].includes(task.status)
+  const canRenew = authorized && (!blocker || blocker === "reauthorize") && (["queued", "waiting_input", "waiting_confirmation"].includes(task.status)
     || task.status === "running" && task.approval?.state === "approved" && task.approval.expiresAt > task.checkedAt);
   async function submit(action: Action<CrmRenewalProgress>) {
     const permitted = action.action === "reconcile" ? canReconcile : action.action === "reauthorize" ? canRenew
@@ -72,20 +73,28 @@ function localFields(fields: Draft, zone: string): Draft {
     remindAt: fields.remindAt ? taskWallTime(fields.remindAt, zone) : "" };
 }
 
-export function DraftSummary({ saved }: { saved: CrmRenewalFollowupDraft }) {
+/** 同一当地时刻可能对应两个原时间。审批、草稿与历史均标明偏移量，保留原有毫秒。 */
+export function renewalScheduleTime(iso: string, locale: string, timeZone?: string) {
+  const value = new Date(iso);
+  return value.toLocaleString(locale, { timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "shortOffset",
+    ...(value.getUTCMilliseconds() && { fractionalSecondDigits: 3 as const }) });
+}
+
+function DraftSummary({ saved, zone }: { saved: CrmRenewalFollowupDraft; zone?: string }) {
   const { locale } = useLocale(), en = locale === "en-US";
   const { title, dueAt, remindAt } = saved.fields;
   return <RecordFacts items={[
     { key: "version", label: en ? "Saved draft" : "已保存草稿", value: "v" + saved.revision + " · " + new Date(saved.savedAt).toLocaleString(locale) },
     { key: "title", label: en ? "Follow-up" : "跟进内容", value: title },
-    { key: "due", label: en ? "Due" : "截止时间", value: dueAt ? new Date(dueAt).toLocaleString(locale) : en ? "To be set" : "待补充" },
-    { key: "remind", label: en ? "Reminder" : "提醒时间", value: remindAt ? new Date(remindAt).toLocaleString(locale) : en ? "At deadline" : "截止时提醒" },
+    { key: "due", label: en ? "Due" : "截止时间", value: dueAt ? renewalScheduleTime(dueAt, locale, zone) : en ? "To be set" : "待补充" },
+    { key: "remind", label: en ? "Reminder" : "提醒时间", value: remindAt ? renewalScheduleTime(remindAt, locale, zone) : en ? "At deadline" : "截止时提醒" },
   ]} />;
 }
 
 /** 历史只读。翻页不替换编辑表单的基版，也不能把旧稿带进提审。 */
-export function DraftHistory({ taskId, revision, resultId, current }: {
-  taskId: string; revision: number; resultId?: string; current(): boolean;
+export function DraftHistory({ taskId, revision, resultId, current, zone }: {
+  taskId: string; revision: number; resultId?: string; current(): boolean; zone?: string;
 }) {
   const { request, queryKey } = useCoreRequest(), en = useLocale().locale === "en-US";
   const [selected, select] = useState(revision);
@@ -115,20 +124,20 @@ export function DraftHistory({ taskId, revision, resultId, current }: {
             {selected < page.latestRevision - 1 && <Button onClick={() => select(page.latestRevision)}>{en ? "Latest" : "查看最新"}</Button>}
           </div>
         </div>
-        {page.drafts.map(saved => <DraftSummary key={saved.fingerprint} saved={saved} />)}
+        {page.drafts.map(saved => <DraftSummary key={saved.fingerprint} saved={saved} zone={zone} />)}
       </>}
     </QueryState>
   </ListSection>;
 }
 
-function SavedVersions({ result, versions, current }: { result: Result; versions: CrmRenewalFollowupDraft[]; current(): boolean }) {
+function SavedVersions({ result, versions, current, zone }: { result: Result; versions: CrmRenewalFollowupDraft[]; current(): boolean; zone?: string }) {
   const en = useLocale().locale === "en-US", [earlier, showEarlier] = useState(false);
   const [latest, previous] = versions;
   if (!latest) return null;
   return <RecordDisclosure title={(en ? "View saved versions" : "查看已保存版本") + " · v" + latest.revision}>
-    <DraftSummary saved={latest} />{previous && <DraftSummary saved={previous} />}
+    <DraftSummary saved={latest} zone={zone} />{previous && <DraftSummary saved={previous} zone={zone} />}
     {previous && previous.revision > 1 && (earlier
-      ? <DraftHistory key={latest.fingerprint} taskId={result.taskId} revision={previous.revision} resultId={result.resultId} current={current} />
+      ? <DraftHistory key={latest.fingerprint} taskId={result.taskId} revision={previous.revision} resultId={result.resultId} current={current} zone={zone} />
       : <Button onClick={() => showEarlier(true)}>{en ? "View earlier versions" : "查看更早版本"}</Button>)}
   </RecordDisclosure>;
 }
@@ -189,9 +198,9 @@ function FollowupFields({ result, progress, current, draft, zone, reload }: { re
     <UnsavedChangesGuard dirty={changed} busy={editor.busy || progress.busy} />
     {failed && <Alert type="warning" title={text("保存结果待核对，已保留本页输入。", "Save unverified. Your edits are retained.")}
       action={<ActionButton label={text("核对原草稿", "Check saved draft")} onAction={reload} />} />}
-    <SavedVersions result={result} versions={versions} current={current} />
+    <SavedVersions result={result} versions={versions} current={current} zone={zone} />
     {conflict && latest && <Alert type="warning" title={text("已保存版本有变化，请核对后选择。", "The saved version changed. Compare before continuing.")}
-      description={<><DraftSummary saved={latest} /><div className="crm-uxd-row-actions">
+      description={<><DraftSummary saved={latest} zone={zone} /><div className="crm-uxd-row-actions">
         <ActionButton label={text("采用已保存版", "Use saved version")} onAction={useLatest} />
         <ActionButton variant="secondary" label={text("保留我的修改继续编辑", "Keep editing my changes")} onAction={async () => {
           if (!current() || !draft.current) throw Error("AI_SCOPE_CHANGED");
@@ -214,7 +223,7 @@ function FollowupFields({ result, progress, current, draft, zone, reload }: { re
         <Form.Item name="remindAt" dependencies={["dueAt"]} label={text("提醒时间（选填，默认在截止时提醒）", "Reminder (defaults to deadline)")}
           rules={[{ validator: validateTime }, { validator: async (_, value?: string) => {
             const due = form.getFieldValue("dueAt");
-            if (value && due && taskTimeFromZone(value, zone) > taskTimeFromZone(due, zone))
+            if (value && due && taskTimeFromZone(value, zone, latest?.fields.remindAt) > taskTimeFromZone(due, zone, latest?.fields.dueAt))
               throw Error(text("提醒时间须在截止时间以内", "Reminder must be no later than the deadline"));
           } }]}>
           <Input type="datetime-local" step="0.001" disabled={progress.busy} />
