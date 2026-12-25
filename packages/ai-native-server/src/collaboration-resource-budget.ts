@@ -184,7 +184,10 @@ export function createPublicAiCollaborationResourceBudget(input: {
       // can lack a ledger. A missing ledger after use must block admission.
       for (const id of state.taskIds) {
         if (initialized.has(id)) continue;
-        if (!await unstartedWithoutBudget(tx, state.root, id)) throw fail();
+        // A cancelled, never-started coordinator has no ledger. Its specialist
+        // may still need to measure recovery time against the original ceiling.
+        const recoveryTime = !!state.root.cancelRequestedAt && Object.keys(delta).length === 1 && delta.active_ms !== undefined;
+        if (!await unstartedWithoutBudget(tx, state.root, id, recoveryTime)) throw fail();
       }
       for (const [resource, pair] of Object.entries(fields) as [AiTaskExecutionResource, typeof fields[AiTaskExecutionResource]][]) {
         const change = delta[resource] ?? 0n;

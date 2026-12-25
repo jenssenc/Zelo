@@ -28,10 +28,12 @@ export const childReference = (taskId: string, nodeId: string) => 'renewal-node:
 
 export async function advanceRenewal(host: Host, taskId: string, command: CrmRenewalProgress) {
   const { db, authority, transactions, clock, assignments } = host;
-  const original = await db.$transaction(tx => assignments.originalOn(tx, authority, taskId, true), options);
+  const recovery = command.action === 'reconcile' ? command : undefined;
+  const original = await db.$transaction(tx => assignments.originalOn(tx, authority, taskId, !recovery), options);
   const { root, limits, basis, principal } = original, { scopeId, ownerId } = root;
-  if (root.revision !== command.expectedRevision || root.cancelRequestedAt || root.expiresAt <= clock()) throw conflict();
-  const task = await db.aiTask.findFirst({ where: { scopeId, id: taskId, revision: command.taskRevision, cancelRequestedAt: null } });
+  if (root.revision !== command.expectedRevision || !recovery && (root.cancelRequestedAt || root.expiresAt <= clock())) throw conflict();
+  const task = await db.aiTask.findFirst({ where: { scopeId, id: taskId, revision: command.taskRevision,
+    cancelRequestedAt: root.cancelRequestedAt ? { not: null } : null } });
   if (!task || task.ownerId !== ownerId || task.inputHash !== root.confirmedInputHash) throw conflict();
   const initial = await db.aiCollaborationGrant.findUnique({ where: { id: taskId } });
   const active = await db.aiCollaborationGrant.findUnique({ where: { id: root.activeGrantId ?? '' } });
@@ -61,7 +63,7 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
       if (!manifest || row.id !== taskId || row.ownerId !== ownerId || row.scopeId !== scopeId
         || row.confirmedInputHash !== manifest.goalHash || source.inputRevision !== manifest.inputRevision
         || hash(manifest) !== source.inputHash || row.policyHash !== root.policyHash) throw conflict();
-      const live = await assignments.originalOn(tx, authority, taskId, true);
+      const live = await assignments.originalOn(tx, authority, taskId, !recovery);
       if (live.original.hash !== original.original.hash || live.basis.limits.reviewedHash !== root.confirmedInputHash) throw conflict();
     } });
   const followup = host.approvals(collaboration);
@@ -75,7 +77,7 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     });
     return { taskId, state: 'reauthorized' as const };
   }
-  if (active.revokedAt || active.expiresAt <= clock() || command.action === 'analyze' && task.status !== 'QUEUED') throw conflict();
+  if (!recovery && (active.revokedAt || active.expiresAt <= clock()) || command.action === 'analyze' && task.status !== 'QUEUED') throw conflict();
   const { actionPolicyRevision } = active;
   const leaseDeadline = () => new Date(Math.min(root.expiresAt.getTime(), active.expiresAt.getTime(), clock().getTime() + limits.maxLeaseMs));
   let revision = root.revision, planRevision = root.planRevision;
@@ -134,6 +136,7 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     const id = dispatch.taskId;
     const [run, extra] = await db.aiRun.findMany({ where: { scopeId, taskId: id }, take: 2 });
     if (!run || extra || run.sequence !== 1 || run.actorKind !== 'USER' || run.actorId !== ownerId) throw conflict();
+    if (recovery && (recovery.participantTaskId !== id || recovery.runId !== run.id || run.status !== 'RUNNING')) throw conflict();
     if (node.nodeId !== lead && run.status === 'SUCCEEDED') return;
     if (command.action === 'save_draft') {
       if (node.nodeId !== lead || task?.status !== 'WAITING_INPUT') throw conflict();
@@ -153,6 +156,15 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     const runtime = createRenewalRun({ ...host, collaboration, followup, original, node, manifest,
       inputRef: node.nodeId === lead ? original.inputRef : childReference(taskId, node.nodeId),
       parents: node.nodeId === lead ? parents : [], taskId: id, runId: run.id });
+    if (recovery) {
+      const { participantTaskId, participantRevision, runId, stepId } = recovery;
+      const claim = await collaboration.claimDispatch({ collaborationId: taskId, expectedRevision: revision, nodeId: node.nodeId,
+        holderId, leaseExpiresAt: new Date(clock().getTime() + limits.maxLeaseMs), planRevision, expectedFence: String(dispatch.fence),
+        reconcile: { participantTaskId, participantRevision, runId, stepId } });
+      if (claim.replayed || claim.purpose !== 'original_only') throw conflict();
+      await runtime.reconcile(claim, recovery);
+      return { taskId, state: 'read_original' as const };
+    }
     if (command.action === 'propose') {
       await runtime.propose(command);
       return;
@@ -176,6 +188,17 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     revision = claim.revision;
     const result = await runtime.run(claim, command.action === 'execute');
     if (node.nodeId !== lead && result.status !== 'succeeded') throw conflict();
+  }
+  // 单独核对某个岗位时不读取无关岗位的模型正文，也不触发后续岗位或汇总。
+  if (recovery && recovery.participantTaskId !== taskId) {
+    const target = await db.aiCollaborationDispatch.findFirst({ where: { scopeId, collaborationId: taskId,
+      taskId: recovery.participantTaskId }, select: { nodeId: true } });
+    const node = plan.nodes.find(item => item.nodeId === target?.nodeId && item.nodeId !== lead);
+    if (!node) throw conflict();
+    freeze(node, plan);
+    const result = await advance(node);
+    if (!result) throw conflict();
+    return result;
   }
   for (const node of plan.nodes.filter(item => item.nodeId !== lead)) {
     freeze(node, plan);

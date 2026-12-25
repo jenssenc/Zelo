@@ -416,12 +416,21 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
         ]} /></ListSection>}
         {task.participants.length > 0 && <ListSection title={text("分工进度", "Role progress") + " · v" + task.planRevision}>
           <Table<CrmRenewalTaskRecord["participants"][number]> rowKey={row => row.role + row.generation} pagination={false}
-            dataSource={task.participants} columns={[
+            dataSource={task.participants} scroll={{ x: "max-content" }} columns={[
               { title: text("岗位", "Role"), render: (_, row) => roleNames[row.role][index] + " v" + row.roleVersion
                 + (row.generation === 2 ? text(" · 补充分析", " · Supplement") : "") },
               { title: text("要求", "Requirement"), render: (_, row) => row.required ? text("必需", "Required") : text("可选", "Optional") },
-              { title: text("状态", "Status"), render: (_, row) => row.needsReconciliation
-                ? text("待核对原运行", "Check original run") : row.status ? statuses[row.status][index] : text("尚未派发", "Not dispatched") },
+              { title: text("状态", "Status"), render: (_, row) => {
+                if (!row.needsReconciliation) return row.status ? statuses[row.status][index] : text("尚未派发", "Not dispatched");
+                const { taskId, runId, stepId, reconcileRevision } = row;
+                if (!progress.canReconcile || !taskId || !runId || !stepId || !reconcileRevision)
+                  return text("待核对原运行", "Check original run");
+                return <ConfirmAction label={text("核对原运行", "Reconcile run")} disabled={progress.busy}
+                  prompt={text("按原步骤核对已保存的结果和用量？缺少证据的部分将继续待核。",
+                    "Reconcile the saved result and usage for this step? Missing evidence stays unresolved.")}
+                  onConfirm={() => progress.submit({ action: "reconcile", participantTaskId: taskId,
+                    participantRevision: reconcileRevision, runId, stepId })} />;
+              } },
               { title: text("原任务 / 运行 / 最近步骤", "Task / run / latest step"), render: (_, row) => row.taskId
                 ? <div>{[row.taskId, row.runId, row.stepId].map((id, position) => id && <div key={position}>{id}</div>)}</div> : "—" },
             ]} />

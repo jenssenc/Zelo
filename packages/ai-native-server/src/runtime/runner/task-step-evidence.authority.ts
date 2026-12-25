@@ -18,7 +18,8 @@ const identity = ({ authorizedAt: _at, requestId: _id, ...context }: AiExecution
 
 /** The registered host checks the exact tool and its additional evidence.
  * Complete read/model results may finish the original RUNNING step under a
- * newly authorized lease. Business approval and execution stay in their Core.
+ * newly authorized lease. Only a verified business receipt can settle an
+ * UNKNOWN step against its original measured artifact.
  * The transition repository retains task/run locks, revision CAS and events.
  */
 export abstract class TaskStepEvidenceAuthority<Tool extends string> implements AiStepTransitionAuthority<AiStepStateDraft<Tool>> {
@@ -49,7 +50,8 @@ export abstract class TaskStepEvidenceAuthority<Tool extends string> implements 
     // the transition has already CAS-incremented the run revision, so a
     // separate snapshot would see the pre-transition lease and falsely deny.
     const db = tx ?? this.db;
-    if (!command?.lease || !['start', 'result_observed', ...(this.possibleEffect ? ['result_unknown'] : [])].includes(command.reason)) throw unavailable();
+    if (!command?.lease || !['start', 'result_observed', ...(this.possibleEffect ? ['result_unknown', 'reconciled_committed'] : [])].includes(command.reason)) throw unavailable();
+    const reconciling = command.reason === 'reconciled_committed';
     const context = structuredClone(await this.current(command.taskId, command.reason, tx));
     const access = aiTaskAccessFromContext(context, command.taskId, this.wall());
     const task = await db.aiTask.findFirst({ where: access.where });
@@ -94,11 +96,16 @@ export abstract class TaskStepEvidenceAuthority<Tool extends string> implements 
       : structuredClone(await this.plans.authorize(structuredClone(plan), lease, this.planTransaction(tx)));
     if (proof.authorityHash !== saved.authorityHash || proof.policyVersion !== saved.policyVersion
       || !Number.isFinite(Date.parse(proof.expiresAt)) || Date.parse(proof.expiresAt) <= this.wall().getTime()) throw denied();
+    const unknown: AiStepStateDraft['outcome'] = { status: 'unknown', effect: 'possible', error: {
+      code: 'AI_RESULT_UNKNOWN', message: '原步骤结果待核对，不自动重新派发。', retryable: false, nextAction: 'reconcile', missingFields: [] } };
     const previous: AiStepStateDraft<Tool> = { stepId: step.id, runId: step.runId, sequence: step.sequence, revision: step.revision,
       toolCode: step.toolCode as Tool, toolVersion: step.toolVersion, actionId: step.actionId,
       requestFingerprint: step.requestFingerprint, outcome: command.reason === 'start' ? { status: 'pending', effect: 'none' }
-        : { status: 'running', effect: this.possibleEffect ? 'possible' : 'none' } };
-    if (step.status !== (command.reason === 'start' ? 'PENDING' : 'RUNNING') || step.resultRef !== null || step.errorCode !== null) throw denied();
+        : reconciling ? unknown : { status: 'running', effect: this.possibleEffect ? 'possible' : 'none' } };
+    if (reconciling) {
+      if (!original || step.status !== 'UNKNOWN' || step.errorCode !== 'AI_RESULT_UNKNOWN'
+        || step.resultRef !== command.evidenceId || matching[0].operation !== 'idempotent') throw denied();
+    } else if (step.status !== (command.reason === 'start' ? 'PENDING' : 'RUNNING') || step.resultRef !== null || step.errorCode !== null) throw denied();
     let resultRef: string | null = null;
     let resultBinding: unknown = null;
     let outcome: AiStepStateDraft['outcome'] = { status: 'running', effect: this.startEffect };
@@ -140,19 +147,19 @@ export abstract class TaskStepEvidenceAuthority<Tool extends string> implements 
         holder: artifact.leaseOwnerId, fence: artifact.fencingToken.toFixed(0) },
         charges: charges.map(c => ({ id: c.chargeId, resource: c.resource, status: c.status, fingerprint: c.requestFingerprint,
           invocation: c.gatewayInvocationId })).sort((a, b) => a.id.localeCompare(b.id)) };
-      outcome = command.reason === 'result_unknown' ? { status: 'unknown', effect: 'possible', error: {
-        code: 'AI_RESULT_UNKNOWN', message: '模型调用结果待核对，不自动重新派发。', retryable: false, nextAction: 'reconcile', missingFields: [] } }
+      outcome = command.reason === 'result_unknown' ? unknown
         : artifact.outcome === 'SUCCEEDED' ? this.successOutcome(step, artifact, context)
         : { status: 'failed', effect: 'none', error: { code: artifact.errorCode as Exclude<AiErrorCode, 'AI_RESULT_UNKNOWN'>,
           message: this.possibleEffect ? '模型步骤未完成，请通过人工入口处理。' : '只读步骤未完成，请通过人工入口处理。',
           retryable: false, nextAction: 'manual', missingFields: [] } };
     }
+    if (reconciling && (outcome.status !== 'succeeded' || outcome.effect !== 'committed' || !outcome.facts.length)) throw denied();
     const current = structuredClone(await this.current(command.taskId, command.reason, tx));
     if (identity(context) !== identity(current) || run.leaseExpiresAt <= this.wall() || Date.parse(proof.expiresAt) <= this.wall().getTime()) throw denied();
     return { context: current, transitionAllowed: true, authorizationKey: `persisted-${this.possibleEffect ? 'model' : 'readonly'}-${requestFingerprint({
       planHash: saved.planHash, authorityHash: proof.authorityHash, policyVersion: proof.policyVersion, resultBinding })}`, taskId: key.taskId,
       evidenceId: command.evidenceId, evidenceRevision: step.revision, expiresAt: new Date(Math.min(run.leaseExpiresAt.getTime(), Date.parse(proof.expiresAt))).toISOString(),
-      reason: command.reason, previous, next: { ...previous, revision: previous.revision + 1, outcome }, previousResultRef: null, resultRef };
+      reason: command.reason, previous, next: { ...previous, revision: previous.revision + 1, outcome }, previousResultRef: step.resultRef, resultRef };
   }
 
   protected planTransaction(_tx?: Prisma.TransactionClient): Prisma.TransactionClient | undefined { return undefined; }

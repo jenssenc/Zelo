@@ -26,11 +26,14 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
       { resource: "customer-field-name", action: "read" }, { resource: "task", action: "read" },
       { resource: "task", action: "create" }, { resource: "task", action: "process" }]);
   const allowed = authorized && task.control.state === "active";
+  const canReconcile = task?.role === "coordinator" && !task.control.manualSaved
+    && host.canAccess(CRM_CORE_ID, [{ resource: "agent", action: "run" }]);
   // 续签只更新本次交办的会话。暂停和接管仍需成员另行恢复。
   const canRenew = authorized && (["queued", "waiting_input", "waiting_confirmation"].includes(task.status)
     || task.status === "running" && task.approval?.state === "approved" && task.approval.expiresAt > task.checkedAt);
   async function submit(action: Action<CrmRenewalProgress>) {
-    if (!task || !(action.action === "reauthorize" ? canRenew : allowed) || !available() || running.current) throw Error("AI_SCOPE_CHANGED");
+    const permitted = action.action === "reconcile" ? canReconcile : action.action === "reauthorize" ? canRenew : allowed;
+    if (!task || !permitted || !available() || running.current) throw Error("AI_SCOPE_CHANGED");
     const data = CrmRenewalProgressSchema.parse({ ...action, expectedRevision: task.collaborationRevision, taskRevision: task.revision });
     running.current = true;
     setBusy(true);
@@ -54,7 +57,7 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
       finally { running.current = false; setBusy(false); }
     }
   }
-  return { busy, failed, allowed, canRenew, submit };
+  return { busy, failed, allowed, canRenew, canReconcile, submit };
 }
 export type Progress = ReturnType<typeof useRenewalProgress>;
 

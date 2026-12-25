@@ -10,13 +10,13 @@ import { createPersistentAiTaskRunner, withAiTaskHeldPreparationDefinition,
 import { gatewayRoutingBinding, prepareGatewayTextIntent, type GatewayCapacityPort } from '@rental-os/platform-server/ai-gateway';
 import { createPublicTenantInvocationConfiguration } from '@rental-os/ai-native-server/model-configuration';
 import { createPublicModelAdapters } from '@rental-os/ai-native-server/model-adapters';
-import { createPublicTenantTaskGateway, readModelNonDispatchEvidence, readPublicTenantModelInput, taskModelIdentity,
+import { createPublicTenantTaskGateway, readModelNonDispatchEvidence, readPublicTenantModelInput, taskModelIdentity, taskModelInputBindingSchema,
   tenantRouteConfiguration, type TenantGatewayBudgetGrant } from '@rental-os/ai-native-server/public-tenant-gateway';
 import { createPublicAiCollaborationBudgets } from '@rental-os/ai-native-server/collaboration-policy';
 import { bindPublicAiCollaborationDispatchAuthority, type createPublicAiCollaborationPersistence } from '@rental-os/ai-native-server/collaboration-persistence';
 import { createPublicAiTaskMeasuredRunnerPorts } from '@rental-os/ai-native-server/task-measured-effects';
 import { createPublicAiTaskTransitions, createPublicAiTaskRunnerOutcomePort } from '@rental-os/ai-native-server/task-transitions';
-import { createPublicAiTaskRunnerStepPorts, createPublicAiTaskSteps, TaskStepEvidenceAuthority,
+import { createPublicAiTaskRunnerStepPorts, createPublicAiTaskSteps, TaskStepEvidenceAuthority, AiStepOriginalRegistrationUnavailableError,
   type AiStepRegistrationCommand, type AiStepTransitionCommand, type AiTaskRunnerRepositoryCommandFactory } from '@rental-os/ai-native-server/task-steps';
 import { aiTaskRunPlanSchema, aiTaskRunnerLimitsSchema } from '@rental-os/ai-native-server/task-runner-resources';
 import type { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
@@ -33,6 +33,7 @@ type Tx = Prisma.TransactionClient;
 type Bound = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
 type Collaboration = ReturnType<typeof createPublicAiCollaborationPersistence>;
 type Claim = Awaited<ReturnType<Collaboration['claimDispatch']>>;
+type Recovery = Extract<CrmRenewalProgress, { action: 'reconcile' }>;
 type Original = Awaited<ReturnType<ReturnType<typeof createRenewalAssignments>['originalOn']>>;
 export type RenewalRunHost = { db: PrismaClient; transactions: AiTaskTransactionBoundary<Tx>; authority: Bound;
   collaboration: Collaboration; followup: ReturnType<typeof createCrmRenewalFollowup>;
@@ -136,9 +137,16 @@ export function createRenewalRun(host: RenewalRunHost) {
     if (plan.data.goalPlan) verifyGoal(plan.data);
     const row = await reader.aiTaskActionInput.findUnique({ where: { scopeId_taskId_runId_registrationRef: {
       ...key, registrationRef: step.registrationRef } } });
+    // 原分析之后的待办尚未提审，核对在此结束，不能创建第二步。
+    if (!row && !write && step === followupStep) throw new AiStepOriginalRegistrationUnavailableError();
     if (!row || row.toolCode !== step.toolCode || row.toolVersion !== step.toolVersion || row.expiresAt > root.expiresAt
       || write && row.expiresAt <= clock()) throw denied();
-    if (step === analysis) {
+    if (step === analysis && !write) {
+      // 输入的派发期限只约束新调用。原账始终按冻结意图、来源和当前主体核对。
+      const body = taskModelInputBindingSchema.parse(row.payload), expected = analysisIntent(host);
+      if (body.mode !== 'invoke' || body.identityHash !== taskModelIdentity(context) || hash(body.sourceManifest) !== hash(manifest)
+        || hash(body.intent) !== hash(expected.intent) || row.fingerprint !== expected.fingerprint) throw denied();
+    } else if (step === analysis) {
       const body = await readPublicTenantModelInput(reader, { ...key, id: row.id, inputRef: row.id,
         toolCode: row.toolCode, toolVersion: row.toolVersion, actionId: '', requestFingerprint: row.fingerprint }, context, scene, clock);
       if (hash(body.sourceManifest) !== hash(manifest) || body.prepared.intentHash !== analysisIntent(host).fingerprint) throw denied();
@@ -231,8 +239,9 @@ export function createRenewalRun(host: RenewalRunHost) {
     return { entitled: write, expiresAt: write ? new Date(Math.min(root.expiresAt.getTime(), row.expiresAt.getTime())) : new Date(original.basis.visibleUntil),
       authorizationKey: hash({ action, invocation: row.id, registration: row.registrationHash, input: hash(manifest), policy: root.policyHash }) };
   };
-  async function run(claim: Claim, execute: boolean) {
-    if (claim.purpose !== 'new_work' || claim.nodeId !== node.nodeId || claim.taskId !== taskId || execute && !lead) throw denied();
+  async function run(claim: Claim, execute: boolean, recovery?: Recovery) {
+    if (claim.purpose !== (recovery ? 'original_only' : 'new_work') || claim.nodeId !== node.nodeId || claim.taskId !== taskId
+      || execute && (!lead || recovery) || recovery && (recovery.participantTaskId !== taskId || recovery.runId !== runId)) throw denied();
     const dispatch = bindPublicAiCollaborationDispatchAuthority({ original: authority, collaboration, claim });
     const budgets = createPublicAiCollaborationBudgets({ db, transactions });
     const configuration = createPublicTenantInvocationConfiguration({ db, secrets: host.secrets, authority: authority.identities,
@@ -247,10 +256,13 @@ export function createRenewalRun(host: RenewalRunHost) {
     const business = execute ? followup.executor(claim) : undefined;
     const measured = createPublicAiTaskMeasuredRunnerPorts({ db, transactions, scopes: authority.resourceScopes,
       actions: authority.actions, planAuthority, collaborationBudget: budgets.resourceBudget, wall: clock,
-      execution: { authorize: id => current(id, true) }, invocations: gateway.invocations, dispatchEvidence: gateway.dispatchEvidence,
+      execution: { authorize(id) {
+        if (recovery) throw denied();
+        return current(id, true);
+      } }, invocations: gateway.invocations, dispatchEvidence: gateway.dispatchEvidence,
       toolCatalog: { async resolve(code, version) { return admitsTool(code, version) ? { modelCall: code === analysis.toolCode } : null; } },
       tools: { async resolve(code, version) {
-        if (!admitsTool(code, version)) return null;
+        if (recovery || !admitsTool(code, version)) return null;
         if (execute) return code === followupStep.toolCode && business ? business.resolve(code, version) : null;
         return code === analysis.toolCode ? gateway.tools.resolve(code, version) : null;
       } } });
@@ -262,26 +274,38 @@ export function createRenewalRun(host: RenewalRunHost) {
       },
       transition(kind, ref, lease, resultRef) {
         if (kind === 'pause' || kind !== 'start' && !resultRef) throw denied();
+        const settled = ref.registered.existingStatus === 'unknown' && kind === 'succeed';
+        if (settled && (!recovery || ref.plan.registrationRef !== followupStep.registrationRef
+          || ref.registered.stepId !== recovery.stepId || ref.registered.resultRef !== resultRef)) throw denied();
         return { taskId, stepId: ref.registered.stepId, expectedTaskRevision: ref.registered.taskRevision,
           expectedStepRevision: ref.registered.stepRevision, lease: leaseKey(lease),
           evidenceId: kind === 'start' ? 'start-' + ref.registered.stepId : resultRef!,
-          reason: kind === 'start' ? 'start' : kind === 'unknown' ? 'result_unknown' : 'result_observed' };
+          reason: kind === 'start' ? 'start' : kind === 'unknown' ? 'result_unknown'
+            : settled ? 'reconciled_committed' : 'result_observed' };
       }
     };
     const ports = createPublicAiTaskRunnerStepPorts(repository, { tasks: measured.tasks, commands });
     const transitions = createPublicAiTaskTransitions({ db, transactions, clock,
       authority: { actions: authority.actions, actionOn: authority.actionOn, transaction: dispatch } });
     const runner = createPersistentAiTaskRunner({ ...ports, plan: measured.plans, effects: measured.effects,
-      resources: measured.resources, taskOutcome: createPublicAiTaskRunnerOutcomePort(transitions, measured.tasks),
-      inputs: lead && !execute ? { async afterSucceeded(ref, lease) {
+      resources: measured.resources,
+      // 停止后的 Runner 只恢复原步骤和计量。取消结算在释放后按完整的原账和 CRM 收据办理。
+      taskOutcome: recovery && root.cancelRequestedAt ? undefined : createPublicAiTaskRunnerOutcomePort(transitions, measured.tasks),
+      inputs: lead && !execute && !recovery ? { async afterSucceeded(ref, lease) {
         if (ref.plan.registrationRef !== analysis.registrationRef) throw denied();
         return db.$transaction(tx => transactions.withAiTaskTransaction(tx, { kind: 'task', taskId }, () =>
           collaboration.waitForFieldsOn(tx, lease, ref.registered.taskRevision)), { isolationLevel: 'Serializable', timeout: 5000 });
       } } : undefined });
     const task = await measured.tasks.readMetadata(taskId);
-    const originalRun = await db.aiRun.findFirst({ where: { id: runId, scopeId, taskId, actorId: principal.subjectId,
-      sequence: 1, status: execute ? 'RUNNING' : 'QUEUED', leaseOwnerId: null, leaseExpiresAt: null, endedAt: null } });
-    if (!originalRun || task.status !== (execute ? 'running' : 'queued') || !execute && !originalRun.fencingToken.isZero()) throw denied();
+    const originalRun = await db.aiRun.findFirst({ where: { id: runId, scopeId, taskId, actorKind: 'USER', actorId: principal.subjectId,
+      sequence: 1, status: execute || recovery ? 'RUNNING' : 'QUEUED', endedAt: null,
+      OR: [{ leaseOwnerId: null, leaseExpiresAt: null }, ...(recovery ? [{ leaseOwnerId: { not: null }, leaseExpiresAt: { lte: clock() } }] : [])] } });
+    if (!originalRun) throw denied();
+    if (recovery) {
+      const recoverable = root.cancelRequestedAt ? task.status === 'cancel_requested' : ['running', 'waiting_external'].includes(task.status);
+      if (task.revision !== recovery.participantRevision || !recoverable
+        || originalRun.fencingToken.isZero()) throw denied();
+    } else if (task.status !== (execute ? 'running' : 'queued') || !execute && !originalRun.fencingToken.isZero()) throw denied();
     const command = () => {
       const leaseMs = claim.leaseExpiresAt.getTime() - clock().getTime();
       if (leaseMs <= 0) throw unavailable();
@@ -289,6 +313,7 @@ export function createRenewalRun(host: RenewalRunHost) {
         expectedFencingToken: originalRun.fencingToken.toFixed(0), leaseMs };
     };
     return transactions.withAiTaskTransactionAuthority(dispatch, async () => {
+      if (recovery) return runner.run({ ...command(), recovery: true });
       if (execute) return runner.continuePending(command());
       const subject = { scopeKind: 'TENANT' as const, tenantId: principal.tenantId, actorId: principal.subjectId };
       const route = await gateway.resolveRoute(subject, ['text']);
@@ -311,5 +336,27 @@ export function createRenewalRun(host: RenewalRunHost) {
       return runner.runPrepared(command(), prepare);
     });
   }
-  return { run, propose };
+  async function reconcile(claim: Claim, recovery: Recovery) {
+    const result = await run(claim, false, recovery);
+    if (result.cleanupFailed || result.status === 'unknown') return;
+    const analysisOnly = lead && result.status === 'unavailable' && result.completedSteps === 1 && !result.nextAction;
+    if (root.cancelRequestedAt) {
+      if (!analysisOnly && result.status !== 'succeeded' && result.status !== 'failed') return;
+      return collaboration.settleStoppedRun(claim, async (tx, resultRef) => {
+        const receipt = await host.receiptOn(tx, taskId, scopeId);
+        const artifact = await tx.aiTaskResultArtifact.findFirst({ where: { scopeId, taskId, runId, stepId: recovery.stepId,
+          id: resultRef, outcome: 'SUCCEEDED', completeMeasurement: true }, select: { contentHash: true, payload: true } });
+        if (!receipt || !artifact || hash(receipt) !== artifact.contentHash || hash(artifact.payload) !== artifact.contentHash) throw denied();
+      });
+    }
+    // 负责人仅分析成功时，Runner 会在没有原登记的待办前停下。
+    // 新的表单等待须在释放租约后独立核实，不能把核对请求当作授权。
+    if (analysisOnly && root.expiresAt > clock()) {
+      await collaboration.restoreInputWait(claim, async tx => {
+        const saved = await followup.sources.readAnalysisOn(tx, scopeId, taskId);
+        if (saved.runId !== runId || hash(saved.manifest) !== hash(manifest) || saved.readUntil <= clock().getTime()) throw denied();
+      });
+    }
+  }
+  return { run, propose, reconcile };
 }
