@@ -1,6 +1,6 @@
 /** Rental支付运行应用持有原订单/退款、资金事务、回调归属及unknown恢复。
  * 公共运输提供原签名和受控请求。宿主供给同一数据库、资金、当前身份和失败出箱。 */
-import { prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
+import { isPrismaKnownRequestError, prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
 import { BadRequestException, ConflictException, HttpException, HttpStatus, NotFoundException, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
@@ -275,8 +275,8 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
         return { intent, orderNo: order.orderNo, amount, replayed: false };
       }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (error instanceof prismaRuntime.PrismaClientKnownRequestError && error.code === "P2034") {
-        throw new ConflictException("支付单正在被其他请求创建，请稍后重试");
+      if (isPrismaKnownRequestError(error) && error.code === "P2034") {
+        throw new ConflictException("支付单受理发生并发冲突，请按原操作核对支付状态");
       }
       throw error;
     }
@@ -645,7 +645,13 @@ export class PaymentRuntimeService extends PaymentProviderTransport {
           select: { amount: true }
         })).reduce((sum, row) => sum + Number(row.amount), 0))
       };
-    }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable }).catch((error: unknown) => {
+      // 不同宿主的生成 Client 持有不同构造器。只映射渠道派发前的事务冲突，不重做原退款。
+      if (isPrismaKnownRequestError(error) && (error.code === "P2034" || error.code === "P2002")) {
+        throw new ConflictException("退款受理发生并发冲突，请按原操作核对退款状态");
+      }
+      throw error;
+    });
 
     if (prepared.replay) return this.toRefundResponse(prepared.refund);
 

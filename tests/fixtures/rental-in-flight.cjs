@@ -1,5 +1,5 @@
 'use strict';
-/** 只接收隔离 PG 用例的本地套接字，在临时库写入合成在途样本。只验证数据恢复与原键读取，
+/** 只接收隔离 PG 用例的本地套接字，在临时库写入合成在途样本。恢复核对后再在副本上验证并发，
  * 不模拟授权、商户成交或支付渠道成功，也不启动回调。 */
 const assert = require('node:assert/strict');
 const { PrismaClient } = require('../../apps/rental-api/generated/client');
@@ -72,5 +72,10 @@ module.exports = async function inFlight(pg, database, seed = false) {
   try {
     if (seed) await db.$transaction(sample, { timeout: 20000 });
     await verify(db, !seed);
+    if (!seed) {
+      const { inventory, refunds } = require('../helpers/rental-pg17-contention.cjs');
+      await inventory(db, { ...scope, orderId });
+      await refunds(db, { ...scope, orderId });
+    }
   } finally { await db.$disconnect(); }
 };
