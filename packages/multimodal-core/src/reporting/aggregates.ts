@@ -6,33 +6,40 @@ import type { ReportingDataset } from "./sources";
 import { projectContractCounts } from "./granularity";
 import { businessKey, contractCoverage, coverageMissing, inside, matchesBusiness, percent, reportReference, reportingConflict, signedCents, signedFixed, transportDurationMs } from "./rules";
 const references = (values: ReportReference[]) => [...new Map(values.map(value => [JSON.stringify([value.enterpriseId, value.kind, value.id, value.version]), value])).values()];
-const sum = (values: Array<string | null>, scale: number, monetary = false) => values.some(value => value === null) ? null
-  : signedFixed(values.reduce((total, value) => {
-    // 账务金额支持24位整数，不能用12位计量值的解析器缩小原金额范围。
-    const amount = monetary ? exact(signedCents(value!), 100n) : value!.startsWith("-")
-      ? exact(-decimal(value!.slice(1)).numerator, decimal(value!.slice(1)).denominator) : decimal(value!);
-    return add(total, amount);
-  }, exact(0n)), scale);
+function sum(values: Array<string | null>, scale: number, monetary = false) {
+  if (!values.every(value => value !== null)) return null;
+  // 账务金额支持24位整数，不能用12位计量值的解析器缩小原金额范围。
+  if (monetary) return signedFixed(exact(values.reduce((total, value) => total + signedCents(value), 0n), 100n), scale);
+  let total = exact(0n);
+  for (const value of values) {
+    const negative = value.startsWith("-");
+    const amount = decimal(negative ? value.slice(1) : value);
+    total = add(total, negative ? exact(-amount.numerator, amount.denominator) : amount);
+  }
+  return signedFixed(total, scale);
+}
 export function reportAggregates(metrics: ReportMetric[], query: ReportQuery): ReportOutput["aggregates"] {
   const output: ReportOutput["aggregates"] = [], date = new Intl.DateTimeFormat("en-CA", { timeZone: query.timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const revenue = metrics.find(value => value.id === "revenue");
   for (const metric of metrics) {
     const trend = ["duration_trend", "orders_trend", "revenue_trend"].includes(metric.id), regional = ["region_ranking", "regional_weight", "regional_revenue"].includes(metric.id);
     if (!trend && !regional && metric.id !== "revenue_share") continue;
     const grouped = new Map<string, ReportRow[]>();
-    const sourceRows = metric.id === "revenue_share" ? metrics.find(value => value.id === "revenue")?.rows ?? [] : metric.rows;
+    const sourceRows = metric.id === "revenue_share" ? revenue?.rows ?? [] : metric.rows;
     for (const row of sourceRows) {
       const key = trend ? row.at ? date.format(new Date(row.at)) : "时间待核" : regional ? row.region ?? "区域待核" : row.facts.find(fact => fact.label === "客户")?.value ?? "客户待核";
-      grouped.set(key, [...(grouped.get(key) ?? []), row]);
+      const group = grouped.get(key);
+      if (group) group.push(row);
+      else grouped.set(key, [row]);
     }
     for (const [key, rows] of grouped) {
       const values = rows.map(row => row.value), scale = metric.unit === "吨" ? 6 : 2,
         total = metric.id === "duration_trend" ? null : sum(values, scale, metric.unit === "CNY" || metric.id === "revenue_share");
-      const revenue = metrics.find(value => value.id === "revenue")?.value;
       const durations = metric.id === "duration_trend" ? rows.map(row => transportDurationMs(row.facts.find(fact => fact.label === "原出发时间")?.value ?? null, row.at)) : [];
       const durationMissing = durations.includes(null);
       const amount = metric.id === "duration_trend" ? durationMissing ? null
         : signedFixed(exact(durations.reduce<bigint>((elapsed, value) => elapsed + value!, 0n), BigInt(rows.length) * 3600000n))
-        : metric.id === "revenue_share" ? total !== null && revenue !== null && revenue !== undefined ? percent(signedCents(total), signedCents(revenue)) : null
+        : metric.id === "revenue_share" ? total !== null && revenue?.value != null ? percent(signedCents(total), signedCents(revenue.value)) : null
           : metric.unit === "单" ? String(rows.length) : total;
       output.push(ReportAggregate.parse({ metricId: metric.id, key, label: key, unit: metric.unit, value: amount, samples: rows.length,
         references: references(rows.flatMap(row => row.references)), missing: [...metric.missing, ...(key.endsWith("待核") ? [key] : []),

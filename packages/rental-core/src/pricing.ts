@@ -208,11 +208,14 @@ const blockHours = (unit: RentalPricingUnit, fixedHours: number, ctx?: RentalPri
  * 整体偏移——17:00 起租跨 4 个班次时，真实块起点是 28 日 06:00、28 日 18:00、
  * 29 日 00:00、29 日 06:00，而固定 8 小时推算会得出 28、29、29、29。
  */
-function shiftWindowStarts(startAt: string, endAt: string, ctx: RentalPricingContext): number[] {
+function shiftWindowStarts(startAt: string, endAt: string, ctx: RentalPricingContext, units?: number): number[] {
   const timeZone = ctx.timeZone ?? DEFAULT_BUSINESS_TIME_ZONE;
   const start = new Date(startAt).getTime();
   const end = new Date(endAt).getTime();
-  if (end <= start) return [];
+  if (!Number.isFinite(start) || !Number.isFinite(end) || (units !== undefined && !Number.isFinite(units)))
+    throw new BadRequestException("班次起止时间或计费量无效");
+  if (units !== undefined && units <= 0) return [];
+  if (end <= start && units === undefined) return [];
   // 去重并排序：配置是人填的，不能要求它有序或不重复。
   const bounds = [...new Set(ctx.shiftStartHours ?? [])]
     .filter((hour) => Number.isFinite(hour) && hour >= 0 && hour < 24)
@@ -223,43 +226,36 @@ function shiftWindowStarts(startAt: string, endAt: string, ctx: RentalPricingCon
   // 起租时刻本身所在的窗口一定算一个，因此从"起租日的前一天"开始枚举。
   const starts: number[] = [];
   const firstDay = businessDayIndex(startAt, timeZone);
-  const lastDay = businessDayIndex(new Date(end - 1).toISOString(), timeZone);
-  for (let day = firstDay - 1; day <= lastDay; day += 1) {
-    const dateKey = businessDateKeyFromIndex(day);
-    for (let index = 0; index < bounds.length; index += 1) {
-      const windowStart = businessInstantAt(dateKey, bounds[index], timeZone);
-      const windowEnd =
-        index + 1 < bounds.length
-          ? businessInstantAt(dateKey, bounds[index + 1], timeZone)
-          : businessInstantAt(businessDateKeyFromIndex(day + 1), bounds[0], timeZone);
-      if (windowStart < end && windowEnd > start) starts.push(windowStart);
+  const lastDay = end > start ? businessDayIndex(new Date(end - 1).toISOString(), timeZone) : firstDay;
+  if (end > start) {
+    let windowStart = businessInstantAt(businessDateKeyFromIndex(firstDay - 1), bounds[0], timeZone);
+    for (let day = firstDay - 1; day <= lastDay; day += 1) {
+      const dateKey = businessDateKeyFromIndex(day);
+      for (let index = 1; index <= bounds.length; index += 1) {
+        const boundary = index === bounds.length
+          ? businessInstantAt(businessDateKeyFromIndex(day + 1), bounds[0], timeZone)
+          : businessInstantAt(dateKey, bounds[index], timeZone);
+        if (windowStart < end && boundary > start) starts.push(windowStart);
+        windowStart = boundary;
+      }
     }
   }
-  return starts.sort((left, right) => left - right);
-}
+  if (units === undefined || starts.length >= units) {
+    starts.sort((left, right) => left - right);
+    return units === undefined || units === starts.length ? starts : starts.slice(0, units);
+  }
 
-/** 最低起租量超过实际窗口数时，沿真实班次边界继续生成取价时点。 */
-function shiftWindowStartsForUnits(startAt: string, endAt: string, units: number, ctx: RentalPricingContext): number[] {
-  const target = Math.max(0, units);
-  if (!target) return [];
-  const actual = shiftWindowStarts(startAt, endAt, ctx);
-  if (actual.length >= target) return actual.slice(0, target);
-  const timeZone = ctx.timeZone ?? DEFAULT_BUSINESS_TIME_ZONE;
-  const bounds = [...new Set(ctx.shiftStartHours ?? [])]
-    .filter((hour) => Number.isFinite(hour) && hour >= 0 && hour < 24)
-    .sort((left, right) => left - right);
-  if (!bounds.length) return actual;
-  const starts = [...actual];
+  // 最低起租量超过实际窗口数时，沿真实班次边界继续生成取价时点。
   const seen = new Set(starts);
-  let day = businessDayIndex(startAt, timeZone) - 1;
-  while (starts.length < target) {
+  let day = lastDay - 1;
+  while (starts.length < units) {
     const dateKey = businessDateKeyFromIndex(day);
     for (const hour of bounds) {
       const candidate = businessInstantAt(dateKey, hour, timeZone);
-      if (candidate >= new Date(endAt).getTime() && !seen.has(candidate)) {
+      if (candidate >= end && !seen.has(candidate)) {
         starts.push(candidate);
         seen.add(candidate);
-        if (starts.length >= target) break;
+        if (starts.length >= units) break;
       }
     }
     day += 1;
@@ -281,13 +277,16 @@ const durationStrategy = (unit: RentalPricingUnit, hoursPerUnit: number): Rental
     const timeZone = ctx?.timeZone ?? DEFAULT_BUSINESS_TIME_ZONE;
     // 班次配了边界时用与计数**同一组**窗口起点，不再按固定块长从起租时刻推算。
     if (unit === "shift" && ctx?.shiftStartHours?.length) {
-      return shiftWindowStartsForUnits(startAt, endAt, units, ctx)
-        .map((value) => ({ date: businessDateKey(new Date(value).toISOString(), timeZone), at: new Date(value).toISOString() }));
+      return shiftWindowStarts(startAt, endAt, ctx, units).map(value => {
+        const at = new Date(value).toISOString();
+        return { date: businessDateKey(at, timeZone), at };
+      });
     }
     const hours = blockHours(unit, hoursPerUnit, ctx);
+    const start = new Date(startAt).getTime();
     return Array.from({ length: Math.max(0, units) }, (_, index) => {
-      const at = new Date(startAt).getTime() + index * hours * 3_600_000;
-      return { date: businessDateKey(new Date(at).toISOString(), timeZone), at: new Date(at).toISOString() };
+      const at = new Date(start + index * hours * 3_600_000).toISOString();
+      return { date: businessDateKey(at, timeZone), at };
     });
   },
   amountPerItem: (rate, units, unitMultipliers) => applyCap(rate, grossForUnits(rate, units, unitMultipliers)),
@@ -500,7 +499,7 @@ export function billedRentalHours(
     throw new BadRequestException("使用量或整包计价没有固定时间周期，请配置租金倍率或人工处理逾期费");
   }
   if (rate.unit === "shift" && ctx.shiftStartHours?.length) {
-    const starts = shiftWindowStartsForUnits(startAt, endAt, units + 1, ctx);
+    const starts = shiftWindowStarts(startAt, endAt, ctx, units + 1);
     return starts.slice(0, units).reduce((sum, at, index) => sum + (starts[index + 1] - at) / 3_600_000, 0);
   }
   const hours: Record<Exclude<RentalPricingUnit, "usage" | "package">, number> = {
