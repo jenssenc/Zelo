@@ -1,6 +1,7 @@
 /** 企业货源统计以本企业获邀关系定范围，以第一次提交需求的收据和版本定发布。后续派单只扩大获邀范围。 */
 import type { financeContext } from "../finance-sources";
 import { assertOperationsObject } from "../operations-sources";
+import { assertStatisticalObject, usesStatisticalScope } from "./statistics-scope";
 import type { InquiryTarget } from "../orders/contracts";
 import type { StoredOrdersReceipt } from "../orders/ports";
 import { ReportingId, type ReportReference } from "./contracts";
@@ -50,7 +51,8 @@ export async function publicationsIn(context: Context, services: ReportServices,
     const ids: string[] = [];
     for (const invitation of page) {
       if (!knownBy(invitation.createdAt, cutoff) || seen.has(invitation.demandId)) continue;
-      await authorize(context, services, enterpriseId, invitation);
+      if (usesStatisticalScope(context)) assertStatisticalObject(context, enterpriseId, invitation);
+      else await authorize(context, services, enterpriseId, invitation);
       ids.push(invitation.demandId);
       seen.add(invitation.demandId);
     }

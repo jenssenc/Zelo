@@ -57,7 +57,7 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="查询或保存未完成" description={enterpriseOperationFailure(editor.error || operation.failure)} />}
       {receipt && <Alert type="success" title="已保存原周期报告" description={receipt.operationId} />}
       <FormSection title="统计口径"><Form.Item name="scope" label="当前读取范围" rules={[{ required: true }]}><Select options={[{ value: "enterprise", label: observer ? "所选物流企业" : "本企业" }, ...(can("supervision:read") ? [{ value: "supervision", label: "全市监管统计" }] : [])]} /></Form.Item>
-        <ReportQueryFields />
+        <ReportQueryFields allowCustomer={!can("supervision:read") || can("orders:read")} />
         <Form.Item name="mode" label="运输方式"><Select allowClear options={[{ value: "road", label: "公路" }, { value: "rail", label: "铁路" }, { value: "water", label: "水运" }, { value: "air", label: "航空" }, { value: "transfer", label: "中转" }]} /></Form.Item>
       </FormSection>
       {target && (query.error as {response?: {status?: number}} | null)?.response?.status === 403 ? <Alert type="info" title="当前授权不包含本次指标所需的原业务数据" description="已授权的企业统计范围仍可查阅。" /> : target && <QueryState transitionKey={JSON.stringify([target, query.fetchStatus])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{ready && query.data && <ReportingOutput value={query.data} />}</QueryState>}

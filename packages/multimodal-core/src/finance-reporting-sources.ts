@@ -10,6 +10,7 @@ import type { ReportingSources } from "./reporting/ports";
 import { knownBy, reportReference, reportingConflict } from "./reporting/rules";
 import type { Waybill } from "./waybills/contracts";
 import { assertOperationsObject, requirePlatformOperations } from "./operations-sources";
+import { assertStatisticalObject, usesStatisticalScope } from "./reporting/statistics-scope";
 
 async function atCutoff<T extends { revision: number; createdAt: string; updatedAt: string }>(current: T, cutoff: string,
   version: (revision: number) => Promise<T | undefined>): Promise<T | undefined> {
@@ -40,30 +41,39 @@ async function* pages<T>(read: (offset: number, limit: number) => Promise<{ rows
   }
 }
 
-export function createMultimodalReportingSources(services: () => ReportServices): Partial<ReportingSources> {
-  return {
+export function createMultimodalReportingSources(services: () => ReportServices): Partial<ReportingSources> & {
+  costPeriodReference: ReportingSources["reference"];
+} {
+  const sources: Partial<ReportingSources> & { costPeriodReference: ReportingSources["reference"] } = {
     async supervisionEnterprises(store, access) {
-      if (!access.supervisionRead || access.dataScope !== "all") throw new MultimodalError("denied", "政府汇总须有当前全平台监管权限");
+      if (!access.supervisionRead || access.dataScope !== "all" || !access.reportingPermissions?.includes("reporting:read"))
+        throw new MultimodalError("denied", "政府汇总须有当前全平台监管与报表权限");
       const ids: string[] = [];
-      for await (const rows of pages((offset, limit) => store.page({ offset, limit }, access), row => row.id)) {
-        for (const row of rows) {
-          if (row.tenantId !== access.tenantId) throw new MultimodalError("denied", "监管企业不属于当前租户");
-          ids.push(row.id);
+      for (const state of ["active", "suspended"] as const) {
+        for await (const rows of pages((offset, limit) => store.page({ offset, limit, state }, access), row => row.id)) {
+          for (const row of rows) {
+            if (row.tenantId !== access.tenantId || row.state !== state)
+              throw new MultimodalError("denied", "监管企业不属于当前租户或有效统计范围");
+            ids.push(row.id);
+          }
         }
       }
       return ids;
     },
     async dataset(store, access, enterpriseIds, query) {
       const context = financeContext(store, access), service = services();
+      const statisticalScope = usesStatisticalScope(context);
       const businesses: ReportingBusinessFact[] = [], segments: ReportingDataset["segments"] = [], trips: ReportingDataset["trips"] = [];
       const freight: ReportingDataset["freight"] = [], versions: string[] = [];
       const coverage: ReportingDataset["coverage"] = { businesses: "complete", contracts: "complete", completions: "complete",
         firstReceipts: "complete", publications: "complete", segments: "incomplete", trips: "complete", freight: "unavailable", capacities: "unavailable", transfers: "unavailable", performance: "unavailable" };
       for (const enterpriseId of enterpriseIds) {
-        if (context.access.operationsRead) {
+        if (statisticalScope) {
           const enterprise = await store.find(enterpriseId);
-          if (!enterprise) throw new MultimodalError("denied", "当前运营企业已不可见");
-          assertOperationsObject(context.access, enterpriseId, { tenantId: enterprise.tenantId, enterpriseId: enterprise.id });
+          if (!enterprise) throw new MultimodalError("denied", "当前统计企业已不可见");
+          assertStatisticalObject(context, enterpriseId, { tenantId: enterprise.tenantId, enterpriseId: enterprise.id });
+          if (context.access.supervisionRead && !context.access.operationsRead && !["active", "suspended"].includes(enterprise.state))
+            throw new MultimodalError("denied", "监管统计对象须为已开通或暂停新增业务的企业");
         } else await service.orders.workflow.enterprise(context, enterpriseId, "orders:read");
         const readInvitations = async (offset: number, limit: number) => {
           const page = await context.store.orders.page({ kind: "inquiry", enterpriseId, offset, limit }, { kind: "enterprise", enterpriseId });
@@ -83,7 +93,7 @@ export function createMultimodalReportingSources(services: () => ReportServices)
         for await (const rows of pages(readOrders, row => row.value.id)) {
           for (const document of rows) {
             if (document.kind !== "order") throw new MultimodalError("state_conflict", "原合同分页返回了其他业务类型");
-            if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, document.value);
+            if (statisticalScope) assertStatisticalObject(context, enterpriseId, document.value);
             else await service.orders.assertReadIn(context, document, "enterprise", enterpriseId);
             const order = await atCutoff(document.value, query.cutoff, revision => context.store.orders.version("order", document.value.id, revision));
             if (!order) continue;
@@ -93,10 +103,12 @@ export function createMultimodalReportingSources(services: () => ReportServices)
             const bills: Waybill[] = [];
             for (const current of await context.store.waybills.waybills({ orderId: order.id })) {
               if (current.state === "draft" || current.state === "deleted") continue;
-              if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, current);
+              if (statisticalScope) assertStatisticalObject(context, enterpriseId, current);
               else await service.waybills.assertReadIn(context, enterpriseId, { kind: "waybill", value: current });
               const bill = await atCutoff(current, query.cutoff, revision => context.store.waybills.version("waybill", current.id, revision));
               if (!bill || ["draft", "deleted", "cancelled"].includes(bill.state)) continue;
+              if (bill.id !== current.id || bill.tenantId !== access.tenantId || bill.orderId !== order.id || bill.enterpriseId !== enterpriseId)
+                throw new MultimodalError("denied", "报表运单历史版本不属于原合同或企业");
               bills.push(bill); versions.push(`waybill:${bill.id}:${bill.revision}`);
               segments.push({ reference: reportReference(enterpriseId, "waybill", bill.id, bill.revision), business: { kind: order.kind, id: order.id }, mode: bill.mode,
                 departedAt: bill.departedAt, arrivedAt: bill.arrivedAt, actualTonnes: loadedTonnes(bill), actualDistanceKm: null, fuelQuantity: null, fuelUnit: null, empty: null });
@@ -104,21 +116,25 @@ export function createMultimodalReportingSources(services: () => ReportServices)
             const plannedModes = new Set<Waybill["mode"]>();
             if (order.projectScope && order.acceptedAt) {
               const { projectId } = order.projectScope;
-              if (!context.access.operationsRead) await service.transportPlans.workflow.enterprise(context, enterpriseId, "plans:read");
+              if (!statisticalScope) await service.transportPlans.workflow.enterprise(context, enterpriseId, "plans:read");
               const repository = context.store.transportPlans.projects;
               for (const current of await repository.records(projectId, "plan")) {
                 const plan = await atCutoff(current, query.cutoff, revision => repository.version("plan", current.id, revision));
                 if (plan?.state !== "confirmed") continue;
+                if (plan.tenantId !== access.tenantId || plan.projectId !== projectId || plan.id !== current.id)
+                  throw new MultimodalError("denied", "原计划历史版本不属于当前项目");
                 const own = new Set(plan.bindings.filter(binding => binding.orderId === order.id).flatMap(binding => binding.flowIds));
                 const segmentIds = new Set(plan.flows.filter(flow => own.has(flow.id)).map(flow => flow.segmentId));
                 for (const segment of plan.segments) if (segmentIds.has(segment.id)) plannedModes.add(segment.mode);
                 if (segmentIds.size) versions.push("project-plan:" + plan.id + ":" + plan.revision);
               }
             } else for (const current of await context.store.transportPlans.records(order.id, "plan")) {
-              if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, current);
+              if (statisticalScope) assertStatisticalObject(context, enterpriseId, current);
               else await service.transportPlans.assertReadIn(context, { kind: "plan", value: current }, enterpriseId, "owner");
               const plan = await atCutoff(current, query.cutoff, revision => context.store.transportPlans.version("plan", current.id, revision));
               if (plan?.state !== "confirmed") continue;
+              if (plan.tenantId !== access.tenantId || plan.enterpriseId !== enterpriseId || plan.orderId !== order.id || plan.id !== current.id)
+                throw new MultimodalError("denied", "原计划历史版本不属于当前合同");
               for (const segment of plan.segments) plannedModes.add(segment.mode);
               versions.push("plan:" + plan.id + ":" + plan.revision);
             }
@@ -154,20 +170,24 @@ export function createMultimodalReportingSources(services: () => ReportServices)
         for await (const rows of pages(readTrips, row => row.value.id)) {
           for (const record of rows) {
             if (record.kind !== "trip") throw new MultimodalError("state_conflict", "原趟次分页返回类型不符");
-            if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, record.value);
+            if (statisticalScope) assertStatisticalObject(context, enterpriseId, record.value);
             else await service.waybills.assertReadIn(context, enterpriseId, record);
             const trip = await atCutoff(record.value, query.cutoff, revision => context.store.waybills.version("trip", record.value.id, revision));
             if (!trip || trip.state !== "completed") continue;
+            if (trip.id !== record.value.id || trip.tenantId !== access.tenantId || trip.enterpriseId !== enterpriseId)
+              throw new MultimodalError("denied", "报表趟次历史版本不属于原承运企业");
             if (!trip.actualArrivalAt || !trip.actualDepartureAt) { coverage.trips = "incomplete"; continue; }
             const loaded: Waybill[] = [];
             const linked: ReportingDataset["trips"][number]["businesses"] = [];
             for (const bill of await context.store.waybills.waybills({ tripId: trip.id })) {
               if (bill.operatorEnterpriseId !== enterpriseId || bill.tenantId !== access.tenantId) throw new MultimodalError("denied", "趟次关联运单超出原承运企业");
               if (["cancelled", "deleted"].includes(bill.state)) continue;
-              if (context.access.operationsRead) assertOperationsObject(context.access, enterpriseId, bill);
+              if (statisticalScope) assertStatisticalObject(context, enterpriseId, bill);
               else await service.waybills.assertReadIn(context, enterpriseId, { kind: "waybill", value: bill });
               const original = await atCutoff(bill, query.cutoff, revision => context.store.waybills.version("waybill", bill.id, revision));
               if (original?.tripId !== trip.id || !original.departedAt) continue;
+              if (original.tenantId !== access.tenantId || original.operatorEnterpriseId !== enterpriseId || original.id !== bill.id || original.orderId !== bill.orderId)
+                throw new MultimodalError("denied", "趟次所用历史运单与原承运范围不符");
               if (original.mode !== trip.assignment.mode) return reportingConflict("趟次与实际发运方式不符");
               loaded.push(original);
               if (businessOrders.has(bill.orderId) && !linked.some(value => value.id === bill.orderId))
@@ -185,6 +205,21 @@ export function createMultimodalReportingSources(services: () => ReportServices)
         sourceVersion: createHash("sha256").update(JSON.stringify(versions.sort())).digest("hex"), businesses, segments, trips,
         freight, coverage, capacities: [], transfers: [], performance: [], weights: null,
         missing: ["实测里程、能耗和完整成本依据待核", "优化采用、场站、资源和绩效尚待原领域参加者"] });
+    },
+    async costPeriodReference(store, access, reference) {
+      if (!access.supervisionRead || access.operationsRead) return sources.reference!(store, access, reference);
+      if (reference.kind !== "charge") return undefined;
+      const context = financeContext(store, access);
+      const charge = await store.settlements.charge(reference.enterpriseId, reference.id);
+      if (!charge || charge.id !== reference.id || charge.direction !== "payable" || charge.state !== "confirmed"
+        || String(charge.revision) !== reference.version) return undefined;
+      assertStatisticalObject(context, reference.enterpriseId, charge);
+      const order = await context.store.orders.get("order", charge.business.id);
+      if (!order || order.id !== charge.business.id || order.tenantId !== access.tenantId || order.kind !== charge.business.kind) return undefined;
+      assertStatisticalObject(context, reference.enterpriseId, order);
+      return { tenantId: charge.tenantId, enterpriseId: charge.enterpriseId, reference, sourceVersion: reference.version,
+        fields: [{ label: "原费用", value: charge.id }, { label: "原合同", value: order.id },
+          { label: "修订", value: reference.version }, { label: "原含税金额", value: charge.amounts.gross }], attachments: [] };
     },
     async reference(store, access, reference) {
       const context = financeContext(store, access), revision = Number(reference.version);
@@ -226,4 +261,5 @@ export function createMultimodalReportingSources(services: () => ReportServices)
       return { tenantId: access.tenantId, enterpriseId: reference.enterpriseId, reference, sourceVersion: reference.version, fields, attachments: [] };
     }
   };
+  return sources;
 }

@@ -39,7 +39,7 @@ export const sourceNames: Record<import("../../src/reporting/contracts").ReportR
 };
 
 // 选择器按本机日历显示，提交仍保留原始时间点，业务期间按报表时区计算。
-export function ReportQueryFields() {
+export function ReportQueryFields({ allowCustomer = true }: { allowCustomer?: boolean }) {
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const dates = [["from","开始时间"],["until","结束时间（不含）"],["cutoff","数据截止"],
     ["comparisonFrom","对比开始"],["comparisonUntil","对比结束（不含）"]] as const;
@@ -67,7 +67,7 @@ export function ReportQueryFields() {
     <Form.Item name="timeZone" label="统计时区" rules={[{ required: true }, { async validator(_, value) {
       if (value) try { new Intl.DateTimeFormat("zh-CN", { timeZone: value }); } catch { throw new Error("请输入有效的业务时区"); }
     } }]}><Input placeholder="Asia/Shanghai" /></Form.Item>
-    {[["customerId", "客户编号"], ["routeId", "线路编号"]].map(([name,label]) =>
+    {[["customerId", "客户编号"], ["routeId", "线路编号"]].filter(([name]) => allowCustomer || name !== "customerId").map(([name,label]) =>
       <Form.Item key={name} name={name} label={label} normalize={v => String(v ?? "").trim()} rules={[{ async validator(_, value) {
         if (value && !ReportingId.safeParse(value).success) throw new Error("请输入完整的" + label);
       } }]}><Input maxLength={36} placeholder={"输入完整" + label} /></Form.Item>)}

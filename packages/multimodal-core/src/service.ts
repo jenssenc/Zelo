@@ -733,7 +733,7 @@ export class MultimodalService {
     }).costPeriods;
     const reportingSources = createMultimodalReportingSources(() => this);
     this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), {
-      ...reportingSources, costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.reference!,
+      ...reportingSources, costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.costPeriodReference,
         nativeIn: (store, access) => multimodalNative(financeContext(store, access).store) })
     }, clock);
     this.supervisionSubmissions = new SupervisionSubmissionService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), {
