@@ -9,59 +9,104 @@ import type { AutomationExecutionReason, AutomationExecutionState } from "@renta
 import { AUTOMATION_POLICY, AUTOMATION_TRANSACTION_OPTIONS, lockAutomationTenant, parseAutomationJson,
   readAutomationExecution, readAutomationVersion, type AutomationClaim, type AutomationDatabase, type AutomationTransaction,
   type LoadedAutomationExecution, type StoredAutomationEvent, type StoredAutomationExecution, type StoredAutomationRuleVersion } from "./store";
+import type { AutomationEventMatch } from "./events";
+
+interface Trigger {
+  triggerKey: string;
+  eventId: string | null;
+  scheduledFor: Date | null;
+}
+type Outcome = { reason: AutomationExecutionReason; state: AutomationExecutionState };
+type PendingJob = Outcome & { version: StoredAutomationRuleVersion; limits: AutomationRuleDefinition["limits"] };
 
 export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransaction> {
   constructor(readonly database: AutomationDatabase<Tx>) {}
 
   async materializeEvent(transaction: Tx, event: AutomationEventEnvelope, version: StoredAutomationRuleVersion, state: PlatformEventState): Promise<void> {
-    const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
-    const reason: AutomationExecutionReason = state === "late" ? "late_event" : state === "sequence_gap" ? "sequence_gap"
-      : state === "unsupported_version" ? "unsupported_version" : event.depth >= definition.limits.maxDepth ? "loop_limit" : "event_received";
-    // 同一因果链最多触发同一规则一次；不是仅限制直接父事件，避免规则间往返循环。
-    const repeated = await transaction.$queryRaw<Array<{ id: string }>>`
-      SELECT e."id" FROM automation_executions e JOIN automation_events v ON v."tenantId" = e."tenantId" AND v."id" = e."eventId"
-      WHERE e."tenantId" = ${event.tenantId} AND e."ruleId" = ${version.ruleId}
-        AND v."envelope"->>'rootEventId' = ${event.rootEventId} LIMIT 1`;
-    await this.enqueueInTransaction(transaction, version, { eventId: event.id, scheduledFor: null,
-      triggerKey: requestFingerprint({ eventId: event.id, request: "original" }),
-      reason: repeated.length ? "loop_limit" : reason, state: !repeated.length && reason === "event_received" ? "queued" : "manual" }, !isPlatformEvent(event));
+    await this.materializeEvents(transaction, event, [{ version, state }]);
   }
 
-  async enqueue(transaction: Tx, version: StoredAutomationRuleVersion,
-    input: { triggerKey: string; eventId: string | null; scheduledFor: Date | null;
-      reason: AutomationExecutionReason; state: AutomationExecutionState }): Promise<string> {
-    return this.enqueueInTransaction(transaction, version, input, true);
+  /** 同一事件只匹配每条规则的一个发布版。因果链按规则去重，原触发键则精确到版本。 */
+  async materializeEvents(transaction: Tx, event: AutomationEventEnvelope, matches: readonly AutomationEventMatch[]): Promise<void> {
+    if (!matches.length) return;
+    if (matches.length > AUTOMATION_POLICY.tenantRules) throw new Error("automation_rule_capacity");
+    const tenantId = event.tenantId;
+    const versions = new Map(matches.map(({ version }) => [version.ruleId, version.version]));
+    if (versions.size !== matches.length || matches.some(({ version }) => version.tenantId !== tenantId))
+      throw new Error("automation_event_rule_mismatch");
+    // 原事实确认后再核租户。只有平台事件允许冻结期间登记，实际领取仍要求 active。
+    await lockAutomationTenant(transaction, tenantId, !isPlatformEvent(event));
+    const ruleIds = [...versions.keys()];
+    const triggerKey = requestFingerprint({ eventId: event.id, request: "original" });
+    const repeated = await transaction.$queryRaw<Array<{ ruleId: string }>>`
+      SELECT DISTINCT e."ruleId" FROM automation_executions e JOIN automation_events v
+        ON v."tenantId" = e."tenantId" AND v."id" = e."eventId"
+      WHERE e."tenantId" = ${tenantId} AND e."ruleId" = ANY(${ruleIds}::text[])
+        AND v."envelope"->>'rootEventId' = ${event.rootEventId}`;
+    const previous = new Set(repeated.map(row => row.ruleId));
+    const existing = await transaction.$queryRaw<Array<{ ruleId: string; ruleVersion: number }>>`
+      SELECT "ruleId", "ruleVersion" FROM automation_executions
+      WHERE "tenantId" = ${tenantId} AND "ruleId" = ANY(${ruleIds}::text[]) AND "triggerKey" = ${triggerKey}`;
+    const registered = new Set(existing.filter(row => versions.get(row.ruleId) === row.ruleVersion).map(row => row.ruleId));
+    const jobs: PendingJob[] = [];
+    for (const { version, state } of matches) {
+      const { limits } = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
+      if (registered.has(version.ruleId)) continue;
+      let reason: AutomationExecutionReason = "event_received";
+      if (previous.has(version.ruleId)) reason = "loop_limit";
+      else if (state === "late") reason = "late_event";
+      else if (state === "sequence_gap" || state === "unsupported_version") reason = state;
+      else if (event.depth >= limits.maxDepth) reason = "loop_limit";
+      jobs.push({ version, limits, reason, state: reason === "event_received" ? "queued" : "manual" });
+    }
+    if (jobs.length) await this.insertJobs(transaction, tenantId, { eventId: event.id, scheduledFor: null, triggerKey }, jobs);
   }
 
-  /** 只有已由事件权威确认的原平台事实可在冻结租户登记；普通显式入队始终要求active。 */
-  private async enqueueInTransaction(transaction: Tx, version: StoredAutomationRuleVersion,
-    input: { triggerKey: string; eventId: string | null; scheduledFor: Date | null;
-      reason: AutomationExecutionReason; state: AutomationExecutionState }, requireActive: boolean): Promise<string> {
-    await lockAutomationTenant(transaction, version.tenantId, requireActive);
+  async enqueue(transaction: Tx, version: StoredAutomationRuleVersion, input: Trigger & Outcome): Promise<string> {
+    await lockAutomationTenant(transaction, version.tenantId);
     const existing = await transaction.$queryRaw<Array<{ id: string }>>`
       SELECT "id" FROM automation_executions WHERE "tenantId" = ${version.tenantId} AND "ruleId" = ${version.ruleId}
         AND "ruleVersion" = ${version.version} AND "triggerKey" = ${input.triggerKey}`;
     if (existing.length) return existing[0].id;
-    const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
-    const counts = await transaction.$queryRaw<Array<{ total: bigint | number; ruleCount: bigint | number }>>`
-      SELECT COUNT(*) AS "total", COUNT(*) FILTER (WHERE e."ruleId" = ${version.ruleId}) AS "ruleCount"
+    const { limits } = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
+    const [job] = await this.insertJobs(transaction, version.tenantId, input, [{ version, limits, state: input.state, reason: input.reason }]);
+    return job.id;
+  }
+
+  /** 持有原租户锁，每个规则至多新增一项。整批先核容量，包含 manual 和结果未知的积压。 */
+  private async insertJobs(transaction: Tx, tenantId: string, trigger: Trigger, jobs: readonly PendingJob[]) {
+    const counts = await transaction.$queryRaw<Array<{ ruleId: string; total: bigint | number }>>`
+      SELECT e."ruleId", COUNT(*) AS "total"
       FROM automation_executions e JOIN "AsyncJob" j ON j."id" = e."id" AND j."tenantId" = e."tenantId"
-      WHERE e."tenantId" = ${version.tenantId} AND j."status" NOT IN ('success', 'failed', 'denied', 'cancelled', 'skipped')`;
-    if (Number(counts[0].total) >= AUTOMATION_POLICY.tenantBacklog || Number(counts[0].ruleCount) >= definition.limits.backlog)
+      WHERE e."tenantId" = ${tenantId} AND j."status" NOT IN ('success', 'failed', 'denied', 'cancelled', 'skipped')
+      GROUP BY e."ruleId"`;
+    const byRule = new Map(counts.map(row => [row.ruleId, Number(row.total)]));
+    const total = counts.reduce((sum, row) => sum + Number(row.total), 0);
+    if (total + jobs.length > AUTOMATION_POLICY.tenantBacklog || jobs.some(job => (byRule.get(job.version.ruleId) ?? 0) >= job.limits.backlog))
       throw new Error("automation_backlog_capacity");
-    const id = `auto_${randomUUID()}`, actionKey = `automation:${requestFingerprint({ tenantId: version.tenantId,
-      ruleId: version.ruleId, version: version.version, trigger: input.triggerKey })}`;
-    const payload = JSON.stringify({ format: "zelo-automation-job-1", ruleId: version.ruleId, ruleVersion: version.version });
-    // 重叠计划可直接终结而不经过领取；结束时间仍在原AsyncJob同事务记录，供90天保留清理使用。
-    const terminal = ["success", "failed", "denied", "cancelled", "skipped"].includes(input.state);
-    await transaction.$executeRaw`INSERT INTO "AsyncJob"
-      ("id", "tenantId", "jobType", "businessType", "status", "attempt", "maxAttempts", "scheduledAt", "operator", "payload", "createdAt", "updatedAt", "finishedAt")
-      VALUES (${id}, ${version.tenantId}, 'automation.execute', 'automation', ${input.state}, 0, ${definition.limits.maxAttempts},
-        (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), ${version.delegateUserId}, CAST(${payload} AS JSONB), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), CASE WHEN ${terminal} THEN (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') ELSE NULL END)`;
-    await transaction.$executeRaw`INSERT INTO automation_executions
-      ("id", "tenantId", "ruleId", "ruleVersion", "triggerKey", "actionKey", "eventId", "scheduledFor", "fence", "reason")
-      VALUES (${id}, ${version.tenantId}, ${version.ruleId}, ${version.version}, ${input.triggerKey}, ${actionKey}, ${input.eventId}, ${input.scheduledFor}, 0, ${input.reason})`;
-    return id;
+    const rows = jobs.map(({ version, limits, reason, state }) => ({
+      id: `auto_${randomUUID()}`, ruleId: version.ruleId, ruleVersion: version.version, operator: version.delegateUserId,
+      state, reason, maxAttempts: limits.maxAttempts, terminal: ["success", "failed", "denied", "cancelled", "skipped"].includes(state),
+      actionKey: `automation:${requestFingerprint({ tenantId, ruleId: version.ruleId, version: version.version, trigger: trigger.triggerKey })}`
+    }));
+    // 只传任务元数据。用 RETURNING 将原任务与执行关联一次写入，重叠计划跳过时仍记录结束时间。
+    const inserted = await transaction.$executeRaw`
+      WITH pending AS (
+        SELECT *, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') AS stamp FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+          AS job(id text, "ruleId" text, "ruleVersion" int, "operator" text, state text, reason text,
+            "maxAttempts" int, terminal boolean, "actionKey" text)
+      ), created AS (
+        INSERT INTO "AsyncJob" ("id", "tenantId", "jobType", "businessType", "status", "attempt", "maxAttempts",
+          "scheduledAt", "operator", "payload", "createdAt", "updatedAt", "finishedAt")
+        SELECT id, ${tenantId}, 'automation.execute', 'automation', state, 0, "maxAttempts", stamp, "operator",
+          jsonb_build_object('format', 'zelo-automation-job-1', 'ruleId', "ruleId", 'ruleVersion', "ruleVersion"),
+          stamp, stamp, CASE WHEN terminal THEN stamp END FROM pending RETURNING "id"
+      )
+      INSERT INTO automation_executions ("id", "tenantId", "ruleId", "ruleVersion", "triggerKey", "actionKey", "eventId", "scheduledFor", "fence", "reason")
+      SELECT id, ${tenantId}, "ruleId", "ruleVersion", ${trigger.triggerKey}, "actionKey", ${trigger.eventId}, ${trigger.scheduledFor}, 0, reason
+      FROM pending JOIN created USING (id)`;
+    if (inserted !== rows.length) throw new Error("automation_execution_insert_incomplete");
+    return rows;
   }
 
   async claim(tenantId: string | null = null): Promise<AutomationClaim | null> {
