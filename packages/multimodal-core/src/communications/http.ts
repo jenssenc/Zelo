@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ChangeMessages, CommunicationReceipt, CreateSupportCase, Message, MessagePage, MessageQuery, MessageSubscription, SaveMessageSubscription,
-  SupportAction, SupportDetail, SupportPage, SupportQuery } from "./contracts";
+  OperatorSupportQuery, SupportAction, SupportDetail, SupportPage } from "./contracts";
 import type { MultimodalCommunicationService } from "./service";
 import { GovernanceReportPage, GovernanceReportQuery } from "./governance-contracts";
 const business = { purpose: "business", startsNewBusiness: false } as const;
@@ -16,7 +16,7 @@ export const MULTIMODAL_COMMUNICATION_HTTP = {
   messageChange: { ...business, method: "POST", path: "messages/state", permission: "messages:manage", summary: "保存本人已读、归档或个人清空状态，保留原业务证据", body: ChangeMessages, response: CommunicationReceipt },
   messageSubscriptions: { ...business, method: "GET", path: "message-subscriptions", permission: "messages:read", summary: "读取本人事件订阅及真实渠道状态", response: MessageSubscriptionsView },
   messageSubscribe: { ...business, method: "POST", path: "message-subscriptions", permission: "messages:manage", summary: "保存本人站内业务事件订阅", body: SaveMessageSubscription, response: CommunicationReceipt },
-  supportPage: { ...business, method: "GET", path: "support-pages", permission: "support:read", summary: "按本人、责任企业或获权公共范围查询客服投诉", query: SupportQuery, response: SupportPage },
+  supportPage: { ...business, method: "GET", path: "support-pages", permission: "support:read", summary: "按来源、问题、本人责任及办理或响应期限查询获权工单", query: OperatorSupportQuery, response: SupportPage },
   supportDetail: { ...business, method: "GET", path: "support/:recordId", permission: "support:read", summary: "读取客服工单及获权答复和实际回访", params: record, response: SupportDetail },
   supportGovernanceReports: { ...business, method: "GET", path: "support/:recordId/governance-reports", permission: "support:read",
     summary: "按治理材料和报表读权核对关联周期报告及本轮重算通知", params: record, query: GovernanceReportQuery, response: GovernanceReportPage },

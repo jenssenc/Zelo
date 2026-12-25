@@ -4,7 +4,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
 import { ChangeMessages, CommunicationEvent, CommunicationReceipt, CreateSupportCase, Message, MessageQuery, MessageSubscription, SaveMessageSubscription,
-  SupportAction, SupportCase, SupportClosure, SupportEntry, SupportQuery, type CommunicationPermission } from "./contracts";
+  OperatorSupportQuery, SupportAction, SupportCase, SupportClosure, SupportEntry, type SupportListItem, SupportQuery, type CommunicationPermission } from "./contracts";
 import { communicationEvents, communicationEventType } from "./events";
 import type { CommunicationAccess, CommunicationContext, CommunicationExecution, CommunicationSources, CommunicationStore, InboxRecord, StoredCommunicationReceipt } from "./ports";
 import type { CreateAssignedGovernanceSupport } from "./governance-intake/ports";
@@ -60,12 +60,16 @@ export class MultimodalCommunicationService {
     await this.sources.assignee!(context, target!.enterpriseId, context.access.userId);
   }
   async assertSupport(context: CommunicationContext, value: SupportCase, write = false) {
+    return (await this.supportAccess(context, value, write)).role;
+  }
+  private async supportAccess(context: CommunicationContext, value: SupportCase, write = false) {
     this.require(context, "support:read");
     if (value.tenantId !== context.access.tenantId) denied();
-    if (value.governance) {
-      if (!this.sources.governance) conflict("原治理材料读取权威尚未装配");
-      await this.sources.governance!.readIn(context, value);
-    }
+    if (value.governance && !this.sources.governance) return conflict("原治理材料读取权威尚未装配");
+    const governance = value.governance ? await this.sources.governance!.readIn(context, value) : null;
+    return { role: await this.supportRole(context, value, write), governance };
+  }
+  private async supportRole(context: CommunicationContext, value: SupportCase, write: boolean) {
     // 治理发起人是经原运营/客服岗位受理的工作人员，不能因同为requester而误入客户确认分支。
     const own = !value.governance && value.requesterUserId === context.access.userId && value.requesterAudience === this.audience(context);
     if (own) {
@@ -238,11 +242,21 @@ export class MultimodalCommunicationService {
     });
   }
   supportPage(principal: CorePrincipal, input: unknown) {
-    const query = SupportQuery.parse(input);
+    const operator = principal.audience === "operator";
+    const query: OperatorSupportQuery = operator ? OperatorSupportQuery.parse(input) : SupportQuery.parse(input);
+    if (query.from && query.until && Date.parse(query.from) > Date.parse(query.until)) conflict("查询结束时间不能早于开始时间");
+    if ((query.governanceCategory || query.dataset) && query.origin !== "governance") conflict("问题类型和原业务范围仅用于运营治理事项");
+    if (query.origin === "governance" && query.category) conflict("治理事项请按原问题类型查询");
     return this.read(principal, "support:read", async context => {
-      const candidates = await context.store.communications.supportCandidates(query), rows: SupportCase[] = [];
+      const candidates = await context.store.communications.supportCandidates(query, operator ? context.access.userId : undefined);
+      const rows: SupportListItem[] = [];
       for (const value of candidates) {
-        try { await this.assertSupport(context, value); rows.push(value); }
+        try {
+          const { governance } = await this.supportAccess(context, value);
+          if (query.governanceCategory && governance?.category !== query.governanceCategory) continue;
+          // 只有显式选择新来源视图的后台收到问题类型。旧版严格解析的原工单仍按原结构返回。
+          rows.push(query.origin && governance ? { ...value, governanceCategory: governance.category } : value);
+        }
         catch (error) { if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) continue; throw error; }
       }
       return { rows: rows.slice(query.offset, query.offset + query.limit), total: rows.length };
@@ -261,7 +275,7 @@ export class MultimodalCommunicationService {
   supportDetail(principal: CorePrincipal, id: string) {
     return this.read(principal, "support:read", async context => {
       const value = await context.store.communications.support(id); if (!value) throw new MultimodalError("not_found", "客服工单不存在或不可见");
-      const role = await this.assertSupport(context, value), entries = await context.store.communications.entries(id);
+      const { role, governance } = await this.supportAccess(context, value), entries = await context.store.communications.entries(id);
       const visible: SupportEntry[] = [];
       for (const entry of entries) {
         if (entry.visibility === "shared") { visible.push(entry); continue; }
@@ -285,7 +299,7 @@ export class MultimodalCommunicationService {
         ? await this.sources.governance?.reviewIn?.(context, value) : undefined;
       return { value, entries: visible, access: role, assignmentDecisionAllowed, closure: await this.closureIn(context, value, entries),
         ...(governanceReview ? { governanceReview } : {}),
-        governance: value.governance ? await this.sources.governance!.readIn(context, value) : null,
+        governance,
         followUpStatus: supportFollowUpStatus(value, entries),
         overdue: Boolean(value.dueAt && !["resolved", "closed"].includes(value.state) && Date.parse(value.dueAt) < this.clock().getTime()),
         attachmentsStatus: this.sources.attachments ? "available" as const : "not_connected" as const };

@@ -177,7 +177,7 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "editor", "detail", "fields", "shared"].map(name => `admin/transport-resources/${name}.tsx`), "admin/transport-resources/operation.ts",
       ...["index", "editor", "decision", "preview", "shared"].map(name => `admin/billing/${name}.tsx`),
       ...["index", "editor", "detail", "fields", "inspection-materials", "shared"].map(name => `admin/resource-safety/${name}.tsx`),
-      ...["index", "messages", "support", "governance-reports", "shared", "work-items"].map(name => `admin/communications/${name}.tsx`),
+      ...["index", "messages", "support", "governance-progress", "governance-reports", "shared", "work-items"].map(name => `admin/communications/${name}.tsx`),
       "admin/assistant/enterprise-guide.tsx", "admin/assistant/enterprise-review.tsx", "admin/assistant/event-work-items.tsx", "admin/assistant/event-work-items-view.ts",
       ...["index", "editor", "actions", "shared"].map(name => `admin/benefits/${name}.tsx`),
       ...["index", "editor", "detail", "shared", "measurement-tolerances"].map(name => `admin/orders/${name}.tsx`),

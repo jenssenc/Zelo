@@ -2,6 +2,7 @@
 import { z } from "zod";
 import type { ExceptionEvent } from "../exceptions/ports";
 import { GovernanceReportTarget, GovernanceReview, GovernanceReviewEvidence, GovernanceSupportReference, GovernanceSupportView } from "./governance-contracts";
+import { OperationsDataset } from "../reporting/operations/contracts";
 import { RailwayRequestPhase } from "../waybills/rail-requests/contracts";
 import { railwayCommunicationStageTypes } from "./railway-events";
 import { AttachmentId } from "../attachments/contracts";
@@ -83,7 +84,17 @@ export const CommunicationQuery = z.object({ offset: z.number().int().min(0).max
   search: z.string().trim().max(160).optional(), from: z.string().datetime().optional(), until: z.string().datetime().optional() }).strict();
 export const SupportQuery = CommunicationQuery.extend({ enterpriseId: Id.optional(), category: SupportCase.shape.category.optional(), state: SupportCase.shape.state.optional() }).strict();
 export type SupportQuery = z.infer<typeof SupportQuery>;
-export const SupportPage = z.object({ rows: z.array(SupportCase), total: z.number().int().min(0) }).strict();
+/** 原客户查询仍只使用 SupportQuery 子集。后台个人责任由当前登录人确定。 */
+export const OperatorSupportQuery = SupportQuery.extend({
+  origin: z.enum(["all", "client", "operator", "governance"]).optional(),
+  governanceCategory: GovernanceSupportView.shape.category.optional(), dataset: OperationsDataset.optional(),
+  responsibility: z.enum(["assigned", "pending", "submitted"]).optional(),
+  dateField: z.enum(["updated", "due", "proposed"]).optional()
+}).strict();
+export type OperatorSupportQuery = z.infer<typeof OperatorSupportQuery>;
+export const SupportListItem = SupportCase.extend({ governanceCategory: GovernanceSupportView.shape.category.optional() });
+export type SupportListItem = z.infer<typeof SupportListItem>;
+export const SupportPage = z.object({ rows: z.array(SupportListItem), total: z.number().int().min(0) }).strict();
 export const MessageQuery = CommunicationQuery.extend({ topic: MessageTopic.optional(), state: z.enum(["inbox", "unread", "archived"]).default("inbox") }).strict();
 export type MessageQuery = z.infer<typeof MessageQuery>;
 const MessageSourceReference = z.object({ kind: z.enum([...CommunicationEvent.shape.record.shape.kind.options, "notification", "report_subscription", "report", "notice", "enterprise"]), id: Id, revision: Revision }).strict();

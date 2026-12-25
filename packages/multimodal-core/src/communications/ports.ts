@@ -4,7 +4,7 @@ import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
 import type { PlatformOperationsReadAccess } from "../reporting/operations/access";
 import type { GovernanceReportPage, GovernanceReportQuery, GovernanceReportTarget, GovernanceReview } from "./governance-contracts";
-import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, Message, MessageQuery, MessageSubscription, SupportCase, SupportEntry, SupportQuery } from "./contracts";
+import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, Message, MessageQuery, MessageSubscription, OperatorSupportQuery, SupportCase, SupportEntry } from "./contracts";
 export type CommunicationAccess = EnterpriseAccess & PlatformOperationsReadAccess & { communicationPermissions: readonly CommunicationPermission[] };
 export type CommunicationStore = EnterpriseRepository & { communications: CommunicationRepository };
 export interface CommunicationContext { store: CommunicationStore; access: CommunicationAccess; principal: CorePrincipal }
@@ -20,7 +20,7 @@ export interface CommunicationRepository {
   newsRecipients(categoryId: string): Promise<Array<{ userId: string; audience: CommunicationAudience }>>;
   support(id: string): Promise<SupportCase | undefined>;
   supportVersion(id: string, revision: number): Promise<SupportCase | undefined>;
-  supportCandidates(query: SupportQuery): Promise<SupportCase[]>;
+  supportCandidates(query: OperatorSupportQuery, operatorId?: string): Promise<SupportCase[]>;
   entries(caseId: string): Promise<SupportEntry[]>;
   saveSupport(value: SupportCase, expectedRevision: number, entry?: SupportEntry): Promise<void>;
   subscriptions(userId: string, audience: CommunicationAudience): Promise<MessageSubscription[]>;

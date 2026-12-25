@@ -6,7 +6,7 @@ import { multimodalSql as sql } from "../postgres-sql";
 import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { EnterpriseSchema, MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
-import { CommunicationEvent, CommunicationReceipt, MessageSubscription, SupportCase, SupportEntry, type CommunicationAudience, type MessageQuery, type SupportQuery } from "./contracts";
+import { CommunicationEvent, CommunicationReceipt, MessageSubscription, SupportCase, SupportEntry, type CommunicationAudience, type MessageQuery, type OperatorSupportQuery } from "./contracts";
 import type { CommunicationRepository, InboxRecord, StoredCommunicationReceipt } from "./ports";
 import { communicationEventIdentity } from "./events";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
@@ -27,6 +27,43 @@ type InboxRow = { id: string; userId: string; audience: CommunicationAudience; e
 const inboxColumns = sql`i.id,i.user_id AS "userId",i.audience,i.event_id AS "eventId",i.revision,
   i.received_at AS "receivedAt",i.read_at AS "readAt",i.archived_at AS "archivedAt",i.cleared_at AS "clearedAt"`;
 const bounded = <T>(rows: T[]) => { if (rows.length > 1000) throw new MultimodalError("state_conflict", "当前查询超过可核范围，请缩小日期或分类条件"); return rows; };
+
+// 先按索引和原工单缩小候选，授权、原材料类别和可见总数仍由服务逐份核对。
+function supportOrigin(query: OperatorSupportQuery) {
+  if (query.origin === "governance") return sql`AND "body" -> 'governance' IS NOT NULL`;
+  if (query.origin === "client" || query.origin === "operator")
+    return sql`AND "requester_audience" = ${query.origin} AND "body" -> 'governance' IS NULL`;
+  if (query.origin === "all" && query.category) return sql`AND "body" -> 'governance' IS NULL`;
+  return empty;
+}
+
+function supportSearch({ search, dataset }: OperatorSupportQuery, operatorId?: string) {
+  if (!operatorId) return search ? sql`AND strpos("title", ${search}) > 0` : empty;
+  if (!search && !dataset) return empty;
+  const term = search?.toLowerCase();
+  const common = term ? sql`strpos("title", ${search}) > 0 OR strpos(lower("id"), ${term}) > 0
+    OR strpos(lower("body" #>> '{governance,draftId}'), ${term}) > 0 OR strpos(lower("body" #>> '{source,id}'), ${term}) > 0` : empty;
+  // 按来源和对象同时搜索时，二者须命中同一条材料，不能拼接两条不同的来源。
+  const release = sql`EXISTS (SELECT 1 FROM jsonb_array_elements("body" #> '{governance,releases}') AS material(item)
+    WHERE ${dataset ? sql`item #>> '{source,dataset}' = ${dataset}` : sql`TRUE`}
+    ${term ? sql`AND (${common} OR strpos(lower(item #>> '{source,id}'), ${term}) > 0)` : empty})`;
+  return dataset ? sql`AND ${release}` : sql`AND (${common} OR ${release})`;
+}
+
+function supportResponsibility({ responsibility }: OperatorSupportQuery, operatorId?: string) {
+  if (!responsibility) return empty;
+  if (!operatorId) throw new MultimodalError("denied", "当前身份不能按后台岗位筛选");
+  if (responsibility === "assigned") return sql`AND "body" ->> 'assignedUserId' = ${operatorId}`;
+  if (responsibility === "pending") return sql`AND "pending_assignee_user_id" = ${operatorId}`;
+  return sql`AND "requester_audience" = 'operator' AND "requester_user_id" = ${operatorId}`;
+}
+
+function supportRange({ from, until, dateField }: OperatorSupportQuery) {
+  // 正文期限是带 Z 的时间点，基线 updated_at 与日期参数均为 UTC 无时区时间。
+  const time = dateField === "proposed" ? sql`(CAST("body" #>> '{pendingAssignment,dueAt}' AS TIMESTAMPTZ) AT TIME ZONE 'UTC')`
+    : dateField === "due" ? sql`(CAST("body" ->> 'dueAt' AS TIMESTAMPTZ) AT TIME ZONE 'UTC')` : sql`"updated_at"`;
+  return sql`${from ? sql`AND ${time} >= ${new Date(from)}` : empty} ${until ? sql`AND ${time} <= ${new Date(until)}` : empty}`;
+}
 export class PostgresCommunicationRepository implements CommunicationRepository {
   private readonly events: CommunicationEvent[] = [];
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean,
@@ -48,11 +85,11 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
     const rows = await this.tx.$queryRaw<CaseRow[]>(sql`SELECT id,enterprise_id AS "enterpriseId",revision,body FROM "multimodal_support_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`);
     return rows[0] && this.decodeCase(rows[0]);
   }
-  async supportCandidates(query: SupportQuery) {
+  async supportCandidates(query: OperatorSupportQuery, operatorId?: string) {
     const rows = await this.tx.$queryRaw<CaseRow[]>(sql`SELECT id,enterprise_id AS "enterpriseId",pending_enterprise_id AS "pendingEnterpriseId",pending_assignee_user_id AS "pendingUserId",revision,body FROM "multimodal_support_cases" WHERE tenant_id=${this.tenantId}
       ${query.enterpriseId ? sql`AND (enterprise_id=${query.enterpriseId} OR pending_enterprise_id=${query.enterpriseId})` : empty} ${query.category ? sql`AND category=${query.category}` : empty}
-      ${query.state ? sql`AND state=${query.state}` : empty} ${query.search ? sql`AND strpos(title, ${query.search})>0` : empty}
-      ${query.from ? sql`AND updated_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND updated_at<=${new Date(query.until)}` : empty}
+      ${query.state ? sql`AND state=${query.state}` : empty} ${supportOrigin(query)} ${supportSearch(query, operatorId)}
+      ${supportResponsibility(query, operatorId)} ${supportRange(query)}
       ORDER BY updated_at DESC,id DESC LIMIT 1001`);
     return bounded(rows).map(row => this.decodeCase(row));
   }

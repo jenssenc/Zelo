@@ -10,7 +10,7 @@ import { CardBadge, CardFacts, CardSection, DatePicker, FormSection, RecordDetai
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { CommunicationReceipt } from "../../src/communications/contracts";
 import { GovernanceAssigneeField, useGovernanceAssignees } from "./operations-assignees";
-import { supportStates } from "../communications/shared";
+import { governanceCategories as categoryLabels, supportStates } from "../communications/shared";
 import { OperationsCaseDetail, OperationsCaseDraft, OperationsCaseDraftReceipt, OperationsCasePage as DraftPage, OperationsCasePreview, OperationsCaseSubmissionResult, SaveOperationsCaseDraft } from "../../src/reporting/operations-cases/contracts";
 import { OperationsDataset, OperationsQuery } from "../../src/reporting/operations/contracts";
 import { labels, recordFacts, recordTitle, stateLabel, useRecords } from "./operations-records";
@@ -35,7 +35,6 @@ const handlePermission = [...permit("support:manage"), ...permit("support:assign
 const refreshCase = { meta: { liveRefresh: false }, gcTime: 0, retry: false, refetchOnMount: "always",
   refetchOnReconnect: "always", refetchOnWindowFocus: "always" } as const;
 const lookup = z.discriminatedUnion("status", [z.object({ status: z.literal("unavailable") }), z.object({ status: z.literal("recorded"), receipt: z.unknown() })]);
-const categoryLabels = { data_quality: "数据质量", organization: "机构资料", cooperation: "合作关系", complaint: "投诉问题" };
 export function OperationsCaseWorkspace() {
   const { params, navigate } = useReportingNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), key = [...queryKey, "operations-case-drafts", enterpriseId, offset, limit];
