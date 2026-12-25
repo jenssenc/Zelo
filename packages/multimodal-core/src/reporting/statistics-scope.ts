@@ -75,6 +75,6 @@ export async function supervisionOutput(output: ReportOutput, access: ReportingA
     modeRows: output.modeRows.filter(complete),
     transferRows: output.transferRows.filter(complete),
     capacities: output.capacities.filter(complete),
-    performance: output.performance.filter(complete)
+    performance: []
   };
 }

@@ -159,7 +159,16 @@ export function resourceReports(dataset: ReportingDataset, query: ReportQuery, p
       [{ label: "停留小时", value: duration(value.enteredAt, value.exitedAt) }, { label: "实际处理小时", value: duration(value.processingStartedAt, value.processingEndedAt) },
         { label: `容量占用 ${value.occupancyUnit ?? "单位待核"}`, value: value.occupancy }, { label: "已核异常", value: value.confirmedException ? "有" : "无" }]));
   const performance: ReportOutput["performance"] = [];
-  const performanceFacts = dataset.performance.filter(value => inside(value.at, query) && matchesBusiness(value.business ? candidates.get(businessKey(value.reference.enterpriseId, value.business)) : undefined, query));
+  const { mode, ...businessFilter } = query.filter;
+  const performanceFacts = dataset.performance.filter(value => {
+    if (!inside(value.at, query)) return false;
+    if (!value.mode) return matchesBusiness(value.business ? candidates.get(businessKey(value.reference.enterpriseId, value.business)) : undefined, query);
+    if (mode && value.mode !== mode) return false;
+    if (!Object.keys(businessFilter).length) return true;
+    // 同趟某份合同命中即可，一车多单只计一个任务，空车也可按运输方式查询。
+    const linked = value.businesses ?? (value.business ? [value.business] : []);
+    return linked.some(business => matchesBusiness(candidates.get(businessKey(value.reference.enterpriseId, business)), { ...query, filter: businessFilter }));
+  });
   const groups = new Set(performanceFacts.map(value => `${value.reference.enterpriseId}:${value.subjectKind}:${value.subjectId}`));
   for (const group of groups) {
     const values = performanceFacts.filter(value => `${value.reference.enterpriseId}:${value.subjectKind}:${value.subjectId}` === group),
@@ -169,7 +178,8 @@ export function resourceReports(dataset: ReportingDataset, query: ReportQuery, p
     const onTimeRate = percent(BigInt(knownTime.filter(value => value.onTime).length), BigInt(knownTime.length)), completionRate = percent(BigInt(values.filter(value => value.completed).length), samples);
     const averageRating = ratings.length ? signedFixed(exact(BigInt(ratings.reduce((sum, value) => sum + value.rating!, 0)), BigInt(ratings.length))) : null;
     if (values.some(value => ["disputed", "unknown"].includes(value.safety) || ["disputed", "unknown"].includes(value.damage))) missing.push("争议或未核事件不扣分，综合分待确认");
-    if (knownTime.length !== values.length || ratings.length !== values.length) missing.push("准时或评价样本不完整");
+    if (knownTime.length !== values.length) missing.push("准时率只计入已有实际到达时间的任务");
+    if (ratings.length !== values.length) missing.push("缺少可归属该对象的评价");
     const policy = policies?.get(values[0].reference.enterpriseId), weights = policies ? policy?.weights ?? null : dataset.weights;
     if (!weights) missing.push("企业绩效权重尚未配置");
     else if (compare(Object.values(weights).map(decimal).reduce(add, exact(0n)), exact(1n)) !== 0) reportingConflict("绩效权重合计须为1");

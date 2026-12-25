@@ -4,6 +4,7 @@ import { MultimodalError } from "./contracts";
 import { publicationsIn, publicationPrefix, publicationReferenceIn } from "./reporting/freight-publications";
 import { adoptionFactIn, adoptionPrefix, adoptionReferenceIn } from "./reporting/route-adoptions";
 import { capacityReferenceIn, completedTripIn, tripReceiptsIn } from "./reporting/trip-capacity";
+import { performanceReferenceIn, tripPerformance } from "./reporting/trip-performance";
 import { contractEffectiveAt, firstReceiptsIn, fulfillmentAt, loadedTonnes, receiptReferenceIn, tripConsumption, type ReportServices } from "./reporting/transport-facts";
 import { financeContext } from "./finance-sources";
 import { financialProjectSnapshot } from "./finance-payment-sources";
@@ -65,6 +66,8 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       const statisticalScope = usesStatisticalScope(context);
       const businesses: ReportingBusinessFact[] = [], segments: ReportingDataset["segments"] = [], trips: ReportingDataset["trips"] = [];
       const capacities: ReportingDataset["capacities"] = [];
+      const performance: ReportingDataset["performance"] = [];
+      const internalPerformance = !statisticalScope && !access.globalRead;
       const freight: ReportingDataset["freight"] = [], versions: string[] = [];
       const plans = context.store.routePlans;
       const readAdoptions = plans?.adoptions?.bind(plans);
@@ -73,7 +76,8 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       const coverage: ReportingDataset["coverage"] = { businesses: "complete", contracts: "complete", completions: "complete",
         firstReceipts: "complete", publications: "complete", segments: "incomplete", trips: "complete",
         freight: readAdoptions && canReadAdoptions ? "complete" : "unavailable",
-        capacities: context.store.waybills.tripReceipts ? "complete" : "unavailable", transfers: "unavailable", performance: "unavailable" };
+        capacities: context.store.waybills.tripReceipts ? "complete" : "unavailable", transfers: "unavailable",
+        performance: internalPerformance ? "complete" : "unavailable" };
       for (const enterpriseId of enterpriseIds) {
         if (statisticalScope) {
           const enterprise = await store.find(enterpriseId);
@@ -194,10 +198,15 @@ export function createMultimodalReportingSources(services: () => ReportServices,
             if (statisticalScope) assertStatisticalObject(context, enterpriseId, record.value);
             else await service.waybills.assertReadIn(context, enterpriseId, record);
             const trip = await atCutoff(record.value, query.cutoff, revision => context.store.waybills.version("trip", record.value.id, revision));
-            if (!trip || trip.state !== "completed") continue;
+            if (!trip || !["completed", "arrived", "departed"].includes(trip.state)) continue;
+            if (trip.state !== "completed" && !internalPerformance) continue;
             if (trip.id !== record.value.id || trip.tenantId !== access.tenantId || trip.enterpriseId !== enterpriseId)
               throw new MultimodalError("denied", "报表趟次历史版本不属于原承运企业");
-            if (!trip.actualArrivalAt || !trip.actualDepartureAt) { coverage.trips = "incomplete"; continue; }
+            if (!trip.actualDepartureAt || trip.state !== "departed" && !trip.actualArrivalAt) {
+              if (trip.state === "completed") coverage.trips = "incomplete";
+              if (internalPerformance) coverage.performance = "incomplete";
+              continue;
+            }
             const loaded: Waybill[] = [];
             const linked: ReportingDataset["trips"][number]["businesses"] = [];
             for (const bill of await context.store.waybills.waybills({ tripId: trip.id })) {
@@ -215,6 +224,8 @@ export function createMultimodalReportingSources(services: () => ReportServices,
                 linked.push({ kind: "transport", id: bill.orderId });
             }
             versions.push(`trip:${trip.id}:${trip.revision}`);
+            if (internalPerformance) performance.push(...tripPerformance(trip, linked));
+            if (trip.state !== "completed" || !trip.actualArrivalAt) continue;
             const history = await completedTripIn(context, trip, receipts.get(trip.id), query.timeZone, loaded);
             if (!history?.rows.length && coverage.capacities !== "unavailable") coverage.capacities = "incomplete";
             if (history) {
@@ -234,7 +245,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       }
       return ReportingDataset.parse({ tenantId: access.tenantId, enterpriseIds: [...enterpriseIds], cutoff: query.cutoff,
         sourceVersion: createHash("sha256").update(JSON.stringify(versions.sort())).digest("hex"), businesses, segments, trips,
-        freight, coverage, capacities, transfers: [], performance: [], weights: null,
+        freight, coverage, capacities, transfers: [], performance, weights: null,
         missing: ["实测里程、能耗和完整成本依据待核", "运力仅覆盖已结束趟次的实配承载资源，未含闲置运力和场站能力"] });
     },
     async costPeriodReference(store, access, reference) {
@@ -259,6 +270,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       const context = financeContext(store, access), revision = Number(reference.version);
       if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== reference.version) return undefined;
       if (reference.kind === "capacity") return capacityReferenceIn(context, services(), reference);
+      if (reference.kind === "performance") return performanceReferenceIn(context, services(), reference);
       let value: { id: string; revision: number; tenantId: string; enterpriseId: string; operatorEnterpriseId?: string } | undefined;
       if (reference.kind === "freight") {
         if (reference.id.startsWith(adoptionPrefix)) return adoptionReferenceIn(context, services(), reference);

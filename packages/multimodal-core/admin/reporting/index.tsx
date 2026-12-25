@@ -55,7 +55,10 @@ function CityCoverage() {
   </QueryState></ListSection>;
 }
 function Records() {
-  const { can, params } = useReportingNavigation();
+  const { can, params, observer } = useReportingNavigation();
+  if (observer && params.kind.startsWith("performance-")) return <CorePage actions={[
+    { id: "back", kind: "navigate", label: "返回统计", slot: "navigation", to: destination("reporting-workspace", { enterpriseId: params.enterpriseId }) }
+  ]}><Alert type="info" title="绩效资料仅供所属企业内部查阅" /></CorePage>;
   if (params.kind === "periods" && !can("settlements:read") && !can("reporting:period"))
     return <CorePage actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation",
       to: destination("reporting-workspace", { enterpriseId: params.enterpriseId }) }]}>

@@ -2,6 +2,7 @@
 import { MultimodalError } from "../contracts";
 import { PeriodDataSchema, ReportingReferenceDetail, type ReportReference } from "./contracts";
 import type { ReportingContext, ReportingSources } from "./ports";
+import { requireInternalPerformance } from "./trip-performance";
 
 export function canReadPeriod({ access }: ReportingContext) {
   return access.settlementPermissions?.includes("settlements:read") || (!access.supervisionRead && !access.operationsRead
@@ -15,6 +16,7 @@ export function requirePeriodAccess(context: ReportingContext) {
 export async function readReportingReferenceIn(context: ReportingContext, sources: Partial<ReportingSources>, reference: ReportReference,
   purpose: "detail" | "supervision_case" = "detail") {
   if (reference.enterpriseId !== context.enterprise.id) throw new MultimodalError("state_conflict", "下钻须沿目标企业当前授权范围");
+  if (reference.kind === "performance") requireInternalPerformance(context.access);
   // 已确认期间不可覆盖，更正另建ID；历史报告和监管事项都必须保留原确认金额。
   if (reference.kind === "period") {
     const { access } = context;

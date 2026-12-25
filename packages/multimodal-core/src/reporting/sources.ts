@@ -32,6 +32,7 @@ export const ReportingTransferFact = z.object({ reference: ReportReference, busi
   enteredAt: DateTime.nullable(), exitedAt: DateTime.nullable(), processingStartedAt: DateTime.nullable(), processingEndedAt: DateTime.nullable(),
   handledTonnes: BillingDecimal.nullable(), occupancy: BillingDecimal.nullable(), occupancyUnit: z.string().nullable(), confirmedException: z.boolean() }).strict();
 export const ReportingPerformanceFact = z.object({ reference: ReportReference, subjectId: z.string().min(1), subjectKind: z.enum(["driver", "carrier"]), taskId: z.string().min(1),
+  mode: ReportMode.optional(), businesses: z.array(BusinessReference).optional(),
   business: BusinessReference.nullable(), at: DateTime, completed: z.boolean(), onTime: z.boolean().nullable(), safety: z.enum(["none", "confirmed", "disputed", "unknown"]),
   damage: z.enum(["none", "confirmed", "disputed", "unknown"]), rating: z.number().int().min(0).max(5).nullable() }).strict();
 export const ReportingTripFact = z.object({ reference: ReportReference, mode: ReportMode, businesses: z.array(BusinessReference), completedAt: DateTime,
