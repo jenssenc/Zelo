@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent } from 'react';
 import { Archive, CheckCircle2, Clock3, Info, Mail, RefreshCw, RotateCcw, Undo2 } from 'lucide-react';
-import { usePrefersReducedMotion } from '@rental-os/platform-admin/source/lib/usePrefersReducedMotion';
+import { usePrefersReducedMotion } from '@rental-os/platform-admin/motion';
 import { useNotificationText } from '@rental-os/platform-admin/notifications';
 import { MeasuredHeight } from '../shared/MeasuredHeight';
 import './original.css';

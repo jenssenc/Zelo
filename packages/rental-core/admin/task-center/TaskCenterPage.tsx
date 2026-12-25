@@ -10,17 +10,16 @@ import { MemberNameFlow } from './MemberNameFlow';
 import { NotificationChangeFlow } from './NotificationChangeFlow';
 /** Owner task observation and explicit human approval/continuation. A cursor
  * grants no execution; original domain services and server configuration do. */
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import dayjs, { type Dayjs } from 'dayjs';
 import { AI_TASK_CENTER_ENTRY_PERMISSIONS, AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_SCENE_CODES, type AiTaskSnapshotDraft } from "@rental-os/shared";
 import { useAiManagementLocale as useLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
-import { PageHeading as PageHeader, resolveAdminBrandName } from "@rental-os/platform-admin/shell";
+import { PageHeading as PageHeader, resolveAdminBrandName, useWorkspacePageActive } from "@rental-os/platform-admin/shell";
 import { AnimatedIcon } from "@rental-os/platform-admin/ui";
 import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, ORIGINAL_TASK_METADATA_READ_WINDOW_MS, useOriginalTaskReadExpiry,
   useAgentTaskNavigation, useOriginalTaskReadRecorder } from '@rental-os/platform-admin/core';
-import { WorkspaceHeaderActiveContext } from '@rental-os/platform-admin/source/components/workspace/WorkspaceHeaderContext';
 import { ActionButton, Alert, Button, Select, Accordion, DatePicker, ListFilterBar, ListFilterItem, SearchField } from "@rental-os/platform-admin/ui";
 import { corePageText, type CorePageText } from '@rental-os/core-contracts';
 import { RENTAL_AGENT_TASK_SOURCE_ID, rentalTaskSceneLabels, rentalTaskSearchScenes } from '../assistant/agent-task-scenes';
@@ -149,7 +148,7 @@ function recoveryOriginalView(snapshot: AiTaskSnapshotDraft, { snapshot: recover
 /** A retained tab can keep its task selection, but none of its old reads or
  * deferred commands may become current again when that same tab returns. */
 function useTaskCenterPageActivity() {
-  const active = useContext(WorkspaceHeaderActiveContext);
+  const active = useWorkspacePageActive();
   const scope = useRef({ active, version: 0, live: true });
   if (scope.current.active !== active) {
     scope.current.live = false;

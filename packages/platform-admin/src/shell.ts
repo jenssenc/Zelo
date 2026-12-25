@@ -1,3 +1,11 @@
+import { useContext } from "react";
+import { WorkspaceHeaderActiveContext } from "./components/workspace/WorkspaceHeaderContext";
+
+/** 保留的工作页只在重新激活后恢复原记录查询。 */
+export function useWorkspacePageActive() {
+  return useContext(WorkspaceHeaderActiveContext);
+}
+
 export { BusinessShell } from "./components/BusinessShell";
 export type { BusinessShellProps, ShellNavigation } from "./components/BusinessShell";
 export { NativeNavigation } from "./components/animate-sidebar/NativeNavigation";

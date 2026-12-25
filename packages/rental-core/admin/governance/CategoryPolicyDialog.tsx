@@ -5,10 +5,9 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Space } from "antd";
 import { Form } from "@rental-os/platform-admin/ui";
 import { App, Modal } from "@rental-os/platform-admin/ui";
-import { Alert, Button, Input, Select } from "@rental-os/platform-admin/ui";
+import { Alert, Button, Input, Select, QueryState } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import type { CategoryGovernanceDetail } from "./categoryGovernance";
-import { QueryState } from "@rental-os/platform-admin/source/components/QueryState";
 import type { CategoryVersionView, SaveCategoryOpeningRequest, SaveCategoryVersionPolicyRequest } from "@rental-os/shared";
 
 export function CategoryPolicyDialog({ detail, version, saved, close }: { detail: CategoryGovernanceDetail; version?: CategoryVersionView; saved: () => void; close: () => void }) {

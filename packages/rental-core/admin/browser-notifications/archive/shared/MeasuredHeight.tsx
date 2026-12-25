@@ -1,4 +1,4 @@
-import { usePrefersReducedMotion } from '@rental-os/platform-admin/source/lib/usePrefersReducedMotion';
+import { usePrefersReducedMotion } from '@rental-os/platform-admin/motion';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 // One measured content box; spring dimensions settle immediately on width changes.

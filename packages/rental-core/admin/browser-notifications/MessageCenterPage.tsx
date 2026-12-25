@@ -6,10 +6,8 @@ import { EmptyScene, Select, Switch } from '@rental-os/platform-admin/ui';
 import { InboxTriage, type Message } from './archive/inbox-triage/InboxTriage';
 import type { createRentalNotificationProvider } from './NotificationProvider';
 import type { RentalBrowserNotificationsOptions } from './types';
-import { useNotificationText } from '@rental-os/platform-admin/notifications';
-import { formatNoticeTime } from '@rental-os/platform-admin/source/features/notifications/HeaderNotifications';
+import { formatNoticeTime, useNotificationText } from '@rental-os/platform-admin/notifications';
 import type { PersonalEntry } from './model';
-import '@rental-os/platform-admin/source/features/notifications/notifications.css';
 
 const categories = { business: 'Business', review: 'Review', ai: 'AI & automation', system: 'System' };
 const icons = { business: Wrench, review: ClipboardCheck, ai: Sparkles, system: Bell };

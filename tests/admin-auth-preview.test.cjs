@@ -25,7 +25,7 @@ assert.match(login, /const previews = !previewProviders \? \[\] : \(\["enterpris
 assert.match(providerPreview, /previews\.map\(key => <Button[\s\S]*?onClick=\{\(\) => setProviderPreview\(key\)\}[\s\S]*?\{previewNames\[key\]\}/);
 assert.doesNotMatch(providerPreview, /GitHub|GithubOutlined/);
 assert.doesNotMatch(login, /<Input[^\n]+size="large"/);
-assert.match(login, /https:\/\/github.com\/JinPen-G\/Zelo/);
+assert.ok(login.includes('href="https://github.com/jenssenc/skylark-saas"'));
 assert.match(login, /useFeedback/);
 assert.doesNotMatch(login, /message\.(info|success|error)\(/);
 const manifest = JSON.parse(read('packages/ui-arc/manifest.json'));

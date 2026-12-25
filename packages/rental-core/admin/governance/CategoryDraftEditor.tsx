@@ -4,7 +4,7 @@ import { useModalDismissal } from "@rental-os/platform-admin/ui";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { UnsavedChangesGuard } from "@rental-os/platform-admin/forms";
-import { ContentTransition } from "@rental-os/platform-admin/source/components/workspace/ContentTransition";
+import { ContentTransition } from "@rental-os/platform-admin/ui";
 import { Card, InputNumber, Space, Typography } from "antd";
 import { Form, ActionButton, SaveButton } from "@rental-os/platform-admin/ui";
 import { Collapse } from "@rental-os/platform-admin/ui";
