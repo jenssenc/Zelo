@@ -1,5 +1,5 @@
 
-import type { AnimatedIconName } from "@rental-os/platform-admin/source/components/ui/AnimatedIcon";
+import type { AnimatedIconName } from "@rental-os/platform-admin/ui";
 
 export type ResultKind = "brief" | "quote" | "tasks" | "schedule" | "inventory" | "customer" | "comparison" | "ledger" | "document" | "trend";
 export interface OperatorCapability { id: string; name: string; icon: AnimatedIconName; route: string; description: string; prompt: string; result: ResultKind; action?: string; nativeScene?: 'quote_clarification' | 'order_explanation' | 'opening_diagnosis' }

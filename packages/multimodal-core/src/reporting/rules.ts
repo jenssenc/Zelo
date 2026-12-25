@@ -138,9 +138,10 @@ export function resourceReports(dataset: ReportingDataset, query: ReportQuery, p
   const candidates = new Map(dataset.businesses.map(value => [businessKey(value.enterpriseId, value.business), value]));
   const capacities = dataset.capacities.filter(value => (!query.filter.mode || value.mode === query.filter.mode)
     && Date.parse(value.window.from) < Date.parse(query.until) && Date.parse(value.window.until) > Date.parse(query.from)).map(value => {
-    const missing = coverageMissing(dataset, "capacities"), known = value.confirmedSupply !== null && value.unavailable !== null && value.confirmedOccupied !== null;
-    const supply = known ? subtract(decimal(value.confirmedSupply!), decimal(value.unavailable!)) : null;
-    if (!known || supply && compare(supply, exact(0n)) <= 0) missing.push("额定或采购能力、停用能力未知或有效分母为零");
+    const missing = coverageMissing(dataset, "capacities");
+    const supply = value.confirmedSupply !== null && value.unavailable !== null ? subtract(decimal(value.confirmedSupply), decimal(value.unavailable)) : null;
+    if (!supply || supply.numerator === 0n) missing.push("额定或采购能力、停用能力未知或有效分母为零");
+    if (value.confirmedOccupied === null) missing.push("该单位的原装载占用待核");
     if (supply && supply.numerator < 0n) reportingConflict("停用能力超过原确认能力");
     if (Object.keys(query.filter).some(key => key !== "mode")) missing.push("资源容量未按客户、线路或区域筛选分摊，保留原资源窗口");
     return ReportCapacitySummary.parse({ mode: value.mode, resourceId: value.resourceId, unit: value.unit, window: value.window,
@@ -158,7 +159,16 @@ export function resourceReports(dataset: ReportingDataset, query: ReportQuery, p
       [{ label: "停留小时", value: duration(value.enteredAt, value.exitedAt) }, { label: "实际处理小时", value: duration(value.processingStartedAt, value.processingEndedAt) },
         { label: `容量占用 ${value.occupancyUnit ?? "单位待核"}`, value: value.occupancy }, { label: "已核异常", value: value.confirmedException ? "有" : "无" }]));
   const performance: ReportOutput["performance"] = [];
-  const performanceFacts = dataset.performance.filter(value => inside(value.at, query) && matchesBusiness(value.business ? candidates.get(businessKey(value.reference.enterpriseId, value.business)) : undefined, query));
+  const { mode, ...businessFilter } = query.filter;
+  const performanceFacts = dataset.performance.filter(value => {
+    if (!inside(value.at, query)) return false;
+    if (!value.mode) return matchesBusiness(value.business ? candidates.get(businessKey(value.reference.enterpriseId, value.business)) : undefined, query);
+    if (mode && value.mode !== mode) return false;
+    if (!Object.keys(businessFilter).length) return true;
+    // 同趟某份合同命中即可，一车多单只计一个任务，空车也可按运输方式查询。
+    const linked = value.businesses ?? (value.business ? [value.business] : []);
+    return linked.some(business => matchesBusiness(candidates.get(businessKey(value.reference.enterpriseId, business)), { ...query, filter: businessFilter }));
+  });
   const groups = new Set(performanceFacts.map(value => `${value.reference.enterpriseId}:${value.subjectKind}:${value.subjectId}`));
   for (const group of groups) {
     const values = performanceFacts.filter(value => `${value.reference.enterpriseId}:${value.subjectKind}:${value.subjectId}` === group),
@@ -168,7 +178,8 @@ export function resourceReports(dataset: ReportingDataset, query: ReportQuery, p
     const onTimeRate = percent(BigInt(knownTime.filter(value => value.onTime).length), BigInt(knownTime.length)), completionRate = percent(BigInt(values.filter(value => value.completed).length), samples);
     const averageRating = ratings.length ? signedFixed(exact(BigInt(ratings.reduce((sum, value) => sum + value.rating!, 0)), BigInt(ratings.length))) : null;
     if (values.some(value => ["disputed", "unknown"].includes(value.safety) || ["disputed", "unknown"].includes(value.damage))) missing.push("争议或未核事件不扣分，综合分待确认");
-    if (knownTime.length !== values.length || ratings.length !== values.length) missing.push("准时或评价样本不完整");
+    if (knownTime.length !== values.length) missing.push("准时率只计入已有实际到达时间的任务");
+    if (ratings.length !== values.length) missing.push("缺少可归属该对象的评价");
     const policy = policies?.get(values[0].reference.enterpriseId), weights = policies ? policy?.weights ?? null : dataset.weights;
     if (!weights) missing.push("企业绩效权重尚未配置");
     else if (compare(Object.values(weights).map(decimal).reduce(add, exact(0n)), exact(1n)) !== 0) reportingConflict("绩效权重合计须为1");

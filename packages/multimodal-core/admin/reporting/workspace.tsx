@@ -40,8 +40,10 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
     ...(can("settlements:read") || can("reporting:period") ? [{ id: "periods", kind: "navigate" as const, label: "期间损益资料", to: destination("reporting-records", { enterpriseId, kind: "periods" }) }] : []),
     { id: "reports", kind: "navigate", label: "已保存周期报告", to: destination("reporting-records", { enterpriseId, kind: "reports" }) },
     { id: "cases", kind: "navigate", label: "监管说明事项", to: destination("reporting-records", { enterpriseId, kind: "supervision-cases" }) },
-    { id: "policies", kind: "navigate", label: "绩效权重", to: destination("reporting-records", { enterpriseId, kind: "performance-policies" }) },
-    { id: "reviews", kind: "navigate", label: "奖励与改进确认", to: destination("reporting-records", { enterpriseId, kind: "performance-reviews" }) },
+    ...(observer ? [] : [
+      { id: "policies", kind: "navigate" as const, label: "绩效权重", to: destination("reporting-records", { enterpriseId, kind: "performance-policies" }) },
+      { id: "reviews", kind: "navigate" as const, label: "奖励与改进确认", to: destination("reporting-records", { enterpriseId, kind: "performance-reviews" }) }
+    ]),
     { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "按范围核对指标", emphasis: "primary", form, onSave: editor.submit, disabled: !context }
   ];
   if (can("reporting:reports") && target?.scope === "enterprise" && query.data && !operation.receipt) actions.push({ id: "save-report", kind: "command", label: "保存本次周期报告", intent: "review", permissions: permit("reporting:reports"),

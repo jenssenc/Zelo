@@ -82,7 +82,8 @@ export function tripReports(dataset: ReportingDataset, query: ReportQuery): Repo
     for (const value of values) if (new Set(value.consumption.map(item => item.unit)).size !== value.consumption.length) reportingConflict("同一趟次的同单位消耗不能重复上报");
     const units = [...new Set(values.flatMap(value => value.consumption.map(item => item.unit)))];
     const unreported = values.filter(value => !value.consumption.length);
-    if (unreported.length) missing.push("部分趟次尚无实际车次、车皮、箱位或计费重量消耗依据，消耗合计待核");
+    if (unreported.length || values.some(value => value.consumption.some(item => item.quantity === null)))
+      missing.push("部分趟次尚无实际车次、车皮、箱位或计费重量消耗依据，消耗合计待核");
     return ReportTripSummary.parse({ mode, finishedTrips: values.length, verifiedLoadingTrips: known.length, emptyTrips: empty.length,
       emptyTripRate: percent(BigInt(empty.length), BigInt(known.length)), unknownLoadingTrips: values.length - known.length,
       knownEmptyDistanceKm: values.some(value => value.emptyDistanceKm === null) ? null : sum(values.map(value => value.emptyDistanceKm), 6),

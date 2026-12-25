@@ -6,7 +6,7 @@ import { AgentConversationIntro, AgentConversationSearch, AgentWorkspaceContentP
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { useAgentConversationTaskReadRecorder, useAgentTaskNavigation } from '@rental-os/platform-admin/core';
 import { ActionButton, Alert, AnimatedIcon, Button, ConfirmAction } from '@rental-os/platform-admin/ui';
-import { SidebarGroup, SidebarMenu, SidebarMenuItem, SidebarMenuButton, useSidebar } from '@rental-os/platform-admin/source/components/animate-sidebar/runtime/sidebar';
+import { SidebarGroup, SidebarMenu, SidebarMenuItem, SidebarMenuButton, useSidebar } from '@rental-os/platform-admin/shell';
 import { Highlight, HighlightItem } from '@animate-ui/react/primitives/effects/highlight';
 import { corePageText } from '@rental-os/core-contracts';
 import { CoreAiConversationPresetSchema } from '@rental-os/core-contracts/ai';

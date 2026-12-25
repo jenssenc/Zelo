@@ -17,15 +17,32 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..");
+const PG_CONTAINER = process.env.ZELO_PG_SPLIT_CONTAINER;
+
+// CI 直接用本作业的 PG17 客户端。宿主自带的旧版 pg_dump 无法备份新版服务端。
+function runPg(bin, args, options) {
+  if (!PG_CONTAINER) return execFileSync(bin, args, options);
+  return execFileSync("docker", ["exec", "-i", "-e", "PGPASSWORD", PG_CONTAINER, bin, ...args], options);
+}
+
+// SQL 和备份始终由运行测试的进程持有，容器只通过标准流读取或写出。
+function runPgFile(bin, args, filePath, mode) {
+  const fd = fs.openSync(filePath, mode, 0o600);
+  try {
+    runPg(bin, args, { stdio: mode === "r" ? [fd, "ignore", "pipe"] : ["ignore", fd, "pipe"] });
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 function findPgBin(name) {
-  const candidates = [
+  const candidates = PG_CONTAINER ? [name] : [
     path.join("/Applications/Postgres.app/Contents/Versions/17/bin", name),
     name
   ];
   for (const bin of candidates) {
     try {
-      execFileSync(bin, ["--version"], { stdio: "ignore" });
+      runPg(bin, ["--version"], { stdio: "ignore" });
       return bin;
     } catch { /* try next */ }
   }
@@ -42,7 +59,7 @@ const PG_USER = process.env.PGUSER || process.env.USER || "postgres";
 function pgServerReady() {
   if (!PSQL || !PG_DUMP || !PG_RESTORE) return false;
   try {
-    const out = execFileSync(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", "postgres", "-tAc", "SHOW server_version_num"], {
+    const out = runPg(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", "postgres", "-tAc", "SHOW server_version_num"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]
     }).trim();
     return Number(out) >= 170000;
@@ -52,19 +69,18 @@ function pgServerReady() {
 }
 
 function psql(db, sql) {
-  return execFileSync(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", db, "-v", "ON_ERROR_STOP=1", "-tAc", sql], {
+  return runPg(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", db, "-v", "ON_ERROR_STOP=1", "-tAc", sql], {
     encoding: "utf8"
   }).trim();
 }
 
 function psqlFile(db, filePath) {
-  execFileSync(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", db, "-v", "ON_ERROR_STOP=1", "-q", "-f", filePath], {
-    stdio: ["ignore", "pipe", "pipe"]
-  });
+  runPgFile(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", db, "-v", "ON_ERROR_STOP=1", "-q", "-f", "-"], filePath, "r");
 }
 
 function dbUrl(db) {
-  return `postgresql://${encodeURIComponent(PG_USER)}@${PG_HOST}:${PG_PORT}/${db}?schema=public`;
+  const password = process.env.PGPASSWORD ? `:${encodeURIComponent(process.env.PGPASSWORD)}` : "";
+  return `postgresql://${encodeURIComponent(PG_USER)}${password}@${PG_HOST}:${PG_PORT}/${db}?schema=public`;
 }
 
 function wrapCoreOnlyClient(client) {
@@ -247,7 +263,7 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
     assert.equal(listedBefore.rows[0].fileName, "split-db-contract.pdf");
 
     // 3. 备份 crm_db 并强制下线 crm_db（模拟 CRM 独立库故障），证明 platform_db 与 mm_db 完全不受影响
-    execFileSync(PG_DUMP, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-Fc", "--no-owner", "--no-privileges", "-f", dumpFile, crmDb]);
+    runPgFile(PG_DUMP, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-Fc", "--no-owner", "--no-privileges", crmDb], dumpFile, "wx");
     await crmClient.$disconnect();
     psql("postgres", `DROP DATABASE "${crmDb}" WITH (FORCE)`);
 
@@ -268,7 +284,7 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
 
     // 4. 恢复 crm_db 至独立新库 crmRestoreDb，逐项核对物理结构与主平台最新撤权权威（v1.4 §7.2.6 & §7.5.5）
     psql("postgres", `CREATE DATABASE "${crmRestoreDb}"`);
-    execFileSync(PG_RESTORE, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", crmRestoreDb, "--no-owner", "--no-privileges", "--exit-on-error", dumpFile]);
+    runPgFile(PG_RESTORE, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", crmRestoreDb, "--no-owner", "--no-privileges", "--exit-on-error"], dumpFile, "r");
 
     const crmRestoreClient = connect(crmRestoreDb);
     const postPhysical = await readCrmCurrentPhysicalData(crmRestoreClient);

@@ -37,6 +37,7 @@ function canRequestDetail(access: ReportingAccess, reference: ReportReference) {
     case "order":
     case "freight": return access.orderPermissions?.includes("orders:read");
     case "waybill":
+    case "capacity":
     case "trip": return access.waybillPermissions?.includes("waybills:read");
     case "invoice": return access.invoicePermissions?.includes("invoices:read");
     case "period":
@@ -74,6 +75,6 @@ export async function supervisionOutput(output: ReportOutput, access: ReportingA
     modeRows: output.modeRows.filter(complete),
     transferRows: output.transferRows.filter(complete),
     capacities: output.capacities.filter(complete),
-    performance: output.performance.filter(complete)
+    performance: []
   };
 }
