@@ -6,12 +6,14 @@ import dayjs, { type Dayjs } from "dayjs";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection, RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
-import { ReportReference } from "../../src/reporting/contracts";
-import { PreparedSupervisionSubmission, PrepareSupervisionSubmission, SupervisionSubmissionDetail } from "../../src/reporting/supervision-submissions/contracts";
+import { ReportReference, type SupervisionIssuance } from "../../src/reporting/contracts";
+import { PreparedSupervisionSubmission, PrepareSupervisionSubmission, SupervisionSubmissionDetail,
+  supervisionSelectionFromCommand } from "../../src/reporting/supervision-submissions/contracts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
-import { at, destination, permit, reportPath, sourceNames, supervisionStateLabels, useReportingNavigation } from "./shared";
+import { at, destination, issuanceFacts, permit, reportPath, sourceNames, supervisionStateLabels, useReportingNavigation } from "./shared";
 import { ReportingReceiptSchema } from "../../src/reporting/receipt-contracts";
-type Values = { reference: z.infer<typeof ReportReference>; question: string; dueAt: string; evidence: string; decision: "supplement" | "close"; text: string };
+type Values = { reference: z.infer<typeof ReportReference>; question: string; requirements: SupervisionIssuance["requirements"];
+  dueAt: string; evidence: string; decision: "supplement" | "close"; text: string };
 function Submission() {
   const { params, can, navigate } = useReportingNavigation(), { enterpriseId, recordId } = params, review = params.mode === "review", { request, queryKey } = useCoreRequest();
   const source = params.kind && params.version ? ReportReference.parse({ enterpriseId, kind: params.kind, id: recordId, version: params.version }) : undefined;
@@ -28,15 +30,18 @@ function Submission() {
   const editor = useCoreForm({ form, permissions: permit("reporting:supervision-note"), disabled: blocked || Boolean(prepared), onSave: async values => {
     const input = PrepareSupervisionSubmission.parse(review ? { kind: "review", enterpriseId, caseId: recordId, expectedRevision: current!.record.revision,
       operationId: crypto.randomUUID(), decision: values.decision, text: values.text, evidence: values.evidence } : {
-      kind: "request", enterpriseId, operationId: crypto.randomUUID(), reference: source ?? { ...values.reference, enterpriseId }, question: values.question, dueAt: values.dueAt, evidence: values.evidence });
+      kind: "request", enterpriseId, operationId: crypto.randomUUID(), reference: source ?? { ...values.reference, enterpriseId },
+      question: values.question, requirements: values.requirements, dueAt: values.dueAt, evidence: values.evidence });
     const value = PreparedSupervisionSubmission.parse(await request(reportPath(enterpriseId, "supervision-submissions/preview"), { method: "post", data: input, retryAuthentication: false }));
-    const selection = value.command.kind === "request" ? (({ sourceVersion: _version, sourceHash: _hash, ...rest }) => rest)(value.command)
-      : (({ replyEventId: _reply, replyHash: _hash, ...rest }) => rest)(value.command);
+    const selection = supervisionSelectionFromCommand(value.command);
     if (JSON.stringify(PrepareSupervisionSubmission.parse(selection)) !== JSON.stringify(input) || value.preview.enterpriseId !== enterpriseId
       || value.preview.caseId !== (review ? recordId : null) || value.preview.evidence !== input.evidence
       || (input.kind === "request" ? value.preview.question !== input.question || value.preview.dueAt !== input.dueAt
+        || value.command.kind !== "request" || !value.command.issuanceHash || !input.requirements
+        || JSON.stringify(value.preview.issuance?.requirements) !== JSON.stringify(input.requirements)
         || JSON.stringify(value.preview.reference) !== JSON.stringify(input.reference)
         : value.preview.replyEventId !== reply?.id || value.preview.caseRevision !== input.expectedRevision || value.preview.text !== input.text
+          || JSON.stringify(value.preview.issuance) !== JSON.stringify(current?.terms?.issuance)
           || value.preview.decision !== input.decision || value.preview.replyText !== reply?.text || value.preview.replyEvidence !== reply?.evidence))
       throw new Error("监管预览与本次提交材料不一致");
     setPrepared(value); setPreviewed(true);
@@ -82,6 +87,7 @@ function Submission() {
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`保留原操作号 ${operation.operationId}，只核对原提交。`} />}
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="尚未确认办理成功" description={enterpriseOperationFailure(editor.error || operation.failure)} />}
       {current && <RecordFacts items={[{ key: "id", label: "原事项", value: current.record.id }, { key: "version", label: "办理版本", value: String(current.record.revision) }, { key: "question", label: "说明要求", value: current.record.question },
+        ...issuanceFacts(current.terms?.issuance),
         { key: "state", label: "状态", value: supervisionStateLabels[current.record.state] }, { key: "due", label: "原期限", value: current.terms ? at(current.terms.dueAt) : "原记录未提供" },
         { key: "reply", label: "当前企业说明", value: reply?.text ?? "暂无待复核回复", wide: true },
         { key: "reply-time", label: "答复时间", value: reply ? at(reply.createdAt) : "—" },
@@ -91,16 +97,23 @@ function Submission() {
       <FormSection title="监管材料">
         {!review && <>{!source && <><Form.Item name={["reference", "kind"]} label="原对象类型" rules={[{ required: true }]}><Select disabled={locked} options={ReportReference.shape.kind.options.map(value => ({ value, label: sourceNames[value] }))} /></Form.Item>
           <Form.Item name={["reference", "id"]} label="原对象编号" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item><Form.Item name={["reference", "version"]} label="原对象版本" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item></>}
+          <Form.Item name={["requirements", "purpose"]} label="核查用途" rules={[{ required: true, whitespace: true }, { max: 500 }]}>
+            <Input maxLength={500} disabled={locked} /></Form.Item>
           <Form.Item name="question" label="说明要求" rules={[{ required: true }, { max: 5000 }]}><Input.TextArea maxLength={5000} disabled={locked} /></Form.Item>
+          <Form.Item name={["requirements", "materials"]} label="所需最少材料" rules={[{ required: true, whitespace: true }, { max: 2000 }]}>
+            <Input.TextArea maxLength={2000} disabled={locked} placeholder="列明需要的凭证、期间及可隐去的字段" /></Form.Item>
           <Form.Item name="dueAt" label="回复期限" rules={[{ required: true }]} getValueProps={value => ({ value: value ? dayjs(value as string) : null })} getValueFromEvent={(value: Dayjs | null) => value?.toISOString()}><DatePicker showTime disabled={locked} /></Form.Item></>}
         {review && <><Form.Item name="decision" label="复核方式" rules={[{ required: true }]}><Select disabled={locked} options={[{ value: "supplement", label: "要求补充说明" }, { value: "close", label: "登记办结意见" }]} /></Form.Item>
           <Form.Item name="text" label="复核意见" rules={[{ required: true }, { max: 5000 }]}><Input.TextArea maxLength={5000} disabled={locked} /></Form.Item></>}
         <Form.Item name="evidence" label="依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea maxLength={2000} disabled={locked} /></Form.Item>
       </FormSection>
       {preview && !stale && !result && <FormSection title="本次确认预览"><RecordFacts items={[{ key: "enterprise", label: "责任企业", value: preview.responsibleEnterprise }, { key: "source", label: "原依据版本", value: preview.sourceVersion },
+        ...issuanceFacts(preview.issuance),
+        { key: "evidence", label: "本次依据", value: preview.evidence, wide: true },
         { key: "due", label: "期限", value: preview.dueAt ? at(preview.dueAt) : "原记录未提供" }, { key: "question", label: "原说明要求", value: preview.question },
-        { key: "reply", label: "企业原回复", value: preview.replyText ?? "尚未回复", wide: true }, { key: "reply-evidence", label: "回复依据", value: preview.replyEvidence ?? "尚未回复" },
-        { key: "links", label: "回复附件／更正引用", value: `${preview.replyAttachmentCount}／${preview.correctionCount}` }, { key: "text", label: "本次意见", value: preview.text, wide: true },
+        ...(review ? [{ key: "reply", label: "企业原回复", value: preview.replyText, wide: true }, { key: "reply-evidence", label: "回复依据", value: preview.replyEvidence },
+          { key: "links", label: "回复附件／更正引用", value: `${preview.replyAttachmentCount}／${preview.correctionCount}` },
+          { key: "text", label: "本次意见", value: preview.text, wide: true }] : []),
         { key: "execution", label: "办理范围", value: "只提交监管说明或复核；企业业务更正须另行核原结果", wide: true }]} /></FormSection>}
     </RecordDetailLayout></Form>;
 }

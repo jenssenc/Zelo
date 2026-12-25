@@ -9,7 +9,7 @@ import { ConfirmPerformanceReview, PerformancePolicySchema, PerformanceReviewSch
 import { ReportingReceiptSchema, type ReportingReceipt } from "../../src/reporting/receipt-contracts";
 import { columnRole, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
-import { at, destination, options, performanceWeightLabels, sourceNames, permit, replyDeadline, reportPath, reportTime, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
+import { at, destination, issuanceFacts, options, performanceWeightLabels, sourceNames, permit, replyDeadline, reportPath, reportTime, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
 type Values = Record<string, unknown>;
 export function ReportingGovernancePage({ context }: { context?: ReportingAdminContext }) {
   const { params, observer } = useReportingNavigation(), { queryKey } = useCoreRequest();
@@ -50,7 +50,7 @@ function useSupervision() {
   const policy = { gcTime: 0, retry: false, refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: false,
     meta: { liveRefresh: false } } as const;
   const query = useQuery({ ...policy, queryKey: scope, queryFn: async ({ signal }) => {
-      const detail = SupervisionCaseDetail.parse(await request(reportPath(enterpriseId, `supervision-cases/${recordId}`), { signal, params: { include: "followup" } }));
+      const detail = SupervisionCaseDetail.parse(await request(reportPath(enterpriseId, `supervision-cases/${recordId}`), { signal, params: { include: "timeline" } }));
       if (!session.isCurrent("multimodal") || detail.record.tenantId !== session.data?.tenantId || detail.record.id !== recordId || detail.record.enterpriseId !== enterpriseId
         || detail.events.some(row => row.caseId !== recordId || row.enterpriseId !== enterpriseId || row.tenantId !== detail.record.tenantId))
         throw new Error("监管事项或办理记录与当前企业不一致");
@@ -117,10 +117,12 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
       <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         <ListSection title="原要求及当前阶段"><RecordFacts items={[{ key: "state", label: "办理阶段", value: <StatusPill tone={value.record.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[value.record.state]}</StatusPill> },
           { key: "question", label: "待说明事项", value: value.record.question, wide: true },
+          ...issuanceFacts(value.issuance),
           { key: "evidence", label: "原核查依据", value: value.record.evidence, wide: true },
           { key: "party", label: "当前责任方", value: reply ? "责任企业" : value.record.state === "awaiting_review" ? "政府监管" : "已结案" },
           { key: "round", label: "说明轮次", value: "第 " + round + " 轮" }, { key: "revision", label: "办理版本", value: String(value.record.revision) },
-          { key: "id", label: "事项号", value: recordId }, { key: "issuer", label: "签发人编号", value: value.record.createdBy },
+          { key: "id", label: "事项号", value: recordId },
+          ...(!value.issuance ? [{ key: "issuer", label: "签发人编号", value: value.record.createdBy }] : []),
           { key: "issued", label: "签发时间", value: at(value.record.createdAt) }, { key: "due", label: "原回复期限", value: replyDeadline(value.schedule) },
           { key: "basis", label: "原业务与版本", value: `${sourceNames[value.record.reference.kind]} · ${value.record.reference.id} · ${value.record.reference.version}` },
           ...(desk ? [{ key: "assignee", label: "本轮经办", value: desk.assignment
@@ -148,6 +150,8 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
           { title: "说明与意见", dataIndex: "text", ...columnRole.primary(220) },
           { title: "依据", dataIndex: "evidence", ...columnRole.text(180) },
           { title: "办理时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+          { title: "首次站内收件", dataIndex: "inboxAt", ...columnRole.dateTime(160), render: time => time
+            ? <TabularText>{shortAt(time)}</TabularText> : time === null ? "未查到收件记录" : "—" },
           { title: "业务更正引用", key: "corrections", ...columnRole.text(140), render: (_, event) => event.corrections.length ? <RowActions>{event.corrections.map(reference => <RowAction key={`${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看更正</RowAction>)}</RowActions> : "—" },
           { title: "回复附件", key: "attachments", ...columnRole.text(160), render: (_, event) => event.attachments.length || event.withheldAttachments ? <RowActions>{event.attachments.map(file => <RowAction key={file.attachmentId} disabled={!context?.download || downloading} onClick={async () => {
             setDownloading(true); setDownloadError(undefined);

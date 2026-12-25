@@ -109,7 +109,7 @@ export type SupervisionFilters = z.infer<typeof SupervisionFilters>;
 // 经办归属只供本企业答复岗位使用，不进入市级统计筛选或对外事项。
 export const ReplyAssignmentFilter = z.enum(["mine", "unclaimed", "assigned"]);
 export const SupervisionCaseQuery = ReportingQuery.extend(SupervisionFilters.shape).extend({ assignment: ReplyAssignmentFilter.optional() });
-export const SupervisionDetailQuery = z.object({ include: z.enum(["schedule", "followup"]).optional() }).strict();
+export const SupervisionDetailQuery = z.object({ include: z.enum(["schedule", "followup", "timeline"]).optional() }).strict();
 export const RemindSupervisionCase = z.object({ operationId: ReportingId, expectedRevision: Revision,
   previousReminders: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1) }).strict();
 // 催办沿原要求轮次单独计次。企业经办与监管往返的版本均不随催办递增。
@@ -120,8 +120,15 @@ export const ReplyAssignment = z.object({ mine: z.boolean(), name: PlatformId.nu
 export const SupervisionListItem = SupervisionCaseSchema.extend({ schedule: SupervisionSchedule.optional(), assignment: ReplyAssignment.nullable().optional() });
 export type SupervisionListItem = z.infer<typeof SupervisionListItem>;
 export const SupervisionCasePage = z.object({ rows: z.array(SupervisionListItem), total: z.number().int().min(0) }).strict();
-export const SupervisionCaseDetail = z.object({ record: SupervisionCaseSchema, events: z.array(SupervisionCaseEventSchema),
-  schedule: SupervisionSchedule.optional(), reminders: z.array(ReminderSummary).optional() }).strict();
+// 签发材料说明用途与最少披露内容。签发人及所属组织只从宿主本次核权取得。
+export const SupervisionRequirements = z.object({ purpose: z.string().trim().min(1).max(500),
+  materials: z.string().trim().min(1).max(2000) }).strict();
+export const SupervisionIssuance = z.object({ requirements: SupervisionRequirements,
+  signer: z.object({ name: PlatformId, organizationName: PlatformId.nullable() }).strict() }).strict();
+export type SupervisionIssuance = z.infer<typeof SupervisionIssuance>;
+const SupervisionStep = SupervisionCaseEventSchema.extend({ inboxAt: z.string().datetime().nullable().optional() });
+export const SupervisionCaseDetail = z.object({ record: SupervisionCaseSchema, events: z.array(SupervisionStep),
+  issuance: SupervisionIssuance.optional(), schedule: SupervisionSchedule.optional(), reminders: z.array(ReminderSummary).optional() }).strict();
 export const OpenSupervisionCase = z.object({ operationId: ReportingId, reference: ReportReference, question: SupervisionCaseSchema.shape.question, evidence: BillingEvidence }).strict();
 export const ReplySupervisionCase = z.object({ operationId: ReportingId, expectedRevision: Revision, text: SupervisionCaseEventSchema.shape.text, evidence: BillingEvidence,
   attachments: z.array(ReportAttachment).max(20), corrections: z.array(ReportReference).max(50) }).strict();

@@ -64,7 +64,7 @@ export const FINANCE_SUPERVISION_TOOLS = [
   { task: "MM-T30", code: "multimodal.notification.send", version: "1", risk: "R2", input: NotificationSendInput, sideEffect: "original_notification_delivery", manualPage: "notification-publishing" },
   { task: "MM-T37", code: "multimodal.invoice.request.submit", version: "1", risk: "R2", input: InvoiceSubmitInput, sideEffect: "original_application_submission", manualPage: "invoice-detail" },
   { task: "MM-T38", code: "multimodal.refund.request.submit", version: "1", risk: "R2", input: RefundSubmitInput, sideEffect: "original_application_submission", manualPage: "settlement-refund-applications" },
-  { task: "MM-T39", code: "multimodal.supervision.request.submit", version: "1", risk: "R2", input: SupervisionRequestInput, sideEffect: "original_supervision_case", manualPage: "reporting-supervision-submission" },
+  { task: "MM-T39", code: "multimodal.supervision.request.submit", version: "1", risk: "R2", input: SupervisionRequestInput, sideEffect: "original_supervision_case", manualPage: "reporting-supervision-source" },
   { task: "MM-T40", code: "multimodal.supervision.review.submit", version: "1", risk: "R2", input: SupervisionReviewInput, sideEffect: "original_supervision_case", manualPage: "reporting-supervision-submission" },
   { task: "MM-T41", code: "multimodal.operations.analyze", version: "1", risk: "R0", input: OperationsAnalyzeInput, sideEffect: "none", manualPage: "reporting-operations" },
   { task: "MM-T42", code: "multimodal.operations.case.draft.save", version: "1", risk: "R1", input: OperationsCaseDraftInput, sideEffect: "draft_only", manualPage: "reporting-operations-case" },

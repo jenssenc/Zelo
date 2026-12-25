@@ -35,7 +35,9 @@ export function createSupervisionSubmissionApprovedCall(input: { persistence: Re
 function checkOriginal(original: OriginalSupervisionSubmission) {
   const { command: c, preview: p } = original;
   if (c.enterpriseId !== p.enterpriseId || c.evidence !== p.evidence || (c.kind === "request"
-    ? p.decision !== "request" || p.dueAt !== c.dueAt || p.text !== c.question || p.sourceVersion !== c.sourceVersion || requestFingerprint(p.reference) !== requestFingerprint(c.reference)
+    ? p.decision !== "request" || p.dueAt !== c.dueAt || p.text !== c.question || p.question !== c.question || p.sourceVersion !== c.sourceVersion
+      || requestFingerprint(p.reference) !== requestFingerprint(c.reference) || !!c.issuanceHash !== !!c.requirements
+      || requestFingerprint(p.issuance?.requirements ?? null) !== requestFingerprint(c.requirements ?? null)
     : p.decision !== c.decision || p.text !== c.text || p.caseId !== c.caseId || p.caseRevision !== c.expectedRevision || p.replyEventId !== c.replyEventId))
     throw new MultimodalError("state_conflict", "原监管预览与命令不一致");
 }

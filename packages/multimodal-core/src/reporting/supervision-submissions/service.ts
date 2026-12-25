@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import { ReportingId, type ReportReference, type SupervisionCase } from "../contracts";
+import { ReportingId, SupervisionIssuance, type ReportReference, type SupervisionCase } from "../contracts";
 import { ReportingSupervisionService, type ReportingWorkflow } from "../governance";
 import type { ReportingAccess, ReportingContext, ReportingEnterpriseReader, ReportingSources } from "../ports";
 import { decodeReportingResult, ReportingReceiptSchema } from "../receipts";
 import { readReportingReferenceIn } from "../references";
-import { PreparedSupervisionSubmission, PrepareSupervisionSubmission, SubmitSupervision, SupervisionSubmissionDetail, SupervisionSubmissionResult, SupervisionTerms } from "./contracts";
+import { PreparedSupervisionSubmission, PrepareSupervisionSubmission, SubmitSupervision, SupervisionSubmissionDetail, SupervisionSubmissionResult,
+  SupervisionTerms, supervisionSelectionFromCommand } from "./contracts";
 import type { SupervisionSubmissionExecution, SupervisionSubmissionStore } from "./ports";
 type Context = ReportingContext & { store: SupervisionSubmissionStore };
 const denied = (): never => { throw new MultimodalError("denied", "当前政府监管身份或事项范围未授权"); };
@@ -69,8 +70,14 @@ export class SupervisionSubmissionService {
     const selection = PrepareSupervisionSubmission.parse(input), context = await this.context(principal, store, access, selection.enterpriseId);
     if (selection.kind === "request") {
       if (Date.parse(selection.dueAt) <= this.clock().getTime()) conflict("说明期限须晚于当前提交时间");
-      const fact = await this.reference(context, selection.reference), command = SubmitSupervision.parse({ ...selection, sourceVersion: fact.sourceVersion, sourceHash: requestFingerprint(fact) });
+      const fact = await this.reference(context, selection.reference), sourceHash = requestFingerprint(fact);
+      // 兼容原无材料清单的命令。新签发同时绑定人、单位、用途、材料、期限及预览的原件。
+      if (selection.requirements && !access.supervisionSigner) return conflict("当前宿主未提供监管签发人，请核对原账号");
+      const issuance = selection.requirements ? SupervisionIssuance.parse({ requirements: selection.requirements, signer: access.supervisionSigner }) : undefined;
+      const command = SubmitSupervision.parse({ ...selection, sourceVersion: fact.sourceVersion, sourceHash,
+        ...(issuance && { issuanceHash: requestFingerprint({ tenantId: access.tenantId, userId: access.userId, selection, sourceHash, signer: issuance.signer }) }) });
       return PreparedSupervisionSubmission.parse({ command, preview: { enterpriseId: context.enterprise.id, responsibleEnterprise: context.enterprise.legalName,
+        ...(issuance && { issuance }),
         reference: selection.reference, sourceVersion: fact.sourceVersion, dueAt: selection.dueAt, caseId: null, caseRevision: null, question: selection.question,
         replyEventId: null, replyText: null, replyEvidence: null, replyAttachmentCount: 0, correctionCount: 0, decision: "request", text: selection.question, evidence: selection.evidence, businessExecution: false } });
     }
@@ -78,6 +85,7 @@ export class SupervisionSubmissionService {
     if (record.revision !== selection.expectedRevision) throw new MultimodalError("revision_conflict", "企业回复已变化，请重新确认");
     return PreparedSupervisionSubmission.parse({ command: { ...selection, replyEventId: reply.id, replyHash: requestFingerprint(original) }, preview: {
       enterpriseId: context.enterprise.id, responsibleEnterprise: context.enterprise.legalName, reference: record.reference, sourceVersion: record.sourceVersion,
+      ...(terms?.issuance && { issuance: terms.issuance }),
       dueAt: terms?.dueAt ?? null, caseId: record.id, caseRevision: record.revision, question: record.question, replyEventId: reply.id, replyText: reply.text,
       replyEvidence: reply.evidence, replyAttachmentCount: reply.attachments.length, correctionCount: reply.corrections.length,
       decision: selection.decision, text: selection.text, evidence: selection.evidence, businessExecution: false } });
@@ -106,15 +114,14 @@ export class SupervisionSubmissionService {
   async submitIn(principal: CorePrincipal, store: SupervisionSubmissionStore, access: ReportingAccess, input: unknown) {
     const command = SubmitSupervision.parse(input), context = await this.context(principal, store, access, command.enterpriseId), existing = await this.observeIn(principal, store, access, command);
     if (existing.status === "recorded") return existing.receipt;
-    const selection = command.kind === "request" ? (({ sourceVersion: _version, sourceHash: _hash, ...rest }) => rest)(command)
-      : (({ replyEventId: _id, replyHash: _hash, ...rest }) => rest)(command);
-    const current = await this.prepareIn(principal, store, access, selection);
-    if (requestFingerprint(current.command) !== requestFingerprint(command)) throw new MultimodalError("revision_conflict", "原对象或企业回复已变化，请重新预览");
+    const current = await this.prepareIn(principal, store, access, supervisionSelectionFromCommand(command));
+    if (requestFingerprint(current.command) !== requestFingerprint(command)) throw new MultimodalError("revision_conflict", "签发材料、原对象或企业回复已变化，请重新预览");
     const service = new ReportingSupervisionService(this.workflow(context, principal, command));
     const receipt = command.kind === "request" ? await service.open(principal, command.enterpriseId, { operationId: command.operationId, reference: command.reference, question: command.question, evidence: command.evidence })
       : await service.review(principal, command.enterpriseId, command.caseId, { operationId: command.operationId, expectedRevision: command.expectedRevision, decision: command.decision, text: command.text, evidence: command.evidence });
     if (receipt.reporting.kind !== "supervision_case") return conflict("原监管服务未返回事项收据");
     if (command.kind === "request") await store.supervisionTerms.append(SupervisionTerms.parse({ tenantId: access.tenantId, enterpriseId: command.enterpriseId,
+      ...(current.preview.issuance && { issuance: current.preview.issuance }),
       caseId: receipt.reporting.value.id, operationId: command.operationId, dueAt: command.dueAt, sourceHash: command.sourceHash, requestedBy: access.userId, requestedAt: receipt.reporting.value.createdAt }));
     return this.result(context, command.operationId, receipt.reporting.value);
   }

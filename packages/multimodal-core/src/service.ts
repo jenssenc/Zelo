@@ -407,6 +407,7 @@ export interface MultimodalAccess extends EnterpriseAccess, PlatformOperationsRe
   settlementPermissions: readonly SettlementPermission[];
   invoicePermissions: readonly InvoicePermission[];
   reportingPermissions: readonly ReportingPermission[];
+  supervisionSigner?: import("./reporting/contracts").SupervisionIssuance["signer"];
   billingPermissions: readonly BillingPermission[];
   transportPermissions: readonly TransportPermission[];
   resourceSafetyPermissions: readonly ResourceSafetyPermission[];

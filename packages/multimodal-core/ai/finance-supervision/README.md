@@ -35,7 +35,7 @@ T22 的 `support_reply` 消费 MM20 的 [createFinanceSupportReplyDrafts](../../
 | --- | --- | --- |
 | T37 | [InvoiceDraftSubmissionService](../../src/invoices/submissions.ts) 提交已有开票草稿到待审；只复验原费用／额度／依据，不批准、不占票额 | `prepareIn/submitIn/observeIn` 接原 InvoiceStore／Access；复用原 invoice request 及 `invoice.kind=request` 收据，无新增表 |
 | T38 | [RefundApplicationService](../../src/settlements/refund-applications/service.ts) 保存待审核申请；原 Refund 仍是草稿，不占退款执行额。后续办理只关联原状态，unknown 保留 | 原 SettlementStore 增 `refundApplications`，[PostgresRefundApplicationRepository](../../src/settlements/refund-applications/postgres.ts) 复用中心 operations 分派；`settlement.kind=refund_application` |
-| T39／40 | [SupervisionSubmissionService](../../src/reporting/supervision-submissions/service.ts) 调用原 ReportingSupervisionService 创建说明／登记复核，保存期限和精确回复版本 | 原 ReportingStore 增 `supervisionTerms`；同一事务保存原 case／event／receipt 与不可变期限，不建另一事项账 |
+| T39／40 | [SupervisionSubmissionService](../../src/reporting/supervision-submissions/service.ts) 在同一事务保存说明要求、签发材料、期限及原收据，复核绑定精确回复版本 | [人工入口](navigation.ts)按企业、原对象类型、编号和版本回到签发页，核对原审批中的用途与最少材料。复核仍从原事项进入。 |
 | T41 | [MultimodalOperationsReadService](../../src/reporting/operations/service.ts) 以闭合数据集、稳定分页和字段许可查询原业务 | 必须同时具有独立 `operationsRead`、`platform-operations:read` 和 `dataScope=all`；[财务生产者](../../src/reporting/operations/finance.ts) 读取七类原账票／付款记录 |
 | T42／43 | [OperationsCaseService](../../src/reporting/operations-cases/service.ts) 保存未分派材料，确认后移交原 MM20 事项 | Store 增 `operationsCases`；草稿是 `reporting.kind=operations_case_draft`，提交仍使用原 `communications` 收据，不复制工单状态机 |
 

@@ -25,6 +25,7 @@ export interface ReportingRepository {
   replyAssignments(enterpriseId: string, caseIds: readonly string[]): Promise<ReplyWorkIndex[]>;
   reminders(enterpriseId: string, caseId: string): Promise<SupervisionReminder[]>;
   caseEvents(enterpriseId: string, caseId: string): Promise<SupervisionCaseEvent[]>;
+  caseInboxTimes(record: SupervisionCase, steps: readonly SupervisionCaseEvent[]): Promise<ReadonlyMap<number, string>>;
   saveCase(value: SupervisionCase, event: SupervisionCaseEvent, expectedRevision: number): Promise<void>;
   performancePolicies(enterpriseId: string): Promise<PerformancePolicy[]>;
   appendPerformancePolicy(value: PerformancePolicy): Promise<void>;
@@ -33,7 +34,7 @@ export interface ReportingRepository {
   appendPerformanceReview(value: PerformanceReview): Promise<void>;
 }
 export type ReportingAccess = EnterpriseAccess & import("./operations/access").PlatformOperationsReadAccess & Partial<Pick<MultimodalAccess,
-  "reportingPermissions" | "settlementPermissions" | "invoicePermissions" | "orderPermissions" | "waybillPermissions" | "planPermissions" | "handoverPermissions" | "revalidate">>;
+  "reportingPermissions" | "supervisionSigner" | "settlementPermissions" | "invoicePermissions" | "orderPermissions" | "waybillPermissions" | "planPermissions" | "handoverPermissions" | "revalidate">>;
 export type ReportingStoredReceipt = StoredReceipt & { reporting?: ReportingResult };
 export interface ReportingStore extends EnterpriseRepository {
   settlements: SettlementRepository; invoices: InvoiceRepository; reporting: ReportingRepository;

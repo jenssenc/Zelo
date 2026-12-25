@@ -4,7 +4,7 @@ export { at } from "../billing/shared";
 import dayjs, { type Dayjs } from "dayjs";
 import { Button, Form, Input, Select } from "@rental-os/platform-admin/core";
 import { DatePicker, ListFilterItem } from "@rental-os/platform-admin/ui";
-import { ReportingId, type SupervisionFilters, type SupervisionSchedule } from "../../src/reporting/contracts";
+import { ReportingId, type SupervisionFilters, type SupervisionIssuance, type SupervisionSchedule } from "../../src/reporting/contracts";
 import { options, useDirectoryNavigation, useFinanceObserver } from "../directory-shared";
 import { AppliedListSearch } from "../transport-resources/shared";
 import { shortAt } from "../list-ui";
@@ -29,6 +29,16 @@ export interface ReportingAdminContext {
 export const reportPath = (enterpriseId: string, suffix: string) => `/enterprises/${encodeURIComponent(enterpriseId)}/reporting/${suffix}`;
 export const periodCategoryLabels = { external_revenue: "Core之外收入", external_cost: "Core之外业务成本", period_expense: "期间费用", tax_paid: "实际已缴税费", other_gain: "其他收益", other_loss: "其他损失" };
 export const supervisionStateLabels = { awaiting_reply: "待企业说明", awaiting_review: "待监管复核", closed: "已办结" };
+export function issuanceFacts(issuance?: SupervisionIssuance) {
+  if (!issuance) return [];
+  const { signer, requirements } = issuance;
+  return [
+    { key: "organization", label: "签发人所属单位", value: signer.organizationName ?? "签发时未登记单位" },
+    { key: "signer", label: "签发人", value: signer.name },
+    { key: "purpose", label: "核查用途", value: requirements.purpose, wide: true },
+    { key: "materials", label: "所需最少材料", value: requirements.materials, wide: true }
+  ];
+}
 export const performanceWeightLabels = { onTime: "准时率", completion: "任务完成", safety: "已核安全事件", damage: "已核货损", rating: "客户评价" };
 
 export function reportTime(value: string, timeZone: string) {

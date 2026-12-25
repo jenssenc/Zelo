@@ -1,5 +1,8 @@
 /** 报表仓储只持久期间补充、不可变报告与监管意见；业务明细仍读原费用、票据和运输仓储。 */
 import { createHash } from "node:crypto";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { communicationEventId } from "../communications/events";
+import { supervisionEvent } from "./supervision-events";
 import { empty, join, type Sql } from "@prisma/client/runtime/library";
 import { multimodalSql as sql } from "../postgres-sql";
 import type { z } from "zod";
@@ -90,6 +93,39 @@ export class PostgresReportingRepository implements ReportingRepository {
     });
   }
   async supervisionCase(enterpriseId: string, id: string) { return (await this.list("supervision", SupervisionCaseSchema, enterpriseId, sql`id=${id}`))[0]; }
+  /** 每次往返只取首次进入对方站内收件箱的时间。个人清空保留已送达的事实，不提供名单或已读状态。 */
+  async caseInboxTimes(record: SupervisionCase, steps: readonly SupervisionCaseEvent[]) {
+    const rows = await this.tx.$queryRaw<Array<{ operationId: string; actor: string; body: unknown }>>(sql`
+      SELECT "operation_id" AS "operationId", "actor_id" AS "actor", "reporting_result" -> 'value' AS "body"
+      FROM "multimodal_operations"
+      WHERE "tenant_id"=${this.tenantId} AND "enterprise_id"=${record.enterpriseId}
+        AND "reporting_result" ->> 'kind'='supervision_case' AND "reporting_result" #>> '{value,id}'=${record.id}`);
+    const revisionByEvent = new Map<string, number>();
+    const revisions = new Set<number>();
+    for (const row of rows) {
+      const saved = SupervisionCaseSchema.parse(row.body), step = steps[saved.revision - 1];
+      const event = supervisionEvent(row.operationId, saved);
+      if (!step || saved.tenantId !== this.tenantId || saved.enterpriseId !== record.enterpriseId || saved.id !== record.id
+        || saved.updatedBy !== row.actor || step.updatedBy !== row.actor || step.caseRevision !== saved.revision
+        || saved.sourceVersion !== record.sourceVersion || requestFingerprint(saved.reference) !== requestFingerprint(record.reference)
+        || event.type !== "supervision_" + step.kind || revisions.has(saved.revision))
+        throw new MultimodalError("state_conflict", "监管往返收据与原要求、办理人或版本不符");
+      revisions.add(saved.revision);
+      revisionByEvent.set(communicationEventId(event), saved.revision);
+    }
+    const times = new Map<number, string>();
+    if (!revisionByEvent.size) return times;
+    const deliveries = await this.tx.$queryRaw<Array<{ eventId: string; firstAt: Date }>>(sql`
+      SELECT "event_id" AS "eventId", MIN("received_at") AS "firstAt" FROM "multimodal_message_recipients"
+      WHERE "tenant_id"=${this.tenantId} AND "audience"='operator' AND "event_id" IN (${join([...revisionByEvent.keys()])})
+      GROUP BY "event_id"`);
+    for (const row of deliveries) {
+      const revision = revisionByEvent.get(row.eventId);
+      if (!revision) throw new MultimodalError("state_conflict", "站内收件记录缺少对应的监管往返");
+      times.set(revision, row.firstAt.toISOString());
+    }
+    return times;
+  }
   async reminders(enterpriseId: string, caseId: string) {
     const rows = await this.tx.$queryRaw<Array<{ actor: string; body: unknown }>>(sql`
       SELECT "actor_id" AS "actor", "reporting_result" -> 'value' AS "body"

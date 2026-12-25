@@ -51,7 +51,11 @@ function location(code: FinanceToolCode, principal: CorePrincipal, input: unknow
     }
     case "multimodal.enterprise.onboarding.check": return admin("detail", { enterpriseId: OnboardingCheckInput.parse(input).enterpriseId });
     case "multimodal.supervision.analyze": return admin("reporting-workspace", { enterpriseId: SupervisionInput.parse(input).enterpriseId });
-    case "multimodal.supervision.request.submit": { const value = SupervisionRequestInput.parse(input); return admin("reporting-supervision-submission", { enterpriseId: value.enterpriseId, mode: "request", recordId: value.reference.id }); }
+    case "multimodal.supervision.request.submit": {
+      const { enterpriseId, reference } = SupervisionRequestInput.parse(input);
+      if (reference.enterpriseId !== enterpriseId) throw new MultimodalError("denied", "原监管依据与责任企业不一致");
+      return admin("reporting-supervision-source", { enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version });
+    }
     case "multimodal.supervision.review.submit": { const value = SupervisionReviewInput.parse(input); return admin("reporting-supervision-submission", { enterpriseId: value.enterpriseId, mode: "review", recordId: value.caseId }); }
     case "multimodal.operations.analyze": {
       const value = OperationsAnalyzeInput.parse(input); return admin("reporting-operations", { ...(value.kind === "statistics" ? { mode: "statistics", metric: value.metric } : { dataset: value.dataset }),

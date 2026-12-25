@@ -8,6 +8,7 @@ import { ConfirmPerformanceReview, OpenSupervisionCase, PerformancePolicyPage, P
   SupervisionCaseQuery, SupervisionDetailQuery, type SupervisionFilters, type SupervisionListItem, type SupervisionSchedule,
   type ReportingPermission, type ReportingReferenceDetail, type ReportingResult, type ReportReference, type SupervisionCase } from "./contracts";
 import type { ReportingContext, ReportingSources, ReportingStore } from "./ports";
+import type { SupervisionTerms } from "./supervision-submissions/contracts";
 import type { ReportingReceiptSchema } from "./receipts";
 import { reportingConflict } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult } from "./receipts";
@@ -34,7 +35,7 @@ export function supervisionSelection(store: ReportingStore, query: SupervisionFi
   const key = (enterpriseId: string, caseId: string) => enterpriseId + ":" + caseId;
 
   async function batch(records: SupervisionCase[]) {
-    const deadlines = new Map<string, string>();
+    const byCase = new Map<string, SupervisionTerms>();
     if (includeSchedule) {
       const repo = store.supervisionTerms;
       if (!repo) throw new MultimodalError("state_conflict", "监管事项的原期限读取尚未接入");
@@ -44,16 +45,17 @@ export function supervisionSelection(store: ReportingStore, query: SupervisionFi
         if (!term) continue;
         const id = key(term.enterpriseId, term.caseId), original = originals.get(id);
         if (!original || original.tenantId !== term.tenantId || original.createdBy !== term.requestedBy
-          || original.createdAt !== term.requestedAt || deadlines.has(id) || Date.parse(term.dueAt) <= Date.parse(term.requestedAt))
+          || original.createdAt !== term.requestedAt || byCase.has(id) || Date.parse(term.dueAt) <= Date.parse(term.requestedAt))
           reportingConflict("监管回复期限与原签发记录不一致");
-        deadlines.set(id, term.dueAt);
+        byCase.set(id, term);
       }
     }
     return records.map(record => {
-      const dueAt = deadlines.get(key(record.enterpriseId, record.id)) ?? null;
+      const terms = byCase.get(key(record.enterpriseId, record.id));
+      const dueAt = terms?.dueAt ?? null;
       const overdue = record.state === "awaiting_reply" && dueAt !== null && Date.parse(dueAt) < now.getTime();
       const schedule = includeSchedule ? { dueAt, overdue } : undefined;
-      return { id: record.id, record, schedule };
+      return { id: record.id, record, schedule, issuance: terms?.issuance };
     });
   }
 
@@ -123,9 +125,14 @@ export class ReportingSupervisionService {
       if (query.include) {
         const [row] = await supervisionSelection(context.store, { timing: "all" }, this.clock()).batch([record]);
         detail.schedule = row.schedule;
-        if (query.include === "followup") {
+        if (query.include === "followup" || query.include === "timeline") {
           const reminders = await this.reminders(context, record, row.schedule?.dueAt);
           detail.reminders = reminders.map(({ caseRevision, revision, updatedAt }) => ({ caseRevision, revision, updatedAt }));
+        }
+        if (query.include === "timeline" && !context.access.operationsRead) {
+          if (row.issuance) detail.issuance = row.issuance;
+          const inbox = await context.store.reporting.caseInboxTimes(record, events);
+          for (const step of detail.events) step.inboxAt = inbox.get(step.caseRevision) ?? null;
         }
       }
       return detail;

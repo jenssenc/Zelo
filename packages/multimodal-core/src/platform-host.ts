@@ -291,6 +291,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       };
       const user = await authorize();
       return { ...projectUser(user, client ? "client" : "operator"),
+        ...(!client && request.permission === "reporting:supervision-note" && permitted(user, "supervision:read") && user.dataScope === "all"
+          ? { supervisionSigner: { name: user.displayName, organizationName: user.organizationId ? user.organizationName ?? null : null } } : {}),
         customerAvailable: async id => customerAvailable(user.tenantId, id, await input.users.findUserById(id, tx),
           target => clientPermissions.some(permission => permitted(target, permission)), async target => {
             await access.requireMember(tx, target, MULTIMODAL_CORE_ID);
