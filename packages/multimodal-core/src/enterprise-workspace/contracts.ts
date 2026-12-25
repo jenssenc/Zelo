@@ -1,6 +1,7 @@
 /** 登录企业范围只返回本人的在岗关系和必要的导航信息，不携带企业档案或其他人员资料。 */
 import { z } from "zod";
 import { EnterpriseSchema, Id, PlatformId, Revision } from "../enterprise-contracts";
+import { SupervisionCaseSchema, SupervisionFilters, SupervisionSchedule } from "../reporting/contracts";
 
 /** 运营资料明细不返回开户原始证据、审批备注、人员标识或账号信息。 */
 export const OperationsEnterpriseProfile = EnterpriseSchema.pick({
@@ -19,16 +20,15 @@ export const WorkplaceScope = z.object({
 }).strict();
 export type WorkplaceScope = z.infer<typeof WorkplaceScope>;
 
-const CaseState = z.enum(["awaiting_reply","awaiting_review","closed"]);
-export const SupervisionInboxQuery = z.object({
-  offset:z.number().int().min(0).max(1000000), limit:z.number().int().min(1).max(100),
-  state:CaseState.optional()
-}).strict();
+export const SupervisionInboxQuery = SupervisionFilters.extend({
+  offset:z.number().int().min(0).max(1000000), limit:z.number().int().min(1).max(100)
+});
 export const SupervisionInbox = z.object({
   tenantId:PlatformId,userId:PlatformId,total:z.number().int().nonnegative(),
   counts:z.object({awaiting_reply:z.number().int().nonnegative(),awaiting_review:z.number().int().nonnegative(),
     closed:z.number().int().nonnegative()}).strict(),
   rows:z.array(z.object({enterpriseId:Id,legalName:EnterpriseSchema.shape.legalName,id:Id,revision:Revision,
-    state:CaseState,question:z.string().min(1).max(5000),updatedAt:z.string().datetime()}).strict()).max(100)
+    state:SupervisionCaseSchema.shape.state,question:SupervisionCaseSchema.shape.question,updatedAt:z.string().datetime(),
+    schedule:SupervisionSchedule.optional()}).strict()).max(100)
 }).strict();
 export type SupervisionInbox=z.infer<typeof SupervisionInbox>;

@@ -1,7 +1,7 @@
 /** 报表HTTP贡献明确区分只读查询、企业期间确认与监管意见；所有字段投影在原执行事务内复权。 */
 import { z } from "zod";
 import { ConfirmPeriodData, PeriodDataSchema, PeriodPage, ReportExportSchema, ReportOutputSchema, ReportPage, ReportQuery, ReportReference, ReportSnapshotSchema,
-  ReportingId, ReportingQuery, ReportingReferenceDetail, SavePeriodData, SaveReport, SaveSupervisionNote, ConfirmPerformanceReview, OpenSupervisionCase,
+  ReportingId, ReportingQuery, ReportingReferenceDetail, SavePeriodData, SaveReport, SaveSupervisionNote, ConfirmPerformanceReview, OpenSupervisionCase, SupervisionCaseQuery, SupervisionDetailQuery,
   PerformancePolicyPage, PerformancePolicySchema, PerformanceReviewPage, PerformanceReviewSchema, ReplySupervisionCase, ReviewSupervisionCase, SavePerformancePolicy, SupervisionCaseDetail, SupervisionCasePage, type ReportingPermission } from "./contracts";
 import { ReportingReceiptSchema } from "./receipts";
 const scope = z.object({ enterpriseId: ReportingId }).strict(), record = scope.extend({ recordId: ReportingId });
@@ -13,8 +13,8 @@ export type ReportingHttpRouteId = "previewReport" | "supervisionReport" | "peri
   | "supervisionCases" | "supervisionCase" | "openSupervisionCase" | "replySupervisionCase" | "reviewSupervisionCase"
   | "performancePolicies" | "performancePolicy" | "savePerformancePolicy" | "performanceReviews" | "performanceReview" | "confirmPerformanceReview";
 export const MULTIMODAL_REPORTING_HTTP: Readonly<Record<ReportingHttpRouteId, Route>> = {
-  supervisionCases: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/supervision-cases", permission: "reporting:read", summary: "查询当前企业监管说明事项", params: scope, query: ReportingQuery, response: SupervisionCasePage },
-  supervisionCase: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/supervision-cases/:recordId", permission: "reporting:read", summary: "读取原监管要求与双方往返依据", params: record, response: SupervisionCaseDetail },
+  supervisionCases: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/supervision-cases", permission: "reporting:read", summary: "按原对象、状态与回复期限查询监管说明事项", params: scope, query: SupervisionCaseQuery, response: SupervisionCasePage },
+  supervisionCase: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/supervision-cases/:recordId", permission: "reporting:read", summary: "读取监管要求、回复期限与双方往返依据", params: record, query: SupervisionDetailQuery, response: SupervisionCaseDetail },
   openSupervisionCase: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-cases", permission: "reporting:supervision-note", summary: "政府沿获权业务明细要求企业说明", params: scope, body: OpenSupervisionCase, response: ReportingReceiptSchema },
   replySupervisionCase: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-cases/:recordId/replies", permission: "reporting:supervision-reply", summary: "企业回复说明并关联获权附件与原更正结果", params: record, body: ReplySupervisionCase, response: ReportingReceiptSchema },
   reviewSupervisionCase: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-cases/:recordId/reviews", permission: "reporting:supervision-note", summary: "政府复核要求补充或登记办结意见", params: record, body: ReviewSupervisionCase, response: ReportingReceiptSchema },

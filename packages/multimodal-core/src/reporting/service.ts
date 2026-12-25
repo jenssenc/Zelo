@@ -11,7 +11,7 @@ import type { Charge, ChargeAdjustment } from "../settlements/contracts";
 import { financialPagesIn } from "./financial-pages";
 import { activePeriods, businessKey, coverageMissing, knownBy, operationalMetrics, percent, periodProfit, reportReference, reportRow, reportingConflict, resourceReports, signedCents, validateQuery, validateWindow } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult, reportSnapshotReferences, ReportingReceiptSchema } from "./receipts";
-import { ReportingPerformanceService, ReportingSupervisionService, type ReportingWorkflow } from "./governance";
+import { ReportingPerformanceService, ReportingSupervisionService, supervisionSelection, type ReportingWorkflow } from "./governance";
 import { orderComposition, reportAggregates, tripReports } from "./aggregates";
 import { assertOperationsEnterprises } from "./operations/access";
 import { SupervisionInbox, SupervisionInboxQuery } from "../enterprise-workspace/contracts";
@@ -26,8 +26,9 @@ export class MultimodalReportingService {
     private readonly sources: Partial<ReportingSources> = {}, private readonly clock: () => Date = () => new Date()) {
     const workflow: ReportingWorkflow = { read: (principal, enterpriseId, work) => this.read(principal, enterpriseId, work),
       change: (principal, enterpriseId, permission, action, input, work) => this.change(principal, enterpriseId, permission, action, input, work),
-      stamp: (context, previous) => this.stamp(context, previous), reference: (context, reference) => this.referenceIn(context, reference), sources };
-    this.supervisionCases = new ReportingSupervisionService(workflow); this.performance = new ReportingPerformanceService(workflow);
+      stamp: (context, previous) => this.stamp(context, previous),
+      reference: (context, reference, purpose) => readReportingReferenceIn(context, sources, reference, purpose), sources };
+    this.supervisionCases = new ReportingSupervisionService(workflow, clock); this.performance = new ReportingPerformanceService(workflow);
   }
   private async context(store: ReportingStore, access: ReportingAccess, enterpriseId: string, permission: ReportingPermission = "reporting:read"): Promise<Context> {
     if (permission === "reporting:supervision-note") {
@@ -241,11 +242,12 @@ export class MultimodalReportingService {
       if (allowed.size !== ids.length) reportingConflict("监管企业范围重复");
       const counts = { awaiting_reply: 0, awaiting_review: 0, closed: 0 }, rows: SupervisionInbox["rows"] = [];
       const seen = new Set<string>(), contexts = new Map<string, Context>();
+      const selection = supervisionSelection(store, query, this.clock());
       let total = 0;
       for (let offset = 0; ids.length; offset += 100) {
         const batch = await store.reporting.supervisionBatch(ids, offset);
         if (batch.length > 100) reportingConflict("监管事项分批返回异常");
-        for (const value of batch) {
+        for (const { record: value, schedule } of await selection.batch(batch)) {
           const { enterpriseId, id, revision, state, question, updatedAt } = value;
           const key = JSON.stringify([enterpriseId, id]);
           if (!allowed.has(enterpriseId) || seen.has(key)) reportingConflict("监管事项重复或超出原范围");
@@ -258,7 +260,8 @@ export class MultimodalReportingService {
             await this.authorize(context, "reporting:read");
             contexts.set(enterpriseId, context);
           }
-          try { await this.referenceIn(context, value.reference); }
+          if (!selection.matches(value, schedule, context.enterprise.legalName)) continue;
+          try { await readReportingReferenceIn(context, this.sources, value.reference, "supervision_case"); }
           catch (error) {
             if (error instanceof MultimodalError && (error.code === "denied" || error.code === "not_found")) continue;
             throw error;
@@ -266,10 +269,11 @@ export class MultimodalReportingService {
           counts[state]++;
           if (query.state && query.state !== state) continue;
           if (total++ >= query.offset && rows.length < query.limit)
-            rows.push({ enterpriseId, legalName: context.enterprise.legalName, id, revision, state, question, updatedAt });
+            rows.push({ enterpriseId, legalName: context.enterprise.legalName, id, revision, state, question, updatedAt, ...(schedule && { schedule }) });
         }
         if (batch.length < 100) break;
       }
+      await access.revalidate?.();
       const current = await scope(store, government);
       if (current.length !== ids.length || new Set(current).size !== allowed.size || current.some(id => !allowed.has(id)))
         reportingConflict("监管范围已经变化，请重新读取");
@@ -439,7 +443,8 @@ export class MultimodalReportingService {
       if (result.kind === "period") requirePeriodAccess(context);
       if (result.kind === "performance_policy" || result.kind === "performance_review") requireInternalPerformance(context.access);
       if (result.kind === "report") await this.assertReportReferences(context, result.value);
-      if (result.kind === "supervision_case" || result.kind === "supervision_note") await this.referenceIn(context, result.value.reference);
+      if (result.kind === "supervision_case") await readReportingReferenceIn(context, this.sources, result.value.reference, "supervision_case");
+      if (result.kind === "supervision_note") await this.referenceIn(context, result.value.reference);
       if (result.kind === "performance_review") for (const reference of result.value.snapshot.references) await this.referenceIn(context, reference);
       await this.authorize(await this.context(store, this.readAccess(access), receipt.enterprise.id), "reporting:read");
     }

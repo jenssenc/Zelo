@@ -2,10 +2,12 @@
 import type { ReactNode } from "react";
 export { at } from "../billing/shared";
 import dayjs, { type Dayjs } from "dayjs";
-import { Form, Input } from "@rental-os/platform-admin/core";
-import { DatePicker } from "@rental-os/platform-admin/ui";
-import { ReportingId } from "../../src/reporting/contracts";
-import { useDirectoryNavigation, useFinanceObserver } from "../directory-shared";
+import { Button, Form, Input, Select } from "@rental-os/platform-admin/core";
+import { DatePicker, ListFilterItem } from "@rental-os/platform-admin/ui";
+import { ReportingId, type SupervisionFilters, type SupervisionSchedule } from "../../src/reporting/contracts";
+import { options, useDirectoryNavigation, useFinanceObserver } from "../directory-shared";
+import { AppliedListSearch } from "../transport-resources/shared";
+import { shortAt } from "../list-ui";
 export { destination, options, permit } from "../directory-shared";
 
 // 跨企业读取、监管办理与企业经营分别核对。服务端继续逐对象复核范围、在岗关系与原版本。
@@ -37,6 +39,41 @@ export const sourceNames: Record<import("../../src/reporting/contracts").ReportR
   order: "合同", waybill: "运单", trip: "趟次", freight: "货源", capacity: "运力", transfer: "中转", performance: "绩效",
   charge: "费用", revenue: "收入", allocation: "核销", cost: "成本", invoice: "票据", period: "期间损益"
 };
+
+export function replyDeadline(schedule?: SupervisionSchedule) {
+  if (!schedule) return "待核实";
+  if (!schedule.dueAt) return "原事项未指定";
+  return shortAt(schedule.dueAt) + (schedule.overdue ? " · 已逾期" : "");
+}
+
+// 共用筛选项直接交给公共列表工具栏排版。回复期限按上海业务日选择，结束日含当天。
+const businessDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
+const start = (date: Dayjs) => new Date(date.format("YYYY-MM-DD") + "T00:00:00+08:00").toISOString();
+export function supervisionFilters(current: SupervisionFilters, apply: (value: SupervisionFilters) => void,
+  counts?: Record<keyof typeof supervisionStateLabels, number>) {
+  const { search, sourceKind, state, dueFrom, dueUntil, timing = "all" } = current;
+  const states = options(supervisionStateLabels).map(item => ({ ...item, label: counts
+    ? item.label + " · " + counts[item.value as keyof typeof counts] : item.label }));
+  return <>
+    <ListFilterItem kind="search" label="查询监管事项" active={!!search}>
+      <AppliedListSearch label="查询监管事项" placeholder={counts ? "企业、事项或原业务编号" : "事项号、问题或原业务编号"}
+        value={search ?? ""} maxLength={191} onApply={search => apply({ ...current, search })} />
+    </ListFilterItem>
+    <Select aria-label="监管办理状态" allowClear placeholder="全部状态" value={state} options={states} onChange={state => apply({ ...current, state })} />
+    <ListFilterItem label="回复进度" width="select" active={timing !== "all"}>
+      <Select aria-label="回复进度" value={timing} options={options({ all: "全部期限", overdue: "已逾期待回复", pending: "期限内待回复", unspecified: "未指定期限" })}
+        onChange={timing => apply({ ...current, timing: timing ?? "all" })} />
+    </ListFilterItem>
+    <Select aria-label="原业务类型" allowClear placeholder="全部业务类型" value={sourceKind} options={options(sourceNames)} onChange={sourceKind => apply({ ...current, sourceKind })} />
+    <ListFilterItem label="回复期限" width="dateRange" active={!!dueFrom}>
+      <DatePicker.RangePicker placeholder={["回复期限起日", "回复期限止日"]}
+        value={dueFrom && dueUntil ? [dayjs(businessDay.format(new Date(dueFrom))), dayjs(businessDay.format(new Date(dueUntil))).subtract(1, "day")] : null}
+        onChange={dates => apply({ ...current, dueFrom: dates?.[0] ? start(dates[0]) : undefined,
+          dueUntil: dates?.[1] ? start(dates[1].add(1, "day")) : undefined })} />
+    </ListFilterItem>
+    {(search || sourceKind || state || timing !== "all" || dueFrom) && <Button type="text" data-list-filter-reset onClick={() => apply({ timing: "all" })}>重置</Button>}
+  </>;
+}
 
 // 选择器按本机日历显示，提交仍保留原始时间点，业务期间按报表时区计算。
 export function ReportQueryFields({ allowCustomer = true }: { allowCustomer?: boolean }) {

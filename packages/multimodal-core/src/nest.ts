@@ -1086,9 +1086,9 @@ export class MultimodalController {
   supervisionCases(params: unknown, query: unknown): ReturnType<typeof invokeFinanceHttp>;
   @Get(HTTP.supervisionCases.path) @Header("Cache-Control", "no-store")
   supervisionCases(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "supervisionCases", who, params, undefined, query)); }
-  supervisionCase(params: unknown): ReturnType<typeof invokeFinanceHttp>;
+  supervisionCase(params: unknown, query?: unknown): ReturnType<typeof invokeFinanceHttp>;
   @Get(HTTP.supervisionCase.path) @Header("Cache-Control", "no-store")
-  supervisionCase(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "supervisionCase", who, params, undefined, undefined)); }
+  supervisionCase(@Param() params: unknown, @Query() query: unknown = {}) { return this.invoke(who => invokeFinanceHttp(this.service, "supervisionCase", who, params, undefined, query)); }
   openSupervisionCase(params: unknown, body: unknown): ReturnType<typeof invokeFinanceHttp>;
   @Post(HTTP.openSupervisionCase.path) @HttpCode(200)
   openSupervisionCase(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "openSupervisionCase", who, params, body, undefined)); }

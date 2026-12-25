@@ -1,5 +1,6 @@
 /** 仅写原监管事项的期限扩展；与case/event和原operations在同一租户锁事务提交。 */
 import type { MultimodalSqlTransaction } from "../../postgres";
+import { join } from "@prisma/client/runtime/library";
 import { multimodalInstantSql as sql } from "../../postgres-sql";
 import { MultimodalError } from "../../contracts";
 import { SupervisionTerms } from "./contracts";
@@ -7,9 +8,22 @@ import type { SupervisionTermsRepository } from "./ports";
 export class PostgresSupervisionTermsRepository implements SupervisionTermsRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {}
   async get(enterpriseId: string, caseId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM "multimodal_supervision_request_terms" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND case_id=${caseId}`);
-    if (!rows[0]) return; const value = SupervisionTerms.parse(typeof rows[0].body === "string" ? JSON.parse(rows[0].body) : rows[0].body);
-    if (value.tenantId !== this.tenantId || value.enterpriseId !== enterpriseId || value.caseId !== caseId) throw new MultimodalError("state_conflict", "监管期限索引与原事项不符"); return value;
+    return (await this.forCases([{ enterpriseId, id: caseId }]))[0];
+  }
+  async forCases(cases: readonly { enterpriseId: string; id: string }[]) {
+    if (!cases.length) return [];
+    const keys = cases.map(row => sql`(${row.enterpriseId}, ${row.id})`);
+    const rows = await this.tx.$queryRaw<Array<{ enterpriseId: string; caseId: string; operationId: string; dueAt: Date; body: unknown }>>(sql`
+      SELECT "enterprise_id" AS "enterpriseId", "case_id" AS "caseId", "operation_id" AS "operationId", "due_at" AS "dueAt", "body"
+      FROM "multimodal_supervision_request_terms"
+      WHERE "tenant_id" = ${this.tenantId} AND ("enterprise_id", "case_id") IN (${join(keys)})`);
+    return rows.map(row => {
+      const value = SupervisionTerms.parse(typeof row.body === "string" ? JSON.parse(row.body) : row.body);
+      if (value.tenantId !== this.tenantId || value.enterpriseId !== row.enterpriseId || value.caseId !== row.caseId
+        || value.operationId !== row.operationId || Date.parse(value.dueAt) !== row.dueAt.getTime())
+        throw new MultimodalError("state_conflict", "监管期限索引与原事项不符");
+      return value;
+    });
   }
   async append(raw: SupervisionTerms) {
     const value = SupervisionTerms.parse(raw);

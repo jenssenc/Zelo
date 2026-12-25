@@ -19,7 +19,8 @@ export class SupervisionSubmissionService {
   private async context(principal: CorePrincipal, store: SupervisionSubmissionStore, access: ReportingAccess, enterpriseId: string, government = true): Promise<Context> {
     ReportingId.parse(enterpriseId);
     if (principal.audience !== "operator" || access.userId !== principal.subjectId || access.tenantId !== principal.tenantId || !access.reportingPermissions?.includes("reporting:read")) return denied();
-    if (government && (!access.supervisionRead || access.dataScope !== "all" || !access.reportingPermissions.includes("reporting:supervision-note"))) return denied();
+    if (access.supervisionRead && access.dataScope !== "all") return denied();
+    if (government && (!access.supervisionRead || !access.reportingPermissions.includes("reporting:supervision-note"))) return denied();
     // 此入口选择已授予的监管身份；兼任运营的企业集合不能覆盖监管范围，也不能回写原access。
     if (access.supervisionRead) access = { ...access, operationsRead: false, operationsPermissions: [], operationsEnterpriseIds: [] };
     const enterprise = await this.visible(store, enterpriseId, access);
@@ -127,7 +128,10 @@ export class SupervisionSubmissionService {
   detail(principal: CorePrincipal, enterpriseId: string, caseId: string) {
     ReportingId.parse(caseId); return this.execution.run({ principal, permission: "reporting:read", purpose: "business" }, async (store, access) => {
       const context = await this.context(principal, store, access, enterpriseId, false), detail = await new ReportingSupervisionService(this.workflow(context, principal)).get(principal, enterpriseId, caseId);
-      return SupervisionSubmissionDetail.parse({ ...detail, terms: await store.supervisionTerms.get(enterpriseId, caseId) ?? null });
+      const terms = await store.supervisionTerms.get(enterpriseId, caseId) ?? null;
+      await access.revalidate?.();
+      await this.context(principal, store, access, enterpriseId, false);
+      return SupervisionSubmissionDetail.parse({ ...detail, terms });
     });
   }
 }

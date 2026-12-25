@@ -97,8 +97,21 @@ export const SupervisionCaseEventSchema = z.object({ ...stamp, caseId: Reporting
   actorKind: z.enum(["government", "enterprise"]), text: z.string().trim().min(1).max(5000), evidence: BillingEvidence,
   attachments: z.array(ReportAttachment).max(20), withheldAttachments: z.number().int().min(0).default(0), corrections: z.array(ReportReference).max(50) }).strict();
 export type SupervisionCaseEvent = z.infer<typeof SupervisionCaseEventSchema>;
-export const SupervisionCasePage = z.object({ rows: z.array(SupervisionCaseSchema), total: z.number().int().min(0) }).strict();
-export const SupervisionCaseDetail = z.object({ record: SupervisionCaseSchema, events: z.array(SupervisionCaseEventSchema) }).strict();
+// 期限来自原签发材料。旧事项可没有期限，原收据和未请求期限的客户端沿用原结构。
+export const SupervisionSchedule = z.object({ dueAt: z.string().datetime().nullable(), overdue: z.boolean() }).strict();
+export type SupervisionSchedule = z.infer<typeof SupervisionSchedule>;
+export const SupervisionFilters = z.object({
+  state: SupervisionCaseSchema.shape.state.optional(), search: z.string().trim().max(191).optional(),
+  sourceKind: ReportReference.shape.kind.optional(), timing: z.enum(["all", "overdue", "pending", "unspecified"]).optional(),
+  dueFrom: z.string().datetime().optional(), dueUntil: z.string().datetime().optional()
+}).strict();
+export type SupervisionFilters = z.infer<typeof SupervisionFilters>;
+export const SupervisionCaseQuery = ReportingQuery.extend(SupervisionFilters.shape);
+export const SupervisionDetailQuery = z.object({ include: z.literal("schedule").optional() }).strict();
+export const SupervisionListItem = SupervisionCaseSchema.extend({ schedule: SupervisionSchedule.optional() });
+export type SupervisionListItem = z.infer<typeof SupervisionListItem>;
+export const SupervisionCasePage = z.object({ rows: z.array(SupervisionListItem), total: z.number().int().min(0) }).strict();
+export const SupervisionCaseDetail = z.object({ record: SupervisionCaseSchema, events: z.array(SupervisionCaseEventSchema), schedule: SupervisionSchedule.optional() }).strict();
 export const OpenSupervisionCase = z.object({ operationId: ReportingId, reference: ReportReference, question: SupervisionCaseSchema.shape.question, evidence: BillingEvidence }).strict();
 export const ReplySupervisionCase = z.object({ operationId: ReportingId, expectedRevision: Revision, text: SupervisionCaseEventSchema.shape.text, evidence: BillingEvidence,
   attachments: z.array(ReportAttachment).max(20), corrections: z.array(ReportReference).max(50) }).strict();

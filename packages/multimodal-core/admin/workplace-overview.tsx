@@ -1,12 +1,13 @@
 /** 登录首页只显示当前岗位原列表的可见总数。每个业务沿原权限、分页和登记导航，不将查询失败计作零。 */
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
 import { Alert, Button, CorePage, QueryState, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { ListSection, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import styles from "./list-ui.module.css";
 import { columnRole, RowAction, shortAt } from "./list-ui";
-import { supervisionStateLabels } from "./reporting/shared";
+import { replyDeadline, supervisionFilters, supervisionStateLabels } from "./reporting/shared";
+import { useMultimodalListState } from "./transport-resources/shared";
+import type { SupervisionFilters } from "../src/reporting/contracts";
 import { SupervisionInbox } from "../src/enterprise-workspace/contracts";
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
@@ -155,12 +156,13 @@ export function PlatformOverview() {
 type CaseRow = SupervisionInbox["rows"][number];
 function GovernmentOverview() {
   const host=useCorePageHost(),session=useCoreSession(),{request,queryKey}=useCoreRequest();
-  const [{state,offset},filter]=useState<{state?:CaseRow["state"];offset:number}>({offset:0});
+  const [filters, filter] = useMultimodalListState<SupervisionFilters & { offset: number }>(queryKey, "supervision-inbox", { timing: "all", offset: 0 });
+  const { state, offset } = filters;
   const limit=20, detail=host.pages.get(corePageKey("multimodal","reporting-governance"));
-  const query=useQuery({queryKey:[...queryKey,"supervision-inbox",state,offset],gcTime:0,retry:false,
+  const query=useQuery({queryKey:[...queryKey,"supervision-inbox",filters],gcTime:0,retry:false,
     refetchOnMount:"always",meta:{liveRefresh:false},queryFn:async({signal})=>{
       const result=SupervisionInbox.parse(await request("/enterprise-workspaces/supervision",{
-        params:{offset,limit,...(state?{state}:{})},signal}));
+        params:{ ...filters, limit },signal}));
       if(!session.isCurrent("multimodal") || result.tenantId!==session.data?.tenantId || result.userId!==session.data.subjectId
         || result.total!==(state?result.counts[state]:Object.values(result.counts).reduce((n,v)=>n+v,0))
         || result.rows.some(row=>state && row.state!==state)
@@ -170,19 +172,15 @@ function GovernmentOverview() {
   const data=query.isSuccess && query.isFetchedAfterMount && !query.isFetching && !query.isPlaceholderData ? query.data : undefined;
   return <CorePage title="监管工作台" summary="按当前获权的企业和业务范围统计。打开事项可核对原要求、企业说明和监管意见。"
     actions={[{id:"reports",kind:"navigate",label:"统计与监管",to:{coreId:"multimodal",pageId:"reporting"}}]}>
-    <ListSection title="监管说明事项" controls={<>
-      <Button disabled={!state || query.isFetching} onClick={()=>filter({offset:0})}>全部</Button>
-      {(["awaiting_review","awaiting_reply","closed"] as const).map(value=>
-        <Button key={value} disabled={state===value || query.isFetching} onClick={()=>filter({state:value,offset:0})}>
-          {supervisionStateLabels[value]}{data?" · "+data.counts[value]:""}</Button>)}
-    </>}>
+    <ListSection title="监管说明事项" controls={supervisionFilters(filters, next => filter({ ...next, offset: 0 }), data?.counts)}>
       <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={()=>query.refetch({throwOnError:true})}>
         {data && <Table<CaseRow> caption="可查监管事项" rowKey={r=>r.enterpriseId+":"+r.id} dataSource={data.rows}
-          pagination={{current:offset/limit+1,pageSize:limit,total:data.total,showSizeChanger:false,onChange:p=>filter({state,offset:(p-1)*limit})}}
+          pagination={{current:offset/limit+1,pageSize:limit,total:data.total,showSizeChanger:false,onChange:p=>filter({ ...filters, offset:(p-1)*limit })}}
           columns={[
             {title:"责任企业",...columnRole.primary(186),render:(_,r)=>r.legalName},
             {title:"说明要求",...columnRole.text(260),render:(_,r)=>r.question},
             {title:"当前状态",...columnRole.compact(118),render:(_,r)=>supervisionStateLabels[r.state]},
+            {title:"回复期限",...columnRole.dateTime(168),render:(_,r)=>replyDeadline(r.schedule)},
             {title:"最近办理",...columnRole.compact(164),render:(_,r)=>shortAt(r.updatedAt)},
             {title:"操作",...columnRole.actions(88),render:(_,r)=>detail && host.canAccess("multimodal",detail.definition.permissions)?
               <RowAction onClick={()=>{

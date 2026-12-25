@@ -5,8 +5,9 @@ import { Id, MultimodalError } from "../contracts";
 import { add, compare, decimal, exact } from "../billing/decimal";
 import { ConfirmPerformanceReview, OpenSupervisionCase, PerformancePolicyPage, PerformancePolicySchema, PerformanceReviewSchema,
   ReplySupervisionCase, ReportingQuery, ReviewSupervisionCase, SavePerformancePolicy, SupervisionCaseDetail, SupervisionCaseEventSchema, SupervisionCaseSchema,
+  SupervisionCaseQuery, SupervisionDetailQuery, type SupervisionFilters, type SupervisionListItem, type SupervisionSchedule,
   type ReportingPermission, type ReportingReferenceDetail, type ReportingResult, type ReportReference, type SupervisionCase } from "./contracts";
-import type { ReportingContext, ReportingSources } from "./ports";
+import type { ReportingContext, ReportingSources, ReportingStore } from "./ports";
 import type { ReportingReceiptSchema } from "./receipts";
 import { reportingConflict } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult } from "./receipts";
@@ -17,28 +18,87 @@ export interface ReportingWorkflow {
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: ReportingPermission, action: string, input: Input,
     work: (context: ReportingContext) => Promise<ReportingResult>): Promise<z.infer<typeof ReportingReceiptSchema>>;
   stamp(context: ReportingContext, previous?: Pick<SupervisionCase, "id" | "revision" | "createdBy" | "createdAt">): Pick<SupervisionCase, "id" | "revision" | "tenantId" | "enterpriseId" | "createdBy" | "createdAt" | "updatedBy" | "updatedAt">;
-  reference(context: ReportingContext, reference: ReportReference): Promise<z.infer<typeof ReportingReferenceDetail>>;
+  reference(context: ReportingContext, reference: ReportReference, purpose?: "supervision_case"): Promise<z.infer<typeof ReportingReferenceDetail>>;
   sources: Partial<ReportingSources>;
 }
+// 同一次查询的所有批次共用同一时点。只在企业待答复阶段判逾期，补充说明沿用原签发期限。
+export function supervisionSelection(store: ReportingStore, query: SupervisionFilters, now: Date) {
+  const from = query.dueFrom ? Date.parse(query.dueFrom) : undefined;
+  const until = query.dueUntil ? Date.parse(query.dueUntil) : undefined;
+  if (from !== undefined && until !== undefined && from >= until) reportingConflict("回复期限结束须晚于开始时间");
+  const includeSchedule = !!(query.timing || query.dueFrom || query.dueUntil);
+  const search = query.search?.toLowerCase();
+  const key = (enterpriseId: string, caseId: string) => enterpriseId + ":" + caseId;
+
+  async function batch(records: SupervisionCase[]) {
+    const deadlines = new Map<string, string>();
+    if (includeSchedule) {
+      const repo = store.supervisionTerms;
+      if (!repo) throw new MultimodalError("state_conflict", "监管事项的原期限读取尚未接入");
+      const terms = repo.forCases ? await repo.forCases(records) : await Promise.all(records.map(row => repo.get(row.enterpriseId, row.id)));
+      const originals = new Map(records.map(row => [key(row.enterpriseId, row.id), row]));
+      for (const term of terms) {
+        if (!term) continue;
+        const id = key(term.enterpriseId, term.caseId), original = originals.get(id);
+        if (!original || original.tenantId !== term.tenantId || original.createdBy !== term.requestedBy
+          || original.createdAt !== term.requestedAt || deadlines.has(id) || Date.parse(term.dueAt) <= Date.parse(term.requestedAt))
+          reportingConflict("监管回复期限与原签发记录不一致");
+        deadlines.set(id, term.dueAt);
+      }
+    }
+    return records.map(record => {
+      const dueAt = deadlines.get(key(record.enterpriseId, record.id)) ?? null;
+      const overdue = record.state === "awaiting_reply" && dueAt !== null && Date.parse(dueAt) < now.getTime();
+      const schedule = includeSchedule ? { dueAt, overdue } : undefined;
+      return { id: record.id, record, schedule };
+    });
+  }
+
+  function matches(record: SupervisionCase, schedule: SupervisionSchedule | undefined, enterprise: string) {
+    if (query.sourceKind && record.reference.kind !== query.sourceKind) return false;
+    if (search && ![record.id, record.question, record.reference.id, record.enterpriseId, enterprise].some(value => value.toLowerCase().includes(search))) return false;
+    if (!schedule) return true;
+    if (from !== undefined && (!schedule.dueAt || Date.parse(schedule.dueAt) < from)) return false;
+    if (until !== undefined && (!schedule.dueAt || Date.parse(schedule.dueAt) >= until)) return false;
+    if (query.timing === "overdue") return schedule.overdue;
+    if (query.timing === "pending") return record.state === "awaiting_reply" && !!schedule.dueAt && !schedule.overdue;
+    if (query.timing === "unspecified") return !schedule.dueAt;
+    return true;
+  }
+  return { batch, matches };
+}
+
 export class ReportingSupervisionService {
-  constructor(private readonly workflow: ReportingWorkflow) {}
+  constructor(private readonly workflow: ReportingWorkflow, private readonly clock: () => Date = () => new Date()) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = ReportingQuery.parse(input); return this.workflow.read(principal, enterpriseId, context => visibleReportingPage(query,
-      page => context.store.reporting.supervisionCases(enterpriseId, page),
-      value => { decodeReportingResult({ kind: "supervision_case", value }, context.access.tenantId, enterpriseId); },
-      async value => { await this.workflow.reference(context, value.reference); }));
+    const { offset, limit, from, until, ...filters } = SupervisionCaseQuery.parse(input);
+    return this.workflow.read(principal, enterpriseId, async context => {
+      const selection = supervisionSelection(context.store, filters, this.clock());
+      const visible = await visibleReportingPage({ offset, limit, from, until }, async page => {
+        const { rows, total } = await context.store.reporting.supervisionCases(enterpriseId, page);
+        return { rows: await selection.batch(rows), total };
+      }, ({ record }) => { decodeReportingResult({ kind: "supervision_case", value: record }, context.access.tenantId, enterpriseId); },
+      async ({ record }) => { await this.workflow.reference(context, record.reference, "supervision_case"); },
+      ({ record, schedule }) => (!filters.state || record.state === filters.state) && selection.matches(record, schedule, context.enterprise.legalName));
+      const rows: SupervisionListItem[] = visible.rows.map(({ record, schedule }) => schedule ? { ...record, schedule } : record);
+      return { rows, total: visible.total };
+    });
   }
   private async find(context: ReportingContext, id: string) {
     Id.parse(id); const value = await context.store.reporting.supervisionCase(context.enterprise.id, id);
     if (!value) throw new MultimodalError("not_found", "监管说明事项不存在或不可见");
-    await this.workflow.reference(context, value.reference); return value;
+    await this.workflow.reference(context, value.reference, "supervision_case"); return value;
   }
-  get(principal: CorePrincipal, enterpriseId: string, id: string) {
+  get(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown = {}) {
+    const query = SupervisionDetailQuery.parse(input);
     return this.workflow.read(principal, enterpriseId, async context => {
       const record = await this.find(context, id), events = await context.store.reporting.caseEvents(enterpriseId, id);
       const projected = [];
+      if (events.length !== record.revision) reportingConflict("原监管往返记录不完整");
       for (const event of events) {
-        for (const reference of event.corrections) await this.workflow.reference(context, reference);
+        if (event.tenantId !== record.tenantId || event.enterpriseId !== enterpriseId || event.caseId !== record.id
+          || event.caseRevision !== projected.length + 1) reportingConflict("原监管往返记录的企业、事项或版本不一致");
+        for (const reference of event.corrections) await this.workflow.reference(context, reference, "supervision_case");
         const attachments = [];
         for (const attachment of event.attachments) {
           const fact = await this.workflow.sources.attachment?.(context.store, context.access, enterpriseId, attachment.attachmentId);
@@ -47,7 +107,12 @@ export class ReportingSupervisionService {
         }
         projected.push({ ...event, attachments, withheldAttachments: event.attachments.length - attachments.length });
       }
-      return SupervisionCaseDetail.parse({ record, events: projected });
+      const detail = SupervisionCaseDetail.parse({ record, events: projected });
+      if (query.include === "schedule") {
+        const [row] = await supervisionSelection(context.store, { timing: "all" }, this.clock()).batch([record]);
+        detail.schedule = row.schedule;
+      }
+      return detail;
     });
   }
   open(principal: CorePrincipal, enterpriseId: string, input: unknown) {

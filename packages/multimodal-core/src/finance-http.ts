@@ -111,7 +111,7 @@ export function createFinanceHttpHandlers(service: MultimodalService): Record<Fi
     recordCustomerInvoiceDownload: ({ principal, params, body, query }) => service.invoices.customer.recordDownload(principal, params.enterpriseId, params.customerId, params.recordId, body),
     customerInvoiceReceipt: ({ principal, params, body, query }) => service.invoices.customer.receipt(principal, params.enterpriseId, params.customerId, params.operationId),
     supervisionCases: ({ principal, params, body, query }) => service.reporting.supervisionCases.page(principal, params.enterpriseId, query),
-    supervisionCase: ({ principal, params, body, query }) => service.reporting.supervisionCases.get(principal, params.enterpriseId, params.recordId),
+    supervisionCase: ({ principal, params, query }) => service.reporting.supervisionCases.get(principal, params.enterpriseId, params.recordId, query),
     openSupervisionCase: ({ principal, params, body, query }) => service.reporting.supervisionCases.open(principal, params.enterpriseId, body),
     replySupervisionCase: ({ principal, params, body, query }) => service.reporting.supervisionCases.reply(principal, params.enterpriseId, params.recordId, body),
     reviewSupervisionCase: ({ principal, params, body, query }) => service.reporting.supervisionCases.review(principal, params.enterpriseId, params.recordId, body),
@@ -140,6 +140,6 @@ export function invokeFinanceHttp(service: MultimodalService, id: FinanceHttpRou
   const query = rawQuery && typeof rawQuery === "object" ? Object.fromEntries(Object.entries(rawQuery).map(([key, value]) =>
     [key, ["offset", "limit"].includes(key) && typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value])) : rawQuery;
   const body = "body" in route && route.body ? route.body.parse(rawBody) : undefined;
-  const parsedQuery = "query" in route && route.query ? route.query.parse(query) : undefined;
+  const parsedQuery = "query" in route && route.query ? route.query.parse(id === "supervisionCase" && query === undefined ? {} : query) : undefined;
   return createFinanceHttpHandlers(service)[id]({ principal, params: route.params.parse(rawParams), body, query: parsedQuery });
 }

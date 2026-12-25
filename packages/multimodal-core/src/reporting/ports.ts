@@ -7,6 +7,7 @@ import type { PerformancePolicy, PerformanceReview, PeriodData, ReportQuery, Rep
 import type { ReportingDataset } from "./sources";
 import type { CostTaxBasisReader } from "../settlements/charge-history";
 import type { CostPeriodReader } from "../settlements/cost-periods/reporting";
+import type { SupervisionTermsRepository } from "./supervision-submissions/ports";
 export interface ReportingRepository {
   periods(enterpriseId: string, query: ReportingQuery): Promise<{ rows: PeriodData[]; total: number }>;
   period(enterpriseId: string, id: string): Promise<PeriodData | undefined>;
@@ -33,6 +34,7 @@ export type ReportingAccess = EnterpriseAccess & import("./operations/access").P
 export type ReportingStoredReceipt = StoredReceipt & { reporting?: ReportingResult };
 export interface ReportingStore extends EnterpriseRepository {
   settlements: SettlementRepository; invoices: InvoiceRepository; reporting: ReportingRepository;
+  supervisionTerms?: SupervisionTermsRepository;
   receipt(operationId: string): Promise<ReportingStoredReceipt | undefined>;
   saveReceipt(value: ReportingStoredReceipt): Promise<void>;
 }
