@@ -23,6 +23,8 @@ export interface OperationsCaseExecution {
 }
 export interface OperationsCaseContext { principal: CorePrincipal; store: OperationsCaseStore; access: OperationsCaseAccess }
 export interface OperationsCaseSources extends OperationsSources {
+  /** 原作者在分派前修订材料须有当前受理权。接收人已离岗时仍可撤换候选，不能继续向原人员释放。 */
+  assertDraftAuthorIn?(context: OperationsCaseContext): Promise<void>;
   /** 仅返回经原客服账号权威逐项核验的当前企业接手候选；编号仍须在保存/提交时再次复权。 */
   responsibilityCandidates?(context: OperationsCaseContext, enterpriseId: string): Promise<readonly z.infer<typeof OperationsCaseAssignee>[]>;
   /** MM02当前分派岗位以及每项来源向该责任人释放的用途授权；仅仅存在用户ID不能授予可见性。 */

@@ -9,7 +9,9 @@ import { Alert, Button, CorePage, DataTableText, Form, Input, QueryState, Select
 import { CardBadge, CardFacts, CardSection, DatePicker, FormSection, RecordDetailLayout, RecordFacts, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { CommunicationReceipt } from "../../src/communications/contracts";
-import { OperationsCaseAssigneePage, OperationsCaseAssigneeQuery, OperationsCaseDetail, OperationsCaseDraft, OperationsCaseDraftReceipt, OperationsCasePage as DraftPage, OperationsCasePreview, OperationsCaseSubmissionResult, SaveOperationsCaseDraft } from "../../src/reporting/operations-cases/contracts";
+import { GovernanceAssigneeField, useGovernanceAssignees } from "./operations-assignees";
+import { supportStates } from "../communications/shared";
+import { OperationsCaseDetail, OperationsCaseDraft, OperationsCaseDraftReceipt, OperationsCasePage as DraftPage, OperationsCasePreview, OperationsCaseSubmissionResult, SaveOperationsCaseDraft } from "../../src/reporting/operations-cases/contracts";
 import { OperationsDataset, OperationsQuery } from "../../src/reporting/operations/contracts";
 import { labels, recordFacts, recordTitle, stateLabel, useRecords } from "./operations-records";
 import { OperationsEnterpriseSelect } from "./operations";
@@ -182,29 +184,18 @@ function CaseEditor({ source }: { source?: OperationsQuery }) {
     } });
   const current = query.isSuccess && query.isFetchedAfterMount && !query.isFetching && !query.isPlaceholderData ? query.data : undefined;
   const draft = current?.draft, pending = draftOperation.unknown || submission.unknown;
-  const [assigneeFilter, setAssigneeFilter] = useState({ search: "", offset: 0 });
-  const assigneeQuery = OperationsCaseAssigneeQuery.parse({ offset: assigneeFilter.offset,
-    ...(assigneeFilter.search.trim() ? { search: assigneeFilter.search.trim() } : {}) });
-  const canAssign = () => session.isCurrent("multimodal") && ["platform-operations:read", "support:read", "support:manage", "support:assign"].every(can);
   const assigneeEditable = creating || draft?.state === "draft";
-  const assignees = useQuery({ queryKey: [...queryKey, "operations-case-assignees", enterpriseId, assigneeQuery],
-    ...refreshCase, enabled: canAssign() && assigneeEditable, queryFn: async ({ signal }) => {
-      const result = OperationsCaseAssigneePage.parse(await request("/enterprises/" + enterpriseId + "/reporting/operations/case-assignees",
-        { signal, params: assigneeQuery, retryAuthentication: false }));
-      if (!canAssign() || result.tenantId !== session.data?.tenantId || result.enterpriseId !== enterpriseId
-        || JSON.stringify(result.query) !== JSON.stringify(assigneeQuery) || new Set(result.rows.map(row => row.userId)).size !== result.rows.length
-        || result.rows.length !== Math.min(assigneeQuery.limit, Math.max(0, result.total - assigneeQuery.offset)))
-        throw new Error("治理接手范围已变化，请重新读取");
-      return result;
-    } });
-  const assigneePage = canAssign() && assignees.isSuccess && assignees.isFetchedAfterMount && !assignees.isFetching && !assignees.isPlaceholderData ? assignees.data : undefined;
+  const selectedUserId = Form.useWatch("assigneeUserId", form);
+  const candidates = useGovernanceAssignees(enterpriseId, selectedUserId, assigneeEditable);
   const [editingRevision, setEditingRevision] = useState<number>();
   const outdated = draft && editingRevision !== undefined && draft.revision !== editingRevision && !submission.receipt;
   submissionDraft.current = draft;
-  const disabled = !draftOperation.ready || !submission.ready || pending || draftOperation.busy || submission.busy || Boolean(submission.receipt) || preparing
+  const blocked = !draftOperation.ready || !submission.ready || pending || draftOperation.busy || submission.busy || Boolean(submission.receipt) || preparing
     || !creating && (!draft || draft.state !== "draft" || draft.revision !== editingRevision) || !can("support:manage") || !can("support:assign")
-    || Boolean(source && (!selected || !version || changed)) || assigneeEditable && !assigneePage;
+    || Boolean(source && (!selected || !version || changed));
+  const disabled = blocked || assigneeEditable && (!candidates.page?.selected || candidates.invalid);
   const editor = useCoreForm({ form, permissions: permit("support:manage"), disabled: disabled || Boolean(preview) || Boolean(draftOperation.receipt), onSave: async values => {
+    if (!candidates.page?.selected || candidates.page.selected.userId !== values.assigneeUserId) throw new Error("请核对在岗接手人");
     if (source && (!version || !selected || changed)) throw new Error("请先复核原治理来源");
     const sources = version ? [version, ...values.sources] : values.sources;
     const command = SaveOperationsCaseDraft.parse({ ...values, operationId: crypto.randomUUID(), responsibleEnterpriseId: enterpriseId,
@@ -262,9 +253,9 @@ function CaseEditor({ source }: { source?: OperationsQuery }) {
         const result = await submission.execute("/reporting/operations/case-submissions", body, operationId);
         editor.markClean(); await query.refetch(); return result;
       } });
-    actions.push({ id: "edit", kind: "command", label: "返回修改", disabled, execute: async () => setPreview(undefined) });
+    actions.push({ id: "edit", kind: "command", label: "返回修改", disabled: pending || preparing || submission.busy, execute: async () => setPreview(undefined) });
   }
-  const locked = disabled || Boolean(preview) || Boolean(draftOperation.receipt), receipt = submission.receipt;
+  const locked = blocked || Boolean(preview) || Boolean(draftOperation.receipt), receipt = submission.receipt;
   const originalCase = current?.original?.id ?? receipt?.communications.id;
   if (originalCase) actions.push({ id: "original", kind: "navigate", label: "查看原处理事项", to: destination("support-detail", { recordId: originalCase }) });
   if (outdated && !pending) actions.push({ id: "refresh", kind: "command", label: "读取新修订", confirmation: "重新读取会替换本页尚未保存的修改，确认继续？",
@@ -282,7 +273,7 @@ function CaseEditor({ source }: { source?: OperationsQuery }) {
       {pending && <Alert type="warning" title="原结果待核" description={`保留操作号 ${draftOperation.operationId ?? submission.operationId}，请核对原操作。`} />}
       {Boolean(editor.error || draftOperation.failure || submission.failure || previewError) && <Alert type="error" title="尚未确认办理成功" description={transportOperationFailure(editor.error || draftOperation.failure || submission.failure || previewError)} />}
       {(draftOperation.receipt || receipt) && <Alert type="success" title={receipt ? "已创建待接手事项" : "未分派材料已保存"} />}
-      {current?.original && <RecordFacts items={[{ key: "original", label: "原事项", value: current.original.id }, { key: "state", label: "当前处理状态", value: current.original.state },
+      {current?.original && <RecordFacts items={[{ key: "original", label: "原事项", value: current.original.id }, { key: "state", label: "当前处理状态", value: supportStates[current.original.state] },
         { key: "currentEnterprise", label: "现任责任企业", value: current.original.enterpriseId ?? "平台受理" }, { key: "currentUser", label: "现任责任人", value: current.original.assignedUserId ?? "未指定" },
         { key: "currentDue", label: "现任期限", value: current.original.dueAt ? at(current.original.dueAt) : "未指定" },
         { key: "pendingEnterprise", label: "待接手企业", value: current.original.pendingAssignment?.enterpriseId ?? "无待接手分派" },
@@ -292,18 +283,7 @@ function CaseEditor({ source }: { source?: OperationsQuery }) {
       <FormSection title="处理材料"><Form.Item name="category" label="问题类型" rules={[{ required: true }]}><Select disabled={locked} options={Object.entries(categoryLabels).map(([value, label]) => ({ value, label }))} /></Form.Item>
         <Form.Item name="title" label="标题" rules={[{ required: true }, { max: 160 }]}><Input disabled={locked} maxLength={160} /></Form.Item>
         {([['description','问题说明'],['requirement','处理要求'],['evidence','原依据']] as const).map(([name,label]) => <Form.Item key={name} name={name} label={label} rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item>)}
-        <Form.Item name="assigneeUserId" label="拟接手人" rules={[{ required: true }]} extra="候选已按当前企业岗位和原客服授权核对，保存与分派时会再次核验。">
-          <Select disabled={locked} showSearch filterOption={false} loading={assignees.isFetching} placeholder="选择企业在岗接手人"
-            onSearch={search => setAssigneeFilter({ search: search.slice(0, 191), offset: 0 })}
-            options={assigneePage?.rows.map(row => ({ value: row.userId, label: (row.name || row.userId) + " · "
-              + (row.role === "administrator" ? "企业管理员" : row.role === "business" ? "业务" : "运输作业") }))} />
-        </Form.Item>
-        {assigneeEditable && assignees.isError && <Alert type="warning" title="接手候选读取失败" action={<Button onClick={() => assignees.refetch()}>重试</Button>} />}
-        {assigneePage && !assigneePage.total && <Alert type="info" title={assigneeQuery.search ? "当前范围没有匹配的接手人" : "当前企业暂无获权接手人"} />}
-        {assigneePage && (assigneeQuery.offset > 0 || assigneePage.nextOffset !== null) && <>
-          <Button disabled={!assigneeQuery.offset || preparing || pending} onClick={() => setAssigneeFilter({ ...assigneeFilter, offset: Math.max(0, assigneeQuery.offset - assigneeQuery.limit) })}>上一页接手人</Button>
-          <Button disabled={assigneePage.nextOffset === null || preparing || pending} onClick={() => setAssigneeFilter({ ...assigneeFilter, offset: assigneePage.nextOffset ?? assigneeQuery.offset })}>下一页接手人</Button>
-        </>}
+        <GovernanceAssigneeField candidates={candidates} name="assigneeUserId" disabled={locked} />
         <Form.Item name="dueAt" label="拟办理期限" rules={[{ required: true }]} getValueProps={value => ({ value: value ? dayjs(value as string) : null })} getValueFromEvent={(value: Dayjs | null) => value?.toISOString()}><DatePicker showTime disabled={locked} /></Form.Item>
       </FormSection>
       {source && !selected && (original.isFetching ? <Alert type="info" title="正在核对原治理来源" /> :
@@ -319,7 +299,7 @@ function CaseEditor({ source }: { source?: OperationsQuery }) {
         <Button disabled={locked} onClick={() => controls.remove(field.name)}>移除此来源</Button></FormSection>)}
         <Button disabled={locked || fields.length >= (source ? 19 : 20)} onClick={() => controls.add({ enterpriseId })}>增加原来源</Button>
       </FormSection>}</Form.List>
-      {preview && draft && !outdated && !receipt && <FormSection title="确认范围"><RecordFacts items={[{ key: "enterprise", label: "拟接手企业", value: preview.draft.enterpriseId }, { key: "assignee", label: "拟接手人", value: preview.draft.assigneeUserId },
+      {preview && draft && !outdated && !receipt && <FormSection title="确认范围"><RecordFacts items={[{ key: "enterprise", label: "拟接手企业", value: preview.draft.enterpriseId }, { key: "assignee", label: "拟接手人", value: candidates.page?.selected?.name ?? preview.draft.assigneeUserId },
         { key: "due", label: "拟接手期限", value: at(preview.draft.dueAt) }, { key: "version", label: "材料／责任授权", value: `${preview.draft.revision}／${preview.draft.responsibilityVersion}` }, { key: "scope", label: "办理范围", value: "创建待接手事项；目标确认前仍由现任责任方处理", wide: true }]} />
         {preview.draft.sourceSnapshots.map(row => <RecordFacts key={`${row.enterpriseId}:${row.dataset}:${row.id}`} items={[{ key: "id", label: labels[row.dataset], value: row.id }, { key: "revision", label: "原修订", value: row.revision ?? "未提供" }, ...recordFacts(row)]} />)}</FormSection>}
     </RecordDetailLayout></Form>;

@@ -24,12 +24,17 @@ export class MultimodalSupportReplyDraftService {
       || !access.communicationPermissions.includes("support:read")) denied();
     return { principal, store, access };
   }
+  private canReply(context: SupportReplyDraftContext, value: SupportCase) {
+    return value.state !== "closed" && context.access.communicationPermissions.includes("support:manage")
+      && (!value.governance || value.state !== "resolved" && value.assignedUserId === context.access.userId);
+  }
   private async caseIn(context: SupportReplyDraftContext, id: string, write = false) {
     this.context(context.principal, context.store, context.access);
     if (write && !context.access.communicationPermissions.includes("support:manage")) denied();
     const value = await context.store.communications.support(id); if (!value) return missing();
     // 本人可以在原工单追加意见，但不能因此取得客服内部草稿读取权。
     if (await this.original.assertSupport(context, value, write) === "requester") denied();
+    if (write && value.governance && !this.canReply(context, value)) denied();
     return value;
   }
   private async draftCaseIn(context: SupportReplyDraftContext, draft: SupportReplyDraft, write = false) {
@@ -43,7 +48,7 @@ export class MultimodalSupportReplyDraftService {
   }
   private async viewContext(context: SupportReplyDraftContext, value: SupportCase) {
     let canEdit = false;
-    if (value.state !== "closed" && context.access.communicationPermissions.includes("support:manage")) {
+    if (this.canReply(context, value)) {
       try { canEdit = await this.original.assertSupport(context, value, true) === "staff"; }
       catch (error) { if (!(error instanceof MultimodalError) || !["denied", "state_conflict"].includes(error.code)) throw error; }
     }

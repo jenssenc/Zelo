@@ -24,6 +24,12 @@
 
 [正式025迁移](../../../migrations/001-postgres-baseline.sql) 只增加治理草稿表；正式事项仍用原客服表、唯一操作账、审计与消息链。[后台入口](../../../admin/reporting/operations-cases.tsx) 通过[显式HTTP表](../../operations-http.ts)调用同一服务。T43正式工具发布、真实身份/数据库/消息投递及实页仍需各自核收，源码接线与内存冒烟不代替这些验收。
 
+## 企业办理与运营复核
+
+[草稿与转交](../../../admin/reporting/operations-assignees.tsx)在搜索和翻页时独立核对已选人员。原作者仍有受理权和原材料读权时，可以替换已离岗的拟接手人。提交后由[原工单](../../../admin/communications/support.tsx)核对当前责任、接手与拒接、企业答复和办理期限。
+
+企业责任人提交结果后，运营经[治理复核入口](../http.ts)按工单修订和[当前原业务投影](../../governance-sources.ts)核对原值、状态及版本。数据质量事项的来源均未更新时须退回补正。复核人按实际更正内容和证据判断是否解决。退补与重新开启沿原工单的重新开启动作，保留各轮记录、复核依据及所核来源版本。结果未知时按原操作号查询收据。
+
 ## 必要验证与固定范围
 
 2026-12-05：原 `scripts/check-selected-prisma-types.cjs --deps D:/工作文件/Zelo/node_modules --mode platform --config packages/multimodal-core/tsconfig.json packages/multimodal-core/src/communications/governance-intake/index.ts` 通过：1 根入口、465 源文件、0 诊断、0 磁盘输出。短 stdin 冒烟 7 项通过：合法权威、缺独立读权拒绝、错释放受众拒绝、来源变更拒绝、失效岗位拒绝、缺生产者拒绝、返回收据但未保存拒绝。fixture 仅说明参加者分支，不证明原权威/中心生产者已接通。

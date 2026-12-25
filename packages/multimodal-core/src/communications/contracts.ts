@@ -1,7 +1,7 @@
 /** 消息只保留原事件引用和个人状态；客服保存真实责任、答复与回访。合同不授予对象或客户权限。 */
 import { z } from "zod";
 import type { ExceptionEvent } from "../exceptions/ports";
-import { GovernanceSupportReference, GovernanceSupportView } from "./governance-contracts";
+import { GovernanceReview, GovernanceReviewEvidence, GovernanceSupportReference, GovernanceSupportView } from "./governance-contracts";
 import { RailwayRequestPhase } from "../waybills/rail-requests/contracts";
 import { railwayCommunicationStageTypes } from "./railway-events";
 import { AttachmentId } from "../attachments/contracts";
@@ -61,18 +61,20 @@ export const SupportCase = z.object({ id: Id, tenantId: UserId, enterpriseId: Id
   createdAt: z.string().datetime(), updatedAt: z.string().datetime(), updatedBy: UserId }).strict();
 export type SupportCase = z.infer<typeof SupportCase>;
 export const SupportEntry = z.object({ id: Id, caseId: Id, revision: Revision, actorId: UserId, audience: CommunicationAudience,
+  governanceReview: GovernanceReviewEvidence.optional(),
   kind: z.enum(["reply", "assignment", "assignment_accepted", "assignment_rejected", "resolution", "follow_up", "closure", "reopen", "suggestion_decision"]),
   responsibilityEnterpriseId: Id.nullable().optional(),
   visibility: z.enum(["shared", "internal"]), text: Text, evidence: Text, occurredAt: z.string().datetime(), recordedAt: z.string().datetime(),
   phoneOutcome: z.enum(["reached", "unreachable"]).nullable(), attachments: z.array(AttachmentId).max(10) }).strict();
 export type SupportEntry = z.infer<typeof SupportEntry>;
 export const SupportDetail = z.object({ value: SupportCase, entries: z.array(SupportEntry), overdue: z.boolean(),
-  governance: GovernanceSupportView.nullable().optional(),
+  governance: GovernanceSupportView.nullable().optional(), governanceReview: GovernanceReview.optional(),
   access: z.enum(["requester", "staff", "supervisor", "handoff"]), assignmentDecisionAllowed: z.boolean(), closure: SupportClosure,
   followUpStatus: z.enum(["not_required", "pending", "completed"]), attachmentsStatus: z.enum(["available", "not_connected"]) }).strict();
 export const CreateSupportCase = z.object({ operationId: Id, enterpriseId: Id.nullable(), customerId: Id.nullable(), source: CommunicationSource.nullable(),
   category: SupportCase.shape.category, title: SupportCase.shape.title, description: Text, severity: SupportCase.shape.severity }).strict();
 export const SupportAction = z.object({ operationId: Id, expectedRevision: Revision, action: z.enum(["reply", "assign", "accept_assignment", "reject_assignment", "resolve", "follow_up", "close", "reopen", "approve_suggestion", "revoke_suggestion"]),
+  reviewVersion: GovernanceReview.shape.version.optional(),
   text: Text, evidence: Text, visibility: z.enum(["shared", "internal"]).default("shared"),
   enterpriseId: Id.nullable().optional(), assignedUserId: UserId.nullable().optional(), dueAt: z.string().datetime().nullable().optional(),
   occurredAt: z.string().datetime().optional(), phoneOutcome: z.enum(["reached", "unreachable"]).optional(), attachments: z.array(AttachmentId).max(10).default([]) }).strict();

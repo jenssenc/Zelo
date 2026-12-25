@@ -23,12 +23,12 @@ export const OperationsCaseDraftReceipt = z.object({ operationId: Id, enterprise
 export type OperationsCaseDraftReceipt = z.infer<typeof OperationsCaseDraftReceipt>;
 export const OperationsCaseQuery = z.object({ enterpriseId: Id, offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(50).default(20) }).strict();
 export const OperationsCasePage = z.object({ rows: z.array(OperationsCaseDraft), total: z.number().int().min(0) }).strict();
-export const OperationsCaseAssigneeQuery = z.object({ search: z.string().trim().min(1).max(191).optional(),
+export const OperationsCaseAssigneeQuery = z.object({ search: z.string().trim().min(1).max(191).optional(), selectedUserId: UserId.optional(),
   offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(50).default(20) }).strict();
 export const OperationsCaseAssignee = z.object({ userId: UserId, name: z.string().trim().min(1).max(191).nullable(),
   role: z.enum(["administrator", "business", "operations"]), memberRevision: Revision, updatedAt: Time.nullable() }).strict();
 export const OperationsCaseAssigneePage = z.object({ tenantId: UserId, enterpriseId: Id, enterpriseRevision: Revision,
-  authorityVersion: Hash, query: OperationsCaseAssigneeQuery, rows: z.array(OperationsCaseAssignee).max(50),
+  authorityVersion: Hash, query: OperationsCaseAssigneeQuery, rows: z.array(OperationsCaseAssignee).max(50), selected: OperationsCaseAssignee.nullable().optional(),
   total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), nextOffset: z.number().int().min(0).nullable() }).strict();
 export const OperationsCasePreview = z.object({ command: SubmitOperationsCase, draft: OperationsCaseDraft, financialOrPermissionExecution: z.literal(false) }).strict();
 export const OperationsCaseResponsibility = SupportCase.pick({ enterpriseId: true, assignedUserId: true, dueAt: true }).strict();

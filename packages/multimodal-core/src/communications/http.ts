@@ -6,6 +6,7 @@ import { ChangeMessages, CommunicationReceipt, CreateSupportCase, Message, Messa
 import type { MultimodalCommunicationService } from "./service";
 const business = { purpose: "business", startsNewBusiness: false } as const;
 const record = z.object({ recordId: z.string().uuid() }).strict();
+const ordinaryAction = SupportAction.omit({ reviewVersion: true });
 export const MessageSubscriptionsView = z.object({ rows: z.array(MessageSubscription), channels: z.array(z.object({
   id: z.enum(["in_app", "sms", "email", "app_push"]), status: z.enum(["available", "not_connected"]) }).strict()) }).strict();
 export const MULTIMODAL_COMMUNICATION_HTTP = {
@@ -18,13 +19,18 @@ export const MULTIMODAL_COMMUNICATION_HTTP = {
   supportDetail: { ...business, method: "GET", path: "support/:recordId", permission: "support:read", summary: "读取客服工单及获权答复和实际回访", params: record, response: SupportDetail },
   supportCreate: { ...business, method: "POST", path: "support", permission: "support:create", startsNewBusiness: true, summary: "提交本人咨询、投诉或建议", body: CreateSupportCase, response: CommunicationReceipt },
   supportResponse: { ...business, method: "POST", path: "support/:recordId/responses", permission: "support:create", summary: "本人答复、确认关闭或重开工单", params: record,
-    body: SupportAction.extend({ action: z.enum(["reply", "close", "reopen"]), visibility: z.literal("shared") }), response: CommunicationReceipt },
+    body: ordinaryAction.extend({ action: z.enum(["reply", "close", "reopen"]), visibility: z.literal("shared") }), response: CommunicationReceipt },
   supportAction: { ...business, method: "POST", path: "support/:recordId/actions", permission: "support:manage", summary: "责任方答复、登记处理及真实回访、确认建议采纳", params: record,
-    body: SupportAction.extend({ action: z.enum(["reply", "resolve", "follow_up", "approve_suggestion", "revoke_suggestion"]) }), response: CommunicationReceipt },
+    body: ordinaryAction.extend({ action: z.enum(["reply", "resolve", "follow_up", "approve_suggestion", "revoke_suggestion"]) }), response: CommunicationReceipt },
+  supportGovernanceReview: { ...business, method: "POST", path: "support/:recordId/governance-review", permission: "support:assign",
+    summary: "核对运营治理原业务与企业处理结果，退补、复核关闭或重开", params: record,
+    body: SupportAction.pick({ operationId: true, expectedRevision: true, text: true, evidence: true, attachments: true }).extend({
+      action: z.enum(["close", "reopen"]), visibility: z.literal("shared"), reviewVersion: SupportAction.shape.reviewVersion.unwrap()
+    }).strict(), response: CommunicationReceipt },
   supportAssign: { ...business, method: "POST", path: "support/:recordId/assignment", permission: "support:assign", summary: "获权公共运营明确转交客服责任及响应期限", params: record,
-    body: SupportAction.extend({ action: z.literal("assign") }), response: CommunicationReceipt },
+    body: ordinaryAction.extend({ action: z.literal("assign") }), response: CommunicationReceipt },
   supportAssignmentDecision: { ...business, method: "POST", path: "support/:recordId/assignment-decision", permission: "support:manage", summary: "目标责任方确认接手或据实拒接；确认前保留原责任", params: record,
-    body: SupportAction.extend({ action: z.enum(["accept_assignment", "reject_assignment"]) }), response: CommunicationReceipt }
+    body: ordinaryAction.extend({ action: z.enum(["accept_assignment", "reject_assignment"]) }), response: CommunicationReceipt }
 } as const;
 function paging(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
@@ -44,6 +50,8 @@ export function createCommunicationHttpHandlers(service: MultimodalCommunication
     supportCreate: (principal: CorePrincipal, input: unknown) => service.createSupport(principal, input),
     supportResponse: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportResponse.body.parse(input), true),
     supportAction: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportAction.body.parse(input)),
+    supportGovernanceReview: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal,
+      record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportGovernanceReview.body.parse(input)),
     supportAssign: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportAssign.body.parse(input)),
     supportAssignmentDecision: (principal: CorePrincipal, params: unknown, input: unknown) => service.actSupport(principal, record.parse(params).recordId, MULTIMODAL_COMMUNICATION_HTTP.supportAssignmentDecision.body.parse(input))
   };

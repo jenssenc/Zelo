@@ -1,9 +1,8 @@
 /** 创建及分派只委托 MM20 原生产者；本参加者仅复权、核原收据，不保存工单或调度事件。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { MultimodalError } from "../../contracts";
+import { EnterpriseMemberSchema, MultimodalError } from "../../contracts";
 import { CommunicationReceipt, SupportCase } from "../contracts";
 import { OperationsCaseAssignee, OperationsCaseDraft, SubmitOperationsCase } from "../../reporting/operations-cases/contracts";
-import { EnterpriseMemberSchema } from "../../contracts";
 import { assertOperationsCaseDraft } from "../../reporting/operations-cases/postgres";
 import type { OperationsCaseContext, OperationsCaseSources } from "../../reporting/operations-cases/ports";
 import { assertGovernanceContext, createGovernanceIntakeAuthority, governanceContent } from "./authority";
@@ -44,6 +43,12 @@ export function createGovernanceIntakeSources(input: GovernanceIntakeDependencie
   return {
     authority: (store, access) => input.operations.authority(store, access),
     page: (store, access, enterpriseId, query) => input.operations.page(store, access, enterpriseId, query),
+    async assertDraftAuthorIn(context) {
+      assertGovernanceContext(context, true);
+      const assignee = input.communication.sources.assignee;
+      if (!assignee) throw new MultimodalError("state_conflict", "原客服岗位与账号权威尚未接入");
+      await assignee(context, null, context.access.userId);
+    },
     async responsibilityCandidates(context, enterpriseId) {
       assertGovernanceContext(context, true);
       const operations = await input.operations.authority(context.store, context.access);

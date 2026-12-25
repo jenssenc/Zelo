@@ -423,6 +423,11 @@ export class MultimodalController {
   supportAction(params: unknown, body: unknown): ReturnType<ReturnType<typeof createCommunicationHttpHandlers>["supportAction"]>;
   @Post(HTTP.supportAction.path) @HttpCode(200)
   supportAction(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.supportAction(who, params, body)); }
+  supportGovernanceReview(params: unknown, body: unknown): ReturnType<ReturnType<typeof createCommunicationHttpHandlers>["supportGovernanceReview"]>;
+  @Post(HTTP.supportGovernanceReview.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  supportGovernanceReview(@Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(who => this.communications.supportGovernanceReview(who, params, body));
+  }
   supportAssign(params: unknown, body: unknown): ReturnType<ReturnType<typeof createCommunicationHttpHandlers>["supportAssign"]>;
   @Post(HTTP.supportAssign.path) @HttpCode(200)
   supportAssign(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.supportAssign(who, params, body)); }

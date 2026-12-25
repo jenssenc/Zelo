@@ -2,8 +2,9 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
+import type { PlatformOperationsReadAccess } from "../reporting/operations/access";
 import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, Message, MessageQuery, MessageSubscription, SupportCase, SupportEntry, SupportQuery } from "./contracts";
-export type CommunicationAccess = EnterpriseAccess & { communicationPermissions: readonly CommunicationPermission[] };
+export type CommunicationAccess = EnterpriseAccess & PlatformOperationsReadAccess & { communicationPermissions: readonly CommunicationPermission[] };
 export type CommunicationStore = EnterpriseRepository & { communications: CommunicationRepository };
 export interface CommunicationContext { store: CommunicationStore; access: CommunicationAccess; principal: CorePrincipal }
 export interface CommunicationExecution {
@@ -44,6 +45,7 @@ export interface CommunicationSources {
     prepareIn(context: CommunicationContext, input: import("./governance-intake/ports").CreateAssignedGovernanceSupport): Promise<import("./governance-contracts").GovernanceSupportReference>;
     /** 原已提交材料每次读取都重核当前对象及字段；不能凭原草稿或待接手关系释放权限。 */
     readIn(context: CommunicationContext, value: SupportCase): Promise<import("./governance-contracts").GovernanceSupportView>;
+    reviewIn?(context: CommunicationContext, value: SupportCase): Promise<import("./governance-contracts").GovernanceReview | undefined>;
     assignmentIn(context: CommunicationContext, value: SupportCase, target: { enterpriseId: string | null; assignedUserId: string | null }): Promise<void>;
   };
   publishedMessage?(context: CommunicationContext, event: CoreEventEnvelope): Promise<import("./publishing/contracts").PublishedMessage | undefined>;

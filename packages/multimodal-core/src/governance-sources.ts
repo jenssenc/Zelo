@@ -5,17 +5,18 @@ import { MultimodalError } from "./contracts";
 import type { MultimodalAccess, MultimodalRepository, MultimodalService } from "./service";
 import type { CommunicationContext, CommunicationSources } from "./communications/ports";
 import type { SupportCase } from "./communications/contracts";
-import { GovernanceSupportReference, GovernanceSupportView } from "./communications/governance-contracts";
+import { GovernanceReview, GovernanceSupportReference, GovernanceSupportView } from "./communications/governance-contracts";
 import { createGovernanceIntakeAuthority, governanceContent, governanceSourceKey } from "./communications/governance-intake/authority";
 import { governanceSubmissionFingerprint } from "./communications/governance-intake/participant";
 import type { GovernanceIntakeAuthorities } from "./communications/governance-intake/ports";
 import type { GovernanceContent } from "./communications/governance-intake/contracts";
-import type { OperationsSources } from "./reporting/operations/service";
+import type { OperationsAuthority, OperationsSources } from "./reporting/operations/service";
+import { assertOperationsFields, OperationsSourcePage, type OperationsRow } from "./reporting/operations/contracts";
 import type { OperationsCaseContext } from "./reporting/operations-cases/ports";
 import { OperationsCaseDraft, SubmitOperationsCase } from "./reporting/operations-cases/contracts";
 import { assertOperationsCaseDraft } from "./reporting/operations-cases/postgres";
 import { FINANCE_OPERATIONS_DATASETS } from "./reporting/operations/finance";
-import { platformOperationsAuthority, requirePlatformOperations } from "./operations-sources";
+import { requirePlatformOperations } from "./operations-sources";
 type Source = GovernanceContent["sources"][number];
 export type GovernanceSubjectAuthority = (context: CommunicationContext, userId: string) => Promise<{ principal: CorePrincipal; access: MultimodalAccess } | undefined>;
 type Context = { principal: CorePrincipal; store: MultimodalRepository; access: MultimodalAccess };
@@ -30,18 +31,28 @@ export function createGovernanceSources(input: {
   /** 只调用原领域ContextRunner.context/authorize；不进入第二次execution，不复制财务岗位规则。 */
   financeRead(context: Context, enterpriseId: string, domain: "settlements" | "invoices"): Promise<void>;
 }) {
+  async function currentSource(context: Context, authority: OperationsAuthority, source: Source) {
+    const { store, access } = context;
+    if (authority.tenantId !== access.tenantId || authority.userId !== access.userId || !authority.enterpriseIds.includes(source.enterpriseId)
+      || !authority.datasets.includes(source.dataset)) return denied("治理来源不在当前运营范围");
+    const page = OperationsSourcePage.parse(await input.operations.page(store, { ...access, operationsEnterpriseIds: authority.enterpriseIds },
+      source.enterpriseId, { enterpriseId: source.enterpriseId, dataset: source.dataset, recordId: source.id, offset: 0, limit: 1 }));
+    if (page.total !== 1 || page.rows.length !== 1 || page.missing.length || governanceSourceKey(page.rows[0]) !== governanceSourceKey(source))
+      return denied("治理材料的当前原对象已不可见");
+    const row = page.rows[0];
+    assertOperationsFields(row);
+    return { ...row, fields: row.fields.filter(field => authority.fields.includes(field.code)) };
+  }
   async function reader(context: Context, source: Source) {
     const { principal, store, access } = context;
     if (principal.audience !== "operator" || principal.tenantId !== access.tenantId || principal.subjectId !== access.userId
       || !access.communicationPermissions.includes("support:read")) return denied("治理材料只向当前获权后台受理身份开放");
     if (access.operationsRead) {
-      const authority = await platformOperationsAuthority(store, access);
-      if (!authority.enterpriseIds.includes(source.enterpriseId) || !authority.datasets.includes(source.dataset)) return denied("治理来源不在当前运营范围");
-      const page = await input.operations.page(store, { ...access, operationsEnterpriseIds: authority.enterpriseIds }, source.enterpriseId,
-        { enterpriseId: source.enterpriseId, dataset: source.dataset, recordId: source.id, offset: 0, limit: 1 });
-      if (page.total !== 1 || page.rows.length !== 1 || page.missing.length) return denied("治理材料的当前原对象已不可见");
+      const authority = await input.operations.authority(store, access);
+      await currentSource(context, authority, source);
       return authority.version;
     }
+    if (access.supervisionRead) return denied("监管读权不能代替运营治理权限");
     const enterprise = await store.find(source.enterpriseId);
     if (!enterprise || enterprise.tenantId !== access.tenantId) return denied("治理原企业不可见");
     const service = input.services();
@@ -178,8 +189,38 @@ export function createGovernanceSources(input: {
     },
     async readIn(context, value) {
       const draft = await saved(context, value);
-      for (const source of draft.sources) await reader(bind(context), source);
+      const current = bind(context);
+      if (current.access.operationsRead) {
+        const authority = await input.operations.authority(current.store, current.access);
+        for (const source of draft.sourceSnapshots) {
+          if (source.fields.some(field => !authority.fields.includes(field.code))) return denied("原治理材料字段许可已变化");
+          await currentSource(current, authority, source);
+        }
+      } else {
+        for (const source of draft.sources) await reader(current, source);
+      }
       return GovernanceSupportView.parse({ category: draft.category, requirement: draft.requirement, evidence: draft.evidence, sources: draft.sourceSnapshots });
+    },
+    async reviewIn(context, value) {
+      const current = bind(context), { access, store } = current;
+      if (!access.operationsRead || !access.communicationPermissions.includes("support:manage")
+        || !access.communicationPermissions.includes("support:assign") || !access.communicationPermissions.includes("support:read")
+        || !value.governance || value.tenantId !== access.tenantId || !value.enterpriseId || value.pendingAssignment
+        || !["resolved", "closed"].includes(value.state) || !value.resolution) return;
+      requirePlatformOperations(access);
+      const draft = await saved(context, value);
+      const authority = await input.operations.authority(store, access);
+      if (!authority.enterpriseIds.includes(value.enterpriseId) || draft.state !== "submitted") return denied("治理责任范围已变化");
+      const sources: OperationsRow[] = [];
+      for (const source of draft.sources) sources.push(await currentSource(current, authority, source));
+      // 已关联的参考记录可以没有改动。数据质量问题至少要有原方的新版本，最终仍由运营逐项核对。
+      const correctionRequired = draft.category === "data_quality" && sources.every((row, index) => {
+        const source = draft.sources[index];
+        return row.revision === source.revision && row.sourceVersion === source.sourceVersion;
+      });
+      const version = requestFingerprint({ authority: authority.version, reviewer: access.userId, tenantId: access.tenantId,
+        caseId: value.id, revision: value.revision, contentHash: draft.contentHash, sources });
+      return GovernanceReview.parse({ version, sources, correctionRequired });
     },
     async assignmentIn(context, value, target) {
       if (!target.assignedUserId) return denied("治理材料转交须明确真实接手人");
