@@ -112,6 +112,20 @@ function replace(value: Value, path: string, update: (value: unknown) => unknown
   return { ...value, [key]: replace(value[key], rest.join('.'), update) };
 }
 
+function allowedQueryPath(model: string, value: unknown) {
+  // Prisma PostgreSQL 将 JSON 路径表示为分段数组。先逐段核对，再与原白名单比较，
+  // 避免把含点的单个键当成两个已获准的层级。
+  let path = value;
+  if (Array.isArray(value)) {
+    if (!value.length || value.some(key => typeof key !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(key))) return false;
+    path = '$.' + value.join('.');
+  }
+  if (typeof path !== 'string') return false;
+  const candidate = path;
+  return (definitions[model].queryPaths ?? []).some(allowed =>
+    allowed.endsWith('.') ? candidate.startsWith(allowed) : candidate === allowed);
+}
+
 function assertQuery(relations: ModelRelations, model: string, where: unknown): void {
   if (!isAiBodyRecord(where)) return;
   const columns = bodyColumns(model), relation = relations.get(model);
@@ -120,8 +134,7 @@ function assertQuery(relations: ModelRelations, model: string, where: unknown): 
       for (const item of Array.isArray(clause) ? clause : [clause]) assertQuery(relations, model, item);
     } else if (columns.has(field) || model === 'aiKnowledgeDocument' && field === 'title') {
       const path = isAiBodyRecord(clause) ? clause.path : undefined;
-      if (typeof path !== 'string' || !(definitions[model].queryPaths ?? []).some(allowed =>
-        allowed.endsWith('.') ? path.startsWith(allowed) : path === allowed)) throw unavailable();
+      if (!allowedQueryPath(model, path)) throw unavailable();
     } else if (relation?.has(field) && isAiBodyRecord(clause)) {
       const target = relation.get(field)!;
       for (const mode of ['some', 'every', 'none', 'is', 'isNot']) if (mode in clause) assertQuery(relations, target, clause[mode]);
