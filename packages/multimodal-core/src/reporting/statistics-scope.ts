@@ -37,6 +37,7 @@ function canRequestDetail(access: ReportingAccess, reference: ReportReference) {
     case "order":
     case "freight": return access.orderPermissions?.includes("orders:read");
     case "waybill":
+    case "capacity":
     case "trip": return access.waybillPermissions?.includes("waybills:read");
     case "invoice": return access.invoicePermissions?.includes("invoices:read");
     case "period":

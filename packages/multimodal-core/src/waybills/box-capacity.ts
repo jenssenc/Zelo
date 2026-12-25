@@ -41,6 +41,18 @@ function checkSharedRows(rows: readonly CapacityReservation[], trip: Trip): Shar
   });
 }
 
+/** 同箱可以同时出现在班期与承载资源上，且有多张运单。先核对份额一致，再按实体箱计一次。 */
+export function occupiedTripTeu(trip: Trip, rows: readonly CapacityReservation[]) {
+  const boxes = rows.filter(row => row.unit === "teu" && row.tripId === trip.id && row.state === "occupied");
+  if (!boxes.length) return undefined;
+  if (boxes.some(row => !row.boxShares?.length)) return null;
+  const distinct = new Map<string, BoxCapacityShare>();
+  for (const row of checkSharedRows(boxes, trip)) {
+    for (const share of row.boxShares) distinct.set(share.container.id, share);
+  }
+  return quantity(sumBoxes([...distinct.values()]));
+}
+
 export function placeDirectBoxes(trip: Trip, uses: readonly CapacityUse[], measurements: readonly DirectMeasuredBox[], placements?: readonly BoxPlacement[]): DirectPlacedBox[] {
   const carriers = cargoCapacityTargets(trip, uses);
   if (!measurements.length || !uses.some(use => use.unit === "teu") || !carriers.length || !placements && carriers.length !== 1)

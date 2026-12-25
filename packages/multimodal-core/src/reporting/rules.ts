@@ -138,9 +138,10 @@ export function resourceReports(dataset: ReportingDataset, query: ReportQuery, p
   const candidates = new Map(dataset.businesses.map(value => [businessKey(value.enterpriseId, value.business), value]));
   const capacities = dataset.capacities.filter(value => (!query.filter.mode || value.mode === query.filter.mode)
     && Date.parse(value.window.from) < Date.parse(query.until) && Date.parse(value.window.until) > Date.parse(query.from)).map(value => {
-    const missing = coverageMissing(dataset, "capacities"), known = value.confirmedSupply !== null && value.unavailable !== null && value.confirmedOccupied !== null;
-    const supply = known ? subtract(decimal(value.confirmedSupply!), decimal(value.unavailable!)) : null;
-    if (!known || supply && compare(supply, exact(0n)) <= 0) missing.push("额定或采购能力、停用能力未知或有效分母为零");
+    const missing = coverageMissing(dataset, "capacities");
+    const supply = value.confirmedSupply !== null && value.unavailable !== null ? subtract(decimal(value.confirmedSupply), decimal(value.unavailable)) : null;
+    if (!supply || supply.numerator === 0n) missing.push("额定或采购能力、停用能力未知或有效分母为零");
+    if (value.confirmedOccupied === null) missing.push("该单位的原装载占用待核");
     if (supply && supply.numerator < 0n) reportingConflict("停用能力超过原确认能力");
     if (Object.keys(query.filter).some(key => key !== "mode")) missing.push("资源容量未按客户、线路或区域筛选分摊，保留原资源窗口");
     return ReportCapacitySummary.parse({ mode: value.mode, resourceId: value.resourceId, unit: value.unit, window: value.window,

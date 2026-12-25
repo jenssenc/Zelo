@@ -28,6 +28,8 @@ export interface WaybillsRepository {
   page(enterpriseId: string, query: WaybillsQuery): Promise<{ rows: WaybillRecord[]; total: number }>;
   waybills(filter: { orderId?: string; tripId?: string; commissionId?: string; planId?: string; projectId?: string }): Promise<Waybill[]>;
   capacities(filter: { targetIds?: readonly string[]; tripId?: string; waybillId?: string; bookingId?: string }): Promise<CapacityReservation[]>;
+  /** 仅核本页已结束趟次的原发运、释放记录。旧仓储未提供时不能推定空载。 */
+  tripReceipts?(enterpriseId: string, tripIds: readonly string[]): Promise<WaybillReceipt[]>;
   bookings(userId: string, query: BookingQuery): Promise<{ rows: Booking[]; total: number }>;
   documents(filter: { waybillId?: string; parentDocumentId?: string }): Promise<CarrierDocument[]>;
   save(record: WaybillRecord, expectedRevision: number): Promise<void>;

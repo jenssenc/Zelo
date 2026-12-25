@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { MultimodalError } from "./contracts";
 import { publicationsIn, publicationPrefix, publicationReferenceIn } from "./reporting/freight-publications";
 import { adoptionFactIn, adoptionPrefix, adoptionReferenceIn } from "./reporting/route-adoptions";
+import { capacityReferenceIn, completedTripIn, tripReceiptsIn } from "./reporting/trip-capacity";
 import { contractEffectiveAt, firstReceiptsIn, fulfillmentAt, loadedTonnes, receiptReferenceIn, tripConsumption, type ReportServices } from "./reporting/transport-facts";
 import { financeContext } from "./finance-sources";
 import { financialProjectSnapshot } from "./finance-payment-sources";
@@ -63,6 +64,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       const context = financeContext(store, access), service = services();
       const statisticalScope = usesStatisticalScope(context);
       const businesses: ReportingBusinessFact[] = [], segments: ReportingDataset["segments"] = [], trips: ReportingDataset["trips"] = [];
+      const capacities: ReportingDataset["capacities"] = [];
       const freight: ReportingDataset["freight"] = [], versions: string[] = [];
       const plans = context.store.routePlans;
       const readAdoptions = plans?.adoptions?.bind(plans);
@@ -70,7 +72,8 @@ export function createMultimodalReportingSources(services: () => ReportServices,
         && context.access.planPermissions?.includes("plans:read") && context.access.waybillPermissions?.includes("waybills:read");
       const coverage: ReportingDataset["coverage"] = { businesses: "complete", contracts: "complete", completions: "complete",
         firstReceipts: "complete", publications: "complete", segments: "incomplete", trips: "complete",
-        freight: readAdoptions && canReadAdoptions ? "complete" : "unavailable", capacities: "unavailable", transfers: "unavailable", performance: "unavailable" };
+        freight: readAdoptions && canReadAdoptions ? "complete" : "unavailable",
+        capacities: context.store.waybills.tripReceipts ? "complete" : "unavailable", transfers: "unavailable", performance: "unavailable" };
       for (const enterpriseId of enterpriseIds) {
         if (statisticalScope) {
           const enterprise = await store.find(enterpriseId);
@@ -184,6 +187,8 @@ export function createMultimodalReportingSources(services: () => ReportServices,
         // 趟次按承运企业原对象只计一次；不能按每张运单复制一份趟次。
         const readTrips = (offset: number, limit: number) => context.store.waybills.page(enterpriseId, { kind: "trip", offset, limit });
         for await (const rows of pages(readTrips, row => row.value.id)) {
+          const completed = rows.filter(row => row.value.state === "completed" && knownBy(row.value.updatedAt, query.cutoff));
+          const receipts = await tripReceiptsIn(context, enterpriseId, completed.map(row => row.value.id));
           for (const record of rows) {
             if (record.kind !== "trip") throw new MultimodalError("state_conflict", "原趟次分页返回类型不符");
             if (statisticalScope) assertStatisticalObject(context, enterpriseId, record.value);
@@ -210,17 +215,27 @@ export function createMultimodalReportingSources(services: () => ReportServices,
                 linked.push({ kind: "transport", id: bill.orderId });
             }
             versions.push(`trip:${trip.id}:${trip.revision}`);
-            const verified = loaded.length > 0 && loaded.every(bill => loadedTonnes(bill) !== null);
+            const history = await completedTripIn(context, trip, receipts.get(trip.id), query.timeZone, loaded);
+            if (!history?.rows.length && coverage.capacities !== "unavailable") coverage.capacities = "incomplete";
+            if (history) {
+              capacities.push(...history.rows);
+              versions.push(...history.occupied.map(row => "capacity:" + row.id + ":" + row.revision));
+            }
+            const verified = history?.empty === true || loaded.length > 0 && loaded.every(bill => loadedTonnes(bill) !== null);
+            const consumption = tripConsumption(trip, loaded);
+            if (history?.teu !== undefined || loaded.some(bill => bill.boxCapacityTargets?.length)) {
+              consumption.push({ unit: "TEU", quantity: history?.teu ?? null });
+            }
             trips.push({ reference: reportReference(enterpriseId, "trip", trip.id, trip.revision), mode: trip.assignment.mode, businesses: linked,
-              completedAt: trip.actualArrivalAt, loadingVerified: verified, emptyThroughout: verified ? false : null,
-              emptyDistanceKm: null, consumption: tripConsumption(trip, loaded) });
+              completedAt: trip.actualArrivalAt, loadingVerified: verified, emptyThroughout: verified ? loaded.length === 0 : null,
+              emptyDistanceKm: null, consumption });
           }
         }
       }
       return ReportingDataset.parse({ tenantId: access.tenantId, enterpriseIds: [...enterpriseIds], cutoff: query.cutoff,
         sourceVersion: createHash("sha256").update(JSON.stringify(versions.sort())).digest("hex"), businesses, segments, trips,
-        freight, coverage, capacities: [], transfers: [], performance: [], weights: null,
-        missing: ["实测里程、能耗和完整成本依据待核", "场站、资源和绩效尚待原领域参加者"] });
+        freight, coverage, capacities, transfers: [], performance: [], weights: null,
+        missing: ["实测里程、能耗和完整成本依据待核", "运力仅覆盖已结束趟次的实配承载资源，未含闲置运力和场站能力"] });
     },
     async costPeriodReference(store, access, reference) {
       if (!access.supervisionRead || access.operationsRead) return financialReference(store, access, reference);
@@ -243,6 +258,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       }
       const context = financeContext(store, access), revision = Number(reference.version);
       if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== reference.version) return undefined;
+      if (reference.kind === "capacity") return capacityReferenceIn(context, services(), reference);
       let value: { id: string; revision: number; tenantId: string; enterpriseId: string; operatorEnterpriseId?: string } | undefined;
       if (reference.kind === "freight") {
         if (reference.id.startsWith(adoptionPrefix)) return adoptionReferenceIn(context, services(), reference);

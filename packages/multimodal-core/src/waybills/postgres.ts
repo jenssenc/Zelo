@@ -87,6 +87,22 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
         OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(v.body #> '{value,boxShares}', '[]'::jsonb)) AS share
           WHERE (share #> '{waybillIds}') @> jsonb_build_array(CAST(${waybillId} AS TEXT))))` : empty} ${filter.bookingId ? sql`AND c.booking_id=${filter.bookingId}` : empty}`);
   }
+  async tripReceipts(enterpriseId: string, tripIds: readonly string[]) {
+    if (!tripIds.length) return [];
+    const rows = await this.tx.$queryRaw<Array<WaybillOperationRow & { operationId: string }>>(sql`
+      SELECT "operation_id" AS "operationId", "actor_id" AS "actorId", "fingerprint", "enterprise_id" AS "enterpriseId",
+        "result", "waybill_result" AS "waybillResult"
+      FROM "multimodal_operations"
+      WHERE "tenant_id"=${this.tenantId} AND "enterprise_id"=${enterpriseId}
+        AND "waybill_result"->>'action' IN ('depart_trip', 'finish_trip')
+        AND "waybill_result" #>> '{records,0,id}' IN (${join([...tripIds])})`);
+    return rows.map(row => {
+      const receipt = decodeWaybillReceipt(this.tenantId, row.operationId, row);
+      if (!receipt || receipt.enterpriseId !== enterpriseId || receipt.records[0].kind !== "trip" || !tripIds.includes(receipt.records[0].id))
+        throw new Error("原发运或结束收据与本页趟次不符");
+      return receipt;
+    });
+  }
   async bookings(userId: string, query: BookingQuery) {
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS "updatedAt"
       FROM "multimodal_waybill_records" c JOIN "multimodal_waybill_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
