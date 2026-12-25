@@ -10,7 +10,7 @@ export const CRM_MEMBER_CUSTOMER_PROJECTION_V1 = Object.freeze({ coreId: CRM_COR
   implementationVersion: CRM_CORE_VERSION, objectType: "customer", fields: Object.freeze(["name", "kind", "lifecycle"]) });
 
 export function createCrmMemberCustomerReader<Tx extends PlatformCoreTransaction>(
-  input: Parameters<typeof createCrmCustomerAuthority<Tx>>[0]
+  input: Parameters<typeof createCrmCustomerAuthority<Tx>>[0], ownOnly = false
 ): CollaborationObjectParticipant<Tx> {
   const authority = createCrmCustomerAuthority(input);
   return { ...CRM_MEMBER_CUSTOMER_PROJECTION_V1, async withObject(tx, request, work) {
@@ -29,7 +29,8 @@ export function createCrmMemberCustomerReader<Tx extends PlatformCoreTransaction
       const store = new PostgresCrmCustomerRepository(tx, access.tenantId, async () => { throw new Error("collaboration_customer_read_only"); });
       const customer = access.profileRead ? await store.visibleCustomer(reference.objectId, access.userId, access.profileRead)
         : await store.customer(reference.objectId, access.userId);
-      if (!customer || customer.id !== reference.objectId || customer.tenantId !== access.tenantId || customer.archived)
+      if (!customer || customer.id !== reference.objectId || customer.tenantId !== access.tenantId || customer.archived
+        || ownOnly && customer.ownerId !== access.userId)
         throw new CrmError("not_found", "客户当前不可用于协作");
       const fields = Object.fromEntries(request.fields.map(field => [field, customer[field as "name" | "kind" | "lifecycle"]]));
       const result = await work({ reference: { ...reference, revision: String(customer.revision) }, fields });

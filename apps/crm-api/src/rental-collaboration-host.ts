@@ -182,7 +182,8 @@ export function createRentalCrmCollaborationHost<Binding>(driver: RentalCrmHostD
         return host.rental.authSource.findUserByIdInPostgresTransaction(id, tx);
       } }, term: host.coreReadSources.term, catalogue: host.catalogue,
         deploymentForTransaction: tx => host.coreReadSources.catalogueForTransaction(tx).availability }) } : undefined;
-    return { ...host, crm, multimodal, clientIdentity, automation, collaboration, federation, renewalReads: connection?.renewalReads, ruleDefinitions: connection?.ruleDefinitions,
+    // 只有显式选择巡检的 AI 组合提供此生命周期，原静态规则和普通宿主独立运行。
+    return { ...host, ...connection?.renewalWatch, crm, multimodal, clientIdentity, automation, collaboration, federation, renewalReads: connection?.renewalReads, ruleDefinitions: connection?.ruleDefinitions,
       serviceIntegration: { participants: { cores: [source.services.authority, ...connection ? [connection.services.authority] : []],
         operations: [...source.services.operations, ...connection?.services.operations ?? []] },
         connectors: [source.services.connector, ...connection ? [connection.services.connector] : []] } };

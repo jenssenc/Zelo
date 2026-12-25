@@ -2,24 +2,53 @@
 import type { AgentContinuousMandatesSource } from "@rental-os/platform-admin/core";
 import type { AdminRuntime } from "@rental-os/platform-admin/runtime";
 import {
+  CRM_RENEWAL_PRESET, CRM_RENEWAL_WATCH_PURPOSE, CRM_RENEWAL_WATCH_TRIGGERS,
+  CrmCustomerPageSchema,
   CrmCreateRenewalMandateReceiptSchema,
   CrmCreateRenewalMandateSchema,
+  CrmRenewalMandateCreationLookupSchema,
   CrmRenewalMandateOutcomeSchema,
   CrmRenewalMandatePageSchema,
   CrmRenewalMandateQuerySchema,
+  CrmRenewalWakeupReceiptSchema,
   CrmRenewalMandateTransitionSchema
 } from "@rental-os/crm-core/contracts";
 
 export function createCrmRenewalMandatesSource(runtime: AdminRuntime): AgentContinuousMandatesSource {
   const base = "/cores/crm/agent/mandates";
   return {
+    readWatch: {
+      preset: CRM_RENEWAL_PRESET,
+      title: ["客户续租巡检", "Renewal watch"],
+      purpose: CRM_RENEWAL_WATCH_PURPOSE,
+      targetLabel: ["本人负责的客户", "Customers I own"],
+      triggers: [
+        { value: CRM_RENEWAL_WATCH_TRIGGERS[0], label: ["周一至周五 09:00（北京时间）", "Mon–Fri at 09:00 (China time)"] },
+        { value: CRM_RENEWAL_WATCH_TRIGGERS[1], label: ["关联租赁订单结算后", "When a linked rental order settles"] },
+      ],
+      async targets({ search, offset, signal }) {
+        const session = runtime.getSession();
+        const limit = 20;
+        if (!session.sessionVerified || !session.user || !session.tenant) throw Error("AI_SCOPE_CHANGED");
+        const page = CrmCustomerPageSchema.parse(await runtime.request("/cores/crm/customers/query", {
+          method: "post", data: { search: search.trim() || undefined, offset, limit }, signal,
+        }));
+        if (signal.aborted || runtime.getSession() !== session || page.rows.length > limit
+          || page.rows.some(row => row.tenantId !== session.tenant?.tenantId)) throw Error("AI_SCOPE_CHANGED");
+        const items = page.rows.filter(row => row.ownerId === session.user?.id && !row.archived && !row.mergedIntoId)
+          .map(row => ({ label: row.name + " · " + row.id, objectId: row.id, revision: String(row.revision) }));
+        return { items, nextOffset: offset + limit < page.total ? offset + limit : null };
+      },
+    },
     async list({ statusFilter, cursor, signal }) {
       const payload = CrmRenewalMandateQuerySchema.parse({ statusFilter, ...(cursor ? { cursor } : {}) });
       const response = await runtime.request(base + "/query", { method: "post", data: payload, signal });
       return CrmRenewalMandatePageSchema.parse(response);
     },
     async create({ signal, ...command }) {
-      const payload = CrmCreateRenewalMandateSchema.parse(command);
+      const checked = CrmCreateRenewalMandateSchema.safeParse(command);
+      if (!checked.success) return { status: "rejected", reason: "invalid_command" };
+      const payload = checked.data;
       const response = await runtime.request(base, {
         method: "post",
         data: payload,
@@ -27,6 +56,10 @@ export function createCrmRenewalMandatesSource(runtime: AdminRuntime): AgentCont
         retryAuthentication: false,
       });
       return CrmCreateRenewalMandateReceiptSchema.parse(response);
+    },
+    async reconcileCreation({ operationId, signal }) {
+      const response = await runtime.request(base + "/creation/" + encodeURIComponent(operationId), { signal });
+      return CrmRenewalMandateCreationLookupSchema.parse(response);
     },
     async transition({ mandateId, expectedRevision, operationId, action, reason, signal }) {
       const payload = CrmRenewalMandateTransitionSchema.parse({ expectedRevision, operationId, action, reason });
@@ -37,6 +70,10 @@ export function createCrmRenewalMandatesSource(runtime: AdminRuntime): AgentCont
         retryAuthentication: false,
       });
       return CrmRenewalMandateOutcomeSchema.parse(response);
+    },
+    async readWakeup({ mandateId, eventKey, signal }) {
+      const response = await runtime.request(base + "/" + encodeURIComponent(mandateId) + "/wakeups/" + encodeURIComponent(eventKey), { signal });
+      return CrmRenewalWakeupReceiptSchema.parse(response);
     },
     async reconcileOperation({ mandateId, operationId, signal }) {
       const response = await runtime.request(

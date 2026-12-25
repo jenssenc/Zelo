@@ -9,7 +9,8 @@ import { CrmRenewalPreparationSchema, CrmRenewalPreparationReviewSchema, CrmRene
   CrmRenewalTaskRecordSchema, CrmRenewalBasisSchema, CrmRenewalStopReceiptSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDecisionSchema,
   CrmRenewalDecisionReceiptSchema, CrmRenewalKnowledgeQuerySchema, CrmRenewalKnowledgeCatalogSchema,
   CrmRenewalMandateQuerySchema, CrmRenewalMandatePageSchema, CrmCreateRenewalMandateSchema, CrmCreateRenewalMandateReceiptSchema,
-  CrmRenewalMandateTransitionSchema, CrmRenewalMandateOutcomeSchema } from "./agent-task-contracts";
+  CrmRenewalMandateCreationLookupSchema, CrmRenewalMandateTransitionSchema, CrmRenewalMandateOutcomeSchema,
+  CrmRenewalWakeupReceiptSchema } from "./agent-task-contracts";
 import { CrmIdSchema, CrmRevisionSchema } from "./contract-values";
 import { CreateCrmAgentGoalSchema, SaveCrmAgentGoalSchema, SaveCrmAgentPlanSchema, ArchiveCrmAgentGoalSchema, CrmAgentGoalReadSchema,
   CrmAgentGoalReceiptSchema, CrmAgentGoalReceiptLookupSchema, CrmAgentGoalQuerySchema, CrmAgentGoalPageSchema,
@@ -64,11 +65,18 @@ export const CRM_AGENT_GOAL_HTTP = {
     body: CrmRenewalMandateQuerySchema, response: CrmRenewalMandatePageSchema, summary: "分页读取本人销售助手持续委托与当前状态" },
   renewalMandateCreate: { ...read, permission: "run", method: "POST", path: "agent/mandates", startsNewBusiness: true,
     body: CrmCreateRenewalMandateSchema, response: CrmCreateRenewalMandateReceiptSchema, summary: "按有界触发与预算上限创建本人持续委托" },
-  renewalMandateTransition: { ...read, permission: "run", method: "POST", path: "agent/mandates/:mandateId/transition", params: mandate,
+  renewalMandateCreation: { ...read, method: "GET", path: "agent/mandates/creation/:operationId", purpose: "original_receipt",
+    params: z.object({ operationId: mandateId }).strict(), response: CrmRenewalMandateCreationLookupSchema,
+    summary: "按本人原创建键核对持续委托收据" },
+  // 暂停与撤销只要求原委托读权。恢复由命令处理器重新核 run、客户、订单、配置和权益。
+  renewalMandateTransition: { ...read, purpose: "original_receipt", method: "POST", path: "agent/mandates/:mandateId/transition", params: mandate,
     body: CrmRenewalMandateTransitionSchema, response: CrmRenewalMandateOutcomeSchema, summary: "按原版本暂停、恢复或永久撤销本人持续委托" },
   renewalMandateOperation: { ...read, method: "GET", path: "agent/mandates/:mandateId/operations/:operationId", purpose: "original_receipt",
     params: z.object({ mandateId, operationId: mandateId }).strict(), response: CrmRenewalMandateOutcomeSchema,
     summary: "按原操作键只读核对持续委托控制结果" },
+  renewalWakeupReceipt: { ...read, method: "GET", path: "agent/mandates/:mandateId/wakeups/:eventKey", purpose: "original_receipt",
+    params: z.object({ mandateId, eventKey: mandateId }).strict(), response: CrmRenewalWakeupReceiptSchema,
+    summary: "按本人委托和原事件核对巡检任务、运行与结果" },
   agentGoalOptions: { ...read, method: "GET", path: "agent/goal-options", response: CrmAgentGoalOptionsSchema, summary: "读取宿主登记来源规格，不授连接或知识执行权" },
   agentGoalLocators: { ...read, method: "POST", path: "agent/goals/locators/query", body: CrmAgentGoalQuerySchema,
     response: CrmAgentGoalLocatorPageSchema, summary: "定位本人目标最小修订，不释放失效来源正文" },

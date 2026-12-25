@@ -22,6 +22,8 @@ export interface WakeupDedupeRecord {
   tenantId: string;
   mandateId: string;
   eventKey: string;
+  /** Older records only have their storage timestamp. */
+  occurredAt?: string;
   wakeupId: string;
   dispatchKey: string;
   status: 'dispatched' | 'coalesced' | 'unknown' | 'blocked_self_trigger';
@@ -111,10 +113,11 @@ function deterministicKey(prefix: string, parts: readonly string[]): string {
 }
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(id);
 
-function matchesDispatch(record: WakeupDedupeRecord, tenantId: string, mandateId: string, eventKey: string) {
+export function matchesDispatch(record: WakeupDedupeRecord, tenantId: string, mandateId: string, eventKey: string) {
   if (record.tenantId !== tenantId || record.mandateId !== mandateId || record.eventKey !== eventKey
     || !['dispatched', 'coalesced', 'unknown', 'blocked_self_trigger'].includes(record.status)
-    || (record.status === 'coalesced' ? !validId(record.batchId) : record.batchId !== undefined)) return false;
+    || (record.status === 'coalesced' || record.status === 'unknown' && record.batchId !== undefined
+      ? !validId(record.batchId) || record.batchId === eventKey : record.batchId !== undefined)) return false;
   return record.wakeupId === deterministicKey('wkp', [tenantId, mandateId, eventKey])
     && record.dispatchKey === deterministicKey('dsp', [tenantId, mandateId, record.batchId ?? eventKey]);
 }
@@ -126,12 +129,17 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
     throw new TypeError('Missing required EventWakeupBridge ports');
   }
 
-  async function handleTrigger(rawEnvelope: unknown): Promise<readonly AiWakeupDispatchOutcomeDraft[]> {
+  // A single read can cover multiple confirmed root events from the same window. Check
+  // every key before consuming the last available call, then commit the whole batch.
+  async function handleTrigger(rawEnvelope: unknown, related: readonly AiWakeupTriggerEnvelopeDraft[] = []): Promise<readonly AiWakeupDispatchOutcomeDraft[]> {
     if (!validateAiWakeupTriggerEnvelopeDraft(rawEnvelope) || (rawEnvelope.sourceRef !== undefined
       && (!isValidCrossCoreObjectRefDraft(rawEnvelope.sourceRef) || rawEnvelope.sourceRef.tenantId !== rawEnvelope.tenantId))) {
       throw new Error('AI_INVALID_WAKEUP_TRIGGER_ENVELOPE');
     }
     const envelope: AiWakeupTriggerEnvelopeDraft = structuredClone(rawEnvelope);
+    if (!Array.isArray(related) || related.length >= AI_DELEGATION_MANDATE_LIMITS.maxCoalescedEvents)
+      throw new Error('AI_INVALID_WAKEUP_TRIGGER_ENVELOPE');
+    const batch = structuredClone(related);
 
     return ports.store.withTransaction(async tx => {
       const candidates = await ports.store.listCandidateMandatesIn(tx, {
@@ -140,6 +148,7 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
       });
 
       const outcomes: AiWakeupDispatchOutcomeDraft[] = [];
+      if (batch.length && candidates.length !== 1) throw new Error('AI_WAKEUP_BATCH_MISMATCH');
       const visited = new Set<string>();
       for (const candidate of candidates) {
         if (!validateAiDelegationMandateDraft(candidate) || candidate.tenantId !== envelope.tenantId
@@ -212,6 +221,7 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
             tenantId: envelope.tenantId,
             mandateId: candidate.mandateId,
             eventKey: envelope.eventKey,
+            occurredAt: envelope.occurredAt,
             wakeupId,
             dispatchKey,
             status: 'blocked_self_trigger'
@@ -261,7 +271,28 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
         }
 
         // 4. Coalescing window check: fold burst events into open batch without dropping references.
-        if (liveMandate.concurrency.coalesceWindowMs > 0) {
+        if (batch.length) {
+          const { coalesceWindowMs, maxCoalescedEventsPerBatch } = liveMandate.concurrency;
+          const start = Date.parse(envelope.occurredAt);
+          const seen = new Set([envelope.eventKey]);
+          if (liveMandate.autonomyBoundary !== 'read' || envelope.trigger.kind !== 'domain_event'
+            || !isValidCrossCoreObjectRefDraft(envelope.sourceRef) || envelope.sourceRef.coreId !== envelope.trigger.coreId
+            || envelope.causalityChain.length !== 1 || envelope.causalityChain[0].origin !== 'external_event'
+            || envelope.causalityChain[0].mandateId || envelope.causalityChain[0].eventId !== envelope.eventKey
+            || batch.length >= maxCoalescedEventsPerBatch || !coalesceWindowMs) throw new Error('AI_WAKEUP_BATCH_MISMATCH');
+          for (const item of batch) {
+            if (!validateAiWakeupTriggerEnvelopeDraft(item) || item.tenantId !== envelope.tenantId
+              || !triggerMatchesRule(item.trigger, envelope.trigger) || seen.has(item.eventKey)
+              || Date.parse(item.occurredAt) < start || Date.parse(item.occurredAt) >= start + coalesceWindowMs
+              || !isValidCrossCoreObjectRefDraft(item.sourceRef) || item.sourceRef.tenantId !== item.tenantId
+              || item.sourceRef.coreId !== envelope.trigger.coreId
+              || item.causalityChain.length !== 1 || item.causalityChain[0].origin !== 'external_event'
+              || item.causalityChain[0].mandateId || item.causalityChain[0].eventId !== item.eventKey
+              || await ports.store.findWakeupByEventKeyIn(tx, item.tenantId, liveMandate.mandateId, item.eventKey)
+              || await ports.store.verifyTriggerIn(tx, liveMandate, item) !== 'current') throw new Error('AI_WAKEUP_BATCH_MISMATCH');
+            seen.add(item.eventKey);
+          }
+        } else if (liveMandate.concurrency.coalesceWindowMs > 0) {
           const openBatch = await ports.store.findOpenCoalesceBatchIn(tx, envelope.tenantId, liveMandate.mandateId, ports.clock());
           if (openBatch && (openBatch.mandateId !== liveMandate.mandateId || !validId(openBatch.batchId)
             || openBatch.eventKeys.includes(envelope.eventKey) || !openBatch.eventKeys.every(validId)
@@ -287,6 +318,7 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
               tenantId: envelope.tenantId,
               mandateId: liveMandate.mandateId,
               eventKey: envelope.eventKey,
+              occurredAt: envelope.occurredAt,
               wakeupId,
               dispatchKey,
               status: 'coalesced',
@@ -351,24 +383,27 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
             eventKey: envelope.eventKey, reason: 'Unable to confirm dispatch authority' });
           continue;
         }
+        for (const event of batch) {
+          if (await ports.store.verifyTriggerIn(tx, gate.mandate, event) !== 'current') throw new Error('AI_WAKEUP_BATCH_MISMATCH');
+        }
+        const eventKeys = [envelope.eventKey, ...batch.map(item => item.eventKey)];
         const dispatched = await ports.dispatcher.dispatchWakeupRunIn(tx, {
           mandate: liveMandate,
           wakeupId,
           dispatchKey,
-          eventKeys: [envelope.eventKey],
+          eventKeys: [...eventKeys],
           envelope,
           nextCausalityChain
         });
 
         if (dispatched?.status !== 'dispatched' || !validId(dispatched.taskId) || !validId(dispatched.runId)) {
-          await ports.store.recordWakeupIn(tx, {
-            tenantId: envelope.tenantId,
-            mandateId: liveMandate.mandateId,
-            eventKey: envelope.eventKey,
-            wakeupId,
-            dispatchKey,
-            status: 'unknown'
-          });
+          for (const { eventKey, occurredAt } of [envelope, ...batch]) {
+            await ports.store.recordWakeupIn(tx, {
+              tenantId: envelope.tenantId, mandateId: liveMandate.mandateId, eventKey, occurredAt, dispatchKey,
+              wakeupId: deterministicKey('wkp', [envelope.tenantId, liveMandate.mandateId, eventKey]),
+              ...(eventKey !== envelope.eventKey ? { batchId: envelope.eventKey } : {}), status: 'unknown'
+            });
+          }
           outcomes.push({
             disposition: 'reconcile_required',
             mandateId: liveMandate.mandateId,
@@ -385,10 +420,18 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
           tenantId: envelope.tenantId,
           mandateId: liveMandate.mandateId,
           eventKey: envelope.eventKey,
+          occurredAt: envelope.occurredAt,
           wakeupId,
           dispatchKey,
           status: 'dispatched'
         });
+        for (const item of batch) {
+          await ports.store.recordWakeupIn(tx, {
+            tenantId: item.tenantId, mandateId: liveMandate.mandateId, eventKey: item.eventKey, occurredAt: item.occurredAt,
+            wakeupId: deterministicKey('wkp', [item.tenantId, liveMandate.mandateId, item.eventKey]),
+            dispatchKey, status: 'coalesced', batchId: envelope.eventKey
+          });
+        }
         outcomes.push({
           disposition: 'dispatched',
           mandateId: liveMandate.mandateId,
@@ -396,7 +439,7 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
           dispatchKey,
           taskId: dispatched.taskId,
           runId: dispatched.runId,
-          coalescedEventKeys: [envelope.eventKey]
+          coalescedEventKeys: eventKeys
         });
       }
 

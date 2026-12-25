@@ -31,6 +31,7 @@ import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } 
 import { advanceRenewal, childReference } from './renewal-progress';
 import { createRenewalPolicy } from './renewal-policy';
 import { createRenewalMandates } from './renewal-mandates';
+import type { RenewalWatchHost } from './renewal-watch';
 
 type Tx = Prisma.TransactionClient;
 type Reader = NonNullable<CrmHttpApplication['renewalTasks']>;
@@ -41,6 +42,7 @@ type Options = Pick<Parameters<typeof createPublicTenantTaskAuthority>[0], 'auth
   configurationOn: NonNullable<Parameters<typeof createCrmRenewalInputParticipant>[0]['configurationOn']>;
   cipher: SecretBox;
   subscriptions: RenewalSubscriptions;
+  watch?: RenewalWatchHost;
   workspacePrincipal?: {
     resolveOn(tx: Tx, subject: { tenantId: string; actorId: string }, workspaceId: string): Promise<{
       userId: string; tenantId: string; workspaceId: string;
@@ -114,7 +116,7 @@ async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId:
   return { approval, business: { state: 'recorded' as const, receipt } };
 }
 
-export function createCrmRenewalHistory(input: Options): Reader {
+export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> {
   const { db, crm, clock = () => new Date() } = input;
   const tasks = createCrmRenewalTaskParticipant(crm), members = createCrmAgentGoalAuthority(crm);
   const bodyDatabase = createAiBodyStorageDatabase(db, input.cipher);
@@ -284,11 +286,11 @@ export function createCrmRenewalHistory(input: Options): Reader {
       },
     } });
   }
-  const service: Reader = {
+  const service: Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> = {
     ...createRenewalPolicy({ db, crm, clock, authority: taskAuthority(), assertDataAvailable: input.assertDataAvailable,
       entitlementOn: assignments.entitlementOn }),
-    ...createRenewalMandates({ db, clock, crm, assertDataAvailable: input.assertDataAvailable,
-      configurationOn: input.configurationOn, entitlementOn: assignments.entitlementOn, withMember }),
+    ...createRenewalMandates({ db, clock, crm, transactions, watch: input.watch, assertDataAvailable: input.assertDataAvailable,
+      entitlementOn: assignments.entitlementOn, withMember }),
     knowledgeSources(request, principal, query) {
       return withMember(request, principal, async () => {
         if (!input.workspacePrincipal || !knowledgeReader) {

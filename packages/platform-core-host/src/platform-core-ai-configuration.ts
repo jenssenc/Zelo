@@ -11,7 +11,7 @@ import { ChangeCoreAiTenantConfigurationSchema, CoreAiPresetReferenceSchema, Cor
   type CoreAiCapabilityReference, type CoreAiTenantConfiguration } from "@rental-os/core-contracts/ai";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
+import { PlatformPrincipalAuthority, isDelegatedOperatorRead, type PlatformPrincipalLease } from "@rental-os/platform-server/principal";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import type { PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy } from "./ports";
 import { PlatformCoreAccess } from "./platform-core-access";
@@ -121,9 +121,11 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   };
 
   // 员工发现与逐调用限制共用一条身份/权限路径；一个Core目录只读两次原权限和一次启用角色。
-  const memberContext = async (transaction: Tx, coreId: string) => {
+  const memberContext = async (transaction: Tx, coreId: string, delegated?: PlatformPrincipalLease) => {
     if (!transaction || "$transaction" in transaction) throw denied();
-    const actor = principals.current(), lease = await principals.lockRead(transaction, actor);
+    const actor = delegated?.principal ?? principals.current(), lease = delegated ?? await principals.lockRead(transaction, actor);
+    if (delegated && (projectedCoreId === coreId || actor.audience !== "operator" || actor.subjectId !== lease.user.id
+      || actor.tenantId !== lease.user.tenantId)) throw denied();
     // 每次核验独立读取一次权限。经营空间投影只认精确码，通配权限仅适用于公共身份。
     const readMember = async (user: SystemUserRow) => {
       if (user.isSaasAdmin) throw denied();
@@ -171,8 +173,8 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
       || selection.capabilities.some(capability => !capability.permissions.every(current.permitted)))) throw denied();
   };
 
-  const memberRestrictions = async (transaction: Tx, reference: CoreAiPresetReference) => {
-    const context = await memberContext(transaction, reference.coreId);
+  const memberRestrictions = async (transaction: Tx, reference: CoreAiPresetReference, delegated?: PlatformPrincipalLease) => {
+    const context = await memberContext(transaction, reference.coreId, delegated);
     const configuration = await new CoreAiConfigurationStore(transaction, context.actor, reference, true).current();
     const selection = memberSelection(context, reference, configuration);
     if (!selection) throw denied();
@@ -286,6 +288,11 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
     async readMemberRestrictions(transaction: Tx, value: unknown) {
       const reference = CoreAiPresetReferenceSchema.parse(value);
       return (await memberRestrictions(transaction, reference)).selection;
+    },
+    /** 仅供独立的后台委托读口核当前模板。不能用短会话或 workspace 权限替代。 */
+    async readDelegatedRestrictions(transaction: Tx, value: unknown, lease: PlatformPrincipalLease) {
+      if (!lease || !isDelegatedOperatorRead(transaction, lease)) throw denied();
+      return (await memberRestrictions(transaction, CoreAiPresetReferenceSchema.parse(value), lease)).selection;
     },
     /** 仅原会话创建器调用，并在同一Native事务持久保存返回绑定；无独立保存或改绑接口。
      * 原操作重放先读原收据，不调用本方法重新选模板。不会写配置表或新增执行账。 */

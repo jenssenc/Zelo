@@ -1,5 +1,7 @@
 /** Public exports for long-lived DelegationMandate governance and independent EventWakeupBridge. */
-export { createPrismaDelegationMandateStore, createPrismaDelegationWakeupStore } from './prisma-delegation-mandate.store';
+export { runDelegatedReadOn } from './read-round';
+export { createPrismaDelegationMandateStore, createPrismaDelegationWakeupStore,
+  readDelegationWakeupRecord, readDelegationWakeupOn } from './prisma-delegation-mandate.store';
 export {
   createDelegationMandateService,
   type DelegationAuthorityPort,

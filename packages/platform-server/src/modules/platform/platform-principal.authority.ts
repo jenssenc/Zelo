@@ -4,6 +4,7 @@ import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import type { PlatformPrincipal, SystemUserRow } from "@rental-os/platform-contracts";
 import { getRequestIdentity } from "../../common/request-identity";
 import type { PlatformAuthTransaction } from "./platform-auth-data-store";
+import { lockOperatorRoles } from "./platform-operator-roles";
 import { isPlatformClientSession } from "./platform-auth-data-store";
 
 type Principal<Audience extends "operator" | "client"> = Omit<PlatformPrincipal, "audience"> & { audience: Audience };
@@ -203,6 +204,40 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
     };
     return { principal, user: await read(), revalidate: read };
   }
+}
+
+const delegatedReads = new WeakMap<PlatformPrincipalLease, PlatformAuthTransaction>();
+export function isDelegatedOperatorRead(tx: PlatformAuthTransaction, lease: PlatformPrincipalLease) {
+  return delegatedReads.get(lease) === tx;
+}
+
+/** 原后台委托的只读主体。只核在职账号与角色，不签发会话或执行权。
+ * 调用者在同一事务锁住原授权，另行检查用途、期限、范围、业务和对象权限。 */
+export async function lockDelegatedOperatorRead<Tx extends PlatformAuthTransaction>(transaction: Tx,
+  users: { findUserByIdInPostgresTransaction(id: string, tx: Tx): Promise<SystemUserRow | undefined> },
+  actor: Principal<"operator">): Promise<PlatformPrincipalLease> {
+  const principal = Object.freeze({ ...actor });
+  const { tenantId, subjectId } = principal;
+  if (principal.audience !== "operator" || !tenantId || !subjectId || "$transaction" in transaction)
+    throw new ForbiddenException("缺少原委托主体或事务");
+  const tenants = await transaction.$queryRaw<{ id: string }[]>
+    `SELECT "id" FROM "Tenant" WHERE "id" = ${tenantId} AND "status" = 'active' FOR UPDATE`;
+  const accounts = await transaction.$queryRaw<{ roleId: string | null }[]>
+    `SELECT "roleId" FROM "User" WHERE "id" = ${subjectId} AND "tenantId" = ${tenantId} FOR SHARE`;
+  if (tenants.length !== 1 || accounts.length !== 1) throw new ForbiddenException("原委托主体已停用");
+  const shared = { $queryRaw: <T = unknown>(query: TemplateStringsArray, ...values: unknown[]) =>
+    transaction.$queryRaw<T>(principalLockQuery(query, true), ...values) };
+  if (!await lockOperatorRoles(shared, tenantId, subjectId, accounts[0].roleId))
+    throw new ForbiddenException("委托角色已变化");
+  async function revalidate() {
+    const user = await users.findUserByIdInPostgresTransaction(subjectId, transaction);
+    if (!user || user.tenantId !== tenantId || user.id !== subjectId || user.isSaasAdmin || !user.isActive || user.mustChangePassword)
+      throw new ForbiddenException("原委托主体已失效");
+    return user;
+  }
+  const lease = Object.freeze({ principal, user: await revalidate(), revalidate });
+  delegatedReads.set(lease, transaction);
+  return lease;
 }
 
 /** 公共管理权威固定operator；不会因客户适配装配而放宽任何管理入口。 */
