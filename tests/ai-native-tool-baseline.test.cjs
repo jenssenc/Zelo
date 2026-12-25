@@ -4,15 +4,19 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
-require("ts-node").register({ transpileOnly: true, compilerOptions: {
-  module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true
-} });
-const { AI_TOOL_BASELINE } = require("../apps/api/src/modules/ai-native/tool-baseline");
-const { requiredPermissions } = require("../apps/api/src/common/api-auth.guard");
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+const { AI_TOOL_BASELINE } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tool-baseline');
+const { requiredPermissions } = loadRental('@rental-os/rental-core/http-auth').createRentalAuthorization(loadRental('@rental-os/shared'));
+// baseline-1 固定原文件身份，当前路由、方法和权限逐个从迁入后的控制器和 Guard 核对。
+const controllers = new Map([
+  ['rental-core.controller.ts', 'http-core.controller.ts'],
+  ['rental-business.controller.ts', 'http-business.controller.ts'],
+  ['category-governance.controller.ts', 'http-category-governance.controller.ts'],
+]);
 const root = path.resolve(__dirname, "..");
 
 function routeOf(entry) {
-  const source = ts.createSourceFile(entry.controllerFile, fs.readFileSync(path.join(root, entry.controllerFile), "utf8"), ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile(entry.controllerFile, fs.readFileSync(path.join(root, 'packages/rental-core/src', controllers.get(path.basename(entry.controllerFile))), "utf8"), ts.ScriptTarget.Latest, true);
   const decorators = node => ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : [];
   const decorator = (node, name) => decorators(node).map(row => row.expression)
     .find(row => ts.isCallExpression(row) && row.expression.getText(source) === name);

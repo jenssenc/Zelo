@@ -2,11 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./fixtures/ai-native/contract-consumer.cjs').blockNetwork(test);
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', experimentalDecorators: true, emitDecoratorMetadata: true } });
-const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-const { AiOrderRouteContextAuthority } = require('../apps/api/src/modules/ai-native/order-route-context.authority');
-const { TenantModelConfigurationAuthority } = require('../apps/api/src/modules/ai-native/tenant-model-config.authority');
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { AiOrderRouteContextAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/order-route-context.authority');
+const { TenantModelConfigurationAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tenant-model-config.authority');
 const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
 function setup() {
   const state = { user: user(), active: true, workspace: 'workspace-a', credentialAudience: 'operator' };
@@ -16,7 +16,7 @@ function setup() {
     findUserById: async () => state.user, findWorkspaceScopedUser: async () => state.user, listUserWorkspaces: async () => []
   }, { get: name => name === 'AUTH_TOKEN_SECRET' ? 'synthetic-token-signing-only' : undefined });
   const credentials = { current: async () => ({ authorization: `Bearer ${auth.signAccessToken({ sub: state.user.id, tid: state.user.tenantId,
-    sid: 'session-a', aud: 'operator', exp: Math.floor(Date.now() / 1000) + 60 })}`, requestId: 'synthetic-request', audience: state.credentialAudience }) };
+    sid: 'session-a', wid: state.workspace, aud: 'operator', exp: Math.floor(Date.now() / 1000) + 60 })}`, requestId: 'synthetic-request', audience: state.credentialAudience }) };
   const guard = new ApiAuthGuard(auth, undefined, undefined, undefined, { rentalOrder: { findFirst: async () => ({ id: 'order-a' }) } });
   const invocation = new AiOrderRouteContextAuthority(guard, credentials, 'order-a');
   const authority = new TenantModelConfigurationAuthority(guard, credentials, invocation);
@@ -77,8 +77,8 @@ test('customer task policy management uses original Guard, scoped CAS and atomic
       return result;
     }
   };
-  const { createClientTaskPolicyManagementApplication } = require('../apps/api/src/modules/ai-native/scenes/client-task-policy-management.service');
-  const { aiPersistenceScopeColumns } = require('../apps/api/src/modules/ai-native/persistence-scope');
+  const { createClientTaskPolicyManagementApplication } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/client-task-policy-management.service');
+  const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
   const canonical = { id: 'workspace-policy-scope', ...aiPersistenceScopeColumns({ kind: 'workspace', tenantId: 'tenant-a', workspaceId: 'workspace-a' }) };
   db.aiScope = { findFirst: async ({ where }) => same(canonical, where) ? structuredClone(canonical) : null };
   db.$queryRaw = async query => {
@@ -111,7 +111,7 @@ test('customer task policy management uses original Guard, scoped CAS and atomic
   const plan = await planApplication.changeModelPlan(await h.credentials.current(), modelPlan);
   assert.equal(plan.revision, 1); assert.equal(plan.execution, 'not_attested');
   assert.equal(modelPlans[0].scopeId, canonical.id); assert.equal(modelPlans[0].sceneCode, options.scene.sceneCode);
-  assert.deepEqual(modelPlans[0].allowedTools.map(tool => tool.code), [require('../apps/api/src/modules/ai-native/model-input/task-model-input').TASK_TEXT_MODEL_TOOL]);
+  assert.deepEqual(modelPlans[0].allowedTools.map(tool => tool.code), [loadRental('@rental-os/rental-legacy-ai-server/runtime/model-input/task-model-input').TASK_TEXT_MODEL_TOOL]);
   await assert.rejects(planApplication.changeModelPlan(await h.credentials.current(), modelPlan), e => e.code === 'AI_REVISION_CONFLICT');
   await assert.rejects(planApplication.changeModelPlan(await h.credentials.current(), { ...modelPlan, tools: ['rental.order.commit'] }), e => e.code === 'AI_INVALID_INPUT');
   await assert.rejects(application.readModelPlan(await h.credentials.current()), e => e.code === 'AI_RESOURCE_UNAVAILABLE');
@@ -150,8 +150,8 @@ test('customer task policy management uses original Guard, scoped CAS and atomic
   // Legacy payloads retain their original audit hash, not a hash augmented by
   // newly defaulted flags, and never inherit the newly enabled input actions.
   assert.equal((await service.change(input)).result.allowSubmitInput, false);
-  const { ClientTaskPolicyController } = require('../apps/api/src/modules/ai-native/scenes/client-task-policy.controller');
-  const { clientPolicyRequest, clientPolicyResponse } = require('../apps/api/src/modules/ai-native/scenes/client-policy-http.contract');
+  const { ClientTaskPolicyController } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/client-task-policy.controller');
+  const { clientPolicyRequest, clientPolicyResponse } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/client-policy-http.contract');
   const shared = require('@rental-os/shared');
   const contractHelpers = require('./fixtures/ai-native/contract-consumer.cjs');
   contractHelpers.checkClosed(shared.AI_CLIENT_POLICY_HTTP_SCHEMAS, shared.AI_CLIENT_POLICY_HTTP_SCHEMAS);
@@ -159,7 +159,7 @@ test('customer task policy management uses original Guard, scoped CAS and atomic
   const httpApplication = { ...planApplication };
   const http = new ClientTaskPolicyController(httpApplication);
   const request = { headers: { authorization: (await h.credentials.current()).authorization } };
-  const { AI_NATIVE_CLIENT_POLICY_PROVIDER } = require('../apps/api/src/modules/ai-native/ai-native-application.providers');
+  const { AI_NATIVE_CLIENT_POLICY_PROVIDER } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-native-application.providers');
   const standard = new ClientTaskPolicyController(AI_NATIVE_CLIENT_POLICY_PROVIDER.useFactory(db, h.guard, h.auth, { enabled: true }));
   assert.equal((await standard.readModelPlan(request, {})).state, 'not_configured');
   const standardRead = await standard.read(request, key);
@@ -230,7 +230,9 @@ test('customer task policy management uses original Guard, scoped CAS and atomic
     expiresAt: modelPlan.expiresAt.replace('Z', '+00:00') })).revision, 4);
   assert.throws(() => clientPolicyResponse('readModelPlan', { ...planRead, limits: { ...planRead.limits, maxConcurrent: 2 } }, {}),
     e => e.code === 'AI_STORAGE_UNAVAILABLE');
-  const { OPENAPI_DOCUMENT: doc } = require('../apps/api/src/contracts/openapi-document');
+  const { buildPaths } = loadRental('@rental-os/rental-core/http-openapi');
+  const { AI_HTTP_COMPONENT_SCHEMAS, AI_HTTP_OPERATIONS } = loadRental('@rental-os/rental-legacy-ai-server/runtime/contracts/http-openapi');
+  const doc = { paths: buildPaths(AI_HTTP_OPERATIONS), components: { schemas: AI_HTTP_COMPONENT_SCHEMAS } };
   for (const [method, contract] of Object.entries(shared.AI_CLIENT_POLICY_HTTP_CONTRACTS)) {
     const operation = doc.paths[`/api/${shared.AI_CLIENT_TASK_POLICY_HTTP_DRAFT.basePath}/${shared.AI_CLIENT_TASK_POLICY_HTTP_DRAFT[method]}`].post;
     assert.equal(operation.requestBody.content['application/json'].schema.$ref, `#/components/schemas/${contract.request}`);

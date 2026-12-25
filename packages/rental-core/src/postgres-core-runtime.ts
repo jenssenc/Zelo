@@ -2559,6 +2559,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     if (![RentalCoreOrderStatus.ReadyForPickup, RentalCoreOrderStatus.Renting].includes(order.status)) {
       throw new ConflictException("只有待领取或租用中的订单可以续租");
     }
+    if (!order.ruleSnapshot) throw new ConflictException("订单缺少租赁规则快照");
     this.validatePeriod(rentalOrderDueAt(order), newEndAt);
     // Controller pricing can already own this transaction. Acquire the same
     // customer gates before workspace/inventory as the later Core commit does.

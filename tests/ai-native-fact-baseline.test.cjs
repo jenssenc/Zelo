@@ -2,14 +2,11 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const net = require("node:net");
-require("ts-node").register({ transpileOnly: true, compilerOptions: {
-  module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true
-} });
-const { RentalCoreService } = require("../apps/api/src/modules/rental-core/rental-core.service");
-const { RentalBusinessService } = require("../apps/api/src/modules/rental-core/rental-business.service");
-const { RentalWorkspaceReportRepository } = require("../apps/api/src/modules/rental-core/rental-workspace-report.repository");
-const { PlatformService } = require("../apps/api/src/modules/platform/platform.service");
-const { PaymentRuntimeService, PaymentProviderDefinitiveError } = require("../apps/api/src/modules/integrations/payment.runtime.service");
+const { RentalCoreService } = require('@rental-os/rental-core/postgres-core-runtime');
+const { RentalBusinessService } = require('@rental-os/rental-core/postgres-business-runtime');
+const { RentalWorkspaceReportRepository } = require('@rental-os/rental-core/postgres-reports');
+const { PaymentRuntimeService } = require('@rental-os/rental-core/postgres-payment-runtime');
+const { PaymentProviderDefinitiveError } = require('@rental-os/platform-server/integration-payment');
 const { RENTAL_CATEGORY_DEFINITIONS } = require("@rental-os/shared");
 const stores = require("./helpers/absorbing-config-store.cjs");
 const input = require("./fixtures/ai-native/fact-baseline.cjs");
@@ -38,13 +35,19 @@ async function harness(categoryCode, memberships) {
     undefined, undefined, undefined, undefined, undefined, undefined, memberships);
   await core.onApplicationBootstrap();
   await business.onApplicationBootstrap();
-  const context = { profile: core.getProfile(input.TENANT_ID),
+  const context = { profile: await core.getProfile(input.TENANT_ID),
     category: RENTAL_CATEGORY_DEFINITIONS.find(row => row.code === categoryCode),
-    settings: core.getBusinessSettings(input.TENANT_ID), groups: core.listItemGroups(input.TENANT_ID),
+    settings: await core.getBusinessSettings(input.TENANT_ID), groups: core.listItemGroups(input.TENANT_ID),
     pricingGroups: core.listPricingGroups(input.TENANT_ID), locations: core.listLocations(input.TENANT_ID),
     operators: core.listOperators(input.TENANT_ID), couponTemplates: core.listCouponTemplates(input.TENANT_ID) };
   require('./helpers/fulfillment-admission-fixture.cjs').bindFulfillmentAdmission([core, business], input.TENANT_ID,
     (await config.listWorkspaces()).find(row => row.tenantId === input.TENANT_ID).id, context);
+  config.listItemGroupsPage = async (tenantId, workspaceId, query) => {
+    assert.equal(tenantId, input.TENANT_ID);
+    assert.equal(workspaceId, input.workspace(categoryCode).id);
+    const rows = context.groups.filter(row => row.id === query.itemGroupId);
+    return { source: 'persisted_workspace_configuration', rows: structuredClone(rows), truncated: false, limit: query.limit };
+  };
   // Explicit fixture snapshot read; production never falls back to this cache.
   businessFacts.findQuote = async (tenant, id) => tenant === input.TENANT_ID
     ? structuredClone(business.state(tenant, context).quotes.find(row => row.id === id)) : undefined;
@@ -141,29 +144,34 @@ for (const categoryCode of ["camera", "camping", "vehicle", "construction"]) {
   });
 }
 
-test("KNOWN GAP: missing historical rule snapshot rejects with TypeError, not a structured missing-basis error", async () => {
+test("missing original pricing rules stop extension with a business conflict", async () => {
   const h = await harness("camera");
   const quote = await h.business.createQuote(input.TENANT_ID, h.context, input.quoteInput(h.context));
   delete quote.ruleSnapshot;
   await assert.rejects(() => h.business.quoteOrderExtension(input.TENANT_ID, h.context, input.extensionInput(quote)),
-    error => error instanceof TypeError);
+    error => error.getStatus() === 409 && /订单缺少租赁规则快照/u.test(error.message));
   assert.deepEqual(h.businessFacts.writes.map(row => row.kind), ["quote"], "no extension write after missing basis");
 });
 
-test("KNOWN GAP: account dependency failure propagates, not a falsely ready or structured unavailable diagnostic", async () => {
+test("account dependency failure prevents readiness and reports a service outage", async () => {
   const h = await harness("camera");
   h.business.prisma = { workspaceMember: { count: async () => { throw new Error("synthetic account dependency outage"); } } };
-  await assert.rejects(() => h.business.tenantReadiness(input.TENANT_ID, h.context), /synthetic account dependency outage/u);
+  await assert.rejects(() => h.business.tenantReadiness(input.TENANT_ID, h.context),
+    error => error.getStatus() === 503 && error.cause?.message === 'synthetic account dependency outage'
+      && !error.message.includes('synthetic'));
 });
 
-test("legacy AI connection entry is fail-closed until the real Gateway probe is assembled", () => {
-  const platform = new PlatformService({ get: () => "memory" }, undefined);
-  const result = platform.testAiConnection("S02 synthetic operator");
-  assert.equal(result.status, "失败");
-  assert.match(result.message, /未装配服务端 AI Gateway 能力探测/u);
-  const log = platform.systemRulesConfig.aiModel.logs[0];
-  assert.equal(JSON.parse(log.responsePayload).status, "unavailable");
-  assert.match(log.promptText, /未装配 AI Gateway 能力探测/u);
+test('a missing Gateway cannot attest a verified AI capability', async () => {
+  const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+  const { AiConnectionTestService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/connection-test.service');
+  const log = [];
+  const service = new AiConnectionTestService(undefined, { record: async evidence => log.push(evidence) });
+  const [result] = await service.run({ tenantId: input.TENANT_ID }, { id: 'fixture', configRevision: 1 }, ['text']);
+  assert.equal(result.status, 'unverified');
+  assert.equal(result.errorCode, 'PROVIDER_FAILED');
+  assert.equal(log.length, 1);
+  assert.equal(log[0].evidenceHash, result.evidenceHash);
+  assert.equal(log[0].details.errorCode, result.errorCode);
   assert.equal(externalAttempts.length, 0);
 });
 
@@ -223,7 +231,19 @@ function refundHarness(fundingFails = false) {
   // Controlled repository substitute, not evidence of PostgreSQL locks/atomicity/idempotency.
   const prisma = { rentalPaymentRefund: table, $transaction: async callback => {
     const before = structuredClone(row);
-    try { return await callback({ rentalPaymentRefund: table }); }
+    const locks = [
+      ['FROM "Tenant"', [row.tenantId], { id: row.tenantId }],
+      ['FROM rental_orders', [row.orderId, row.tenantId, row.workspaceId], { id: row.orderId }],
+      ['FROM rental_payment_refunds', [row.id, row.tenantId], structuredClone(row)]
+    ];
+    const tx = { rentalPaymentRefund: table, $queryRaw: async query => {
+      const [source, values, result] = locks.shift();
+      assert.ok(query.sql.includes(source));
+      assert.ok(query.sql.includes(source === 'FROM "Tenant"' ? 'FOR SHARE' : 'FOR UPDATE'));
+      assert.deepEqual(query.values, values);
+      return [result];
+    } };
+    try { return await callback(tx); }
     catch (error) { row = before; throw error; }
   } };
   const funding = { recordEvent: async (...args) => {
@@ -271,13 +291,14 @@ test("only successful funding invocation records succeeded/funded refund (contro
   assert.equal(h.fundingCalls[0][3].idempotencyKey, "payment-refund:refund_ain");
 });
 
-test("KNOWN GAP: legacy order without inspection snapshots reads current templates, not historical proof", async () => {
+test("missing historical inspections cannot fall back to current templates", async () => {
   const h = await harness("camera");
   const order = { id: "legacy_ain", tenantId: input.TENANT_ID, categoryCode: "camera", allocations: [] };
-  const legacy = await h.core.listInspectionTemplates(input.TENANT_ID, "pickup", order);
+  await assert.rejects(h.core.listInspectionTemplates(input.TENANT_ID, "pickup", order), /历史检查依据缺失/u);
   const current = await h.core.listInspectionTemplates(input.TENANT_ID, "pickup");
-  assert.ok(legacy.length > 0, "fixture must exercise real nonempty current templates");
-  assert.deepEqual(legacy, current, "characterization of unsafe historical fallback, NOT requirement acceptance");
+  assert.ok(current.length > 0, "fixture must exercise real nonempty current templates");
+  h.facts.readQuotedInspectionTemplates = async () => undefined;
+  await assert.rejects(h.core.listInspectionTemplates(input.TENANT_ID, "pickup", order), /没有可核对的冻结检查依据/u);
   const explicitlyEmpty = await h.core.listInspectionTemplates(input.TENANT_ID, "pickup",
     { ...order, inspectionTemplateSnapshots: [] });
   assert.deepEqual(explicitlyEmpty, [], "an explicitly empty frozen snapshot must stay empty");

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 const { EventEmitter } = require('node:events');
-const apiRequire = require('node:module').createRequire(path.join(__dirname, '../apps/api/package.json'));
+const apiRequire = require('node:module').createRequire(path.join(__dirname, '../packages/platform-server/package.json'));
 
 function load(file, dependencies = {}) {
   const root = path.join(__dirname, '..'), modules = new Map();
@@ -42,8 +42,8 @@ function load(file, dependencies = {}) {
 const nest = require('@nestjs/common');
 const { Prisma } = apiRequire('@prisma/client');
 const codec = load('packages/platform-server/src/modules/integrations/inbound-mail-codec.ts');
-const templates = load('apps/api/src/modules/notifications/tenant-mail-templates.ts');
-const identity = load('apps/api/src/common/request-identity.ts');
+const templates = load('packages/platform-server/src/modules/messaging/tenant-mail-templates.ts');
+const identity = load('packages/platform-server/src/common/request-identity.ts');
 const smtpFile = 'packages/platform-server/src/modules/integrations/smtp-transport.ts';
 
 test('MIME reads UTF-8 and multipart mail without exposing active HTML or attachment bytes', () => {
@@ -97,7 +97,7 @@ function smtpFixture(outcome = 'accepted') {
     sockets.push(socket); queueMicrotask(() => socket.reply('220 SMTP ready\r\n')); return socket;
   };
   const module = load(smtpFile, { 'node:dns/promises': { lookup: async () => [{ address: '203.0.113.4', family: 4 }] },
-    'node:net': { isIP: require('node:net').isIP, connect }, 'node:tls': { connect },
+     'node:net': { BlockList: require('node:net').BlockList, isIP: require('node:net').isIP, connect }, 'node:tls': { connect },
     '../../common/outbound-url': { isPrivateOrLocalHost: address => /^127\.|^10\./u.test(address) } });
   const config = module.smtpConnection({ host: 'smtp.example.com', port: 465, secure: true, fromEmail: 'team@example.com' }, { username: 'account', password: 'test-password' });
   return { module, config, sockets };
@@ -152,14 +152,14 @@ function invitationsFixture({ existing = false, invitation, persist = false } = 
       updateMany: async args => { const row = dispatches.find(row => row.id === args.where.id && (!args.where.status || row.status === args.where.status));
         if (row) Object.assign(row, args.data); return { count: persist ? Number(Boolean(row)) : 1 }; } },
     tenant: { findUnique: async () => ({ name: 'Tenant', code: 'test', status: 'ACTIVE' }) },
-    $queryRaw: async query => query.sql.includes('FROM Tenant') ? [{ name: 'Tenant', code: 'test', status: 'ACTIVE' }]
-      : query.sql.includes('idempotencyKey') ? invitation ? [invitation] : [] : query.sql.includes('email =') ? [] : invitation ? [invitation] : [],
+    $queryRaw: async query => query.sql.includes('FROM "Tenant"') ? [{ name: 'Tenant', code: 'test', status: 'ACTIVE' }]
+      : query.sql.includes('idempotencyKey') ? invitation ? [invitation] : [] : query.sql.includes('"email" =') ? [] : invitation ? [invitation] : [],
     $executeRaw: async query => {
       if (persist && query.sql.includes('INSERT INTO tenant_operator_invitations')) {
         const [id, tenantId, email, displayName, tokenHash, idempotencyKey, requestHash, invitedBy, accessSnapshot, dispatchId, expiresAt, createdAt] = query.values;
         invitation = { id, tenantId, email, displayName, tokenHash, idempotencyKey, requestHash, invitedBy, accessSnapshot, dispatchId, expiresAt, createdAt, status: 'pending', acceptedAt: null };
       }
-      if (persist && query.sql.includes("status = 'accepted'")) Object.assign(invitation, {
+      if (persist && query.sql.includes('"status" = \'accepted\'')) Object.assign(invitation, {
         status: 'accepted', acceptedAt: new Date(), acceptedUserId: query.values[0]
       });
       return 1;
@@ -171,12 +171,12 @@ function invitationsFixture({ existing = false, invitation, persist = false } = 
   const account = { assertTenantManagementPermission: async () => {}, validateOperatorInvitationAccess: async () => ({ actorName: 'Manager', roleNames: ['Operator'], workspaceNames: ['Workspace'] }) };
   const SmtpUnknown = smtpFixture().module.SmtpDeliveryUnknownError;
   const deps = { '../database/prisma.service': {}, '../platform/platform.repository': {}, '../platform/platform.service': {},
-    '../../common/password': load('apps/api/src/common/password.ts'),
+    '../../common/password': load('packages/platform-server/src/common/password.ts'),
     '../integrations/tenant-integration.service': {}, '../integrations/tenant-email.runtime.service': {},
     '../integrations/smtp-transport': { normalizeEmail: email => email.toLowerCase(), SmtpDeliveryUnknownError: SmtpUnknown },
     '../../common/request-identity': identity, './tenant-mail-templates': templates,
-    './tenant-messaging-storage': load('apps/api/src/modules/notifications/tenant-messaging-storage.ts') };
-  const { TenantOperatorInvitationsService } = load('apps/api/src/modules/notifications/tenant-operator-invitations.service.ts', deps);
+    './tenant-messaging-storage': load('packages/platform-server/src/modules/messaging/tenant-messaging-storage.ts') };
+  const { PlatformTenantOperatorInvitationsService: TenantOperatorInvitationsService } = load('packages/platform-server/src/modules/messaging/tenant-operator-invitations.service.ts', deps);
   const service = new TenantOperatorInvitationsService(db, { get: key => key === 'ADMIN_PUBLIC_URL' ? 'https://app.example.com' : 'test' },
     { getSecurityBaseline: async () => ({ passwordPolicy: { minLength: 8 } }) }, account, integrations, runtime);
   return { service, db, runtime, account, SmtpUnknown, dispatches, mailCalls };
@@ -205,7 +205,7 @@ test('oversized and malformed IMAP messages retain safe UID records while later 
     });
     sockets.push(socket); queueMicrotask(() => socket.reply('* OK IMAP ready\r\n')); return socket;
   };
-  const imap = load('apps/api/src/modules/integrations/imap-reader.ts', { 'node:tls': { connect },
+  const imap = load('packages/platform-server/src/modules/integrations/imap-reader.ts', { 'node:tls': { connect },
     './smtp-transport': { pinnedMailAddress: async () => ({ address: '203.0.113.4', family: 4 }) }, './inbound-mail-codec': codec });
   const config = { host: 'imap.example.com', port: 993, mailbox: 'INBOX', username: 'account', password: 'test-password' };
   const result = await imap.readImapMailbox(config, { cursor: { uidValidity: '88', uid: 10 } });
@@ -280,7 +280,7 @@ test('acceptance uses one transaction for current permission validation, account
   fixture.account.acceptOperatorInvitationInTransaction = async (tx, tenant, actor, input, passwordHash) => {
     assert.equal(tx, fixture.db); assert.equal(tenant, 'tenant-a'); assert.equal(actor, 'manager');
     assert.deepEqual(input.workspaceAccesses, request.workspaceAccesses);
-    assert.equal(load('apps/api/src/common/password.ts').verifyPassword(passwordHash, 'Test!1234'), true);
+    assert.equal(load('packages/platform-server/src/common/password.ts').verifyPassword(passwordHash, 'Test!1234'), true);
     created++; return 'new-user';
   };
   assert.equal((await fixture.service.accept({ token: 'A'.repeat(43), password: 'Test!1234', displayName: 'Client' })).tenantCode, 'test');
@@ -327,19 +327,18 @@ test('invitation page reads a lost acceptance result without resending passwords
   const previousWindow = global.window, previousDocument = global.document;
   global.window = { location: { hash: `#token=${'A'.repeat(43)}` } }; global.document = { title: '' };
   try {
-    const page = load('apps/admin/src/features/tenant-access/AcceptOperatorInvitationPage.tsx', {
-      react: hooks, 'react-router-dom': { useNavigate: () => () => {} }, '@/app/locale': { useLocale: () => ({ t: value => value }) },
-      '@/app/branding': { ADMIN_BRAND_NAME: 'App', ADMIN_DEFAULT_MARK: '' },
-      '@/api/tenantMessaging': { operatorInvitationApi: {
+    const api = {
         inspect: async token => { reads++; assert.equal(token, 'A'.repeat(43)); return accepted ? { status: 'accepted', tenantCode: 'test', message: 'accepted' } : pending; },
         accept: async () => { sends++; accepted = true; throw Error('lost response'); }
-      } },
-      '@/components/ui': { Form, Input: Object.assign(leaf('input'), { Password: leaf('password') }), Alert: leaf('alert'), Button: leaf('button'),
+    };
+    const page = load('packages/platform-admin/src/features/messaging/AcceptOperatorInvitationPage.tsx', {
+      react: hooks, 'react-router-dom': { useNavigate: () => () => {} }, '../../app/locale': { useLocale: () => ({ t: value => value }) },
+      '../../components/ui': { Form, Input: Object.assign(leaf('input'), { Password: leaf('password') }), Alert: leaf('alert'), Button: leaf('button'),
         ActionButton: leaf('action'), PasswordStrength: leaf('strength'), SaveButton: leaf('save') },
-      '@/components/LoadingState': { LoadingState: leaf('loading') },
+      '../../components/LoadingState': { LoadingState: leaf('loading') },
       '@/registry/blocks/login-centered/login-centered.module.css': { default: {} }
     });
-    const render = () => { cursor = 0; const tree = page.AcceptOperatorInvitationPage(); effects.splice(0).forEach(effect => cleanups.push(effect())); return tree; };
+    const render = () => { cursor = 0; const tree = page.AcceptOperatorInvitationPage({ api, brandName: 'App' }); effects.splice(0).forEach(effect => cleanups.push(effect())); return tree; };
     const nodes = tree => { const all = []; const visit = node => React.Children.forEach(node, child => {
       if (React.isValidElement(child)) { all.push(child); visit(child.props.children); }
     }); visit(tree); return all; };
@@ -357,7 +356,8 @@ test('invitation page reads a lost acceptance result without resending passwords
 });
 
 test('public messaging schemas distinguish minimal accepted receipts from pending invitation details', () => {
-  const { TENANT_MESSAGING_SCHEMAS } = load('apps/api/src/contracts/tenant-messaging-schemas.ts');
+  const { createTenantMessagingOpenApiSchemas } = load('packages/platform-server/src/modules/messaging/tenant-messaging-openapi.ts');
+  const TENANT_MESSAGING_SCHEMAS = createTenantMessagingOpenApiSchemas('', 1);
   const Ajv = require('ajv'), validator = new Ajv({ strict: false, validateFormats: false }).compile(TENANT_MESSAGING_SCHEMAS.TenantOperatorInvitationPreview);
   assert.equal(validator({ status: 'accepted', tenantCode: 'test', message: 'accepted' }), true);
   assert.equal(validator({ status: 'accepted', tenantCode: 'test', message: 'accepted', acceptedUserId: 'private-id' }), false);
@@ -366,10 +366,10 @@ test('public messaging schemas distinguish minimal accepted receipts from pendin
 });
 
 test('verification SMS dispatch preserves unknown delivery and only reports failures with structured evidence', async () => {
-  const runtime = load('apps/api/src/modules/integrations/tenant-integration.runtime.service.ts', {
+  const runtime = load('packages/platform-server/src/modules/integrations/tenant-integration.runtime.service.ts', {
     '../database/prisma.service': {}, './tenant-integration.service': {}, '../../common/outbound-url': {}
   });
-  const { TenantDispatchService } = load('apps/api/src/modules/notifications/tenant-dispatch.service.ts', {
+  const { PlatformTenantDispatchService: TenantDispatchService } = load('packages/platform-server/src/modules/messaging/tenant-dispatch.service.ts', {
     '../database/prisma.service': {}, '../platform/platform.repository': {}, '../../common/operation-log.service': {}, '../../common/request-identity': identity
   });
   for (const outcome of ['sent', 'failed', 'delivery_uncertain', 'legacy']) {
@@ -402,19 +402,27 @@ test('verification SMS dispatch preserves unknown delivery and only reports fail
 test('tenant dispatch queries include exact tenant boundaries and return no encrypted recipients', async () => {
   const statements = [];
   const db = { $queryRaw: async query => { statements.push(query); return query.sql.includes('COUNT(*)') ? [{ total: 0 }] : []; } };
-  const { TenantDispatchService } = load('apps/api/src/modules/notifications/tenant-dispatch.service.ts', {
+  const { PlatformTenantDispatchService: TenantDispatchService } = load('packages/platform-server/src/modules/messaging/tenant-dispatch.service.ts', {
     '../database/prisma.service': {}, '../platform/platform.repository': {}, '../../common/operation-log.service': {}, '../../common/request-identity': identity
   });
-  const service = new TenantDispatchService(db, { assertTenantManagementPermission: async (tenant, user) => { assert.equal(tenant, 'tenant-a'); assert.equal(user, 'manager'); } }, {});
+  const accounts = { assertTenantManagementPermission: async (tenant, user) => { assert.equal(tenant, 'tenant-a'); assert.equal(user, 'manager'); } };
+  // 当前平台宿主的三条来源，以及声明业务来源时的第四条租户约束。
+  const { sqltag } = require('@prisma/client/runtime/library');
+  const participant = { query: tenantId => sqltag`SELECT * FROM fixture_dispatch WHERE "tenantId" = ${tenantId}` };
+  const service = new TenantDispatchService(db, accounts, {}, participant);
   await identity.runWithRequestIdentity(manager, async () => {
-    assert.deepEqual(await service.list({ channel: 'sms', page: 1, pageSize: 30 }), { rows: [], total: 0, page: 1, pageSize: 30 });
+    assert.deepEqual(await service.list({ channel: 'sms', page: 1, pageSize: 30 }), { rows: [], total: 0, page: 1, pageSize: 30, appliedSort: 'createdAt:desc' });
   });
   assert.equal(statements.length, 2);
   for (const query of statements) {
     assert.equal(query.values.filter(value => value === 'tenant-a').length, 4);
     assert.ok(!query.sql.includes('recipientEncrypted')); assert.ok(!query.sql.includes('tokenHash'));
-    assert.match(query.sql, /JSON_EXTRACT\(responseJson, '\$\.deliveryStatus'\).*'failed'[\s\S]*ELSE 'delivery_uncertain'/u);
+    assert.match(query.sql, /"responseJson"->>'deliveryStatus'.*'failed'[\s\S]*ELSE 'delivery_uncertain'/u);
   }
+  statements.length = 0;
+  await identity.runWithRequestIdentity(manager, () => new TenantDispatchService(db, accounts, {}).list());
+  assert.equal(statements.length, 2);
+  for (const query of statements) assert.equal(query.values.filter(value => value === 'tenant-a').length, 3);
   await identity.runWithRequestIdentity({ ...manager, isSaasAdmin: true }, () => assert.rejects(service.list(), /查看权限/u));
 });
 
@@ -451,7 +459,7 @@ test('support sync commits mail and cursor together, rejects a lost lease or cha
               draft.emails.add(query.values[0]);
               if (scenario === 'write-failure') throw new Error('storage unavailable');
             }
-            if (query.sql.includes('SET uidValidity')) draft.lastUid = query.values[1];
+            if (query.sql.includes('SET "uidValidity"')) draft.lastUid = query.values[1];
             return 1;
           }
         };
@@ -462,7 +470,7 @@ test('support sync commits mail and cursor together, rejects a lost lease or cha
         return result;
       }
     };
-    const { TenantSupportEmailService } = load('apps/api/src/modules/notifications/tenant-support-email.service.ts', {
+    const { PlatformTenantSupportEmailService: TenantSupportEmailService } = load('packages/platform-server/src/modules/messaging/tenant-support-email.service.ts', {
       '../database/prisma.service': {}, '../platform/platform.repository': {},
       '../../common/operation-log.service': {}, '../../common/request-identity': identity,
       '../integrations/tenant-email.runtime.service': {},
@@ -480,7 +488,7 @@ test('support sync commits mail and cursor together, rejects a lost lease or cha
           }] };
         }
       },
-      './tenant-messaging-storage': load('apps/api/src/modules/notifications/tenant-messaging-storage.ts')
+      './tenant-messaging-storage': load('packages/platform-server/src/modules/messaging/tenant-messaging-storage.ts')
     });
     const service = new TenantSupportEmailService(db, {
       assertTenantManagementPermission: async (tenant, user, permission, tx) => {
@@ -513,7 +521,7 @@ test('support sync commits mail and cursor together, rejects a lost lease or cha
     });
     assert.equal(mailboxReads, ['success', 'quarantined'].includes(scenario) ? 2 : 1);
     assert.equal(transactionChecks, mailboxReads);
-    assert.equal(statements.filter(query => query.sql.includes('SET leaseToken = NULL')).length, mailboxReads);
+    assert.equal(statements.filter(query => query.sql.includes('SET "leaseToken" = NULL')).length, mailboxReads);
     assert.ok(statements.every(query => query.values.includes(manager.tenantId)), 'Every storage operation keeps the tenant boundary');
   }
 });

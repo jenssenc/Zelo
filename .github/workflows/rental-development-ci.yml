@@ -113,6 +113,12 @@ jobs:
           NODE
           node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
             tests/ai-native-ain07-approval-consumption.test.cjs \
+            tests/ai-native-tenant-config-authority.test.cjs \
+            tests/ai-native-fact-baseline.test.cjs \
+            tests/ai-native-tool-baseline.test.cjs \
+            tests/ai-settings-recovery-review.test.cjs \
+            tests/ai-native-b13-pages.test.cjs \
+            tests/tenant-messaging.test.cjs \
             tests/ai-native-authorization-baseline.test.cjs \
             tests/ai-native-automation-policy-request-bound.test.cjs \
             tests/ai-native-automation-request-bound.test.cjs \
