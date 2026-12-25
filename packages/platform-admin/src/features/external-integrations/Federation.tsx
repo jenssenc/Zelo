@@ -5,7 +5,7 @@ import { ArrowUpRight, Building2, ChevronRight, Info, Link2, MessageSquare, Plus
 import { Link } from "react-router-dom";
 import type { FederationOverview, FederationProviderSummary } from "@rental-os/platform-contracts/federation";
 import { FederationProviderDefinitionSchema, isFederationSocialProvider, type FederationProtocol } from "@rental-os/core-contracts/federation";
-import { Alert, Button, ConfirmAction, CopyButton, DataTableStatus, Form, FormSection, Input, Result, SaveButton, Select, Table, Tabs } from "../../components/ui";
+import { Alert, App, Button, ConfirmAction, CopyButton, DataTableStatus, Form, FormSection, Input, Result, SaveButton, Select, Table, Tabs } from "../../components/ui";
 import { PageHeading, QueryState } from "../../shell";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { resolveAdminBrandName } from "../../app/branding";
@@ -87,18 +87,31 @@ function ProviderEditor({ row, initialKind, onSaved, onClose }: { row?: Federati
     </Form></div>;
 }
 
-function LoginPolicy({ overview, onSaved }: { overview: FederationOverview; onSaved(): Promise<void> }) {
+function LoginPolicy({ overview, disabled = false, onDirtyChange, onSaved }: {
+  overview: FederationOverview;
+  disabled?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaved(): Promise<void>;
+}) {
   const text = useExternalText(), api = useExternalIntegrationsApi(), command = useExternalCommand(), [form] = Form.useForm<{ password: "allowed" | "maintainers_only"; maintainers: string }>();
+  const [dirty, setDirty] = useState(false);
   const save = (values: { password: "allowed" | "maintainers_only"; maintainers: string }) => command.run(() => api.saveLoginPolicy({ revision: overview.policy.revision,
-    password: values.password, recoveryUserIds: values.maintainers.split(/\r?\n/u).map(value => value.trim()).filter(Boolean) }), onSaved);
+    password: values.password, recoveryUserIds: values.maintainers.split(/\r?\n/u).map(value => value.trim()).filter(Boolean) }), async () => {
+    setDirty(false);
+    onDirtyChange?.(false);
+    await onSaved();
+  });
   return <FormSection title={text("密码与维护恢复", "Password and maintenance recovery")}
     description={text("仅企业登录模式会撤销现有普通成员会话。维护者仍须原密码，最多登记5人。", "Enterprise-only mode revokes existing ordinary member sessions. Up to five registered maintainers may recover with their original passwords.")}>
-    <CommandError value={command.error} /><Form name="external-login-policy" form={form} layout="vertical" disabled={command.locked}
-      initialValues={{ password: overview.policy.password, maintainers: overview.policy.recoveryUserIds.join("\n") }} onFinish={values => { void save(values).catch(() => undefined); }}>
+    <UnsavedChangesGuard dirty={dirty} busy={command.busy} />
+    <CommandError value={command.error} /><Form name="external-login-policy" form={form} layout="vertical" disabled={disabled || command.locked}
+      initialValues={{ password: overview.policy.password, maintainers: overview.policy.recoveryUserIds.join("\n") }}
+      onValuesChange={() => { setDirty(true); onDirtyChange?.(true); }}
+      onFinish={values => { void save(values).catch(() => undefined); }}>
       <Form.Item name="password" label={text("本地密码政策", "Local password policy")}><Select options={[
         { value: "allowed", label: text("保留普通密码登录", "Allow ordinary password sign-in") }, { value: "maintainers_only", label: text("成员使用企业登录，维护者显式恢复", "Enterprise sign-in with explicit maintainer recovery") }]} /></Form.Item>
       <Form.Item name="maintainers" label={text("维护者账号编号，每行一个", "Maintainer account IDs, one per line")} rules={[{ required: true }]}><Input.TextArea rows={3} /></Form.Item>
-      <SaveButton form={form} pending={command.busy} disabled={command.uncertain} label={text("保存登录政策", "Save sign-in policy")} onSave={save} />
+      <SaveButton form={form} pending={command.busy} disabled={disabled || command.uncertain} label={text("保存登录政策", "Save sign-in policy")} onSave={save} />
     </Form></FormSection>;
 }
 
@@ -108,12 +121,16 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
   tenantName?: string;
 } = {}) {
   const text = useExternalText(), api = useExternalIntegrationsApi(), runtime = useAdminRuntime(), command = useExternalCommand();
+  const { modal } = App.useApp();
   const [tab, setTab] = useState<"providers" | "policy" | "bindings">("providers");
   const [editor, setEditor] = useState<FederationProviderSummary | "new">(), [cursors, setCursors] = useState<string[]>([]);
+  const [policyDirty, setPolicyDirty] = useState(false);
   const epoch = runtime.currentSessionEpoch();
   const overview = useQuery({ queryKey: ["external", epoch, "federation"], queryFn: ({ signal }) => api.federation(signal), refetchOnWindowFocus: false, meta: { liveRefresh: false } });
   const bindings = useQuery({ queryKey: ["external", epoch, "bindings", cursors.at(-1)], queryFn: ({ signal }) => api.bindings(signal, cursors.at(-1)), meta: { liveRefresh: false } });
   const refresh = async () => { await overview.refetch({ throwOnError: true }); await bindings.refetch({ throwOnError: true }); };
+  const staleOverview = Boolean(overview.error && overview.data);
+  const staleBindings = Boolean(bindings.error && bindings.data);
   const allProviders = overview.data?.items ?? [];
   const ssoProviders = allProviders.filter(row => !isFederationSocialProvider(row.protocol));
   const socialProviders = allProviders.filter(row => isFederationSocialProvider(row.protocol));
@@ -163,10 +180,10 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
         {
           title: text("操作", "Actions"),
           render: (_, row) => <div className={styles.tableActionRow}>
-            <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => setEditor(row)}>{text("更新配置", "Update config")}</Button>
+            <Button type="link" size="small" style={{ paddingInline: 0 }} disabled={staleOverview || command.locked} onClick={() => setEditor(row)}>{text("更新配置", "Update config")}</Button>
             <span className={styles.actionPipe} aria-hidden="true" />
             <ConfirmAction tone="neutral" label={text(row.enabled ? "停用" : "启用", row.enabled ? "Disable" : "Enable")}
-              disabled={command.locked || (social && !row.enabled && (enabledSocial >= 3 || socialProviders.some(other => other.enabled && other.protocol === row.protocol)))}
+              disabled={staleOverview || command.locked || (social && !row.enabled && (enabledSocial >= 3 || socialProviders.some(other => other.enabled && other.protocol === row.protocol)))}
               onConfirm={() => command.run(() => api.enableFederation(row, !row.enabled), refresh)} />
           </div>
         }
@@ -176,18 +193,32 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
 
   const policyAllowed = (overview.data?.policy.password ?? "allowed") === "allowed";
   const loginPath = loginUrl ? (() => { try { return new URL(loginUrl).pathname; } catch { return undefined; } })() : undefined;
+  const switchTab = (next: "providers" | "policy" | "bindings") => {
+    if (next === tab) return;
+    if (tab === "policy" && policyDirty) {
+      modal.confirm({
+        title: text("放弃尚未保存的登录政策修改？", "Discard unsaved sign-in policy changes?"),
+        content: text("当前登录政策草稿尚未保存，切换分区将丢失这些修改。", "Your sign-in policy draft has not been saved. Switching sections will discard these edits."),
+        okText: text("放弃并切换", "Discard and switch"),
+        cancelText: text("继续编辑", "Continue editing"),
+        onOk: () => { setPolicyDirty(false); setTab(next); },
+      });
+      return;
+    }
+    setTab(next);
+  };
 
   return <div className={styles.ssoPage}>
     <div className={styles.ssoTabBar}>
       <Tabs className="uxd-section-tabs" aria-label={text("登录设置分区", "Sign-in settings sections")} activeKey={tab}
-        onChange={key => setTab(key as "providers" | "policy" | "bindings")}
+        onChange={key => switchTab(key as "providers" | "policy" | "bindings")}
         items={[
           { key: "providers", label: text("登录提供方", "Sign-in providers") },
           { key: "policy", label: text("登录政策", "Sign-in policy") },
           { key: "bindings", label: text("账号绑定", "Account bindings") },
         ]} />
       {tab === "providers" && <Button type="primary" icon={<Plus size={15} />}
-        disabled={allProviders.length >= 13} onClick={() => setEditor("new")}>
+        disabled={staleOverview || allProviders.length >= 13} onClick={() => setEditor("new")}>
         {text("添加登录提供方", "Add sign-in provider")}
       </Button>}
     </div>
@@ -211,6 +242,10 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
       </div>}
 
       <QueryState loading={overview.isPending} error={overview.error} onRetry={refresh}>
+        {staleOverview && <Alert type="warning" showIcon
+          title={text("当前展示的是上次读取的登录配置快照，已锁定修改", "Showing the last loaded sign-in snapshot; edits are locked")}
+          description={text("最新配置刷新失败，请先重新读取并确认当前配置后再新增、编辑或切换启停。", "Refreshing the latest configuration failed. Reload and verify current settings before making changes.")}
+          action={<Button size="small" onClick={() => void refresh()}>{text("重新读取", "Reload")}</Button>} />}
         <section className={styles.ssoSection} aria-label={text("企业单点登录", "Enterprise SSO")}>
           <div className={styles.ssoSectionHead}>
             <Building2 size={16} aria-hidden="true" />
@@ -254,19 +289,27 @@ export function FederationManagement({ initialKind = "enterprise", loginUrl, ten
 
     {tab === "policy" && <QueryState loading={overview.isPending} error={overview.error} onRetry={refresh}>
       {overview.data && <div className={styles.stack}>
+        {staleOverview && <Alert type="warning" showIcon
+          title={text("当前展示的是上次读取的登录政策快照，已锁定保存", "Showing the last loaded sign-in policy snapshot; saving is locked")}
+          description={text("最新策略修订刷新失败，请重新读取后再修改并保存。", "Refreshing the latest policy revision failed. Reload before editing and saving.")}
+          action={<Button size="small" onClick={() => void refresh()}>{text("重新读取", "Reload")}</Button>} />}
         <p className={styles.note}>{text("平台停用立即撤销本地会话；外部IdP停用在下次认证或最长15分钟绝对期限生效。平台登出不等于退出IdP。", "Platform disablement revokes local sessions immediately. IdP disablement applies at the next authentication or within the 15-minute absolute session limit. Signing out here does not sign out of the IdP.")}</p>
-        <LoginPolicy key={overview.data.policy.revision} overview={overview.data} onSaved={refresh} />
+        <LoginPolicy key={overview.data.policy.revision} overview={overview.data} disabled={staleOverview} onDirtyChange={setPolicyDirty} onSaved={refresh} />
       </div>}
     </QueryState>}
 
     {tab === "bindings" && <QueryState loading={bindings.isPending} error={bindings.error} onRetry={refresh}>
+      {staleBindings && <Alert type="warning" showIcon
+        title={text("当前展示的是上次读取的账号绑定快照，已锁定撤销与恢复", "Showing the last loaded account bindings snapshot; actions are locked")}
+        description={text("最新绑定列表刷新失败，请重新读取后再操作。", "Refreshing account bindings failed. Reload before revoking or restoring bindings.")}
+        action={<Button size="small" onClick={() => void refresh()}>{text("重新读取", "Reload")}</Button>} />}
       <FormSection title={text("已验证的账号绑定", "Verified account bindings")}>
         <Table rowKey="id" pagination={false} dataSource={bindings.data?.items ?? []} columns={[
           { title: text("成员账号", "Member account"), dataIndex: "userId" },
           { title: text("提供方", "Provider"), render: (_, row) => allProviders.find(provider => provider.id === row.providerId)?.name ?? row.providerId },
           { title: text("状态", "Status"), render: (_, row) => <DataTableStatus variant="soft" tone={row.enabled ? "success" : "neutral"}>{text(row.enabled ? "有效" : "已撤销", row.enabled ? "Active" : "Revoked")}</DataTableStatus> },
           { title: text("操作", "Actions"), render: (_, row) => <ConfirmAction tone="neutral" label={text(row.enabled ? "撤销绑定" : "恢复原绑定", row.enabled ? "Revoke binding" : "Restore binding")}
-            disabled={command.locked} onConfirm={() => command.run(() => api.bindingAction(row.id, row.revision, row.enabled ? "revoke" : "restore"), refresh)} /> }
+            disabled={staleBindings || command.locked} onConfirm={() => command.run(() => api.bindingAction(row.id, row.revision, row.enabled ? "revoke" : "restore"), refresh)} /> }
         ]} />
         <Pager next={bindings.data?.nextCursor} previous={cursors.length > 0} onPrevious={() => setCursors(value => value.slice(0, -1))}
           onNext={() => { if (bindings.data?.nextCursor) setCursors(value => [...value, bindings.data!.nextCursor!]); }} />

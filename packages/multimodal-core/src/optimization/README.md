@@ -109,6 +109,8 @@ MM17消费原合同、计划、货物、资源、安全及费用。建议保存�
 
 ### 原合同范围的替代线路组合
 
+[逐段采购成本](route-procurement.ts)按同一合同的有效货量、节点版本、方式、实配趟次承运方和时窗匹配已接受的对外委托。逐行核对首次接受的价税和期限，全部运输段均有唯一匹配时合计原含税金额。自营、部分货量、未决或来源缺失保留待核。观察保存原接受版本，回读仍须具备本方委托的当前读取权。已有完整线路成本参加者的宿主继续使用其正式结果。
+
 [route-service.ts](route-service.ts)的`MultimodalRouteSearchService(execution, optimization, { orders, waybills, costs? }, clock?)`提供preview/save/get/page及原收据复权。中心store增加`routeSearches: PostgresRouteSearchRepository(tx, tenantId, writable, { enterprise, audit })`；[route-http.ts](route-http.ts)贡献4路由，中心联合收据以`routeSearchId`分派`assertReceipt`和`routeSearchAuditProjection`。普通[routeSearchPages()](../../admin/optimization/route-pages.tsx)贡献企业、列表、新观察、历史详情4页；表单沿原合同目录，结果有路径对比、选中路径逐段依据、拒绝原因和原业务导航。未修改中心、冻结运输文件或财务域。
 
 [route-sources.ts](route-sources.ts)只读本企业原合同、原发布线路/班期及已排趟次。项目按原`orders.projects.contractScopeIn`核合同服务边界，分段合同不能搜索整个项目并冒充全程承诺。货量取本合同`allocations`，重量体积按原量精确比例换算，不把全部需求量当成本合同量；不能准确表达的计量保持未知。企业服务销售规则不会冒充采购成本。

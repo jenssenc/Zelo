@@ -24,6 +24,8 @@ import { postgresMigrationStatements } from "@rental-os/platform-core-host/postg
 import type { RentalAuthenticationSource } from "@rental-os/rental-core/auth-source";
 import type { RentalApplication } from "@rental-os/rental-core/application";
 import type { RentalDatabaseClient, RentalDatabaseTransaction } from "./database";
+import type { PlatformAuthService } from "@rental-os/platform-server";
+import type { SystemDataScope } from "@rental-os/platform-contracts";
 
 export interface RentalHostCoreContext {
   readonly database: RentalDatabaseClient;
@@ -35,6 +37,25 @@ export interface RentalHostCoreContext {
   resolveTransaction(transaction: CoreTransaction, scope: CoreScopeReference): RentalDatabaseTransaction;
   /** 复用当前业务事务观察部署，避免持锁后另取根连接等待同一锁。 */
   readonly deploymentForTransaction?: (transaction: RentalDatabaseTransaction) => CoreDeploymentAvailability;
+  /** 仅公共 AI 组合。读取原任务与复核已分配的强制审批工具分别核权。 */
+  readonly agentHistory?: {
+    auth: Pick<PlatformAuthService, "resolveAccessContext">;
+    subscriptions: Pick<RentalApplication["subscriptions"], "readCategoryCommercialContext" | "lockCategoryCommercialContext">;
+    assertDataAvailable(reader: Pick<RentalDatabaseTransaction, "$queryRaw">): Promise<void>;
+    requireApproval(tx: RentalDatabaseTransaction, preset: { presetId: string; templateVersion: string },
+      action: CoreAiCapabilityReference, receipt: CoreAiCapabilityReference, source: CoreAiCapabilityReference):
+      Promise<Pick<CoreAiConversationBinding, "templateVersion" | "templateDigest" | "configurationRevision">>;
+    /** 仅同宿主原经营空间投影，供已发布知识按空间 ACL 逐次核权，不向租户任务透传空间权限。 */
+    workspacePrincipal?: {
+      resolveOn(tx: RentalDatabaseTransaction, subject: { tenantId: string; actorId: string }, workspaceId: string): Promise<{
+        userId: string; tenantId: string; workspaceId: string;
+        permissions: readonly string[]; dataScope: SystemDataScope;
+        locationScope: { mode: "all" | "selected"; locationIds: readonly string[] };
+        organizationId?: string;
+      } | null>;
+      listWorkspacesOn(tx: RentalDatabaseTransaction, subject: { tenantId: string; actorId: string }): Promise<readonly { id: string; name: string }[]>;
+    };
+  };
   /** 仅公共 AI 组合。本人在原事务内复核已分配的只读技能，不能用来准入会话或执行写入。 */
   readonly requireAgentRead?: (transaction: RentalDatabaseTransaction,
     reference: Pick<CoreAiConversationBinding, "presetId" | "templateVersion" | "templateDigest" | "configurationRevision">,
@@ -204,7 +225,8 @@ export function prepareRentalAdditionalCores<Binding = unknown>(
         const result = bind(Object.freeze({ database: context.database, users: context.users, audit: context.audit,
           term: context.term, deployment: context.deployment,
           resolveTransaction: context.resolveTransaction,
-          deploymentForTransaction: context.deploymentForTransaction, requireAgentRead: context.requireAgentRead }));
+          deploymentForTransaction: context.deploymentForTransaction, requireAgentRead: context.requireAgentRead,
+          agentHistory: context.requireAgentRead && context.agentHistory }));
         if (!result || !Object.hasOwn(result, "binding") || result.binding == null || result.authorizeContainer !== undefined)
           throw new Error("额外租户 Core 须返回实际 binding，不能提供容器授权或替代 Rental 图");
         const ai = context.requireAgentRead ? result.ai : undefined;

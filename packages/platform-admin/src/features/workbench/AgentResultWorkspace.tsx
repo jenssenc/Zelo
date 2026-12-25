@@ -6,6 +6,7 @@ import { Tabs } from "../../components/ui";
 import { FileTextOutlined, SafetyCertificateOutlined, CalendarOutlined, HistoryOutlined } from "../../components/ui/icons";
 import type { AgentDemoController } from "./AgentDemo";
 import type { PlatformAgentDraftContext, PlatformAgentDraftHandoff } from "../../application-context";
+import { PlatformApplicationContext } from "../../application-context";
 import type { AssistantProfile, AgentCapabilityPreset } from "./agent-capabilities";
 
 export type AgentWorkspaceAttention = 'results' | 'plan' | 'reviews' | 'activity';
@@ -149,24 +150,55 @@ export type AssistantWorkFilter = {
   term?: string;
 };
 export const AssistantWorkScope = createContext<AssistantWorkFilter>({});
+export function useAssistantTaskScene() {
+  const sources = useContext(PlatformApplicationContext)?.agentTaskSources;
+  return (skill: AgentCapabilityPreset) => {
+    if (!skill.configuration) return;
+    if (skill.conversationScene) return skill.conversationScene;
+    const matches = sources?.filter(source => source.coreId === skill.coreId && source.taskBinding?.presetId === skill.id
+      && source.taskBinding.templateVersion === skill.configuration?.templateVersion);
+    return matches?.length === 1 ? matches[0].taskBinding?.scene : undefined;
+  };
+}
 export function useAssistantWork() {
   const filter = useContext(AssistantWorkScope);
+  const taskScene = useAssistantTaskScene();
   const { assistants = [] } = useAgentWorkspaceControls();
-  const matches = (role: AssistantProfile, coreId: string, task: { sceneCode: string; sceneVersion: string }) =>
-    role.skills.some(skill => skill.coreId === coreId && skill.configuration && skill.conversationScene?.code === task.sceneCode
-      && skill.conversationScene.version === task.sceneVersion);
-  const profile = (coreId: string, task: { sceneCode: string; sceneVersion: string }) => {
-    const candidates = assistants.filter(role => matches(role, coreId, task));
-    return candidates.length === 1 ? candidates[0] : undefined;
+  type Task = { sceneCode: string; sceneVersion: string };
+  // 只为本次渲染中读到的业务建索引。场景和版本都可含冒号，不能拼接成单个标识。
+  const byCore = new Map<string, Map<string, AssistantProfile | undefined>>();
+  const profile = (coreId: string, task: Task) => {
+    let owners = byCore.get(coreId);
+    if (!owners) {
+      owners = new Map();
+      for (const role of assistants) {
+        const keys = new Set<string>();
+        for (const skill of role.skills) {
+          if (skill.coreId !== coreId) continue;
+          const scene = taskScene(skill);
+          if (scene) keys.add(JSON.stringify([scene.code, scene.version]));
+        }
+        // 同岗位多个技能可以对应同一场景。跨岗位命中时不推断所属岗位。
+        for (const key of keys) owners.set(key, owners.has(key) ? undefined : role);
+      }
+      byCore.set(coreId, owners);
+    }
+    return owners.get(JSON.stringify([task.sceneCode, task.sceneVersion]));
   };
   return { ...filter, profile,
     scene: (coreId: string) => {
-      const codes = new Set(filter.role?.skills.flatMap(skill => skill.coreId === coreId && skill.configuration && skill.conversationScene
-        ? [skill.conversationScene.code] : []));
+      const codes = new Set(filter.role?.skills.flatMap(skill => {
+        if (skill.coreId !== coreId) return [];
+        const scene = taskScene(skill);
+        return scene ? [scene.code] : [];
+      }));
       return codes.size === 1 ? [...codes][0] : undefined;
     },
-    includes: (coreId: string, task: { sceneCode: string; sceneVersion: string }) =>
-      !filter.role || matches(filter.role, coreId, task),
+    includes: (coreId: string, task: Task) => !filter.role || filter.role.skills.some(skill => {
+      if (skill.coreId !== coreId) return false;
+      const scene = taskScene(skill);
+      return scene?.code === task.sceneCode && scene.version === task.sceneVersion;
+    }),
     roleId: (...args: Parameters<typeof profile>) => profile(...args)?.id,
     label: (...args: Parameters<typeof profile>) => profile(...args)?.name,
   };

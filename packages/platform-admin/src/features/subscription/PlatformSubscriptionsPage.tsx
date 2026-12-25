@@ -88,12 +88,12 @@ export function PlatformSubscriptionsPage() {
               <div className={ui.factCell}>
                 <span className={ui.factLabel}>{t("PRO 套餐")}</span>
                 <span className={`${ui.factValue} ${ui.factValueLarge}`}>{proCount}</span>
-                <span className={ui.factSub}>{t("专业版企业租户")}</span>
+                <span className={ui.factSub}>{t("本页专业版企业租户")}</span>
               </div>
               <div className={ui.factCell}>
                 <span className={ui.factLabel}>{t("待配置 / 需关注")}</span>
                 <span className={`${ui.factValue} ${ui.factValueLarge}`}>{attentionCount}</span>
-                <span className={ui.factSub}>{t("含尚未配置、即将到期及已到期")}</span>
+                <span className={ui.factSub}>{t("本页尚未配置、即将到期及已到期")}</span>
               </div>
             </section>
 

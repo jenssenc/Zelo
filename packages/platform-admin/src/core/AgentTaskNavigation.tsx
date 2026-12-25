@@ -2,7 +2,8 @@
  * Registered readers still reauthorize the Task and its original result. */
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useHref, useLocation, useNavigate } from 'react-router-dom';
-import { corePageKey, CorePageDescriptorSchema, CoreScopeReferenceSchema, type CoreRegisteredPage, type CoreScopeReference } from '@rental-os/core-contracts';
+import { coreOriginalReadPage, corePageKey, CorePageDescriptorSchema, CoreScopeReferenceSchema, resolveCorePageLocation, type CoreRegisteredPage, type CoreScopeReference } from '@rental-os/core-contracts';
+import { useCorePageHost } from './CorePage';
 import { useAdminRuntime, useAdminSession, type AdminRuntime } from '../runtime';
 import { useCoreSession } from './useCoreSession';
 import { PlatformApplicationContext } from '../application-context';
@@ -68,6 +69,41 @@ function isLocationUnavailable(error: unknown): boolean {
  * own receipt. Hosts without the original task source keep normal GUI access. */
 export function useAgentTaskNavigation(): (locator: AgentTaskLocator) => AgentTaskNavigationState | null {
   return useContext(Context)?.createState ?? noOrigin;
+}
+
+/** 只交接当前已登记来源的任务和原操作定位。目标页须向自己的服务重读收据。 */
+export function useOriginalTaskRoute(sourceId: string) {
+  const host = useCorePageHost(), context = useContext(Context), location = useLocation(), navigate = useNavigate();
+  const coreId = host.page.coreId;
+  const source = context?.sources.find(item => item.coreId === coreId && item.id === sourceId);
+  const cores = useCoreSession();
+  const registered = source && host.pages.get(corePageKey(coreId, source.pageId));
+  const original = registered && coreOriginalReadPage(host.pages, registered);
+  const search = new URLSearchParams(location.search), ids = search.getAll('taskId');
+  const taskId = (registered === host.page || original === host.page) && ids.length === 1 && identifier(ids[0]) ? ids[0] : undefined;
+  const mayManage = () => registered && original === host.page && registered !== original && taskId
+    && !registered.path.includes(':') && cores.canAccess(coreId, registered.definition.permissions);
+  const openManagement = mayManage() ? () => {
+    if (!mayManage() || !registered || !taskId || document.hidden) throw Error('AI_SCOPE_CHANGED');
+    host.navigate(registered.path + '?' + new URLSearchParams({ taskId }));
+  } : undefined;
+  const origin = readOrigin(location.state);
+  const fromTask = source && origin?.coreId === coreId && origin.sourceId === sourceId && context?.preserveState(location.state);
+  const operationId = fromTask && location.state?.receiptPage === host.page.definition.id
+    && identifier(location.state?.operationId) ? String(location.state.operationId) : undefined;
+  const takeoverTaskId = fromTask && location.state?.takeoverPage === host.page.definition.id ? origin?.taskId : undefined;
+  const open = (pageId: string, params: Record<string, string>, fields: Record<string, string>) => {
+    const page = host.pages.get(corePageKey(coreId, pageId));
+    const state = taskId && context?.createState({ coreId, sourceId, taskId });
+    if (!state || !page || !host.canAccess(coreId, page.definition.permissions)) return false;
+    navigate(resolveCorePageLocation(host.pages, { coreId, pageId, params }), { state: { ...state, ...fields } });
+    return true;
+  };
+  return { taskId, operationId, takeoverTaskId, openManagement, search,
+    openReceipt: (pageId: string, params: Record<string, string>, operationId: string) =>
+      identifier(operationId) && open(pageId, params, { receiptPage: pageId, operationId }),
+    openTakeover: (pageId: string, params: Record<string, string>) => open(pageId, params, { takeoverPage: pageId }),
+  };
 }
 
 /** Preserve an existing valid return locator across registered intra-Core GUI

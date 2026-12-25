@@ -3,6 +3,8 @@ import { z } from "zod";
 import { Id, PlatformId } from "../enterprise-contracts";
 
 export const PortalRevision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
+/** 匿名 JSON 合同的集合上限。超界整次拒绝，保留完整业务记录。 */
+export const PORTAL_PUBLIC_ARRAY_LIMIT = 1000;
 export const PortalNote = z.string().trim().min(1).max(2000);
 const time = z.string().datetime();
 const text = (max: number) => z.string().trim().min(1).max(max);

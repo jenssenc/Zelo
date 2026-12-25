@@ -46,7 +46,10 @@ const approvalSelect = { id: true, scopeId: true, taskId: true, proposalId: true
 const project = (row: { id: string; scopeId: string; taskId: string; proposalId: string; proposalRevision: number; payloadHash: string; audience: string; actorKind: string; actorId: string; decision: string; issuedAt: Date; expiresAt: Date }): AiApprovalRecord => ({ approvalId: row.id, scopeId: row.scopeId, taskId: row.taskId, proposalId: row.proposalId, proposalRevision: row.proposalRevision, payloadHash: row.payloadHash, audience: row.audience.toLowerCase() as AiApprovalRecord['audience'], actorKind: row.actorKind.toLowerCase() as AiApprovalRecord['actorKind'], actorId: row.actorId, decision: row.decision.toLowerCase() as AiApprovalDecisionValue, issuedAt: row.issuedAt, expiresAt: row.expiresAt });
 
 export class ApprovalPersistenceRepository<Tool extends string = string, Target extends string = string> implements AiApprovalRepository<Tool, Target> {
-  constructor(private readonly db: Db, private readonly transactions: Transactions, private readonly clock: () => Date = () => new Date()) {}
+  constructor(private readonly db: Db, private readonly transactions: Transactions, private readonly clock: () => Date = () => new Date(),
+    private readonly verifyDecisionOn?: (tx: Tx, input: Readonly<Omit<AiApprovalDecisionInput<Tool, Target>, 'context'>>,
+      principal: Readonly<AiApprovalPrincipal>) => Promise<void>,
+    private readonly onRejected?: (tx: Tx, record: Readonly<AiApprovalRecord>) => Promise<void>) {}
   async decide(input: Omit<AiApprovalDecisionInput<Tool, Target>, 'context'>, principal: AiApprovalPrincipal) {
     input = structuredClone(input); principal = structuredClone(principal);
     const issuedAt = this.clock(), expiresAt = new Date(input.payload.expiresAt);
@@ -76,11 +79,18 @@ return this.transactions.withAiTaskTransaction(tx, { kind: input.decision === 'r
           return project(existing);
         }
         if (proposal.status !== 'PENDING_CONFIRMATION' || proposal.currentRevision !== null) throw new AiApprovalRepositoryError('CONFLICT');
+        if (this.verifyDecisionOn) {
+          await this.verifyDecisionOn(tx, structuredClone(input), structuredClone(principal));
+          if (expiresAt <= this.clock()) throw new AiApprovalRepositoryError('CONFLICT');
+        }
         const approvalId = randomUUID();
         const approval = await tx.aiApproval.create({ data: { id: approvalId, scopeId: input.scopeId, taskId: input.taskId, proposalId: input.proposalId, proposalRevision: input.proposalRevision, payloadHash: input.reviewedPayloadHash, audience: principal.audience.toUpperCase() as AiAudience, actorKind: principal.actorKind.toUpperCase() as AiActorKind, actorId: principal.actorId, decision: input.decision.toUpperCase() as PrismaAiApprovalDecision, issuedAt, expiresAt }, select: approvalSelect });
         const changed = await tx.aiProposal.updateMany({ where: { scopeId: input.scopeId, taskId: input.taskId, id: input.proposalId, stateRevision: proposal.stateRevision, status: 'PENDING_CONFIRMATION', currentRevision: null }, data: { stateRevision: { increment: 1 }, currentRevision: input.proposalRevision, status: input.decision === 'approved' ? 'CONFIRMED' : 'CANCELLED' } });
         if (changed.count !== 1) throw new AiApprovalRepositoryError('CONFLICT');
-        return project(approval);
+        const record = project(approval);
+        // 只在首次决定的事务内关闭等待点。重读历史决定不应再次推进任务。
+        if (record.decision === 'rejected') await this.onRejected?.(tx, structuredClone(record));
+        return record;
 
 });
 }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });

@@ -14,8 +14,11 @@ export interface PortalExecution {
 }
 export interface StoredPortalReceipt extends PortalReceipt { actorId: string; fingerprint: string }
 export type PortalScope = { kind: "admin"; enterpriseId: string | null } | { kind: "self"; userId: string } | { kind: "public"; at: string; client: boolean; customerIds: Array<{ enterpriseId: string; customerId: string }>; interests: string[]; windowFrom: string };
+export type PortalReader = Pick<Extract<PortalScope, { kind: "public" }>, "client" | "customerIds">;
 export interface PortalRepository {
   customerCandidates(userId: string): Promise<Array<{ enterpriseId: string; customerId: string }>>;
+  /** 原服务目录的发布指针、分类及提供企业在需求写入期间保持同一来源。 */
+  lockServiceContent?(id: string): Promise<void>;
   get<K extends PortalRecord["kind"]>(kind: K, id: string): Promise<PortalRecordOf<K> | undefined>;
   version<K extends PortalRecord["kind"]>(kind: K, id: string, revision: number): Promise<PortalRecordOf<K> | undefined>;
   page(kind: PortalRecord["kind"], query: PortalPageQuery, scope: PortalScope): Promise<{ rows: PortalRecord[]; total: number; reads?: Record<string, number> }>;
@@ -26,7 +29,7 @@ export interface PortalRepository {
   contentUsed(id: string): Promise<boolean>;
   effectiveContent(id: string, at: string): Promise<PortalContent | undefined>;
   currentDownload(os: "android" | "ios", exceptId: string): Promise<boolean>;
-  comments(contentId: string, userId?: string): Promise<PortalRecordOf<"comment">[]>;
+  comments(contentId: string, reader: PortalReader, userId?: string, target?: Pick<PortalRecordOf<"comment">, "id" | "parentId">): Promise<PortalRecordOf<"comment">[]>;
   schedules(query: TransportQuery): Promise<{ rows: TransportRecord[]; total: number }>;
   recordRead(contentId: string, readerKey: string, readAt: string): Promise<boolean>;
   operation(id: string): Promise<{ status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredPortalReceipt }>;

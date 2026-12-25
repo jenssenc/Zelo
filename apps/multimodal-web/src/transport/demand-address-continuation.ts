@@ -1,7 +1,7 @@
 /** 草稿地址保存后的原需求入口；当前需求已离开草稿时只读续办，不改选址、保存或原号规则。 */
 import { z } from "zod";
 import { ClientError, type ClientItem, type ClientRoute } from "@rental-os/platform-client-contracts";
-import type { createOrdersClientPort } from "@rental-os/multimodal-core/client-orders";
+import { DemandServiceContentReference, type createOrdersClientPort } from "@rental-os/multimodal-core/client-orders";
 
 type OrdersFactory = typeof createOrdersClientPort;
 const Id = z.string().uuid(), Revision = z.number().int().positive(), Kind = z.enum(["transport", "service"]);
@@ -16,7 +16,8 @@ const addressRoutes = { demandAddresses: "transport-demand-addresses", transport
   Pick<typeof import("./index").TRANSPORT_CLIENT_ROUTES, "demandAddresses" | "transportDraft" | "serviceDraft" | "addressBooks" | "addressChoices">;
 
 function targetOf(request: Parameters<ClientRoute["load"]>[0]) {
-  return request.params.targetEnterpriseId === undefined ? undefined : Id.parse(request.params.targetEnterpriseId);
+  const target = request.params.targetEnterpriseId ?? request.params.enterpriseId;
+  return target === undefined ? undefined : Id.parse(target);
 }
 
 // 保留用户已显式选择的询价对象。地址操作不授予企业资格，提交仍由原服务核准。
@@ -24,9 +25,14 @@ function carryTarget(load: ClientRoute["load"], destinations: readonly string[])
   return async (request, scope, lifetime) => {
     const targetEnterpriseId = targetOf(request), page = await load(request, scope, lifetime);
     lifetime.assertCurrent();
-    if (!targetEnterpriseId) return page;
+    const contentId = request.params.contentId, revision = request.params.contentRevision;
+    if (Boolean(contentId) !== Boolean(revision)) throw new ClientError("unavailable");
+    const source = contentId ? DemandServiceContentReference.parse({ id: contentId, revision: Number(revision) }) : undefined;
+    if (!targetEnterpriseId && !source) return page;
+    const selection = { ...(targetEnterpriseId ? { targetEnterpriseId } : {}),
+      ...(source ? { contentId: source.id, contentRevision: String(source.revision) } : {}) };
     return { ...page, items: page.items.map(item => item.destination && destinations.includes(item.destination.routeId)
-      ? { ...item, destination: { ...item.destination, params: { ...item.destination.params, targetEnterpriseId } } } : item) };
+      ? { ...item, destination: { ...item.destination, params: { ...item.destination.params, ...selection } } } : item) };
   };
 }
 

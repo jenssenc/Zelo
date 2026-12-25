@@ -24,6 +24,7 @@
     "dist-collaboration",
     "dist-collaboration-ai",
     "src/crm-collaboration-core.ts",
+    "src/crm-collaboration-ai.ts",
     "src/crm-host-selection.ts",
     "src/rental-automation.ts",
     "src/multimodal-core.ts",

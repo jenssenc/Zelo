@@ -116,8 +116,21 @@ export function createPublicAiCollaborationResourceBudget(input: {
       if (!state || state.root.scopeId !== scopeId || Object.keys(delta).some(key => !(key in fields))) throw fail();
       const rows = await tx.aiTaskExecutionBudget.findMany({ where: { scopeId, taskId: { in: state.taskIds } },
         orderBy: { taskId: 'asc' } });
-      if (!rows.some(row => row.taskId === taskId) || !rows.some(row => row.taskId === state.root.rootTaskId) || rows.length > state.taskIds.length
-        || new Set(rows.map(row => row.taskId)).size !== rows.length) throw fail();
+      const initialized = new Set(rows.map(row => row.taskId));
+      if (!initialized.has(taskId) || initialized.size !== rows.length || rows.length > state.taskIds.length) throw fail();
+      // Specialists run before the coordinator. Its budget is initialized by
+      // the first leased Run, never by a child. Only a provably untouched Run
+      // can lack a ledger. A missing ledger after use must block admission.
+      for (const id of state.taskIds) {
+        if (initialized.has(id)) continue;
+        const untouched = await tx.aiTask.findFirst({ where: { scopeId, id, status: 'QUEUED', revision: 1,
+          ownerId: state.root.ownerId, cancelRequestedAt: null, steps: { none: {} }, executionBudget: null,
+          runs: { some: { sequence: 1, revision: 1, status: 'QUEUED', fencingToken: 0, startedAt: null, endedAt: null,
+            leaseOwnerId: null, leaseExpiresAt: null, executionPlan: null, executionCharges: { none: {} },
+            gatewayInvocations: { none: {} }, preparations: { none: {} }, overheads: { none: {} } },
+            none: { sequence: { not: 1 } } } }, select: { id: true } });
+        if (untouched?.id !== id) throw fail();
+      }
       for (const [resource, pair] of Object.entries(fields) as [AiTaskExecutionResource, typeof fields[AiTaskExecutionResource]][]) {
         const change = delta[resource] ?? 0n;
         if (typeof change !== 'bigint' || change < -max || change > max) throw fail();

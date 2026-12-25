@@ -1,16 +1,15 @@
 import { ChannelContact, useChannelPhoto, useWebsiteChannel } from "./channel";
-/** UIArc 风格认证货主中心登录页：直连原平台 client-auth 密码会话，并按 §1.4.1 预留短信快捷登录与找回密码交互。 */
+/** 货主登录沿原平台密码会话，短信登录与找回密码显示正式接点的当前可用状态。 */
 import { useState, type FormEvent } from "react";
-import { LockKeyhole, Smartphone, Truck } from "lucide-react";
+import { LockKeyhole, Truck } from "lucide-react";
 import { PortalEnterIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
 import { Button } from "@/registry/components/button/button";
 import { Input } from "@/registry/components/input/input";
-import { OtpInput } from "@/registry/components/otp-input/otp-input";
 import { PasswordField } from "@/registry/components/password-field/password-field";
 import SegmentedControl from "@/registry/components/segmented-control/segmented-control";
 import { clientErrorText, type ClientView, type ClientViewState } from "@rental-os/platform-client-contracts";
-import { requestClientSmsChallenge, submitClientSmsAuth } from "./reserved-api";
+import { CLIENT_SMS_AVAILABILITY_MESSAGE } from "./reserved-api";
 
 export interface PortalLoginPageProps {
   view: ClientView;
@@ -36,15 +35,10 @@ export function PortalLoginPage({
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
-  const [smsPhone, setSmsPhone] = useState("");
-  const [smsCode, setSmsCode] = useState("");
-  const [recoveryPassword, setRecoveryPassword] = useState("");
-  const [smsBusy, setSmsBusy] = useState(false);
-  const [smsNotice, setSmsNotice] = useState<{ tone: "info" | "success" | "danger"; text: string } | undefined>();
   const [localError, setLocalError] = useState<string | undefined>();
 
   const session = snapshot.session;
-  const busy = snapshot.sessionBusy || session.status === "loading" || smsBusy;
+  const busy = snapshot.sessionBusy || session.status === "loading";
   const feedbackError =
     authTab === "password" && snapshot.feedback && snapshot.feedback.status === "error"
       ? clientErrorText(snapshot.feedback.code, "zh-CN")
@@ -54,8 +48,6 @@ export function PortalLoginPage({
   const switchTab = (next: AuthTab) => {
     setAuthTab(next);
     setLocalError(undefined);
-    setSmsNotice(undefined);
-    setSmsCode("");
   };
 
   const handleSignIn = (event: FormEvent) => {
@@ -89,66 +81,6 @@ export function PortalLoginPage({
     void view.changePassword({ currentPassword, newPassword });
   };
 
-  const handleSendSms = async () => {
-    const cleanPhone = smsPhone.trim();
-    if (!/^[0-9+\-\s]{7,20}$/.test(cleanPhone)) {
-      setLocalError("请输入有效的手机号码。");
-      return;
-    }
-    setLocalError(undefined);
-    setSmsBusy(true);
-    try {
-      const res = await requestClientSmsChallenge({
-        phone: cleanPhone,
-        purpose: authTab === "recovery" ? "password_recovery" : "login",
-      });
-      setSmsNotice({
-        tone: res.status === "ok" ? "success" : res.status === "endpoint_reserved" ? "info" : "danger",
-        text: res.message,
-      });
-    } finally {
-      setSmsBusy(false);
-    }
-  };
-
-  const handleSmsSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    const cleanPhone = smsPhone.trim();
-    if (!/^[0-9+\-\s]{7,20}$/.test(cleanPhone)) {
-      setLocalError("请输入有效的手机号码。");
-      return;
-    }
-    if (smsCode.trim().length < 6) {
-      setLocalError("请输入 6 位短信验证码。");
-      return;
-    }
-    if (authTab === "recovery" && recoveryPassword.length < 8) {
-      setLocalError("请设置至少 8 位的新登录密码。");
-      return;
-    }
-    setLocalError(undefined);
-    setSmsBusy(true);
-    try {
-      const res = await submitClientSmsAuth({
-        phone: cleanPhone,
-        code: smsCode.trim(),
-        purpose: authTab === "recovery" ? "password_recovery" : "login",
-        newPassword: authTab === "recovery" ? recoveryPassword : undefined,
-      });
-      setSmsNotice({
-        tone: res.status === "ok" ? "success" : res.status === "endpoint_reserved" ? "info" : "danger",
-        text: res.message,
-      });
-      if (res.status === "ok") {
-        if (authTab === "sms") void view.refreshSession();
-        else switchTab("password");
-      }
-    } finally {
-      setSmsBusy(false);
-    }
-  };
-
   return (
     <div className="mm-login-stage" style={loginPhoto}>
       <div className="mm-login-card-wrap">
@@ -166,7 +98,7 @@ export function PortalLoginPage({
               {session.status === "password_required"
                 ? "首次登录或安全策略要求更新密码后方可进入订单、签收与对账工作台。"
                 : authTab === "recovery"
-                  ? "通过绑定手机号校验短信验证码，重新设置您的货主中心登录密码。"
+                  ? "找回密码需接通原客户身份服务。您可联系本站客服核实原账号的办理方式。"
                   : profile.loginIntro}
             </p>
           </div>
@@ -185,12 +117,6 @@ export function PortalLoginPage({
           {errorText && (
             <Alert tone="danger" title="无法完成认证">
               {errorText}
-            </Alert>
-          )}
-
-          {smsNotice && (
-            <Alert tone={smsNotice.tone} title={smsNotice.tone === "success" ? "操作提示" : "短信通道说明"}>
-              {smsNotice.text}
             </Alert>
           )}
 
@@ -281,66 +207,14 @@ export function PortalLoginPage({
               </Button>
             </form>
           ) : (
-            <form className="mm-form-stack" onSubmit={handleSmsSubmit} aria-busy={busy}>
-              <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <Input
-                    label="绑定手机号码"
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="tel"
-                    placeholder="请输入货主账号绑定手机号"
-                    value={smsPhone}
-                    onChange={e => {
-                      setSmsPhone(e.target.value);
-                      if (localError) setLocalError(undefined);
-                    }}
-                    disabled={busy}
-                  />
-                </div>
-                <Button type="button" variant="secondary" size="md" loading={smsBusy} onClick={() => void handleSendSms()}>
-                  <Smartphone size={14} /> 发送验证码
-                </Button>
-              </div>
-
-              <OtpInput
-                length={6}
-                label="6 位短信验证码"
-                value={smsCode}
-                onChange={val => {
-                  setSmsCode(val);
-                  if (localError) setLocalError(undefined);
-                }}
-                disabled={busy}
-              />
-
-              {authTab === "recovery" && (
-                <PasswordField
-                  label="设置新密码"
-                  autoComplete="new-password"
-                  placeholder="请输入至少 8 位新密码"
-                  value={recoveryPassword}
-                  onChange={e => {
-                    setRecoveryPassword(e.target.value);
-                    if (localError) setLocalError(undefined);
-                  }}
-                  disabled={busy}
-                />
-              )}
-
-              <Button type="submit" variant="primary" size="md" disabled={busy} style={{ width: "100%", marginTop: 4 }}>
-                {authTab === "recovery" ? "验证并重置密码" : "验证并登录"}
-                {!busy && <PortalEnterIcon size={15} />}
+            <div className="mm-form-stack">
+              <Alert tone="info" title="短信身份服务待接通">
+                {CLIENT_SMS_AVAILABILITY_MESSAGE}
+              </Alert>
+              <Button type="button" variant="secondary" size="md" onClick={() => switchTab("password")}>
+                返回账号密码登录
               </Button>
-
-              {authTab === "recovery" && (
-                <div style={{ textAlign: "center" }}>
-                  <button type="button" className="mm-text-link" onClick={() => switchTab("password")}>
-                    返回账号密码登录
-                  </button>
-                </div>
-              )}
-            </form>
+            </div>
           )}
 
           <ChannelContact />

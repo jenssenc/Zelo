@@ -1,7 +1,7 @@
 /** 公开投影在分页前校验受众，在每次详情、分享、文件和目标访问时复核当前发布指针。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { TransportQuery, transportPublicProjection } from "../transport-resources/contracts";
-import { PortalPageQuery, PortalRevision, PublicPortalCategory, PublicPortalContent, PublicPortalSchedule, type PortalContent } from "./contracts";
+import { PORTAL_PUBLIC_ARRAY_LIMIT, PortalPageQuery, PortalRevision, PublicPortalCategory, PublicPortalContent, PublicPortalSchedule, type PortalContent } from "./contracts";
 import type { PortalReadContext, PortalScope } from "./ports";
 import { deny, missing, PortalRuntime } from "./runtime";
 export class PortalPublicService {
@@ -21,7 +21,8 @@ export class PortalPublicService {
     const current = await context.store.portal.get("content", id);
     if (!current || current.tenantId !== context.tenantId || current.publishedRevision === null || ["withdrawn", "deleted"].includes(current.availability)) return missing();
     const content = await context.store.portal.effectiveContent(id, this.runtime.now());
-    if (!content) return missing();
+    if (!content || content.tenantId !== context.tenantId || content.id !== id || content.state !== "published"
+      || content.revision < current.publicationFloorRevision || content.revision > current.publishedRevision) return missing();
     const scope = await this.scope(context, PortalPageQuery.parse({}));
     const historical = current.availability !== "live" || content.expiresAt !== null && Date.parse(content.expiresAt) <= Date.parse(scope.at);
     if (Date.parse(content.publishAt) > Date.parse(scope.at) || historical && (!archive || !content.archiveReadable)
@@ -31,7 +32,7 @@ export class PortalPublicService {
     if (content.enterpriseId && (await context.store.find(content.enterpriseId))?.state !== "active") return missing();
     if (content.audience.kind === "clients" && !scope.client || content.audience.kind === "customers" && !scope.customerIds.some(
       pair => content.audience.kind === "customers" && pair.enterpriseId === content.audience.enterpriseId && content.audience.customerIds.includes(pair.customerId))) return missing();
-    return { content, current, category };
+    return { content, current, category, scope };
   }
   async project(context: PortalReadContext, content: PortalContent, archived: boolean, recommendation = "公共发布顺序") {
     const category = await context.store.portal.get("category", content.categoryId); if (!category?.active) return missing();
@@ -93,6 +94,7 @@ export class PortalPublicService {
     let total = 0;
     do {
       const page = await context.store.portal.page("category", PortalPageQuery.parse({ offset: rows.length, limit: 100 }), scope); total = page.total;
+      if (!context.actor && total > PORTAL_PUBLIC_ARRAY_LIMIT) throw new Error("公开分类超出传输范围");
       if (!page.rows.length && rows.length < total) throw new Error("分类分页缺少原记录");
       rows.push(...page.rows.map(record => { if (record.tenantId !== context.tenantId || record.kind !== "category") return missing(); return PublicPortalCategory.parse({ id: record.id, name: record.name, contentKinds: record.contentKinds, order: record.order }); }));
     } while (rows.length < total);
@@ -116,9 +118,10 @@ export class PortalPublicService {
     return { status: "available", internalFilePath: result.path, kind: media.kind, caption: media.caption, cacheControl: "private, no-store" } as const;
   }
   async commentsIn(context: PortalReadContext, id: string) {
-    const { content } = await this.currentIn(context, id);
+    const { content, scope } = await this.currentIn(context, id);
     if (!content.commentsEnabled) return [];
-    const values = await context.store.portal.comments(id, context.actor?.access.userId), approved = new Set(values.filter(v => v.state === "approved").map(v => v.id));
+    const values = await context.store.portal.comments(id, scope, context.actor?.access.userId);
+    const approved = new Set(values.filter(v => v.state === "approved" && !v.parentId).map(v => v.id));
     return values.filter(value => (value.state === "approved" || value.authorId === context.actor?.access.userId) && (!value.parentId || approved.has(value.parentId))).map(value => ({
       id: value.id, revision: value.revision, parentId: value.parentId, body: value.body, createdAt: value.createdAt, author: value.authorId === context.actor?.access.userId ? "我" : "读者", state: value.state }));
   }

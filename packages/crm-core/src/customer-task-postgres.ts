@@ -149,7 +149,7 @@ export function createPostgresCrmCustomerTaskExecution<Tx extends PlatformCoreTr
 /** 仅供服务端批准/原收据参加者使用；工厂不创建事务，句柄随回调关闭，不能交给worker保存。 */
 export function createPostgresCrmCustomerTaskParticipant<Tx extends PlatformCoreTransaction>(input: CrmCustomerTaskPostgresAuthority<Tx>) {
   return Object.freeze({ async join<T>(tx: Tx,
-    work: (tasks: Pick<CrmCustomerTaskService, "create" | "receipt" | "creationReceipt">) => Promise<T>): Promise<T> {
+    work: (tasks: Pick<CrmCustomerTaskService, "create" | "receipt" | "creationReceipt" | "verifyAssignment" | "verifyCreation">) => Promise<T>): Promise<T> {
     if (!tx || "$transaction" in tx || typeof tx.$queryRaw !== "function" || typeof tx.$executeRaw !== "function")
       throw new CrmError("denied", "客户待办必须加入原Native事务");
     let active = true;
@@ -166,7 +166,8 @@ export function createPostgresCrmCustomerTaskParticipant<Tx extends PlatformCore
       void operation.then(() => pending.delete(operation), () => pending.delete(operation));
       return operation;
     } });
-    const tasks = Object.freeze({ create: service.create.bind(service), receipt: service.receipt.bind(service),
+    const tasks = Object.freeze({ verifyAssignment: service.verifyAssignment.bind(service), verifyCreation: service.verifyCreation.bind(service),
+      create: service.create.bind(service), receipt: service.receipt.bind(service),
       creationReceipt: service.creationReceipt.bind(service) });
     try { return await work(tasks); } finally {
       active = false;

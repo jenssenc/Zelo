@@ -80,7 +80,9 @@ function ServiceCredentialEditor({ row, mode, onSaved, onClose }: { row: Service
       initialValues={{ expiresAt: mode === "restore" ? new Date(Date.now() + 7 * 86400000).toISOString() : row.expiresAt, overlapSeconds: 0 }}
       onValuesChange={() => setDirty(true)}
       onFinish={values => { void save(values).catch(() => undefined); }}>
-      <ExpiryField name="expiresAt" label={text("新凭据到期时间", "New credential expiry")} maxDays={90} />
+      <ExpiryField name="expiresAt" label={text("新凭据到期时间", "New credential expiry")} maxDays={90}
+        maxDate={mode === "rotate" ? row.expiresAt : undefined}
+        maxDateMessage={text("新凭据到期时间不能晚于身份到期时间", "New credential expiry cannot exceed the identity expiry")} />
       {mode === "rotate" && <><p className={styles.note}>{text("不能晚于身份到期时间。旧凭据过渡最多600秒。", "Cannot exceed the identity expiry. Old credentials may overlap for up to 600 seconds.")}</p>
         <NumericField name="overlapSeconds" label={text("旧凭据过渡（秒）", "Old credential overlap (seconds)")} min={0} max={600} /></>}
       <div className={styles.actions}><SaveButton form={form} label={text(mode === "restore" ? "恢复并生成凭据" : "轮换凭据", mode === "restore" ? "Restore and issue credential" : "Rotate credential")}
@@ -154,7 +156,12 @@ export function ServiceIdentities({ onOpenApiDocs }: { onOpenApiDocs?: () => voi
             render: (_, row) => <div className={styles.actions}>
               <Button type="link" style={{ paddingInline: 4 }} disabled={command.locked} onClick={() => { setSecret(undefined); setEdit(row); }}>{text("查看与编辑", "View and edit")}</Button>
               <Button type="link" style={{ paddingInline: 4 }} disabled={command.locked} onClick={() => { setSecret(undefined); setCredentials({ row, mode: row.status === "active" ? "rotate" : "restore" }); }}>{text(row.status === "active" ? "轮换" : "恢复", row.status === "active" ? "Rotate" : "Restore")}</Button>
-              {row.status !== "revoked" && <ConfirmAction label={text("撤销", "Revoke")} disabled={command.locked} onConfirm={() => command.run(() => api.revokeService(row), async () => { setSecret(undefined); await refresh(); })} />}
+              {row.status !== "revoked" && <ConfirmAction tone="danger" label={text("撤销", "Revoke")} disabled={command.locked}
+                prompt={text(
+                  `撤销服务身份“${row.name}”后，其 ${row.scopes.length} 项允许操作的凭据会立即失效，正在运行的外部同步或接口调用将中断。是否继续？`,
+                  `Revoking "${row.name}" immediately invalidates credentials for its ${row.scopes.length} allowed operations and interrupts active external sync or API calls. Continue?`,
+                )}
+                onConfirm={() => command.run(() => api.revokeService(row), async () => { setSecret(undefined); await refresh(); })} />}
             </div>
           }
         ]} />

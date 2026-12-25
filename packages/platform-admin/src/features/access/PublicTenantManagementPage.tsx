@@ -63,6 +63,7 @@ export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary 
   const api = usePublicManagementApi(), queryClient = useQueryClient(), life = useManagementLifetime("saas", "system:tenant:manage");
   const { user } = useAdminSession(), navigate = useNavigate(), { id } = useParams();
   const [filter, setFilter] = useState("all"), [editor, setEditor] = useState<Editor<Tenant>>();
+  const [lastCreateAttempt, setLastCreateAttempt] = useState<{ tenantName: string; tenantCode: string; adminAccount: string } | null>(null);
   const [form] = Form.useForm<Record<string, unknown>>(providedForm);
   const pending = useRef<Promise<unknown> | null>(null), routeOpened = useRef<string | undefined>(undefined);
   const editorDialog = useModalDismissal(Boolean(editor), () => {
@@ -85,13 +86,18 @@ export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary 
       const signal = current();
       if (!canManagePublicResource(life.runtime.getSession().user, "saas", "system:tenant:bootstrap")
         || createTenant.error || tenants.error || !tenants.data || business?.createUnavailable) throw new Error(t("请先读取并核对当前资料。"));
+      setLastCreateAttempt({
+        tenantName: String(values.tenantName ?? "").trim(),
+        tenantCode: String(values.tenantCode ?? "").trim(),
+        adminAccount: String(values.adminAccount ?? "").trim(),
+      });
       if (business) return business.createTenant(values, signal);
       const payload: CreatePlatformTenantRequest = { tenantCode: String(values.tenantCode ?? ""), tenantName: String(values.tenantName ?? ""),
         adminAccount: String(values.adminAccount ?? ""), adminDisplayName: String(values.adminDisplayName ?? ""), adminPhone: typeof values.adminPhone === "string" ? values.adminPhone : undefined };
       return api.createTenant(payload, signal);
     },
     onSuccess: async result => {
-      current(); closeEditor();
+      current(); setLastCreateAttempt(null); closeEditor();
       modal.success({ title: t("SaaS 租户已初始化"), width: 560, content: <Descriptions column={1} size="small" bordered items={[
         { key: "tenant", label: t("租户"), children: result.tenant.tenantName + " (" + result.tenant.tenantCode + ")" },
         ...(business ? business.createdDetails(result as PublicTenantCreated<Tenant>) : []),
@@ -125,7 +131,7 @@ export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary 
       try { await tenants.refetch({ throwOnError: true }); current(); }
       catch { if (life.isCurrent()) message.error(t("未能确认初始化结果，请刷新租户列表核对后再操作。")); return; }
     }
-    form.resetFields(); createTenant.reset(); business?.onCreatingChange(true);
+    form.resetFields(); createTenant.reset(); setLastCreateAttempt(null); business?.onCreatingChange(true);
     form.setFieldsValue({ tenantCode: "", tenantName: "", adminAccount: "admin", adminDisplayName: "租户管理员", ...business?.initialValues });
     setEditor({ type: "create" });
   }
@@ -225,7 +231,18 @@ export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary 
           <Typography.Paragraph type="secondary">{t("冻结或停用会立即撤销该租户所有登录会话；恢复为正常后账号可重新登录。")}</Typography.Paragraph>
         </>}
       </Form>
-      {createTenant.error && editor?.type === "create" && <Alert type="error" title={t("未能确认初始化结果，请刷新租户列表核对后再操作。")} showIcon />}
+      {createTenant.error && editor?.type === "create" && <Alert type="error" showIcon
+        title={t("未能确认初始化结果，请刷新租户列表核对后再操作。")}
+        description={lastCreateAttempt
+          ? `${t("已提交租户")}：${lastCreateAttempt.tenantName || "—"}（${lastCreateAttempt.tenantCode || "—"}） · ${t("管理员账号")}：${lastCreateAttempt.adminAccount || "—"}`
+          : undefined}
+        action={lastCreateAttempt?.tenantCode ? <Button size="small" onClick={() => {
+          const code = lastCreateAttempt.tenantCode;
+          closeEditor();
+          setFilter("all");
+          tenantFilter.setKeyword(code);
+          void tenants.refetch();
+        }}>{t("返回目录按编码核对")}</Button> : undefined} />}
     </Modal>
     {business?.workspaceManager}
   </>;

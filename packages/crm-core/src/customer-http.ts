@@ -12,7 +12,8 @@ export const CRM_CUSTOMER_HTTP = {
     summary: "读取获权客户", params: z.object({ customerId: CrmIdSchema }).strict(), response: CrmCustomerSchema },
   customerRenewalReview: { method: "POST", path: "customers/:customerId/renewal-review", resource: "customer", permission: "read",
     purpose: "business", startsNewBusiness: false, summary: "核对客户显式关联的获权租赁订单和选定时间范围",
-    params: z.object({ customerId: CrmIdSchema }).strict(), body: CrmRenewalQuerySchema, response: CrmRenewalReviewSchema },
+    params: z.object({ customerId: CrmIdSchema }).strict(), body: CrmRenewalQuerySchema.extend({
+      presetId: z.literal("follow-up").optional() }), response: CrmRenewalReviewSchema },
   customerCreate: { method: "POST", path: "customers", resource: "customer", permission: "create", purpose: "business", startsNewBusiness: true,
     summary: "创建本人负责的企业或个人客户", body: CreateCrmCustomerSchema, response: CrmCustomerReceiptSchema },
   customerUpdate: { method: "POST", path: "customers/:customerId/update", resource: "customer", permission: "update", purpose: "business", startsNewBusiness: false,

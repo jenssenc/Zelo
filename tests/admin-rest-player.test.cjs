@@ -7,7 +7,7 @@ const ts = require("typescript");
 
 // Exercise the real timer and media adapters without a browser, network, app
 // startup or environment files. Real provider playback is checked separately.
-const folder = path.resolve(__dirname, "../apps/admin/src/features/rest");
+const folder = path.resolve(__dirname, "../packages/platform-admin/src/features/rest");
 function load(file, imports = {}) {
   const filename = path.join(folder, file);
   const loaded = new Module(filename, module);
@@ -25,8 +25,9 @@ test("break entry stays icon-only before and during a break while preserving acc
   let rest = { available: true, session: null, remaining: 0, expanded: false, entryRef: { current: null }, expand() {} };
   const { RestEntry } = load("RestEntry.tsx", {
     react: { useRef: value => ({ current: value }), useState: value => [value, () => {}] },
-    "@/app/locale": { useLocale: () => ({ t: text => text }) },
-    "@/components/ui": { Button: "button", Tooltip: "tooltip" },
+    "../../app/locale": { useLocale: () => ({ t: text => text }) },
+    "../../components/ui": { Button: "button", Tooltip: "tooltip" },
+    "../../components/ui/AnimatedIcon": { AnimatedIcon: "icon" },
     "@/registry/components/popover/popover": { Popover: "popover", PopoverContent: "content", PopoverTrigger: "trigger" },
     "./RestContext": { useRest: () => rest }, "./restSession": session,
     "./rest.module.css": { default: { entry: "entry" } },
@@ -387,7 +388,7 @@ test("native retry and switching back to the default recording preserve mute and
 test("a started break survives same-owner verification, rejects new starts while unverified and cleans up on logout", () => {
   const slots = [], effects = [], cleanups = [], timers = new Map();
   let index = 0, timerId = 0;
-  const auth = { token: "original-session", sessionVerified: true, user: { isSaasAdmin: false }, tenant: {} };
+  const sessionProps = { browserSession: true, verified: true };
   const oldWindow = global.window, oldDocument = global.document;
   const schedule = callback => { timers.set(++timerId, callback); return timerId; };
   global.window = { setInterval: schedule, setTimeout: schedule, clearInterval: id => timers.delete(id), clearTimeout: id => timers.delete(id),
@@ -414,11 +415,14 @@ test("a started break survives same-owner verification, rejects new starts while
   };
   try {
     const { RestProvider } = load("RestProvider.tsx", { react: hooks,
-      "@/features/auth/authStore": { useAuthStore: selector => selector(auth) },
-      "@/features/agent-desktop/desktop-host": { rentalDesktopHost: () => false },
       "./RestContext": { RestContext: { Provider: "rest-context" } },
       "./RestExperience": { RestExperience: "rest-experience" }, "./restSession": session });
-    const render = () => { index = 0; const element = RestProvider({ children: "workspace" }); effects.splice(0).forEach(fn => fn()); return element; };
+    const render = () => {
+      index = 0;
+      const element = RestProvider({ children: "workspace", ...sessionProps });
+      effects.splice(0).forEach(fn => fn());
+      return element;
+    };
     let view = render();
     view.props.value.start(10);
     view = render();
@@ -427,7 +431,7 @@ test("a started break survives same-owner verification, rejects new starts while
     assert.equal(original.minutes, 10);
     assert.equal(timers.size, 2);
     view.props.value.minimize();
-    auth.token = "rotated-session"; auth.sessionVerified = false;
+    sessionProps.verified = false;
     view = render();
     assert.equal(view.props.value.available, false);
     assert.equal(view.props.value.session, original);
@@ -436,11 +440,12 @@ test("a started break survives same-owner verification, rejects new starts while
     view.props.value.start(30);
     view = render();
     assert.equal(view.props.value.session, original);
-    auth.sessionVerified = true;
+    sessionProps.verified = true;
     view = render();
     assert.equal(view.props.value.available, true);
     assert.equal(view.props.value.session.endsAt, original.endsAt);
-    auth.token = undefined; auth.user = undefined; auth.tenant = undefined; auth.sessionVerified = false;
+    sessionProps.browserSession = false;
+    sessionProps.verified = false;
     render(); view = render();
     assert.equal(view.props.value.session, null);
     assert.equal(view.props.children[1], false);

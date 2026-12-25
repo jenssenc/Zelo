@@ -1,7 +1,14 @@
 export { bindMultimodalPlatformFacts, type MultimodalPlatformFact, type MultimodalPlatformFacts } from "./platform-facts";
 import { readMultimodalPlatformFact } from "./platform-facts";
 import { planEtaAuditProjection } from "./optimization/eta-ports";
-import { isPlanEtaOperationReceipt, isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isAdditionalChargeOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
+import { optimizationAuditProjection } from "./optimization/ports";
+import { policyAuditProjection } from "./optimization/policy-ports";
+import { policyInterventionAuditProjection } from "./optimization/policy-intervention-postgres";
+import { forecastAuditProjection } from "./optimization/forecast-ports";
+import { routeSearchAuditProjection } from "./optimization/route-ports";
+import { routePlanAuditProjection } from "./optimization/route-plan-ports";
+import { routePreferenceAuditProjection } from "./optimization/route-preference-ports";
+import { isPlanEtaOperationReceipt, isOptimizationOperationReceipt, isPolicyOperationReceipt, isPolicyInterventionOperationReceipt, isCapacityForecastOperationReceipt, isRouteSearchOperationReceipt, isRoutePlanOperationReceipt, isRoutePreferenceOperationReceipt, isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isAdditionalChargeOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -54,9 +61,11 @@ import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
 import { confirmPublishingEvent, readPublishingEvent } from "./communications/publishing/events";
 import { PORTAL_PERMISSIONS } from "./portal/contracts";
-import { portalAuditProjection } from "./portal/ports";
+import { portalAuditProjection, type PortalReadContext } from "./portal/ports";
 import { consumeRateLimitBucket, PLATFORM_API_RATE_LIMIT_TABLE } from "@rental-os/platform-server/public-rate-limit";
+import { FileContentReader, readStoredFileAsset } from "@rental-os/platform-server/files";
 import { publishedWebsiteIn } from "./portal/channel";
+import { MULTIMODAL_PORTAL_MEDIA_HTTP, readPublicTrackingIn, readWebsiteContentIn, type WebsiteContentRead } from "./portal/http";
 import { createPortalEventSource } from "./portal-communications";
 import { PROFILE_PERMISSIONS } from "./customer-profile/contracts";
 import { profileAuditProjection } from "./customer-profile/ports";
@@ -102,6 +111,7 @@ import { WAYBILL_PERMISSIONS } from "./waybills/contracts";
 import { waybillAuditProjection } from "./waybills/ports";
 import { createWaybillEventSource } from "./waybill-communications";
 import { createProjectEventSource } from "./project-communications";
+import { createRoutePlanEventSource } from "./route-plan-communications";
 import { isProjectPlansOperationReceipt } from "./service";
 import { projectPlansAuditProjection } from "./transport-plans/project-ports";
 import { HANDOVERS_PERMISSIONS } from "./handovers/contracts";
@@ -291,6 +301,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     event: async (tx, event) => { if (!communicationPlatform) throw new MultimodalError("state_conflict", "原通知事件交接尚未装配，业务未提交"); await communicationPlatform.append(tx, event); },
     audit: async (tx, receipt) => {
       if (isPlanEtaOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, planEtaAuditProjection(receipt));
+      if (isOptimizationOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, optimizationAuditProjection(receipt));
+      if (isPolicyOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, policyAuditProjection(receipt));
+      if (isPolicyInterventionOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, policyInterventionAuditProjection(receipt));
+      if (isCapacityForecastOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, forecastAuditProjection(receipt));
+      if (isRouteSearchOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { ...routeSearchAuditProjection(receipt), state: receipt.action });
+      if (isRoutePlanOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { ...routePlanAuditProjection(receipt), state: receipt.action });
+      if (isRoutePreferenceOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, { ...routePreferenceAuditProjection(receipt), state: receipt.action });
       if ("domain" in receipt && receipt.domain === "quote_negotiation") return input.audit.recordCoreBusinessReceipt(tx, {
         coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
         fingerprint: receipt.fingerprint, targetType: "multimodal-quote-negotiation", targetId: receipt.negotiationId,
@@ -570,7 +587,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const carrierServiceIdentities = carrierWebhooks.participants;
   if (input.communications) {
     const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createPostgresMultimodalRepository(tx, tenantId) };
-    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput), exceptionSource = createExceptionEventSource(sourceInput);
+    const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), routePlanSource = createRoutePlanEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput), exceptionSource = createExceptionEventSource(sourceInput);
     const invoiceSplitSource = createInvoiceSplitEventSource<Tx>({ version: sourceInput.version,
       repository: (tx, tenantId) => createPostgresMultimodalRepository(tx, tenantId, false),
       nativeIn: store => multimodalNative(store as import("./service").MultimodalRepository) as Tx,
@@ -578,7 +595,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     const eventSource = (kind: string) => ["notification", "report-subscription"].includes(kind) ? {
       confirm: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope, reference: string) => confirmPublishingEvent(sourceInput.repository(tx, event.tenantId).publishing, event, reference).then(() => undefined),
       recipients: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope) => service.publishing.eventRecipientsIn(sourceInput.repository(tx, event.tenantId).publishing, readPublishingEvent(event)!)
-    } : kind === "invoice-request-split" ? invoiceSplitSource : kind === "project-plan" ? projectSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : isExceptionEventKind(kind) ? exceptionSource : ["handover", "pickup-handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "reverse-plan", "commission"].includes(kind) ? plansSource : ordersSource;
+    } : kind === "invoice-request-split" ? invoiceSplitSource : kind === "project-plan" ? projectSource : kind === "route-plan" ? routePlanSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : isExceptionEventKind(kind) ? exceptionSource : ["handover", "pickup-handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "reverse-plan", "commission"].includes(kind) ? plansSource : ordersSource;
     if (!communicationCatalog || !reportServices || !reportAccess || !reportDelegation || !portalScheduling) throw new MultimodalError("state_conflict", "原报告、内容发布作业及目录未完成根装配");
     communicationPlatform = createMultimodalCommunicationPlatform<Tx>({ manifest: input.communications.manifest, service: service.communications,
       catalog: communicationCatalog, reporting: { participant: reportServices.participant, access: reportAccess, delegation: reportDelegation },
@@ -725,28 +742,70 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const operatorTransportNative = createOperatorTransportNativeSource({ principals, services: service,
     authorize: executionAuthority.authorize, withNativeIn: reportNativeSource.withNativeIn });
   // 单站绑定来自宿主，公开读取不构造后台成员或客户身份。
-  const readChannel = (tenantCode: string) => input.database.$transaction(async tx => {
+  const readWebsiteTransaction = async <Result>(tenantCode: string,
+    readIn: (context: PortalReadContext, code: string, native: Tx) => Promise<Result>) => {
     if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
-    const tenants = await readMultimodalPlatformFact<Array<{ id: string; code: string; status: string }>>(tx, "platform_host.2", [tenantCode]);
-    if (tenants.length !== 1 || tenants[0].code.toLowerCase() !== tenantCode.toLowerCase() || tenants[0].status.toLowerCase() !== "active")
-      throw new MultimodalError("denied", "官网站点未启用");
-    const tenantId = tenants[0].id, coreId = MULTIMODAL_CORE_ID;
-    const grants = await readMultimodalPlatformFact<Array<{ state: string }>>(tx, "platform_host.3", [tenantId, coreId]);
-    if (grants.length !== 1 || grants[0].state !== "enabled") throw new MultimodalError("denied", "官网渠道未授权");
-    await input.deploymentForTransaction(tx).requireAvailable(coreId, tenantId);
-    await access.requireBusinessAdmission(tx, coreId);
-    const binding = await access.binding(tx, { tenantId, coreId });
-    if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
-      throw new MultimodalError("denied", "官网渠道版本不可用");
-    return publishedWebsiteIn({ tenantId, store: createPostgresMultimodalRepository(tx, tenantId, false) },
-      readAppearance && (async () => ({ tenantCode: tenants[0].code, appearance: await readAppearance(tx, tenantId) })));
-  }, { isolationLevel: "ReadCommitted" });
-  const websiteChannel = async (tenantCode: string, address: string) => {
-    const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },
-      { code: "multimodal_website_channel", windowSeconds: 60 }, tenantCode + ":" + address, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
-    return count > 120 ? null : readChannel(tenantCode);
+    return input.database.$transaction(async tx => {
+      const tenants = await readMultimodalPlatformFact<Array<{ id: string; code: string; status: string }>>(tx, "platform_host.2", [tenantCode]);
+      if (tenants.length !== 1 || tenants[0].code.toLowerCase() !== tenantCode.toLowerCase() || tenants[0].status.toLowerCase() !== "active")
+        throw new MultimodalError("denied", "官网站点未启用");
+      const tenantId = tenants[0].id, coreId = MULTIMODAL_CORE_ID;
+      const grants = await readMultimodalPlatformFact<Array<{ state: string }>>(tx, "platform_host.3", [tenantId, coreId]);
+      if (grants.length !== 1 || grants[0].state !== "enabled") throw new MultimodalError("denied", "官网渠道未授权");
+      await input.deploymentForTransaction(tx).requireAvailable(coreId, tenantId);
+      await access.requireBusinessAdmission(tx, coreId);
+      const binding = await access.binding(tx, { tenantId, coreId });
+      if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
+        throw new MultimodalError("denied", "官网渠道版本不可用");
+      await lockMultimodalTenant(tx, tenantId, false);
+      return readIn({ tenantId, store: createPostgresMultimodalRepository(tx, tenantId, false) }, tenants[0].code, tx);
+    }, { isolationLevel: "ReadCommitted" });
   };
-  return { websiteChannel, service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
+  const readWebsite = async <Result>(tenantCode: string, address: string,
+    readIn: (context: PortalReadContext, code: string, native: Tx) => Promise<Result>,
+    rateLimit: { code: string; limit: number } = { code: "multimodal_website_channel", limit: 120 }) => {
+    if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
+    const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },
+      { code: rateLimit.code, windowSeconds: 60 }, tenantCode + ":" + address, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
+    if (count > rateLimit.limit) return null;
+    return readWebsiteTransaction(tenantCode, readIn);
+  };
+  const websiteChannel = (tenantCode: string, address: string) => readWebsite(tenantCode, address, (context, code, tx) =>
+    publishedWebsiteIn(context, readAppearance && (async () => ({ tenantCode: code, appearance: await readAppearance(tx, context.tenantId) }))));
+  const websiteContent = (tenantCode: string, address: string, operation: WebsiteContentRead, params: unknown, query: unknown) =>
+    readWebsite(tenantCode, address, context => readWebsiteContentIn(service.portal, context, operation, params, query));
+  const websiteTracking = (tenantCode: string, address: string, query: unknown) =>
+    readWebsite(tenantCode, address, context => readPublicTrackingIn(context, query), { code: "multimodal_website_tracking", limit: 30 });
+  const publicMediaReader = new FileContentReader();
+  const websiteMedia = async (tenantCode: string, address: string, rawParams: unknown) => {
+    if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
+    const params = MULTIMODAL_PORTAL_MEDIA_HTTP.params.parse(rawParams);
+    const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },
+      { code: "multimodal_website_media", windowSeconds: 60 }, tenantCode + ":" + address, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
+    if (count > 120) return null;
+    if (!attachments || !input.files) throw new MultimodalError("state_conflict", "官网匿名媒体存储尚未装配");
+    const fileHost = input.files;
+    return publicMediaReader.read({
+      recordAudit: audit => fileHost.recordAudit(audit),
+      snapshot: () => readWebsiteTransaction(tenantCode, async (context, _code, tx) => {
+        const store = context.store as ReturnType<typeof createPostgresMultimodalRepository>;
+        const proof = await attachments.publicMedia.readProofIn({ native: tx, read: { tenantId: context.tenantId, store } },
+          { id: params.id, revision: params.revision, index: params.index });
+        const fileTx = fileHost.transaction(tx);
+        const asset = fileHost.readFileAssetIn
+          ? await fileHost.readFileAssetIn(tx, context.tenantId, proof.fileId)
+          : await readStoredFileAsset(fileTx, { tenantId: context.tenantId, id: proof.fileId });
+        if (!asset || asset.id !== proof.fileId || asset.tenantId !== context.tenantId)
+          throw new MultimodalError("not_found", "公开媒体原文件不可用");
+        const config = await fileHost.runtimeConfig(context.tenantId, asset.storageProvider, { requireLiveTest: false });
+        if (!config) throw new MultimodalError("state_conflict", "公开媒体存储配置不可用");
+        await fileHost.assertEnabled(fileTx, context.tenantId, config);
+        return { asset, config, authorityKey: requestFingerprint({ tenantId: context.tenantId, contentId: params.id,
+          revision: params.revision, index: params.index, fileId: proof.fileId, version: proof.version }) };
+      })
+    });
+  };
+  return { websiteChannel, websiteContent, websiteTracking, websiteMedia, service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
     operatorTransportDraftReceipts, operatorTransportNative,
     customerProjectExplanationIn, authorizeCustomerProjectExplanationIn,
     customerProjectTransportIn, authorizeCustomerProjectTransportIn,

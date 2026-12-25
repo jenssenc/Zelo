@@ -17,7 +17,7 @@ import { PostgresCrmImportExecutionRepository, crmImportExecutionSummary, crmImp
 import type { createCrmImportDomainParticipant, CrmImportWorkerAuthorize } from "./import-execution-platform";
 import type { CrmImportBatchService } from "./import-service";
 import { PostgresCrmImportRepository } from "./import-postgres";
-import { PostgresCrmImportRevisionRepository, crmImportCorrectionSummary, crmImportDependenciesMatch } from "./import-revision-postgres";
+import { PostgresCrmImportRevisionRepository, crmImportCorrectionSummary, indexCrmImportDependencies } from "./import-revision-postgres";
 import type { CrmImportStoredRowRevision } from "./import-revision-contracts";
 import type { z } from "zod";
 
@@ -172,10 +172,10 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
         await repo.updateRow(run.id, row, { ...row, state: "pending", revision: row.revision + 1, issues: [], notCommitted: undefined,
           action: undefined, claimId: undefined, recoverAfter: undefined, updatedAt: this.clock().toISOString() });
       }
-      const latest = await repo.rows(run.id), byKey = new Map(effective.filter(row => row.rowKey).map(row => [row.rowKey!, row.rowNumber]));
+      const latest = await repo.rows(run.id), dependencies = indexCrmImportDependencies(originals, effective);
       for (const row of latest) if (row.state === "dependency_unmet" && effective[row.rowNumber - 1].state === "pending" && !row.action
-        && crmImportDependenciesMatch(effective[row.rowNumber - 1], originals, effective, resolved.revisions.get(row.rowNumber))
-        && effective[row.rowNumber - 1].dependencies.every(key => ["pending", "committed"].includes(latest[(byKey.get(key) ?? 0) - 1]?.state)))
+        && dependencies.matches(effective[row.rowNumber - 1], resolved.revisions.get(row.rowNumber))
+        && effective[row.rowNumber - 1].dependencies.every(key => ["pending", "committed"].includes(latest[(dependencies.parentNumber(key) ?? 0) - 1]?.state)))
         await repo.updateRow(run.id, row, { ...row, state: "pending", revision: row.revision + 1, issues: [], updatedAt: this.clock().toISOString() });
       const resumed = await repo.rows(run.id);
       if (!resumed.some(row => row.state === "pending")) throw new CrmError("state_conflict", "没有可明确继续的未提交原行");
@@ -311,13 +311,14 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
       await this.worker(candidate, "business", async context => {
         if (context.run.state !== "active") return; await source(context.tx, context.batch, context.run);
         const originals = await this.originals(context), facts = await this.facts(context, originals), resolved = await this.effective(context, originals, facts);
-        const effective = resolved.rows, byKey = new Map(effective.filter(row => row.rowKey).map(row => [row.rowKey!, row.rowNumber]));
+        const effective = resolved.rows, dependencies = indexCrmImportDependencies(originals, effective);
         for (const row of facts) if (row.state === "pending") {
-          const original = effective[row.rowNumber - 1], parents = original.dependencies.map(key => facts[(byKey.get(key) ?? 0) - 1]);
-          if (!crmImportDependenciesMatch(original, originals, effective, resolved.revisions.get(row.rowNumber))) {
+          const original = effective[row.rowNumber - 1];
+          if (!dependencies.matches(original, resolved.revisions.get(row.rowNumber))) {
             await context.repo.updateRow(context.run.id, row, { ...row, revision: row.revision + 1, state: "dependency_unmet", updatedAt: this.clock().toISOString(),
               issues: [{ code: "dependency_unmet", message: "父行意图已有修订，须明确修正此关联行后再执行" }] }); await this.sync(context); return;
           }
+          const parents = original.dependencies.map(key => facts[(dependencies.parentNumber(key) ?? 0) - 1]);
           if (parents.some(parent => !parent || ["rejected", "dependency_unmet", "cancelled"].includes(parent.state))) {
             await context.repo.updateRow(context.run.id, row, { ...row, revision: row.revision + 1, state: "dependency_unmet", updatedAt: this.clock().toISOString(),
               issues: [{ code: "dependency_unmet", message: "原父行未确认成功，不执行关联行" }] }); await this.sync(context); return;
@@ -348,7 +349,7 @@ export class CrmImportExecutionService<Tx extends PlatformCoreTransaction> {
         if (context.run.state !== "active" || context.run.revision !== originalClaim.revision) return;
         await source(context.tx, context.batch, context.run); const originals = await this.originals(context), facts = await this.facts(context, originals);
         const resolved = await this.effective(context, originals, facts), original = resolved.rows[row.rowNumber - 1];
-        if (!crmImportDependenciesMatch(original, originals, resolved.rows, resolved.revisions.get(row.rowNumber)))
+        if (!indexCrmImportDependencies(originals, resolved.rows).matches(original, resolved.revisions.get(row.rowNumber)))
           throw new CrmError("revision_conflict", "原派发关联的修订已变化");
         const current = await context.domain.prepare(original, resolved.rows, facts);
         if (requestFingerprint(current) !== requestFingerprint(row.action)) throw new CrmError("revision_conflict", "原派发引用已变化");

@@ -1,5 +1,6 @@
-/** 同源双区独立官网外壳：直接复用 UIArc 官方 SiteHeader / SiteFooter / ThemeSwitch 与全部官网区块，衔接原认证货主中心与现场快捷签收。 */
+/** 同源双区独立官网外壳沿 UIArc 公共区块，衔接原认证货主中心与现场签收入口。 */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { QRCodeCanvas } from "@rc-component/qrcode";
 import {
   Building2,
   ClipboardCheck,
@@ -9,7 +10,6 @@ import {
   Megaphone,
   Newspaper,
   Plane,
-  QrCode,
   Ship,
   Train,
   Truck,
@@ -347,18 +347,17 @@ function WebsiteBody({
             <div style={{ display: "grid", gap: 10, justifyItems: "center", padding: "8px 0" }}>
               <div
                 style={{
-                  width: 112,
-                  height: 112,
+                  padding: 8,
                   borderRadius: 14,
                   border: "1px solid var(--border)",
-                  background: "var(--surface)",
+                  background: "#ffffff",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  color: "var(--foreground)",
                 }}
               >
-                <QrCode size={52} strokeWidth={1.5} />
+                <QRCodeCanvas value={url} size={192} level="M" marginSize={4} bgColor="#ffffff" fgColor="#000000"
+                  role="img" aria-label="当前发布版本二维码" />
               </div>
               <div className="mm-tabular" style={{ fontSize: 12, color: "var(--text-secondary)", wordBreak: "break-all" }}>
                 {url}
@@ -408,7 +407,7 @@ function WebsiteBody({
         { label: "业务服务目录", description: "运输方案、仓储、保险、报关与咨询", icon: <Layers size={28} strokeWidth={1.6} /> },
         { label: "合作企业展示", description: "入驻承运与物流服务企业简介", icon: <Building2 size={28} strokeWidth={1.6} /> },
         { label: "企业合作机会", description: "物流、技术与仓储资源合作招募", icon: <Handshake size={28} strokeWidth={1.6} /> },
-        { label: "现场快捷签收", description: "收货人免安装客户端，凭短信验证码清点与签收", icon: <ClipboardCheck size={28} strokeWidth={1.6} /> },
+        { label: "现场签收", description: "进入货主中心核对原批次，查看短信通道接入状态", icon: <ClipboardCheck size={28} strokeWidth={1.6} /> },
         { label: "综合外部服务", description: "口岸、通关与常用外部工具入口", icon: <Globe size={28} strokeWidth={1.6} /> },
       ],
     },
@@ -428,7 +427,7 @@ function WebsiteBody({
       title: "公开查询工具",
       links: [
         { label: "物流运踪查询" },
-        { label: "现场快捷签收" },
+        { label: "现场签收" },
         { label: "空运航班查询" },
         { label: "水运船期查询" },
         { label: "铁运班列查询" },
@@ -456,7 +455,7 @@ function WebsiteBody({
 
   const handleHeaderNavigate = (dest: { label: string; section?: string }) => {
     if (dest.label === "首页") return returnToHome();
-    if (dest.label.includes("快捷签收")) return navigateQuickSign();
+    if (dest.label === "现场签收") return navigateQuickSign();
     if (dest.label.includes("运踪") || dest.label === "物流查询") return navigateTracking();
     if (dest.label === "应用下载" || dest.label === "客户端下载") return navigateSection({ section: "download" });
     if (dest.label.includes("空运航班")) return navigateSection({ section: "schedules", mode: "air" });
@@ -489,7 +488,7 @@ function WebsiteBody({
           {
             id: "quicksign",
             message: profile.noticeSign,
-            action: { label: "快捷签收", onClick: () => navigateQuickSign() },
+            action: { label: "现场签收", onClick: () => navigateQuickSign() },
           },
           {
             id: "register",
@@ -576,7 +575,7 @@ function WebsiteBody({
         tagline={profile.footer}
         columns={footerColumns}
         newsletter={null}
-        legal={[{ label: "运踪查询" }, { label: "快捷签收" }, { label: "进入货主中心" }]}
+        legal={[{ label: "运踪查询" }, { label: "现场签收" }, { label: "进入货主中心" }]}
         socials={[]}
         status={null}
         year={new Date().getFullYear()}
@@ -584,7 +583,7 @@ function WebsiteBody({
           if (link.label === profile.brandName) return returnToHome();
           if (link.label === "进入货主中心") return enterClient();
           if (link.label === "运踪查询") return navigateTracking();
-          if (link.label === "快捷签收") return navigateQuickSign();
+          if (link.label === "现场签收") return navigateQuickSign();
           handleHeaderNavigate({ label: link.label });
         }}
       />

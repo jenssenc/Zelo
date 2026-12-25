@@ -1,6 +1,7 @@
 /** 路径来源读取原领域；成本只能由原费用参加者在同事务提供，不能接受客户端金额。 */
 import type { Order } from "../orders/contracts";
 import type { MultimodalOrdersService } from "../orders/service";
+import type { MultimodalTransportPlansService } from "../transport-plans/service";
 import type { MultimodalWaybillsService } from "../waybills/service";
 import type { OptimizationContext, OptimizationStore } from "./ports";
 import type { RouteCandidate, RouteLegObservation, RouteSearchObservation, RouteSearchReceipt, RouteSearchQuery } from "./route-contracts";
@@ -9,6 +10,7 @@ import type { OptimizationPermission } from "./contracts";
 export interface RouteSearchServices {
   orders: Pick<MultimodalOrdersService, "assertReadIn" | "projects">;
   waybills: Pick<MultimodalWaybillsService, "workflow" | "resources" | "assertReadIn">;
+  plans?: Pick<MultimodalTransportPlansService, "assertReadIn">;
   costs?: { readIn(context: OptimizationContext, order: Order, legs: readonly RouteLegObservation[]): Promise<RouteCandidate["cost"]> };
 }
 export type RouteSearchContext = OptimizationContext & { store: OptimizationStore & { routeSearches: RouteSearchRepository } };

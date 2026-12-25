@@ -20,6 +20,7 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   plan_confirmed: { topic: "orders", title: "运输计划已确认", kind: "plan" },
   reverse_plan_confirmed: { topic: "orders", title: "原退回来源的逆向运输计划已确认", kind: "reverse_plan" },
   project_plan_confirmed: { topic: "orders", title: "共同运输计划已由合同各方确认", kind: "project_plan" },
+  route_plan_adopted: { topic: "orders", title: "替代线路优化方案已关联原计划采用", kind: "route_plan" },
   commission_issued: { topic: "orders", title: "分段承运委托已发出", kind: "commission" },
   commission_responded: { topic: "orders", title: "分段承运委托已答复", kind: "commission" },
   commission_cancel_requested: { topic: "orders", title: "承运委托取消请求已提交", kind: "commission" },
@@ -110,5 +111,6 @@ export function communicationEventFields(type: CommunicationEvent["type"]) {
     : isHandoverKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId", "receiverEnterpriseId"]
     : kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"]
     : kind === "project_plan" || isExceptionKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "projectId"]
+    : kind === "route_plan" ? [...COMMUNICATION_EVENT_FIELDS, "operationId", "projectId"]
     : kind === "invoice_request_split" ? [...COMMUNICATION_EVENT_FIELDS, "operationId"] : [...COMMUNICATION_EVENT_FIELDS];
 }

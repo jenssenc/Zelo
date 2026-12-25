@@ -27,6 +27,9 @@ export abstract class TaskStepEvidenceAuthority<Tool extends string> implements 
    * This does not add their tools to the readonly ceiling or grant execution. */
   protected get possibleEffect(): boolean { return this.modelStep; }
   protected get startEffect(): 'none' | 'possible' { return this.possibleEffect ? 'possible' : 'none'; }
+  /** Only a business participant that checked its original receipt may return committed. */
+  protected successOutcome(_step: AiStep, _artifact: AiTaskResultArtifact, _context: AiExecutionContext):
+    Extract<AiStepStateDraft['outcome'], { status: 'succeeded' }> { return { status: 'succeeded', effect: 'none', facts: [] }; }
   protected async additionalEvidence(_step: AiStep, _artifact: AiTaskResultArtifact | null,
     _charges: AiTaskExecutionCharge[], _context: AiExecutionContext, _tx?: Prisma.TransactionClient): Promise<unknown> { return null; }
   protected current(taskId: string, _reason: AiStepTransitionCommand['reason'], _tx?: Prisma.TransactionClient) {
@@ -139,7 +142,7 @@ export abstract class TaskStepEvidenceAuthority<Tool extends string> implements 
           invocation: c.gatewayInvocationId })).sort((a, b) => a.id.localeCompare(b.id)) };
       outcome = command.reason === 'result_unknown' ? { status: 'unknown', effect: 'possible', error: {
         code: 'AI_RESULT_UNKNOWN', message: '模型调用结果待核对，不自动重新派发。', retryable: false, nextAction: 'reconcile', missingFields: [] } }
-        : artifact.outcome === 'SUCCEEDED' ? { status: 'succeeded', effect: 'none', facts: [] }
+        : artifact.outcome === 'SUCCEEDED' ? this.successOutcome(step, artifact, context)
         : { status: 'failed', effect: 'none', error: { code: artifact.errorCode as Exclude<AiErrorCode, 'AI_RESULT_UNKNOWN'>,
           message: this.possibleEffect ? '模型步骤未完成，请通过人工入口处理。' : '只读步骤未完成，请通过人工入口处理。',
           retryable: false, nextAction: 'manual', missingFields: [] } };

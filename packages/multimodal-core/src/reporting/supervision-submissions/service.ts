@@ -15,7 +15,7 @@ const denied = (): never => { throw new MultimodalError("denied", "当前政府�
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 export class SupervisionSubmissionService {
   constructor(readonly execution: SupervisionSubmissionExecution, private readonly visible: ReportingEnterpriseReader,
-    private readonly sources: Pick<ReportingSources, "reference" | "attachment">, private readonly clock: () => Date = () => new Date()) {}
+    private readonly sources: Pick<ReportingSources, "reference"> & Partial<Pick<ReportingSources, "attachment">>, private readonly clock: () => Date = () => new Date()) {}
   private async context(principal: CorePrincipal, store: SupervisionSubmissionStore, access: ReportingAccess, enterpriseId: string, government = true): Promise<Context> {
     ReportingId.parse(enterpriseId);
     if (principal.audience !== "operator" || access.userId !== principal.subjectId || access.tenantId !== principal.tenantId || !access.reportingPermissions?.includes("reporting:read")) return denied();
@@ -27,7 +27,9 @@ export class SupervisionSubmissionService {
     if (!access.supervisionRead && !(await store.members(enterpriseId)).some(member => member.active && member.userId === access.userId)) return denied();
     return { store, access, enterprise };
   }
-  private reference(context: Context, reference: ReportReference) { return readReportingReferenceIn(context, this.sources, reference); }
+  private reference(context: Context, reference: ReportReference) {
+    return readReportingReferenceIn(context, this.sources, reference, "supervision_case");
+  }
   /** 原governance服务在已核权的同一context工作；change只收它的固定监管动作。 */
   private workflow(context: Context, principal: CorePrincipal, command?: SubmitSupervision): ReportingWorkflow {
     return { sources: this.sources, reference: (_context, reference) => this.reference(context, reference),
@@ -56,7 +58,7 @@ export class SupervisionSubmissionService {
     if (reply.caseId !== caseId || reply.tenantId !== context.access.tenantId || reply.enterpriseId !== context.enterprise.id || reply.actorKind !== "enterprise") return denied();
     for (const reference of reply.corrections) await this.reference(context, reference);
     for (const attachment of reply.attachments) {
-      const fact = await this.sources.attachment(context.store, context.access, context.enterprise.id, attachment.attachmentId);
+      const fact = await this.sources.attachment?.(context.store, context.access, context.enterprise.id, attachment.attachmentId);
       if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== context.enterprise.id || fact.attachmentId !== attachment.attachmentId
         || fact.sha256 !== attachment.sha256 || fact.fileName !== attachment.fileName) return denied();
     }

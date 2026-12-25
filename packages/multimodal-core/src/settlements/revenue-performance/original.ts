@@ -11,6 +11,7 @@ import { ProjectMovementSchema } from "../../transport-plans/project-contracts";
 import { MultimodalError } from "../../contracts";
 import { assertOperationsObject } from "../../operations-sources";
 import { assertOperationsEnterprises } from "../../reporting/operations/access";
+import { assertStatisticalObject } from "../../reporting/statistics-scope";
 import { settlementConflict } from "../ledger";
 import type { RevenuePerformanceDependencies } from "./ports";
 import type { RevenuePerformanceReference } from "./contracts";
@@ -116,6 +117,16 @@ export async function transportRevenueNodesIn(context: ExceptionsContext, order:
   return verifiedNodesIn(context, order, cargoIds, marker => marker.kind === "transport_delivery"
     ? dependencies.exceptions().assertReadIn(context, { kind: "delivery", value: marker.value }, order.enterpriseId)
     : dependencies.handovers().assertReadIn(context, { kind: "handover", value: marker.value }, order.enterpriseId));
+}
+
+/** 政府报表沿当前统计权核对原签收节点，向统计投影提供实际完成时间。 */
+export async function reportingTransportCompletedAtIn(context: ExceptionsContext, order: Order, cargoIds: readonly string[]) {
+  if (context.access.operationsRead) return operationsTransportCompletedAtIn(context, order, cargoIds);
+  assertStatisticalObject(context, order.enterpriseId, order);
+  const [latest] = await verifiedNodesIn(context, order, cargoIds, marker => {
+    assertStatisticalObject(context, order.enterpriseId, marker.value);
+  });
+  return latest?.source.completedAt ?? null;
 }
 
 /** 独立运营按已授权的原参与企业复核，只投影最终时间，签收凭证与操作号留在本事务。 */

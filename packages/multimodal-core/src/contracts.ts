@@ -3,7 +3,13 @@ import { ProcurementReceivableReceipt } from "./settlements/procurement-receivab
 import { AdditionalChargeReceipt } from "./settlements/additional-charge-bases/contracts";
 import { z } from "zod";
 import { PlanEtaReceipt } from "./optimization/eta-contracts";
-import type { OptimizationPermission } from "./optimization/contracts";
+import { OptimizationReceiptSchema, type OptimizationPermission } from "./optimization/contracts";
+import { PolicyReceiptSchema } from "./optimization/policy-contracts";
+import { PolicyInterventionReceipt } from "./optimization/policy-intervention-contracts";
+import { CapacityForecastReceipt } from "./optimization/forecast-contracts";
+import { RouteSearchReceipt } from "./optimization/route-contracts";
+import { RoutePlanReceipt } from "./optimization/route-plan-contracts";
+import { RoutePreferenceReceipt } from "./optimization/route-preference-contracts";
 import { CarrierReceipt, type CarrierPermission } from "./integrations/carriers/contracts";
 import { PaymentIntegrationReceipt, type PaymentIntegrationPermission } from "./integrations/payments/contracts";
 import { MerchantVerificationReceipt } from "./integrations/merchant-verification/contracts";
@@ -87,8 +93,9 @@ const operationReceiptSchemas: readonly [
   typeof ContainerReceiptSchema, typeof ProfileReceipt, typeof PortalReceipt, typeof PublishingReceipt,
   typeof SupportReplyDraftReceipt, typeof OperationsCaseDraftReceipt, typeof RefundApplicationReceiptView, typeof PrepaidReceipt,
   typeof SmsReceipt, typeof BindingReceipt, typeof StatementDisputePublicReceipt, typeof ExceptionsReceiptSchema,
-  typeof ClaimAccountingReceipt, typeof TransportEventDraftReceipt, typeof CarrierConnectionScopePublicReceipt, typeof InvoiceRequestSplitReceipt, typeof DirectCostBasisReceipt, typeof RefundFollowupReceipt, typeof ProcurementReceivableReceipt, typeof AdditionalChargeReceipt, typeof RefundChangeApprovalReceipt, typeof QuoteNegotiationReceipt, typeof RevenueStageApprovalReceipt, typeof PlanEtaReceipt
-] = [CarrierReceipt, PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt, RefundApplicationReceiptView, PrepaidReceipt, SmsReceipt, BindingReceipt, StatementDisputePublicReceipt, ExceptionsReceiptSchema, ClaimAccountingReceipt, TransportEventDraftReceipt, CarrierConnectionScopePublicReceipt, InvoiceRequestSplitReceipt, DirectCostBasisReceipt, RefundFollowupReceipt, ProcurementReceivableReceipt, AdditionalChargeReceipt, RefundChangeApprovalReceipt, QuoteNegotiationReceipt, RevenueStageApprovalReceipt, PlanEtaReceipt];
+  typeof ClaimAccountingReceipt, typeof TransportEventDraftReceipt, typeof CarrierConnectionScopePublicReceipt, typeof InvoiceRequestSplitReceipt, typeof DirectCostBasisReceipt, typeof RefundFollowupReceipt, typeof ProcurementReceivableReceipt, typeof AdditionalChargeReceipt, typeof RefundChangeApprovalReceipt, typeof QuoteNegotiationReceipt, typeof RevenueStageApprovalReceipt, typeof PlanEtaReceipt,
+  typeof OptimizationReceiptSchema, typeof PolicyReceiptSchema, typeof PolicyInterventionReceipt, typeof CapacityForecastReceipt, typeof RouteSearchReceipt, typeof RoutePlanReceipt, typeof RoutePreferenceReceipt
+] = [CarrierReceipt, PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt, RefundApplicationReceiptView, PrepaidReceipt, SmsReceipt, BindingReceipt, StatementDisputePublicReceipt, ExceptionsReceiptSchema, ClaimAccountingReceipt, TransportEventDraftReceipt, CarrierConnectionScopePublicReceipt, InvoiceRequestSplitReceipt, DirectCostBasisReceipt, RefundFollowupReceipt, ProcurementReceivableReceipt, AdditionalChargeReceipt, RefundChangeApprovalReceipt, QuoteNegotiationReceipt, RevenueStageApprovalReceipt, PlanEtaReceipt, OptimizationReceiptSchema, PolicyReceiptSchema, PolicyInterventionReceipt, CapacityForecastReceipt, RouteSearchReceipt, RoutePlanReceipt, RoutePreferenceReceipt];
 type OperationReceipt = z.infer<(typeof operationReceiptSchemas)[number]>;
 export const OperationReceiptLookup: z.ZodType<{ status: "recorded"; receipt: OperationReceipt } | { status: "unavailable" }, z.ZodTypeDef, unknown> = z.discriminatedUnion("status", [
    z.object({ status: z.literal("recorded"), receipt: z.union(operationReceiptSchemas) }).strict(),

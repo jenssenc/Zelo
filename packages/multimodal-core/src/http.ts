@@ -17,7 +17,7 @@ import { MULTIMODAL_CONTAINERS_HTTP } from "./handovers/containers/http";
 import { MULTIMODAL_PUBLISHING_HTTP } from "./publishing-http";
 import { MULTIMODAL_SUPPORT_HTTP } from "./support-http";
 import { MULTIMODAL_PAYMENT_HTTP } from "./payment-http";
-import { MULTIMODAL_PORTAL_HTTP } from "./portal/http";
+import { MULTIMODAL_PORTAL_HTTP } from "./portal/http-contracts";
 import { MULTIMODAL_PROFILE_HTTP } from "./profile-http";
 import { z } from "zod";
 import { CoreHttpContributionSchema } from "@rental-os/core-contracts";

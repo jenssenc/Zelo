@@ -1,3 +1,5 @@
+import { businessLocalDateTime } from "./business-day";
+
 /**
  * Expiry facts are optional category-specific asset attributes. If a tenant records an
  * expiry date, allocation/extension must not let the rental cross that date. Missing
@@ -18,14 +20,7 @@ export function assetValidityError(
 
   const end = new Date(rentalEndAt);
   if (!Number.isFinite(end.getTime())) return "订单租期结束时间无效，无法校验证照有效期";
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(end);
-  const part = (type: string) => parts.find((row) => row.type === type)?.value ?? "";
-  const rentalEndDate = `${part("year")}-${part("month")}-${part("day")}`;
+  const rentalEndDate = businessLocalDateTime(rentalEndAt, timeZone).split("T")[0];
 
   for (const [field, label] of checks) {
     const value = attributes[field];

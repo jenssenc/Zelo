@@ -3,6 +3,7 @@ import { ConflictException, ForbiddenException, ServiceUnavailableException } fr
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { PlatformIdentityRepository } from "../platform/platform-identity.repository";
 import { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
+import { lockOperatorRoles } from "../platform/platform-operator-roles";
 import { hasEffectivePermission } from "../../permission-match";
 import { managesPlatformTenants } from "../platform/platform-permissions";
 import type { CommerceDatabase, CommerceTransaction } from "./commerce-store";
@@ -55,17 +56,7 @@ export class CommerceAccess {
     if (tenants.length !== 1 || tenants[0].status.toLowerCase() !== "active") return false;
     const users = await tx.$queryRaw<Array<{ roleId: string | null }>>`SELECT "roleId" FROM "User" WHERE "tenantId" = ${tenantId} AND "id" = ${userId} FOR UPDATE`;
     if (users.length !== 1) return false;
-    const memberships = await tx.$queryRaw<Array<{ roleId: string }>>`SELECT "roleId" FROM "UserRole" WHERE "userId" = ${userId} ORDER BY "roleId" FOR UPDATE`;
-    const roleIds = new Set(memberships.map(row => row.roleId));
-    if (users[0].roleId) roleIds.add(users[0].roleId);
-    const permissions = new Set<string>();
-    for (const id of [...roleIds].sort()) {
-      const roles = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Role" WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`;
-      if (roles.length !== 1) return false;
-      const rows = await tx.$queryRaw<Array<{ permissionId: string }>>`SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ${id} ORDER BY "permissionId" FOR UPDATE`;
-      rows.forEach(row => permissions.add(row.permissionId));
-    }
-    for (const id of [...permissions].sort()) await tx.$queryRaw`SELECT "id" FROM "Permission" WHERE "id" = ${id} FOR UPDATE`;
+    if (!await lockOperatorRoles(tx, tenantId, userId, users[0].roleId)) return false;
     const user = await this.identities.findUserByIdInPostgresTransaction(userId, tx);
     return !!user && user.tenantId === tenantId && user.isActive && !user.mustChangePassword && !user.isSaasAdmin
       && (user.isPlatformAdmin || hasEffectivePermission(user.permissions, "rental-os:subscription:manage"));

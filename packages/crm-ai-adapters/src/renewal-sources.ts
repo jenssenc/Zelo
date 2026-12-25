@@ -1,24 +1,27 @@
 /** 将原客户/显式订单与已发布知识放入服务器来源快照；不持久化正文、不生成模型结论或授予派发权。 */
 import type { Prisma } from '@prisma/client';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { createPublicAiKnowledgeSourceReader } from '@rental-os/ai-native-server/knowledge-persistence';
+import { createPublicAiKnowledgeSourceReader, unselectedAiKnowledgeSources } from '@rental-os/ai-native-server/knowledge-persistence';
 import { createCrmRenewalMappingReader, selectCrmRenewalOrders } from '@rental-os/crm-core/collaboration';
 import { CrmError, CrmIdSchema, CrmRenewalSelectionSchema, type CrmRenewalSelection } from '@rental-os/crm-core/contracts';
 
 type Tx = Prisma.TransactionClient;
 type Principal = { tenantId: string; subjectId: string; audience: 'operator' };
 export function createCrmRenewalSources(input: {
-  mapping: Parameters<typeof createCrmRenewalMappingReader<Tx>>[0];
-  knowledge: Parameters<typeof createPublicAiKnowledgeSourceReader>[0];
+  mapping: Parameters<typeof createCrmRenewalMappingReader<Tx>>[0] | ReturnType<typeof createCrmRenewalMappingReader<Tx>>;
+  knowledge?: Parameters<typeof createPublicAiKnowledgeSourceReader>[0];
 }) {
-  const mapping = createCrmRenewalMappingReader(input.mapping), knowledge = createPublicAiKnowledgeSourceReader(input.knowledge);
+  const mapping = 'readOn' in input.mapping ? input.mapping : createCrmRenewalMappingReader(input.mapping);
+  const knowledge = input.knowledge && createPublicAiKnowledgeSourceReader(input.knowledge);
   const readOn = async (native: Tx, principal: Principal, customerId: string, selection: unknown, orders?: CrmRenewalSelection) => {
     principal = structuredClone(principal); customerId = CrmIdSchema.parse(customerId);
     const orderSelection = CrmRenewalSelectionSchema.optional().parse(orders);
     const knowledgeSelection = structuredClone(selection);
     const window = await mapping.readOn(native, principal, customerId);
     const objects = orderSelection ? selectCrmRenewalOrders(window, orderSelection) : window;
-    const documents = await knowledge.readOn(native, { tenantId: principal.tenantId, actorId: principal.subjectId }, knowledgeSelection);
+    const documents = knowledge
+      ? await knowledge.readOn(native, { tenantId: principal.tenantId, actorId: principal.subjectId }, knowledgeSelection)
+      : unselectedAiKnowledgeSources(knowledgeSelection);
     // 知识读取期间也可能失权，交付前核回原客户及全部映射字段，不拼接不同版本。
     await mapping.revalidateOn(native, principal, window);
     // 老版本快照按原窗口复验。用户已选范围时，未选订单只参与窗口校验，不能进入后续模型输入。

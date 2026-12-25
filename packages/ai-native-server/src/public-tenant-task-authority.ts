@@ -336,7 +336,14 @@ function createAccountTaskAuthority<Audience extends 'operator' | 'client'>(inpu
           actionOn: (tx, taskId) => { active(); return actionOn(tx, taskId, 'transition_task'); } });
         return Object.freeze({ actions: effectActions, execution, authority });
       };
-      return Object.freeze({ audience, identities, actions, transaction, principalOn, actionOn, readActionOn,
+      // Only a hint for the existing member's resume screen. Writers still
+      // lock and revalidate the original Auth session and the Task grant.
+      const matchesCollaborationSession = (grant: { sourceSessionId: string; sourceSessionWorkspaceId: string | null }) => {
+        active();
+        return grant.sourceSessionId === accessSession!.sessionId
+          && grant.sourceSessionWorkspaceId === (accessSession!.workspaceId ?? null);
+      };
+      return Object.freeze({ audience, identities, actions, transaction, principalOn, actionOn, readActionOn, matchesCollaborationSession,
         prepareCollaborationPlanOn, observeCollaborationGrantSourceOn, assertCurrent: active,
         measuredEffects, resourceScopes: Object.freeze(resourceScopes), close: binding.close });
     } catch (error) { binding.close(); throw error; }

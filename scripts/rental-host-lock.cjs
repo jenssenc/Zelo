@@ -115,6 +115,7 @@ const collaborationCores = new Map([['rental', 'packages/rental-core'], ['crm', 
 // 固定宿主的静态适配叶与选择接点。生产收集和运行闭包共用同一登记，不能由包清单指定代码。
 const collaborationAdapters = Object.freeze([
   Object.freeze({ id: 'crm', module: 'crm-collaboration-core', selection: 'crm-host-selection' }),
+  Object.freeze({ id: 'crm', module: 'crm-collaboration-ai', selection: 'rental-collaboration-ai-main' }),
   Object.freeze({ id: 'multimodal', module: 'multimodal-core', selection: 'multimodal-host-selection' })
 ]);
 const rentalActivationProjects = Object.freeze([
@@ -187,6 +188,9 @@ function selectActivationHost(cores) {
   if (!ids.includes('rental') || new Set(ids).size !== ids.length || ids.some(id => !collaborationCores.has(id)))
     throw Error('公共 AI 缺少能保留全部原 Core 的固定宿主');
   if (ids.length === 1) return activationHosts.rental;
+  if (ids.includes('crm')) return Object.freeze({ ...activationHosts.collaboration,
+    projects: Object.freeze([...rentalActivationProjects, 'packages/crm-ai-adapters/tsconfig.json',
+      'apps/crm-api/tsconfig.rental-collaboration-ai.json']) });
   return activationHosts.collaboration;
 }
 

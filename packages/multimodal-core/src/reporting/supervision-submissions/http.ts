@@ -5,7 +5,7 @@ import { PreparedSupervisionSubmission, PrepareSupervisionSubmission, SubmitSupe
 import { ReportingReceiptSchema } from "../receipts";
 const scope = z.object({ enterpriseId: ReportingId }).strict(), base = { audience: "operator", purpose: "business", startsNewBusiness: false } as const;
 export const SUPERVISION_SUBMISSION_HTTP = {
-  prepareSupervisionSubmission: { ...base, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-submissions/preview", permission: "reporting:supervision-note", params: scope, body: PrepareSupervisionSubmission, response: PreparedSupervisionSubmission },
-  submitSupervisionSubmission: { ...base, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-submissions", permission: "reporting:supervision-note", params: scope, body: SubmitSupervision, response: ReportingReceiptSchema },
-  supervisionSubmissionDetail: { ...base, method: "GET", path: "enterprises/:enterpriseId/reporting/supervision-submissions/:caseId", permission: "reporting:read", params: scope.extend({ caseId: ReportingId }), response: SupervisionSubmissionDetail }
+  prepareSupervisionSubmission: { ...base, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-submissions/preview", permission: "reporting:supervision-note", params: scope, body: PrepareSupervisionSubmission, response: PreparedSupervisionSubmission, summary: "预览监管说明或复核材料" },
+  submitSupervisionSubmission: { ...base, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-submissions", permission: "reporting:supervision-note", params: scope, body: SubmitSupervision, response: ReportingReceiptSchema, summary: "提交监管说明要求或复核意见" },
+  supervisionSubmissionDetail: { ...base, method: "GET", path: "enterprises/:enterpriseId/reporting/supervision-submissions/:caseId", permission: "reporting:read", params: scope.extend({ caseId: ReportingId }), response: SupervisionSubmissionDetail, summary: "读取原监管说明事项与期限" }
 } as const;

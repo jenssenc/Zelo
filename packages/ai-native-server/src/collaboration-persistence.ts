@@ -2,6 +2,10 @@
  * plans, session-bound grants and dispatch identity, while Task/Run/Step retain
  * execution facts. A dispatch row never proves a model or business result. */
 import type { Prisma, PrismaClient } from '@prisma/client';
+import type { AiTaskRunnerLease } from '@rental-os/platform-server/ai-runtime';
+import { randomUUID } from 'node:crypto';
+import { aiTaskAccessFromContext } from './runtime/task-owner-access';
+import { lockTaskTransition, recordTaskTransition, taskTransitionSelect, type TaskTransitionCommand } from './runtime/task-transition-commit';
 import type { AiCollaborationNodeId, AiCollaborationPlan, AiCollaborationPlanNode } from '@rental-os/platform-contracts/ai-collaboration';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { z } from 'zod';
@@ -9,7 +13,9 @@ import type { createPublicTenantTaskAuthority } from './public-tenant-task-autho
 import { AI_CRM_RENEWAL_TEMPLATE_V1, identifyAiCollaborationCreation, prepareAiCollaborationPlan } from './collaboration-plan';
 import { AiTaskRepositoryError } from './task-errors';
 import type { AiTaskCreationAuthority } from './task-persistence';
+import type { AiApprovalRecord } from './runtime/approval-persistence.repository';
 import { aiTaskHasUnsettledExecution } from './runtime/task-unresolved-effects';
+import { createGuiTakeoverFenceCoordinator, createPrismaGuiFenceStore, type GuiBusinessObjectFingerprint } from './runtime/gui-takeover-fence';
 import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy, assertAiCollaborationPolicyPlan } from './collaboration-policy';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary, type AiTaskTransactionReference } from './task-transactions';
 
@@ -17,6 +23,15 @@ type Tx = Prisma.TransactionClient;
 type Bound = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
 type Collaboration = Prisma.AiCollaborationGetPayload<{}>;
 type NodeInput = { inputRevision: number; inputHash: string };
+type InitialPlan = {
+  proposal: unknown;
+  /** The original host freezes inputs only after the server has assigned the Task and validated the graph. */
+  inputs(plan: AiCollaborationPlan): ReadonlyMap<AiCollaborationNodeId, NodeInput>;
+};
+function planRequestHash(command: { collaborationId: string; expectedRevision: number }, proposal: unknown,
+  inputs: ReadonlyMap<AiCollaborationNodeId, NodeInput>) {
+  return requestFingerprint({ command, proposal, inputs: [...inputs].sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1) });
+}
 const template = AI_CRM_RENEWAL_TEMPLATE_V1;
 const id = z.string().min(1).max(36).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/u);
 const key = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/u);
@@ -25,12 +40,15 @@ const nodeInput = z.object({ inputRevision: uint, inputHash: z.string().regex(/^
 const rootCommand = z.object({ rootTaskId: id, operationKey: key, policyRevision: uint,
   mode: z.enum(['single', 'multi']), policyDeadline: z.date() }).strict();
 const mutation = z.object({ collaborationId: id, expectedRevision: uint }).strict();
+const control = mutation.extend({ expectedControlRevision: z.number().int().min(0).max(2147483646),
+  action: z.enum(['pause', 'human_takeover', 'resume']) });
 const dispatchCommand = mutation.extend({ nodeId: z.string().min(1).max(64), taskId: id,
   planRevision: uint, holderId: key, leaseExpiresAt: z.date() }).strict();
 const dispatchPreparation = dispatchCommand.omit({ taskId: true });
 const fence = z.string().regex(/^[1-9][0-9]{0,18}$/u).refine(value => BigInt(value) <= 9223372036854775807n);
 const dispatchClaim = mutation.extend({ nodeId: z.string().min(1).max(64), planRevision: uint,
   expectedFence: fence.refine(value => BigInt(value) < 9223372036854775807n), holderId: key, leaseExpiresAt: z.date() }).strict();
+const approvedVersion = z.object({ proposalId: id, proposalRevision: uint, reviewedPayloadHash: nodeInput.shape.inputHash }).strict();
 const dispatchLease = z.object({ collaborationId: id, nodeId: z.string().min(1).max(64), taskId: id,
   dispatchKey: key, fence, holderId: key, leaseExpiresAt: z.date(), purpose: z.enum(['new_work', 'original_only']) }).strict();
 const renewCommand = mutation.extend({ operationKey: key, creationOperationKey: key }).strict();
@@ -144,7 +162,27 @@ export function createPublicAiCollaborationPersistence(input: {
     return content;
   }
 
-  async function currentGrant(tx: Tx, row: Collaboration) {
+  async function savePlanOn(tx: Tx, row: Collaboration, plan: AiCollaborationPlan, requestHash: string,
+    inputs: ReadonlyMap<AiCollaborationNodeId, NodeInput>) {
+    assertAiCollaborationPolicyPlan(readAiCollaborationOriginalPolicy(row), plan);
+    if (inputs.size !== plan.nodes.length) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
+    for (const node of plan.nodes) {
+      const source = inputs.get(node.nodeId);
+      if (!source) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
+      await input.assertNodeInput(tx, row, node, source);
+    }
+    await tx.aiCollaborationPlan.create({ data: { scopeId: row.scopeId, collaborationId: row.id,
+      revision: plan.revision, mutationRevision: row.revision, requestHash,
+      contentHash: requestFingerprint(plan), content: json(plan) } });
+    const stored = await tx.aiCollaborationPlanNode.createMany({ data: plan.nodes.map(node => ({ scopeId: row.scopeId,
+      collaborationId: row.id, planRevision: plan.revision, nodeId: node.nodeId, taskKey: node.taskKey,
+      dispatchKey: node.dispatchKey, ...inputs.get(node.nodeId)! })) });
+    if (stored.count !== plan.nodes.length) throw conflict();
+    await change(tx, row, { planRevision: plan.revision });
+    return { collaborationId: row.id, revision: row.revision + 1, plan, replayed: false };
+  }
+
+  async function currentGrant(tx: Tx, row: Collaboration, purpose: 'work' | 'resume' = 'work') {
     if (!row.activeGrantId || row.cancelRequestedAt || row.expiresAt <= clock()) throw denied();
     const grant = await tx.aiCollaborationGrant.findUnique({ where: { id: row.activeGrantId } });
     if (!grant || grant.id !== row.activeGrantId || grant.scopeId !== row.scopeId || grant.collaborationId !== row.id || grant.actorId !== row.ownerId
@@ -160,6 +198,10 @@ export function createPublicAiCollaborationPersistence(input: {
       mode: row.mode as 'single' | 'multi', policyDeadline: row.expiresAt });
     if (source.sourceSessionId !== grant.sourceSessionId || source.sourceSessionWorkspaceId !== grant.sourceSessionWorkspaceId
       || source.actorId !== row.ownerId || source.actionPolicyRevision !== grant.actionPolicyRevision) throw denied();
+    if (purpose === 'work') {
+      const fence = await createPrismaGuiFenceStore({ db: tx, clock }).get(source.tenantId, row.id);
+      if (fence && (fence.controlState !== 'active' || fence.activeOwnerSubjectId !== row.ownerId)) throw denied();
+    }
     const originalPolicy = await tx.aiTaskActionPolicy.findUnique({ where: { scopeId_taskId_operation: {
       scopeId: row.scopeId, taskId: row.rootTaskId, operation: 'transition_task'
     } } });
@@ -170,6 +212,39 @@ export function createPublicAiCollaborationPersistence(input: {
     readAiCollaborationOriginalPolicy(row);
     if (live.configurationHash !== row.policyHash) throw denied();
     return grant;
+  }
+
+  // The root lock orders GUI control, the last check before a new dispatch,
+  // and the original business commit. Read-only reconciliation stays available.
+  async function controlOn(tx: Tx, row: Collaboration) {
+    const context = await authority.actionOn(tx, row.id, 'transition_task');
+    if (context.scope.kind !== 'tenant' || context.actor.kind !== 'user' || context.actor.userId !== row.ownerId
+      || row.cancelRequestedAt || row.expiresAt <= clock()) throw denied();
+    const tenantId = context.scope.tenantId, identity = { tenantId, subjectId: row.ownerId, workspaceId: null };
+    const task = await tx.aiTask.findFirst({ where: { id: row.id, scopeId: row.scopeId, cancelRequestedAt: null,
+      status: { in: ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'WAITING_EXTERNAL'] } }, select: { id: true } });
+    if (!task) throw conflict();
+    const store = createPrismaGuiFenceStore({ db: tx, clock });
+    const current = await store.get(tenantId, row.id);
+    if (current && (current.activeOwnerSubjectId !== row.ownerId || Object.keys(current.observedBusinessObjects).length)) throw conflict();
+    const unsettled = async () => {
+      const nodes = await tx.aiCollaborationDispatch.findMany({ where: { scopeId: row.scopeId, collaborationId: row.id },
+        select: { taskId: true }, take: template.limits.nodes + 1 });
+      if (nodes.length > template.limits.nodes) throw unavailable();
+      const pending = [];
+      for (const taskId of new Set([row.id, ...nodes.map(item => item.taskId)])) {
+        if (await aiTaskHasUnsettledExecution(tx, row.scopeId, taskId, { kind: 'TENANT', tenantId, workspaceId: null })) pending.push(taskId);
+      }
+      return pending;
+    };
+    const coordinator = createGuiTakeoverFenceCoordinator({ store, clock, readOriginalInFlightKeys: unsettled,
+      authority: { async authorizeTaskControl(caller, id, action) {
+        if (id !== row.id || caller.tenantId !== tenantId || caller.subjectId !== row.ownerId || caller.workspaceId !== null
+          || (action !== 'control' && action !== 'resume')) return false;
+        const live = await authority.actionOn(tx, id, 'transition_task');
+        return live.scope.kind === 'tenant' && live.scope.tenantId === tenantId && live.actor.kind === 'user' && live.actor.userId === row.ownerId;
+      } } });
+    return { current, coordinator, identity, unsettled };
   }
 
   async function nodeInputOn(tx: Tx, row: Collaboration, node: AiCollaborationPlanNode) {
@@ -200,6 +275,69 @@ export function createPublicAiCollaborationPersistence(input: {
     assertTaskInput(row, node, source, child.task);
   }
 
+  // 成员确认、拒绝和停止只在原事务内短暂持有空闲 Run。这个租约不能带出事务派发工作。
+  async function holdIdleRun(tx: Tx, root: Collaboration, deadline: Date, status: 'QUEUED' | 'RUNNING'): Promise<AiTaskRunnerLease> {
+    const { scopeId, rootTaskId: taskId } = root;
+    const [run, extra] = await tx.aiRun.findMany({ where: { scopeId, taskId }, take: 2 });
+    if (!run || extra || run.sequence !== 1 || run.actorKind !== 'USER' || run.actorId !== root.ownerId
+      || run.status !== status || run.leaseOwnerId || run.leaseExpiresAt || run.endedAt
+      || (run.status === 'RUNNING') !== !!run.startedAt) throw conflict();
+    const holderId = randomUUID();
+    const until = new Date(Math.min(deadline.getTime(), clock().getTime() + readAiCollaborationOriginalPolicy(root).maxLeaseMs));
+    const acquired = await tx.aiRun.updateMany({ where: { scopeId, taskId, id: run.id, status: run.status,
+      revision: run.revision, fencingToken: run.fencingToken, leaseOwnerId: null, leaseExpiresAt: null },
+      data: { leaseOwnerId: holderId, leaseExpiresAt: until, revision: { increment: 1 }, fencingToken: { increment: 1 } } });
+    if (acquired.count !== 1) throw conflict();
+    return { taskId, runId: run.id, holderId, revision: run.revision + 1, expiresAt: until.toISOString(),
+      fencingToken: run.fencingToken.plus(1).toFixed(0) };
+  }
+
+  async function releaseIdleRun(tx: Tx, scopeId: string, lease: AiTaskRunnerLease, revision: number) {
+    const released = await tx.aiRun.updateMany({ where: { scopeId, taskId: lease.taskId, id: lease.runId, revision,
+      leaseOwnerId: lease.holderId, leaseExpiresAt: { gt: clock() }, fencingToken: lease.fencingToken },
+      data: { leaseOwnerId: null, leaseExpiresAt: null, revision: { increment: 1 } } });
+    if (released.count !== 1) throw conflict();
+  }
+
+  // 人工已办、拒绝或本人停止时，原任务也要退出等待输入和审批的队列。
+  // 只撤下本任务尚待决定的提案，保留原决定、消费和在途结果。
+  async function stopCoordinatorOn(tx: Tx, row: Collaboration) {
+    const taskId = row.rootTaskId;
+    const access = async () => aiTaskAccessFromContext(await authority.actionOn(tx, taskId, 'transition_task'), taskId, clock());
+    const caller = await access();
+    const task = await tx.aiTask.findFirst({ where: { ...caller.where, scopeId: row.scopeId }, select: taskTransitionSelect });
+    if (!task) throw denied();
+    if (!task.cancelRequestedAt) {
+      const idle = ['QUEUED', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)
+        && caller.scope.tenantId && !await aiTaskHasUnsettledExecution(tx, row.scopeId, taskId,
+          { kind: 'TENANT', tenantId: caller.scope.tenantId, workspaceId: null });
+      const command: TaskTransitionCommand = { taskId, expectedRevision: task.revision, to: 'cancel_requested', reason: 'cancel_requested' };
+      const steps = await lockTaskTransition(tx, caller, task, command, () => {});
+      await recordTaskTransition(tx, caller, task, steps, command, false, access);
+      // 已派发或占用未核清时只记录停止请求，不能据此释放账本或宣称业务回滚。
+      if (idle && steps.every(step => step.effect === 'NONE')) {
+        const requested = await tx.aiTask.findFirst({ where: { ...caller.where, scopeId: row.scopeId,
+          status: 'CANCEL_REQUESTED', revision: task.revision + 1 }, select: taskTransitionSelect });
+        if (!requested?.cancelRequestedAt) throw conflict();
+        const lease = await holdIdleRun(tx, row, row.expiresAt, task.status === 'QUEUED' ? 'QUEUED' : 'RUNNING');
+        const { runId, holderId, revision, fencingToken } = lease;
+        const settle: TaskTransitionCommand = { taskId, expectedRevision: requested.revision, to: 'cancelled',
+          reason: 'cancel_settled', lease: { runId, holderId, revision, fencingToken } };
+        const current = await lockTaskTransition(tx, caller, requested, settle, () => {});
+        const result = await recordTaskTransition(tx, caller, requested, current, settle, true, access);
+        if (!result.runRevision) throw conflict();
+        await releaseIdleRun(tx, row.scopeId, lease, result.runRevision);
+      }
+    }
+    await tx.aiProposal.updateMany({ where: { scopeId: row.scopeId, taskId, status: 'PENDING_CONFIRMATION', currentRevision: null },
+      data: { status: 'CANCELLED', stateRevision: { increment: 1 } } });
+    const at = clock();
+    await tx.aiCollaborationGrant.updateMany({ where: { scopeId: row.scopeId, collaborationId: row.id, revokedAt: null },
+      data: { revokedAt: at } });
+    await change(tx, row, { cancelRequestedAt: at });
+    return at;
+  }
+
   async function dispatchInputOn(tx: Tx, command: z.infer<typeof dispatchPreparation>) {
     const row = await locked(tx, command.collaborationId, 'transition_task');
     const plan = await planOn(tx, row), grant = await currentGrant(tx, row);
@@ -223,6 +361,27 @@ export function createPublicAiCollaborationPersistence(input: {
       || await tx.aiTaskExecutionCharge.findFirst({ where: { scopeId: row.scopeId, taskId }, select: { chargeId: true } }))
       return 'original_only' as const;
     return 'new_work' as const;
+  }
+
+  /** A human decision can release only a still untouched successor. Never
+   * promote a running, charged or ambiguous business operation into new work. */
+  async function assertPendingApproval(tx: Tx, row: Collaboration, expected: z.infer<typeof approvedVersion>) {
+    const { proposalId, proposalRevision, reviewedPayloadHash } = expected;
+    const key = { scopeId: row.scopeId, taskId: row.rootTaskId };
+    const [analysis, pending, extra] = await tx.aiStep.findMany({ where: key, orderBy: { sequence: 'asc' }, take: 3 });
+    if (!analysis || !pending || extra || analysis.status !== 'SUCCEEDED' || !analysis.resultRef || pending.id !== proposalId
+      || pending.status !== 'PENDING' || pending.effect !== 'NONE' || pending.resultRef || pending.runId !== analysis.runId
+      || pending.toolCode !== 'crm.customer-task.create-self' || pending.toolVersion !== '1') throw conflict();
+    const [approval, duplicate] = await tx.aiApproval.findMany({ where: { ...key, proposalId }, take: 2 });
+    if (!approval || duplicate || approval.proposalRevision !== proposalRevision || approval.payloadHash !== reviewedPayloadHash
+      || approval.decision !== 'APPROVED' || approval.actorKind !== 'USER' || approval.actorId !== row.ownerId
+      || approval.audience !== 'OPERATOR' || approval.expiresAt <= clock() || approval.issuedAt > clock()
+      || !await tx.aiTask.findFirst({ where: { id: row.id, scopeId: row.scopeId, status: 'RUNNING', cancelRequestedAt: null } })
+      || !await tx.aiRun.findFirst({ where: { ...key, id: pending.runId, status: 'RUNNING', sequence: 1,
+        actorKind: 'USER', actorId: row.ownerId, leaseOwnerId: null, leaseExpiresAt: null, endedAt: null } })
+      || await tx.aiApprovalConsumption.findFirst({ where: key })
+      || await tx.aiTaskResultArtifact.findFirst({ where: { ...key, stepId: pending.id }, select: { id: true } })
+      || await tx.aiTaskExecutionCharge.findFirst({ where: { ...key, OR: [{ stepId: pending.id }, { status: { in: ['RESERVED', 'UNKNOWN'] } }] } })) throw conflict();
   }
 
   async function assertDispatchOn(tx: Tx, value: unknown, reference: AiTaskTransactionReference) {
@@ -258,12 +417,147 @@ export function createPublicAiCollaborationPersistence(input: {
     }
   }
 
+  // Only the coordinator can pause for a member's fields or the original approval.
+  // Use the same transition/event CAS as Runner. There is no separate collaboration status.
+  async function transitionOn(tx: Tx, lease: AiTaskRunnerLease, revision: number,
+    to: 'waiting_input' | 'waiting_confirmation' | 'running') {
+    const { taskId, runId, holderId, fencingToken } = lease;
+    const access = async () => aiTaskAccessFromContext(await authority.actionOn(tx, taskId, 'transition_task'), taskId, clock());
+    const caller = await access();
+    const task = await tx.aiTask.findFirst({ where: caller.where, select: taskTransitionSelect });
+    if (!task || task.cancelRequestedAt || task.revision !== revision) throw conflict();
+    const command: TaskTransitionCommand = { taskId, expectedRevision: revision, to,
+      reason: to === 'waiting_input' ? 'input_required' : to === 'waiting_confirmation' ? 'confirmation_required' : 'resume',
+      lease: { runId, holderId, fencingToken, revision: lease.revision } };
+    const rows = await lockTaskTransition(tx, caller, task, command, () => {});
+    if (rows.some(step => step.runId !== runId) || rows[0]?.status !== 'SUCCEEDED'
+      || rows.length !== (to === 'waiting_confirmation' || task.status === 'WAITING_CONFIRMATION' ? 2 : 1)
+      || rows[1] && (rows[1].status !== 'PENDING' || rows[1].effect !== 'NONE')) throw conflict();
+    const result = await recordTaskTransition(tx, caller, task, rows, command, false, access);
+    if (!result.runRevision) throw conflict();
+    return { taskRevision: result.event.taskRevision, lease: { ...lease, revision: result.runRevision } };
+  }
+
   return Object.freeze({
+    async stopRejectedOn(tx: Tx, decision: Readonly<AiApprovalRecord>) {
+      const { taskId, scopeId, proposalId, proposalRevision, payloadHash, approvalId } = decision;
+      return transactions.withHeldAiTaskTransaction(tx, { kind: 'task_control', taskId }, async () => {
+        const root = await locked(tx, taskId, 'transition_task');
+        if (root.scopeId !== scopeId || root.ownerId !== decision.actorId || decision.decision !== 'rejected'
+          || !await tx.aiApproval.findFirst({ where: { scopeId, taskId, proposalId, proposalRevision, payloadHash,
+            id: approvalId, actorKind: 'USER', actorId: root.ownerId, audience: 'OPERATOR', decision: 'REJECTED' } })
+          || !await tx.aiStep.findFirst({ where: { scopeId, taskId, id: proposalId, status: 'PENDING', effect: 'NONE',
+            task: { status: 'WAITING_CONFIRMATION' } } })
+          || await tx.aiApprovalConsumption.findFirst({ where: { scopeId, taskId } })) throw conflict();
+        await stopCoordinatorOn(tx, root);
+      });
+    },
+    async waitForFieldsOn(tx: Tx, lease: AiTaskRunnerLease, revision: number) {
+      return transactions.withHeldAiTaskTransaction(tx, { kind: 'task', taskId: lease.taskId }, async () => {
+        const row = await locked(tx, lease.taskId, 'transition_task');
+        await currentGrant(tx, row);
+        return transitionOn(tx, lease, revision, 'waiting_input');
+      });
+    },
+    /** A member response may move only an idle, measured original Run. The short
+     * lease exists only within this transaction. It cannot invoke any tool. */
+    async continueCoordinator<T>(command: { taskId: string; expectedRevision: number; taskRevision: number;
+      from: 'WAITING_INPUT' | 'WAITING_CONFIRMATION' },
+      participant: (tx: Tx, current: { taskRevision: number; lease: AiTaskRunnerLease }) => Promise<{ result: T;
+        taskRevision: number; runRevision: number }>) {
+      const { taskId, from } = command;
+      return transact(taskId, async tx => {
+        const root = await locked(tx, taskId, 'transition_task');
+        const { scopeId } = root;
+        const grant = await currentGrant(tx, root);
+        if (root.revision !== command.expectedRevision) throw conflict();
+        const task = await tx.aiTask.findFirst({ where: { scopeId, id: taskId, status: from, revision: command.taskRevision,
+          cancelRequestedAt: null }, select: { id: true } });
+        const scope = await tx.aiScope.findUnique({ where: { id: scopeId } });
+        if (!task || !scope?.tenantId
+          || await aiTaskHasUnsettledExecution(tx, scopeId, taskId, { tenantId: scope.tenantId, kind: 'TENANT', workspaceId: null })) throw conflict();
+        const lease = await holdIdleRun(tx, root, grant.expiresAt, 'RUNNING');
+        const resumed = await transitionOn(tx, lease, command.taskRevision, 'running');
+        const saved = await participant(tx, resumed);
+        let releaseRevision = resumed.lease.revision;
+        if (from === 'WAITING_INPUT') {
+          if (saved.taskRevision !== resumed.taskRevision + 1 || saved.runRevision !== resumed.lease.revision + 1) throw conflict();
+          const paused = await transitionOn(tx, { ...lease, revision: saved.runRevision }, saved.taskRevision, 'waiting_confirmation');
+          releaseRevision = paused.lease.revision;
+        } else if (saved.taskRevision !== resumed.taskRevision || saved.runRevision !== releaseRevision) throw conflict();
+        await releaseIdleRun(tx, scopeId, lease, releaseRevision);
+        // Invalidate custody from analysis even if its lease has time left.
+        const changed = await tx.aiCollaborationDispatch.updateMany({ where: { scopeId, collaborationId: taskId,
+          taskId, nodeId: 'coordinator:1' }, data: { fence: { increment: 1n }, leaseExpiresAt: clock() } });
+        if (changed.count !== 1) throw conflict();
+        await currentGrant(tx, root);
+        await change(tx, root, {});
+        return saved.result;
+      });
+    },
     /** Used by the original Native participant before/after every child write;
      * the returned lease alone is neither business permission nor a Run lease. */
     assertDispatchOn,
-    async claimDispatch(value: unknown) {
+    async control(value: unknown, verifyBasis: (tx: Tx, root: Readonly<Collaboration>) => Promise<void>) {
+      const command = parse(control, value);
+      return transact(command.collaborationId, async tx => {
+        const row = await locked(tx, command.collaborationId, 'transition_task');
+        const { current, coordinator, identity } = await controlOn(tx, row);
+        const operationId = requestFingerprint([identity, command]);
+        if (current?.lastControlOperationId === operationId) return current;
+        if (row.revision !== command.expectedRevision || (current?.controlRevision ?? 0) !== command.expectedControlRevision) throw conflict();
+        const args = { identity, taskId: row.id, operationId, expectedControlRevision: command.expectedControlRevision };
+        if (command.action === 'resume') {
+          await currentGrant(tx, row, 'resume');
+          await verifyBasis(tx, row);
+        } else if (current?.controlState === 'taken_over_by_human' || command.action === 'pause' && current?.controlState === 'paused') throw conflict();
+        const result = command.action === 'resume'
+          ? await coordinator.resumeAfterControl({ ...args, acknowledgedBusinessObjects: [] })
+          : await coordinator.applyControlAction({ ...args, action: command.action, reason: command.action });
+        if (!result.ok) throw conflict();
+        // A later resume must never restore custody to a holder from before the pause.
+        if (command.action !== 'resume') await tx.aiCollaborationDispatch.updateMany({
+          where: { scopeId: row.scopeId, collaborationId: row.id }, data: { fence: { increment: 1n }, leaseExpiresAt: clock() } });
+        await change(tx, row, {});
+        return result.record;
+      });
+    },
+    async commitManual<T>(value: unknown, save: (tx: Tx, root: Readonly<Collaboration>) =>
+      Promise<{ object: GuiBusinessObjectFingerprint; result: T }>) {
+      const command = parse(control.omit({ action: true }), value);
+      return transact(command.collaborationId, async tx => {
+        const row = await locked(tx, command.collaborationId, 'transition_task');
+        const { current, coordinator, identity, unsettled } = await controlOn(tx, row);
+        if (row.revision !== command.expectedRevision || current?.controlState !== 'taken_over_by_human'
+          || current.controlRevision !== command.expectedControlRevision || (await unsettled()).length) throw conflict();
+        const { result, object } = await save(tx, row);
+        const recorded = await coordinator.recordGuiBusinessMutation({ identity, taskId: row.id, object });
+        if (!recorded.ok || row.expiresAt <= clock()) throw conflict();
+        await stopCoordinatorOn(tx, row);
+        return result;
+      });
+    },
+    /** Reviewing a proposed effect needs the current coordinator, but must not
+     * claim a Run, extend the user's grant or re-dispatch a finished step. */
+    async assertCoordinatorOn(tx: Tx, taskId: string) {
+      return transactions.withHeldAiTaskTransaction(tx, { kind: 'task_control', taskId }, async () => {
+        await input.assertDataAvailable(tx);
+        const row = await locked(tx, taskId, 'transition_task');
+        const grant = await currentGrant(tx, row), plan = await planOn(tx, row);
+        const node = plan?.nodes.find(item => item.role === 'coordinator');
+        if (!node || !plan || node.taskKey !== row.creationKey) throw denied();
+        const original = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_collaborationId_nodeId: {
+          scopeId: row.scopeId, collaborationId: row.id, nodeId: node.nodeId
+        } } });
+        if (!original || original.taskId !== taskId || original.grantId !== grant.id) throw denied();
+        await verifyDispatchInput(tx, row, node, original);
+        return { scopeId: row.scopeId, ownerId: row.ownerId, planRevision: plan.revision,
+          planHash: requestFingerprint(plan), goalHash: row.confirmedInputHash, expiresAt: new Date(grant.expiresAt) };
+      });
+    },
+    async claimDispatch(value: unknown, approved?: z.infer<typeof approvedVersion>) {
       const command = parse(dispatchClaim, value);
+      const expected = approved === undefined ? undefined : parse(approvedVersion, approved);
       return transact(command.collaborationId, async tx => {
         const row = await locked(tx, command.collaborationId, 'read_metadata');
         const plan = await planOn(tx, row), node = plan?.nodes.find(item => item.nodeId === command.nodeId);
@@ -273,7 +567,11 @@ export function createPublicAiCollaborationPersistence(input: {
         } } });
         if (!original || original.dispatchKey !== node.dispatchKey) throw conflict();
         await authority.actionOn(tx, original.taskId, 'read_metadata');
-        const purpose = row.cancelRequestedAt || row.expiresAt <= clock()
+        if (expected) {
+          if (node.nodeId !== 'coordinator:1' || original.taskId !== row.id) throw denied();
+          await assertPendingApproval(tx, row, expected);
+        }
+        const purpose = expected ? 'new_work' as const : row.cancelRequestedAt || row.expiresAt <= clock()
           ? 'original_only' as const : await dispatchPurpose(tx, row, original.taskId);
         const policy = readAiCollaborationOriginalPolicy(row);
         const now = clock(), until = command.leaseExpiresAt;
@@ -284,7 +582,7 @@ export function createPublicAiCollaborationPersistence(input: {
           grantId = grant.id;
           if (until > grant.expiresAt || until > row.expiresAt) throw denied();
           await verifyDispatchInput(tx, row, node, original);
-          if (now.getTime() - original.createdAt.getTime() > policy.maxQueueMs) throw denied();
+          if (!expected && now.getTime() - original.createdAt.getTime() > policy.maxQueueMs) throw denied();
         } else await authority.actionOn(tx, original.taskId, 'read_step_terminal');
         const nextFence = BigInt(command.expectedFence) + 1n;
         const receipt = (replayed: boolean) => {
@@ -345,8 +643,9 @@ export function createPublicAiCollaborationPersistence(input: {
     },
     /** Called from original Task creation's registerActions, after its action
      * policies. It shares the first Task/Run transaction and records no dispatch. */
-    async registerRootOn(tx: Tx, value: unknown) {
+    async registerRootOn(tx: Tx, value: unknown, initial?: InitialPlan) {
       const command = parse(rootCommand, value);
+      const proposal = initial && structuredClone(initial.proposal);
       return transactions.withHeldAiTaskTransaction(tx, { kind: 'task_control', taskId: command.rootTaskId }, async () => {
         await input.assertDataAvailable(tx);
         const source = await authority.observeCollaborationGrantSourceOn(tx, command);
@@ -369,7 +668,7 @@ export function createPublicAiCollaborationPersistence(input: {
         // response cannot allocate a second root or a new execution grant.
         const collaborationId = command.rootTaskId;
         const grantId = collaborationId;
-        await tx.aiCollaboration.create({ data: { id: collaborationId, scopeId: source.scopeId, scopeKind: 'TENANT',
+        const row = await tx.aiCollaboration.create({ data: { id: collaborationId, scopeId: source.scopeId, scopeKind: 'TENANT',
           ownerId: source.actorId, rootTaskId: command.rootTaskId, ...creation, templateId: template.id,
           templateVersion: template.version, mode: command.mode, confirmedInputHash: source.inputHash,
           policyRevision: command.policyRevision, policySnapshot: json(configuration), policyHash: requestFingerprint(configuration),
@@ -380,6 +679,14 @@ export function createPublicAiCollaborationPersistence(input: {
           fingerprint: requestFingerprint({ ...source, expiresAt: grantExpiresAt.toISOString(), policyRevision: command.policyRevision }),
           confirmedInputHash: source.inputHash, policyRevision: command.policyRevision,
           actionPolicyRevision: source.actionPolicyRevision, purpose: 'crm_customer_renewal', expiresAt: grantExpiresAt } });
+        if (initial) {
+          const plan = prepareAiCollaborationPlan({ collaborationId, rootCreationKey: creation.creationKey, mode: command.mode,
+            currentPlan: null, dispatchedNodes: new Set(), proposal });
+          const inputs = new Map([...initial.inputs(plan)].map(([id, source]) => [id, parse(nodeInput, source)]));
+          const requestHash = planRequestHash({ collaborationId, expectedRevision: row.revision }, proposal, inputs);
+          const saved = await savePlanOn(tx, row, plan, requestHash, inputs);
+          return { collaborationId, revision: saved.revision, replayed: false };
+        }
         return { collaborationId, revision: 1, replayed: false };
       });
     },
@@ -387,8 +694,7 @@ export function createPublicAiCollaborationPersistence(input: {
     async replacePlan(value: unknown, proposal: unknown, sources: ReadonlyMap<AiCollaborationNodeId, NodeInput>) {
       const command = parse(mutation, value), copied = structuredClone(proposal);
       const inputs = new Map([...sources].map(([id, source]) => [id, parse(nodeInput, source)]));
-      const requestHash = requestFingerprint({ command, proposal: copied,
-        inputs: [...inputs].sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1) });
+      const requestHash = planRequestHash(command, copied, inputs);
       return transact(command.collaborationId, async tx => {
         const row = await locked(tx, command.collaborationId, 'transition_task');
         const current = await planOn(tx, row);
@@ -414,23 +720,11 @@ export function createPublicAiCollaborationPersistence(input: {
         const plan = prepareAiCollaborationPlan({ collaborationId: row.id, rootCreationKey: row.creationKey,
           mode: row.mode as 'single' | 'multi', currentPlan: current,
           dispatchedNodes: new Set(dispatched.map(node => node.nodeId as AiCollaborationNodeId)), proposal: copied });
-        assertAiCollaborationPolicyPlan(readAiCollaborationOriginalPolicy(row), plan);
-        if (inputs.size !== plan.nodes.length) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
-        for (const node of plan.nodes) {
-          const source = inputs.get(node.nodeId);
-          if (!source) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
-          const original = dispatched.find(item => item.nodeId === node.nodeId);
-          if (original && (original.inputHash !== source.inputHash || original.inputRevision !== source.inputRevision)) throw conflict();
-          await input.assertNodeInput(tx, row, node, source);
+        for (const original of dispatched) {
+          const source = inputs.get(original.nodeId as AiCollaborationNodeId);
+          if (!source || original.inputHash !== source.inputHash || original.inputRevision !== source.inputRevision) throw conflict();
         }
-        await tx.aiCollaborationPlan.create({ data: { scopeId: row.scopeId, collaborationId: row.id,
-          revision: plan.revision, mutationRevision: command.expectedRevision, requestHash,
-          contentHash: requestFingerprint(plan), content: json(plan) } });
-        await tx.aiCollaborationPlanNode.createMany({ data: plan.nodes.map(node => ({ scopeId: row.scopeId,
-          collaborationId: row.id, planRevision: plan.revision, nodeId: node.nodeId, taskKey: node.taskKey,
-          dispatchKey: node.dispatchKey, ...inputs.get(node.nodeId)! })) });
-        await change(tx, row, { planRevision: plan.revision });
-        return { collaborationId: row.id, revision: row.revision + 1, plan, replayed: false };
+        return savePlanOn(tx, row, plan, requestHash, inputs);
       });
     },
 
@@ -478,10 +772,7 @@ export function createPublicAiCollaborationPersistence(input: {
         const row = await locked(tx, command.collaborationId, 'transition_task');
         if (row.cancelRequestedAt) return { collaborationId: row.id, revision: row.revision, requestedAt: row.cancelRequestedAt.toISOString() };
         if (row.revision !== command.expectedRevision) throw conflict();
-        const at = clock();
-        await change(tx, row, { cancelRequestedAt: at });
-        await tx.aiCollaborationGrant.updateMany({ where: { scopeId: row.scopeId, collaborationId: row.id, revokedAt: null },
-          data: { revokedAt: at } });
+        const at = await stopCoordinatorOn(tx, row);
         return { collaborationId: row.id, revision: row.revision + 1, requestedAt: at.toISOString() };
       });
     },
@@ -524,6 +815,10 @@ export function createPublicAiCollaborationPersistence(input: {
           actorId: row.ownerId, sourceSessionId: source.sourceSessionId, sourceSessionWorkspaceId: source.sourceSessionWorkspaceId,
           operationKey: command.operationKey, fingerprint, confirmedInputHash: row.confirmedInputHash, policyRevision: row.policyRevision,
           actionPolicyRevision: source.actionPolicyRevision, purpose: 'crm_customer_renewal', expiresAt: new Date(source.expiresAt) } });
+        // Renewal is possible only after the above original-ledger check. Retire
+        // every previous holder before allowing the member to open a pending proposal.
+        await tx.aiCollaborationDispatch.updateMany({ where: { scopeId: row.scopeId, collaborationId: row.id },
+          data: { grantId, fence: { increment: 1n }, leaseExpiresAt: clock() } });
         await change(tx, row, { activeGrantId: grantId });
         return { collaborationId: row.id, revision: row.revision + 1, expiresAt: source.expiresAt, replayed: false };
       });
@@ -594,7 +889,7 @@ export function bindPublicAiCollaborationTaskCreation(input: {
   original: AiTaskCreationAuthority;
   collaboration: ReturnType<typeof createPublicAiCollaborationPersistence>;
   select(tx: Tx, inputRef: string): Promise<
-    | { kind: 'root'; command: Omit<z.infer<typeof rootCommand>, 'rootTaskId'> }
+    | { kind: 'root'; command: Omit<z.infer<typeof rootCommand>, 'rootTaskId'>; initialPlan?: InitialPlan }
     | { kind: 'node'; command: z.infer<typeof dispatchPreparation> }
   >;
 }): AiTaskCreationAuthority {
@@ -621,7 +916,7 @@ export function bindPublicAiCollaborationTaskCreation(input: {
     async registerActions(tx, created) {
       await input.original.registerActions!(tx, created);
       const selected = await input.select(tx, created.inputRef);
-      if (selected.kind === 'root') await input.collaboration.registerRootOn(tx, { ...selected.command, rootTaskId: created.taskId });
+      if (selected.kind === 'root') await input.collaboration.registerRootOn(tx, { ...selected.command, rootTaskId: created.taskId }, selected.initialPlan);
       else if (selected.kind === 'node') await input.collaboration.registerDispatchOn(tx, { ...selected.command, taskId: created.taskId });
       else throw denied();
     }

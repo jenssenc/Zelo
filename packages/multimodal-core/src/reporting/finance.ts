@@ -1,6 +1,7 @@
 /** 财务报表读取原费用、收入与核销流水，快照保存后不重算历史；同期间补充资料须与原账指纹一致。 */
 import { createHash } from "node:crypto";
-import { InvoiceBookSourceMissingError, invoiceBookDocument, invoiceBookMatchAt } from "../invoices/documents";
+import { InvoiceBookSourceMissingError, invoiceBookDocumentSource, invoiceBookMatchAt } from "../invoices/documents";
+import { invoiceReportVersion } from "./financial-references";
 import { readChargeDue } from "../settlements/charge-due";
 import { activeDirectCosts, chargeAmounts, moneyCents, netAllocated, settlementConflict, signedMoney } from "../settlements/ledger";
 import type { Charge, ChargeAdjustment, CostAllocation } from "../settlements/contracts";
@@ -139,8 +140,10 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
           const amount = moneyCents(amounts.gross) - netAllocated(allocations); outstanding += amount;
           const due = await readChargeDue(repository, charge, query.cutoff), dueAt = due?.dueAt ?? charge.dueAt;
           if (due) fingerprints.push(["charge-due", enterpriseId, charge.id, due]);
-          receivableRows.push(reportRow(charge.id, charge.chargeName, signedMoney(amount), "CNY", reference, dueAt, business?.originRegion ?? null,
-            dueAt === null ? [{ label: "结算期限", value: "到期日待核实" }] : undefined));
+          const row = reportRow(charge.id, charge.chargeName, signedMoney(amount), "CNY", reference, dueAt, business?.originRegion ?? null,
+            dueAt === null ? [{ label: "结算期限", value: "到期日待核实" }] : undefined);
+          for (const entry of allocations) row.references.push(reportReference(enterpriseId, "allocation", entry.id, entry.revision));
+          receivableRows.push(row);
         } else if (chargeInPeriod) {
           fingerprints.push(["procurement", enterpriseId, charge.id, charge.revision, adjustments]);
           costCompleteness(business);
@@ -152,8 +155,8 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
             fingerprints.push(["cost-tax-basis", enterpriseId, charge.id, basis]);
             taxKnown = taxKnown && basis.status === "confirmed" && basis.deductibleTax === charge.deductibleTax;
             if (basis.status === "incomplete") missing.push(...basis.missing);
-          } else if (charge.deductibleTax !== null && adjustments.some(value => moneyCents(value.amounts.tax) > 0n)) {
-            taxKnown = false; missing.push("采购税额变更后尚未接入覆盖当前抵扣的原确认收据");
+          } else if (charge.deductibleTax !== null) {
+            taxKnown = false; missing.push("当前统计范围无法核实采购抵扣的原确认收据");
             fingerprints.push(["cost-tax-basis-missing", enterpriseId, charge.id, charge.revision]);
           }
           const amount = moneyCents(amounts.gross) - (taxKnown && charge.deductibleTax !== null ? moneyCents(charge.deductibleTax) : 0n);
@@ -185,16 +188,18 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
     for await (const rows of financialPages(dataset.tenantId, enterpriseId, (offset, limit) => store.invoices.books(enterpriseId, { offset, limit }))) {
       for (const book of rows) {
         if (!knownBy(book.createdAt, query.cutoff)) continue;
-        let document;
-        try { document = await invoiceBookDocument(store.invoices, book, query.cutoff); }
+        let original;
+        try { original = await invoiceBookDocumentSource(store.invoices, book, query.cutoff); }
         catch (error) {
           if (!(error instanceof InvoiceBookSourceMissingError)) throw error;
           taxComplete = false; missing.push("期间票据缺少当时本企业票面来源，税额保持待核；不能套用其他企业原文或后继确认");
           fingerprints.push(["invoice-source-missing", enterpriseId, book.id, book.revision]); continue;
         }
-        if (!document || !inside(document.issuedAt, query) || !knownBy(document.registeredAt, query.cutoff) || await store.invoices.documentVoided(document.id, query.cutoff)) continue;
+        const { document, source } = original;
+        if (!inside(document.issuedAt, query) || !knownBy(document.registeredAt, query.cutoff) || await store.invoices.documentVoided(document.id, query.cutoff)) continue;
         const match = await invoiceBookMatchAt(store.invoices, book, query.cutoff);
         if (!match) { taxComplete = false; missing.push("期间真实票据仍有未匹配事实，税额汇总不完整"); continue; }
+        const version = invoiceReportVersion(match, source);
         for (const allocation of match.allocations) {
           const business = businesses.get(businessKey(enterpriseId, allocation.basis.business));
           if (!businessKnown(business)) continue;
@@ -203,7 +208,7 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
           const amount = moneyCents(allocation.amounts.tax) * (document.colour === "red" ? -1n : 1n);
           if (book.direction === "outgoing") tax += amount;
           invoiceRows.push(reportRow(allocation.id, `${book.direction === "outgoing" ? "销项" : "进项"}真实${document.colour === "red" ? "红" : "蓝"}票税额`, signedMoney(amount), "CNY",
-            reportReference(enterpriseId, "invoice", book.id, book.revision), document.issuedAt, business?.originRegion ?? null,
+            reportReference(enterpriseId, "invoice", book.id, version), document.issuedAt, business?.originRegion ?? null,
             [{ label: "原匹配", value: match.id }, { label: "匹配记录版本", value: String(match.revision) }, { label: "匹配来源时间", value: match.createdAt }]));
         }
       }

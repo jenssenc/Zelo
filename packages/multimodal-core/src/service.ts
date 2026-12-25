@@ -14,9 +14,20 @@ import { createDeliveredUnpackingServices, type DeliveredUnpackingPort } from ".
 import { createCustomerProjectUsageSource, CustomerContainerUsageService } from "./handovers/container-usage/customer";
 import { createCostPeriodServices, type CostPeriodModuleServices } from "./settlements/cost-periods/services";
 import { createCostPeriodReportingSource } from "./settlements/cost-periods/reporting";
+import { createChargeHistoryReportingSources, type ChargeHistorySourceOptions } from "./settlements/charge-history";
+import { createFinancialReferenceReader } from "./reporting/financial-references";
 import { createCustomerEvaluationServices, type CustomerEvaluationHost } from "./communications/customer/evaluation-services";
 import type { CustomerEvaluationService } from "./communications/customer/evaluation-service";
 import type { PlanEtaRepository, StoredPlanEtaReceipt } from "./optimization/eta-ports";
+import type { StoredOptimizationReceipt } from "./optimization/ports";
+import type { StoredPolicyReceipt, StoredPolicyInterventionReceipt } from "./optimization/policy-ports";
+import type { StoredCapacityForecastReceipt } from "./optimization/forecast-ports";
+import type { StoredRouteSearchReceipt } from "./optimization/route-ports";
+import type { StoredRoutePlanReceipt } from "./optimization/route-plan-ports";
+import type { StoredRoutePreferenceReceipt } from "./optimization/route-preference-ports";
+import { createRoutePlanCommunicationSource, routePlanCommunicationEvent } from "./route-plan-communications";
+import { SupervisionSubmissionService } from "./reporting/supervision-submissions/service";
+import type { SupervisionTermsRepository } from "./reporting/supervision-submissions/ports";
 import type { OptimizationPermission } from "./optimization/contracts";
 import { createMultimodalAttachmentParticipants } from "./attachments/participants";
 import type { MultimodalAttachmentApplication } from "./attachments/application";
@@ -231,9 +242,30 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt | StoredAdditionalChargeReceipt | StoredRefundChangeApprovalReceipt | StoredRevenueStageApprovalReceipt | StoredQuoteNegotiationReceipt | StoredPlanEtaReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt | StoredAdditionalChargeReceipt | StoredRefundChangeApprovalReceipt | StoredRevenueStageApprovalReceipt | StoredQuoteNegotiationReceipt | StoredPlanEtaReceipt | StoredOptimizationReceipt | StoredPolicyReceipt | StoredPolicyInterventionReceipt | StoredCapacityForecastReceipt | StoredRouteSearchReceipt | StoredRoutePlanReceipt | StoredRoutePreferenceReceipt;
 export function isPlanEtaOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPlanEtaReceipt {
   return "etaId" in receipt && receipt.action === "save_plan_eta";
+}
+export function isOptimizationOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredOptimizationReceipt {
+  return "runId" in receipt;
+}
+export function isPolicyOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPolicyReceipt {
+  return "policyId" in receipt;
+}
+export function isPolicyInterventionOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPolicyInterventionReceipt {
+  return "interventionId" in receipt;
+}
+export function isCapacityForecastOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredCapacityForecastReceipt {
+  return "forecastId" in receipt;
+}
+export function isRouteSearchOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredRouteSearchReceipt {
+  return "routeSearchId" in receipt;
+}
+export function isRoutePlanOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredRoutePlanReceipt {
+  return "routePlanId" in receipt;
+}
+export function isRoutePreferenceOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredRoutePreferenceReceipt {
+  return "routePreferenceId" in receipt;
 }
 export function isAdditionalChargeOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredAdditionalChargeReceipt {
   return StoredAdditionalChargeReceipt.safeParse(receipt).success;
@@ -331,6 +363,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   invoiceRequestSplits: InvoiceRequestSplitRepository;
   invoiceRedTasks: InvoiceRedTaskRepository;
   reporting: ReportingRepository;
+  supervisionTerms: SupervisionTermsRepository;
   billing: BillingRepository;
   transportResources: TransportResourcesRepository;
   resourceSafety: ResourceSafetyRepository;
@@ -445,6 +478,7 @@ export class MultimodalService {
   readonly invoiceRequestSplits: MultimodalSubdomainServices["invoiceRequestSplits"];
   readonly invoiceRedCorrectionTasks: MultimodalSubdomainServices["invoiceRedCorrectionTasks"];
   readonly reporting: MultimodalReportingService;
+  readonly supervisionSubmissions: SupervisionSubmissionService;
   readonly directory: MultimodalDirectoryService;
   readonly billing: MultimodalBillingService;
   readonly transportResources: MultimodalTransportResourcesService;
@@ -699,11 +733,15 @@ export class MultimodalService {
         return { store, native: multimodalNative(store), tenantId: access.tenantId, ...store.costPeriods };
       }
     }).costPeriods;
-    const reportingSources = createMultimodalReportingSources(() => this);
-    this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), {
-      ...reportingSources, costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.reference!,
-        nativeIn: (store, access) => multimodalNative(financeContext(store, access).store) })
+    const reportingSources = createMultimodalReportingSources(() => this, createFinancialReferenceReader(settlementAuthority, invoiceAuthority));
+    const reportingNative: ChargeHistorySourceOptions["nativeIn"] = (store, access) => multimodalNative(financeContext(store, access).store);
+    const history = createChargeHistoryReportingSources({ nativeIn: reportingNative, referenceIn: reportingSources.reference,
+      assertReceiptIn: (store, access, receipt) => this.settlements.assertReceipt(store, access, receipt) });
+    this.reporting = new MultimodalReportingService(execution, visible, {
+      ...reportingSources, ...history,
+      costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.costPeriodReference, nativeIn: reportingNative })
     }, clock);
+    this.supervisionSubmissions = new SupervisionSubmissionService(execution, visible, { reference: history.reference }, clock);
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);
     const governance = createGovernanceSources({ operations: operationsSources, services: () => this, subject: publishingHost.governanceSubject,
@@ -733,6 +771,7 @@ export class MultimodalService {
       messageSource: (context, event) => event.object.objectType === "waybill"
         ? waybillMessageSource(context, event) : invoiceSplitMessageSource(context, event),
       event: (context, event) => readPublishingEvent(event) ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, readPublishingEvent(event)!).then(() => undefined) : event.object.objectType === "project-plan" ? createProjectCommunicationSource(() => this.transportPlans.projects, () => this.orders)(context, event)
+        : event.object.objectType === "route-plan" ? createRoutePlanCommunicationSource(() => this.routePlans)(context, event)
         : event.object.objectType === "invoice-request-split" ? invoiceSplitCommunication(context, event)
         : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)
         : ["grant", "binding", "seal", "tracking"].includes(event.object.objectType) ? containerCommunications(context, event)
@@ -748,6 +787,19 @@ export class MultimodalService {
     this.customerBenefitPointsLedger = customerBenefitReads.customerBenefitPointsLedger;
     this.customerSuggestionRewards = customerBenefitReads.customerSuggestionRewards;
     this.orders = new MultimodalOrdersService(execution, { billing: this.billing, benefits: this.benefits.transactions, addresses: this.customerProfile,
+      serviceContent: { lockIn: async (context, reference) => {
+        const store = context.store as MultimodalRepository;
+        if (!store.portal.lockServiceContent) throw new MultimodalError("state_conflict", "官网服务目录的原事务锁尚未装配");
+        await store.portal.lockServiceContent(reference.id);
+      }, readIn: async (context, reference) => {
+        const store = context.store as MultimodalRepository;
+        const actor = { ...context, store, access: context.access as MultimodalAccess };
+        const { content } = await this.portal.publicContent.currentIn({ tenantId: context.access.tenantId, store, actor }, reference.id);
+        if (content.revision !== reference.revision || content.data.kind !== "service"
+          || content.enterpriseId !== content.data.enterpriseId) throw new MultimodalError("state_conflict", "原服务目录版本或提供企业已变化");
+        return { id: content.id, revision: content.revision, enterpriseId: content.data.enterpriseId, title: content.title,
+          kind: content.data.serviceType === "transport" ? "transport" : "service" };
+      } },
       trunkFailures: createTrunkFailureReleaseParticipant(() => this.waybills, () => this.transportPlans,
         context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }),
         createOriginReturnReleaseParticipant(() => this.exceptions, context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }))),
@@ -783,7 +835,8 @@ export class MultimodalService {
     }, clock);
     this.enterpriseWorkspace = createWorkspaceServices({ execution }).enterpriseWorkspace;
     const optimization = createOptimizationModuleServices({ execution, clock,
-      original: { orders: this.orders, plans: this.transportPlans, waybills: this.waybills } });
+      original: { orders: this.orders, plans: this.transportPlans, waybills: this.waybills },
+      events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, routePlanCommunicationEvent(event)) } });
     this.optimization = optimization.optimization;
     this.carrierPolicies = optimization.carrierPolicies;
     this.routeSearches = optimization.routeSearches;
@@ -944,6 +997,41 @@ export class MultimodalService {
       if ("domain" in previous && previous.domain === "quote_negotiation") return { status: "recorded", receipt: await this.quoteNegotiation.receiptIn(principal, store, access, previous) } as const;
       if (isPlanEtaOperationReceipt(previous)) {
         await this.planEtas.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
+      if (isOptimizationOperationReceipt(previous)) {
+        await this.optimization.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
+      if (isPolicyOperationReceipt(previous)) {
+        await this.carrierPolicies.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
+      if (isPolicyInterventionOperationReceipt(previous)) {
+        await this.carrierPolicies.interventions.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
+      if (isCapacityForecastOperationReceipt(previous)) {
+        await this.capacityForecasts.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
+      if (isRouteSearchOperationReceipt(previous)) {
+        await this.routeSearches.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
+      if (isRoutePlanOperationReceipt(previous)) {
+        await this.routePlans.assertReceipt({ store, access, principal }, previous);
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
+        return { status: "recorded", receipt } as const;
+      }
+      if (isRoutePreferenceOperationReceipt(previous)) {
+        await this.routePreferences.assertReceipt({ store, access, principal }, previous);
         const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous;
         return { status: "recorded", receipt } as const;
       }

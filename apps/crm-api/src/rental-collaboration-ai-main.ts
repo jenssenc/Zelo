@@ -1,6 +1,7 @@
 /** 已有多Core组合的公共AI启动入口；沿完整协作服务图和同一dist-ai令牌。
  * 只读已准备的v3锁、固定包和同次Client；不迁移、初始化、授权或自动调用模型。 */
 import { isAbsolute } from "node:path";
+import type { PrepareCrmHost } from "./crm-host-selection";
 import { readActivatedRentalAiSelection, readActivatedRentalStandardConversations,
   requireActivatedRentalStartupEvidence } from "@rental-os/rental-api/ai-activation-bootstrap";
 import { bootstrapActivatedRentalComposition, composeRentalAiApplication, createRentalHostModule,
@@ -31,6 +32,8 @@ export async function bootstrapRentalCrmActivatedAi(options: RentalCrmModuleOpti
     const activationInitialization = [...bindingScopes.filter(source => !supplied.some(item => item.coreId === source.coreId)), ...supplied];
     const host = createRentalCrmCollaborationHost({
       assemblyToken: RENTAL_HOST_ASSEMBLY,
+      prepareCrm: setups.some(item => item.coreId === "crm")
+        ? (require("./crm-collaboration-ai") as { prepareCrmAiHost: PrepareCrmHost }).prepareCrmAiHost : undefined,
       select: value => activated.select(value),
       compose: input => composeRentalAiApplication({ ...input, activated, standardConversations,
         activationInitialization }),

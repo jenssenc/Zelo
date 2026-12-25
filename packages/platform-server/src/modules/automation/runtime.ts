@@ -68,14 +68,16 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
     return { ...suggestion, definition: validateAutomationDefinition(suggestion.definition, events, actions) };
   });
   const authorities = new Map<string, AutomationEventCommitAuthority<Tx>>();
+  const eventCores = new Set(cores?.sources?.length ? coreEvents.entries.map(event => event.coreId) : []);
   for (const source of cores?.sources ?? []) {
-    if (authorities.has(source.coreId) || !coreEvents.entries.some(event => event.coreId === source.coreId))
+    if (authorities.has(source.coreId) || !eventCores.has(source.coreId))
       throw new Error("automation_source_registration_invalid");
     authorities.set(source.coreId, source.authority);
   }
   const platformSources = new Map<string, NonNullable<typeof options.platform>["sources"][number]>();
+  const eventSources = new Set(options.platform?.sources?.length ? options.platform.events.entries.map(event => event.source) : []);
   for (const source of options.platform?.sources ?? []) {
-    if (platformSources.has(source.source) || !options.platform?.events.entries.some(event => event.source === source.source)
+    if (platformSources.has(source.source) || !eventSources.has(source.source)
       || typeof source.authority.confirm !== "function" || typeof source.assertDefinition !== "function" || typeof source.eventFields !== "function")
       throw new Error("automation_platform_source_registration_invalid");
     platformSources.set(source.source, Object.freeze({ source: source.source,

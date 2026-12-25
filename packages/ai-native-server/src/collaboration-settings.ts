@@ -9,6 +9,13 @@ import { beginTenantConfigurationTransaction, type TenantConfigurationContext,
   type TenantConfigurationTransactionParticipant } from './tenant-configuration-transactions';
 import { AiTaskRepositoryError } from './task-errors';
 import { AiCollaborationCommitUnknown } from './collaboration-persistence';
+import { ProviderCapabilityReader } from '@rental-os/platform-server/ai-gateway';
+import { readStoredTenantModelConfiguration } from './runtime/tenant-model-config.repository';
+import { tenantModelMode, tenantModelServiceEnabled } from './runtime/model-config-compatibility';
+import { parseAiProviderProfileRecord } from './runtime/provider-profile.repository';
+import { aiPersistenceScopeColumns } from './runtime/persistence-scope';
+import { listCapabilityEvidence } from './configuration/provider-capability-evidence';
+import { PrismaTextCapabilityEvidenceReader } from './configuration/text-capability-evidence.reader';
 
 type Tx = Prisma.TransactionClient;
 const save = z.object({ expectedRevision: z.number().int().min(0).max(4294967293), enabled: z.boolean(),
@@ -17,6 +24,27 @@ const disable = z.object({ expectedRevision: z.number().int().min(1).max(4294967
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 const invalid = () => new AiTaskRepositoryError('AI_INVALID_INPUT');
+
+/** Read only the tenant's registered default route and current text verification.
+ * The Gateway resolves the route again before each actual model call. */
+export async function readCollaborationTextRouteOn(tx: Tx, tenantId: string) {
+  if ('$transaction' in tx) throw invalid();
+  const selected = await readStoredTenantModelConfiguration(tx, tenantId);
+  if (!selected || tenantModelMode(selected) !== 'tenant_managed' || !tenantModelServiceEnabled(selected)
+    || !selected.settings?.enabled || !selected.credentialsEncrypted) return null;
+  const scope = await tx.aiScope.findFirst({ where: aiPersistenceScopeColumns({ kind: 'tenant', tenantId }), select: { id: true } });
+  if (!scope) return null;
+  const row = await tx.aiProviderProfile.findFirst({ where: { scopeId: scope.id, scopeKind: 'TENANT',
+    profileKey: 'default', role: 'DEFAULT', serviceMode: 'tenant_managed', configRevision: selected.revision,
+    model: selected.settings.model, protocol: selected.settings.protocol, enabled: true, disabledAt: null } });
+  if (!row) return null;
+  const profile = parseAiProviderProfileRecord(row);
+  if (!profile.allowedCapabilities.includes('text')) return null;
+  const reader = new ProviderCapabilityReader({ list: value => listCapabilityEvidence(tx, value) },
+    { liveEvidenceVerifier: new PrismaTextCapabilityEvidenceReader(tx) });
+  if (!(await reader.preflight(profile, ['text'])).allowed) return null;
+  return { routeRef: profile.id, routeRevision: profile.configRevision, model: profile.model };
+}
 
 export function createPublicAiCollaborationSettings(input: {
   db: PrismaClient;
@@ -41,7 +69,7 @@ export function createPublicAiCollaborationSettings(input: {
       const result = await input.db.$transaction(async tx => {
         const lease = await beginTenantConfigurationTransaction(tx, selected, input.participant);
         try {
-          const scope = await tx.aiScope.findFirst({ where: { tenantId: selected.tenantId, kind: 'TENANT', workspaceId: null } });
+          const scope = await tx.aiScope.findFirst({ where: aiPersistenceScopeColumns({ kind: 'tenant', tenantId: selected.tenantId }) });
           if (!scope || scope.tenantId !== selected.tenantId || scope.kind !== 'TENANT' || scope.workspaceId !== null) throw unavailable();
           await tx.$queryRaw`SELECT "id" FROM "ai_scopes" WHERE "id" = ${scope.id} FOR UPDATE`;
           const result = await work(tx, scope.id, selected);
@@ -61,12 +89,13 @@ export function createPublicAiCollaborationSettings(input: {
     scopeId, templateId: template.id, templateVersion: template.version
   } });
   return Object.freeze({
-    read(context: TenantConfigurationContext) {
+    read(context: TenantConfigurationContext, options?: { includeTextRoute: true }) {
       return transaction(context, false, async (tx, scopeId) => {
+        const route = options?.includeTextRoute ? { route: await readCollaborationTextRouteOn(tx, context.tenantId) } : {};
         const row = await tx.aiCollaborationPolicy.findUnique({ where: where(scopeId) });
-        if (!row) return { configured: false as const, enabled: false as const, revision: 0 };
+        if (!row) return { ...route, configured: false as const, enabled: false as const, revision: 0 };
         if (row.configurationHash !== requestFingerprint(row.configuration)) throw unavailable();
-        return { configured: true as const, enabled: row.enabled, revision: row.revision,
+        return { ...route, configured: true as const, enabled: row.enabled, revision: row.revision,
           expiresAt: row.expiresAt, configuration: parseAiCollaborationPolicy(row.configuration) };
       });
     },

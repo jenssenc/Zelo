@@ -4,7 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CrmError, CrmIdSchema, type CrmRenewalCheck } from "./contracts";
 import { resolveCrmTaskReminderTime } from "./task-reminder-schedule";
-import { CRM_MAX_PENDING_CUSTOMER_TASKS, ChangeCrmCustomerTaskSchema, CreateCrmManualCustomerTaskSchema,
+import { CRM_MAX_PENDING_CUSTOMER_TASKS, ChangeCrmCustomerTaskSchema, CreateCrmCustomerTaskSchema, CreateCrmManualCustomerTaskSchema,
   CrmCustomerTaskSchema, CrmCustomerTaskQuerySchema, CrmCustomerTaskHistoryQuerySchema,
   type CrmCustomerTask, type CrmCustomerTaskQuery, type CrmCustomerTaskVersion,
   type CrmCustomerTaskReceipt } from "./customer-task-contracts";
@@ -50,6 +50,26 @@ export class CrmCustomerTaskService {
     }, "business", true);
   }
 
+  /** 交办只核对当前客户的办理资格。待办写入仍须按实际内容重核。 */
+  verifyAssignment(principal: CorePrincipal, customerId: string) {
+    return this.run(principal, customerId, "create", unit => this.requireCapacity(unit));
+  }
+  private async requireCapacity(unit: CrmCustomerTaskUnit) {
+    if (await unit.pendingCount() >= CRM_MAX_PENDING_CUSTOMER_TASKS)
+      throw new CrmError("state_conflict", "当前客户的未完待办已达到上限");
+  }
+  /** 在提交批准前复用本人客户锁、创建权限与待办规则。已有原操作时只允许回查。 */
+  verifyCreation(principal: CorePrincipal, customerId: string, input: unknown) {
+    const command = CreateCrmCustomerTaskSchema.parse(input);
+    return this.run(principal, customerId, "create", async unit => {
+      if (await unit.original(command.operationId)) throw new CrmError("operation_conflict", "请核对已有的待办原收据");
+      await this.creationFields(unit, command);
+    });
+  }
+  private async creationFields(unit: CrmCustomerTaskUnit, command: { title: string; dueAt: string; remindAt?: string }) {
+    await this.requireCapacity(unit);
+    return this.rescheduledFields(command);
+  }
   create(principal: CorePrincipal, customerId: string, input: unknown) {
     const command = CreateCrmManualCustomerTaskSchema.parse(input);
     return this.run(principal, customerId, "create", async unit => {
@@ -60,12 +80,9 @@ export class CrmCustomerTaskService {
         if (!unit.verifyRenewal) throw new CrmError("denied", "当前宿主未装配续租依据核对");
         await unit.verifyRenewal(command.renewal);
       }
-      if (await unit.pendingCount() >= CRM_MAX_PENDING_CUSTOMER_TASKS)
-        throw new CrmError("state_conflict", "当前客户的未完待办已达到上限");
-      const now = this.clock().toISOString(), dueAt = this.instant(command.dueAt);
-      if (command.remindAt !== undefined) resolveCrmTaskReminderTime(dueAt, command.remindAt);
-      const task = CrmCustomerTaskSchema.parse({ id: this.id(), customerId, title: command.title,
-        dueAt, ...(command.remindAt === undefined ? {} : { remindAt: command.remindAt }),
+      const fields = await this.creationFields(unit, command);
+      const now = this.clock().toISOString();
+      const task = CrmCustomerTaskSchema.parse({ id: this.id(), customerId, ...fields,
         assigneeId: principal.subjectId, createdBy: principal.subjectId,
         state: "pending", revision: 1, createdAt: now, updatedAt: now });
       await unit.insert(task);
