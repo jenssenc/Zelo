@@ -275,11 +275,11 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     if (request.principal.audience !== "operator" || request.scope.coreId !== CRM_CORE_ID || request.scope.container
       || request.scope.tenantId !== request.principal.tenantId)
       throw new CrmError("denied", "CRM 范围不符合当前租户主体");
-    const lease = await principals.lock(transaction, request.principal, request.scope.tenantId);
+    const lease = await principals.lockRead(transaction, { ...request.principal, audience: request.principal.audience });
     const authorize = async () => {
       const user = await lease.revalidate();
       if (user.isSaasAdmin) throw new CrmError("denied", "SaaS 管理身份不读取租户 CRM 业务配置");
-      await access.requireMember(transaction, user, CRM_CORE_ID);
+      await access.requireMemberRead(transaction, user, CRM_CORE_ID);
       await access.requireBusinessAdmission(transaction, CRM_CORE_ID);
       const binding = await access.binding(transaction, request.scope);
       if (binding && !isCoreVersionSupported(binding.dataVersion, CRM_DATA_READABLE))
@@ -367,7 +367,9 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     }) : customerAuthority.authorize(tx, {
       principal: request.principal, action: request.action, purpose: request.purpose, mutation: request.action !== "read"
     }, "activity", request.scope.objectType === "opportunity" ? ["crm:opportunity:read"] : []) }));
-  const customers = new CrmCustomerService(createPostgresCrmCustomerExecution(input.database, { ...customerAuthority, created: automation?.created }));
+  const customers = new CrmCustomerService(createPostgresCrmCustomerExecution(input.database, {
+    ...createCrmCustomerAuthority({ principals, access, audit: input.audit, standaloneCustomers: true }), created: automation?.created
+  }));
   const customerArchives = new CrmCustomerArchiveService(createPostgresCrmCustomerArchiveExecution({
     database: input.database, users: input.users, access, pendingRecordUploads: input.pendingRecordUploads,
     authorize: (tx, request) => customerAuthority.authorize(tx, { principal: request.principal,

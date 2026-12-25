@@ -68,7 +68,25 @@ jobs:
           node --test --test-concurrency=1 packages/rental-core/test/*.test.cjs \
             tests/rental-return-charge-race.test.cjs tests/rental-cancel-lock-order.test.cjs \
             tests/rental-order-transaction-order.test.cjs tests/rental-extension-funding.test.cjs \
-            tests/stripe-payment.test.cjs tests/payment-provider-currency.test.cjs
+            tests/stripe-payment.test.cjs tests/payment-provider-currency.test.cjs tests/rental-fee-review-permission.test.cjs
+      - name: 核 CRM、多式联运包与独占 PG17 并发读取
+        env:
+          MM_POSTGRES_PLATFORM_SOURCE: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 与本作业同仓组合服务分开。只有明确的 PG17 工具可在本树创建一次性套接字集群。
+          if [[ ! -x /usr/lib/postgresql/17/bin/initdb ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-client-17
+          fi
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          npm --ignore-scripts run build -w @rental-os/crm-api
+          node packages/crm-core/test/settings.test.cjs
+          node packages/crm-core/test/postgres.test.cjs
+          node packages/multimodal-core/test/postgres-package.test.cjs
+          node packages/multimodal-core/test/postgres.test.cjs
+          node tests/core-read-concurrency.test.cjs
       - name: 在 PG17 独占临时库核 Outbox、物理结构与认证热路径
         env:
           ZELO_OUTBOX_PG_SMOKE: '1'

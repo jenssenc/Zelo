@@ -30,16 +30,23 @@ const opportunityOperations: Record<NonNullable<CrmCustomerExecutionRequest["opp
 };
 
 export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(input: {
+  /** 仅由独立客户事务装配。导入、转化、合并即使借用读权限也保留排他锁。 */
+  standaloneCustomers?: boolean;
   principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
 }) {
   return {
+    standaloneCustomers: input.standaloneCustomers,
     async authorize(transaction: Tx, request: CrmCustomerExecutionRequest,
       resource: "customer" | "contact" | "contact-point" | "attachment" | "access" | "opportunity" | "activity" | "task" = "customer", additionalPermissions: readonly string[] = []):
     Promise<CrmCustomerAccess & { revalidate(): Promise<void> }> {
       if (!["read", "create", "update"].includes(request.action) || request.mutation !== (request.action !== "read")
         || !["business", "original_receipt"].includes(request.purpose) || request.purpose === "original_receipt" && request.action !== "read")
         throw new CrmError("denied", "CRM 客户操作不符合已登记动作");
-      const lease = await input.principals.lock(transaction, request.principal, request.principal.tenantId);
+      const shared = input.standaloneCustomers === true && resource === "customer" && !request.mutation;
+      if (request.principal.audience !== "operator") throw new CrmError("denied", "CRM 客户操作需要原营运成员身份");
+      const lease = shared
+        ? await input.principals.lockRead(transaction, { ...request.principal, audience: request.principal.audience })
+        : await input.principals.lock(transaction, request.principal, request.principal.tenantId);
       if (request.customerHandoff && (resource !== "customer" || request.action === "create"))
         throw new CrmError("denied", "客户交接必须使用原交接授权入口");
       if (request.customerArchive && (resource !== "customer" || !["archive", "unarchive", "history"].includes(request.customerArchive)
@@ -103,7 +110,8 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
           || !canManageGrants(user) || !hasPermissions(user))
           throw new CrmError("denied", "当前账号缺少客户操作权限或可用的本人数据范围");
         if (request.purpose === "business") {
-          await input.access.requireMember(transaction, user, CRM_CORE_ID);
+          if (shared) await input.access.requireMemberRead(transaction, user, CRM_CORE_ID);
+          else await input.access.requireMember(transaction, user, CRM_CORE_ID);
           await input.access.requireBusinessAdmission(transaction, CRM_CORE_ID);
           // 已有客户/商机的活动和待办是存量跟进，HTTP 同样登记为普通业务。
           if (request.action === "create" && resource !== "activity" && resource !== "task" && lifecycle !== "task-create")

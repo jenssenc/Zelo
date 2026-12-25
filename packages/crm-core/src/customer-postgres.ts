@@ -26,13 +26,14 @@ export async function crmCustomerProfilePredicate(tx: CoreHostSqlTransaction, te
 
 const json = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 export interface CrmCustomerPostgresAuthority<Tx extends CoreHostSqlTransaction> {
+  readonly standaloneCustomers?: boolean;
   authorize(tx: Tx, request: CrmCustomerExecutionRequest): Promise<CrmCustomerAccess & { revalidate(): Promise<void> }>;
   audit(tx: Tx, receipt: CrmStoredCustomerReceipt): Promise<void>;
   created?(tx: Tx, customer: CrmCustomer, receipt: CrmStoredCustomerReceipt): Promise<void>;
 }
 export class PostgresCrmCustomerRepository<Tx extends CoreHostSqlTransaction> implements CrmCustomerRepository {
   constructor(readonly tx: Tx, readonly tenantId: string, private readonly audit: (receipt: CrmStoredCustomerReceipt) => Promise<void>,
-    private readonly created?: CrmCustomerPostgresAuthority<Tx>["created"]) {
+    private readonly created?: CrmCustomerPostgresAuthority<Tx>["created"], private readonly sharedRead = false) {
     CrmIdSchema.parse(tenantId);
   }
   async list(query: CrmCustomerQuery, ownerId: string, profileRead?: CrmCustomerProfileRead) {
@@ -46,14 +47,15 @@ export class PostgresCrmCustomerRepository<Tx extends CoreHostSqlTransaction> im
     const counts = await this.tx.$queryRaw<Array<{ count: bigint | number }>>(sql`SELECT COUNT(*)::int AS count ${criteria}`);
     return { rows: rows.map(row => this.customerValue(row.value, profileRead ? row.ownerId : ownerId)), total: Number(counts[0].count) };
   }
+  private get customerLock() { return this.sharedRead ? sql`FOR SHARE` : sql`FOR UPDATE`; }
   async visibleCustomer(id: string, userId: string, profileRead: CrmCustomerProfileRead) {
     const rows = await this.tx.$queryRaw<Array<{ value: unknown; ownerId: string }>>(sql`SELECT value,"owner_id" AS "ownerId" FROM "crm_customers" c
-      WHERE c."tenant_id"=${this.tenantId} AND c.id=${id} AND ${await crmCustomerProfilePredicate(this.tx, this.tenantId, userId, profileRead)} FOR UPDATE`);
+      WHERE c."tenant_id"=${this.tenantId} AND c.id=${id} AND ${await crmCustomerProfilePredicate(this.tx, this.tenantId, userId, profileRead)} ${this.customerLock}`);
     return rows[0] ? this.customerValue(rows[0].value, rows[0].ownerId) : undefined;
   }
   async customer(id: string, ownerId: string): Promise<CrmCustomer | undefined> {
-    const rows = await this.tx.$queryRaw<Array<{ value: unknown }>>`SELECT value FROM "crm_customers"
-      WHERE "tenant_id"=${this.tenantId} AND id=${id} AND "owner_id"=${ownerId} FOR UPDATE`;
+    const rows = await this.tx.$queryRaw<Array<{ value: unknown }>>(sql`SELECT value FROM "crm_customers"
+      WHERE "tenant_id"=${this.tenantId} AND id=${id} AND "owner_id"=${ownerId} ${this.customerLock}`);
     const value = rows[0] ? this.customerValue(rows[0].value, ownerId) : undefined;
     return value?.mergedIntoId ? undefined : value;
   }
@@ -118,7 +120,9 @@ export function createPostgresCrmCustomerExecution<Tx extends CoreHostSqlTransac
     const access = await authority.authorize(tx, request);
     if (access.tenantId !== request.principal.tenantId || access.userId !== request.principal.subjectId)
       throw new CrmError("denied", "客户事务主体不一致");
-    const result = await work(new PostgresCrmCustomerRepository(tx, access.tenantId, receipt => authority.audit(tx, receipt), authority.created), access);
+    const sharedRead = authority.standaloneCustomers === true && request.action === "read" && request.mutation === false;
+    const result = await work(new PostgresCrmCustomerRepository(tx, access.tenantId,
+      receipt => authority.audit(tx, receipt), authority.created, sharedRead), access);
     await access.revalidate();
     return result;
   }, { isolationLevel: "ReadCommitted" }); } };

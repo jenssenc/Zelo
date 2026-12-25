@@ -38,9 +38,11 @@ export function composePlatformHost<Tx extends PlatformCoreTransaction>(input: {
       operationId: receipt.operationId, revision: receipt.item.revision, fingerprint: receipt.fingerprint, state: receipt.item.state })
   }));
   const resolveAuthorizedBinding = (request: CoreScopeRequest) => input.database.$transaction(async tx => {
-    const lease = await principals.lock(tx, request.principal, request.scope.tenantId);
+    if (request.principal.audience !== "operator" || request.principal.tenantId !== request.scope.tenantId)
+      throw new ItemError("denied", "条目范围不符");
+    const lease = await principals.lockRead(tx, { ...request.principal, audience: request.principal.audience });
     if (lease.user.isSaasAdmin || request.scope.coreId !== CORE_ID || request.scope.container) throw new ItemError("denied", "条目范围不符");
-    await access.requireMember(tx, lease.user, CORE_ID); await access.requireBusinessAdmission(tx, CORE_ID);
+    await access.requireMemberRead(tx, lease.user, CORE_ID); await access.requireBusinessAdmission(tx, CORE_ID);
     const binding = await access.binding(tx, request.scope); await lease.revalidate(); return binding;
   }, { isolationLevel: "ReadCommitted" });
   return { business, transfers: new BusinessTransferService(business), principals, server: createServer({ resolveAuthorizedBinding,

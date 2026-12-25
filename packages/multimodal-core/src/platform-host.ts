@@ -207,6 +207,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
 }) {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const clientPrincipals = new PlatformClientPrincipalAuthority<Tx>(input.users);
+  function lockReader(tx: Tx, actor: CoreScopeRequest["principal"]) {
+    if (actor.audience === "client") return clientPrincipals.lockRead(tx, { ...actor, audience: actor.audience });
+    if (actor.audience === "operator") return principals.lockRead(tx, { ...actor, audience: actor.audience });
+    throw new MultimodalError("denied", "多式联运读取需要原营运或客户身份");
+  }
   const httpPrincipals = { current: () => getRequestIdentity()?.audience === "client" ? clientPrincipals.current() : principals.current() };
   const access = new PlatformCoreAccess(input.term, input.deployment, input.deploymentForTransaction);
   let communicationPlatform: ReturnType<typeof createMultimodalCommunicationPlatform<Tx>> | undefined;
@@ -217,13 +222,18 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     findUserById: (id, native) => input.users.findUserById(id, native),
     findUserByIdInPostgresTransaction: (id, native) => input.users.findUserById(id, native)
   };
-  const executionAuthority: Parameters<typeof createPostgresMultimodalExecution<Tx>>[1] = {
+  // 独立执行器的只读仓储禁止写入。加入消息、报表或其他原事务时不能据局部读取推断外层用途。
+  const createAuthority = (standalone: boolean): Parameters<typeof createPostgresMultimodalExecution<Tx>>[1] => ({
     auditBusiness: (tx, event) => input.audit.recordCoreBusinessReceipt(tx, event),
     async authorize(tx, request) {
       const client = request.principal.audience === "client";
       if (client && (!clientPermissions.includes(request.permission) || request.administratorId))
         throw new MultimodalError("denied", "客户入口不授予企业经营或账号管理权限");
-      const lease = await (client ? clientPrincipals : principals).lock(tx, request.principal, request.principal.tenantId, request.administratorId, request.enablingMember !== false);
+      const shared = standalone && !request.write && !request.startsNewBusiness && request.administratorId === undefined
+        && request.enablingMember === undefined && request.targetAudience === undefined;
+      const lease = shared
+        ? await lockReader(tx, request.principal)
+        : await (client ? clientPrincipals : principals).lock(tx, request.principal, request.principal.tenantId, request.administratorId, request.enablingMember !== false);
       let administratorScope: { dataScope: "all" | "organization" | "own"; organizationId: string | null } | undefined;
       const authorize = async () => {
         const user = await lease.revalidate(); requireTenantScope(user);
@@ -259,7 +269,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         if ((request.permission.startsWith("onboarding:") || request.permission.startsWith("transport-public:") || request.permission === "inquiries:assign") && user.dataScope !== "all")
           throw new MultimodalError("denied", "政府开通须具有完整市级平台范围");
         if (request.purpose === "business") {
-          await access.requireMember(tx, user, MULTIMODAL_CORE_ID);
+          if (shared) await access.requireMemberRead(tx, user, MULTIMODAL_CORE_ID);
+          else await access.requireMember(tx, user, MULTIMODAL_CORE_ID);
           await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
           if (request.startsNewBusiness) await access.requireNewBusiness(tx, user.tenantId);
         }
@@ -292,7 +303,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       return { ...projectUser(user, client ? "client" : "operator"),
         customerAvailable: async id => customerAvailable(user.tenantId, id, await input.users.findUserById(id, tx),
           target => clientPermissions.some(permission => permitted(target, permission)), async target => {
-            await access.requireMember(tx, target, MULTIMODAL_CORE_ID);
+            if (shared) await access.requireMemberRead(tx, target, MULTIMODAL_CORE_ID);
+            else await access.requireMember(tx, target, MULTIMODAL_CORE_ID);
             return true;
           }),
         authorizedAdministratorId: request.administratorId, administratorScope, revalidate: async () => { await authorize(); } };
@@ -427,13 +439,15 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         operationId: receipt.operationId, revision: detail?.revision ?? receipt.enterprise.revision, fingerprint: receipt.fingerprint,
         state: detail && "state" in detail ? detail.state : detail && "active" in detail ? detail.active ? "member_active" : "member_revoked" : receipt.enterprise.state });
     }
-  };
-  const execution = createPostgresMultimodalExecution<Tx>(reportNativeSource.database, executionAuthority);
+  });
+  const executionAuthority = createAuthority(false);
+  const execution = createPostgresMultimodalExecution<Tx>(reportNativeSource.database, createAuthority(true));
   const resolveAuthorizedBinding = (request: CoreScopeRequest) => input.database.$transaction(async tx => {
-    const lease = await (request.principal.audience === "client" ? clientPrincipals : principals).lock(tx, request.principal, request.scope.tenantId);
+    if (request.principal.tenantId !== request.scope.tenantId) throw new MultimodalError("denied", "Core范围不符");
+    const lease = await lockReader(tx, request.principal);
     requireTenantScope(lease.user);
     if (request.scope.coreId !== MULTIMODAL_CORE_ID || request.scope.container) throw new MultimodalError("denied", "Core范围不符");
-    await access.requireMember(tx, lease.user, MULTIMODAL_CORE_ID);
+    await access.requireMemberRead(tx, lease.user, MULTIMODAL_CORE_ID);
     await access.requireBusinessAdmission(tx, MULTIMODAL_CORE_ID);
     const binding = await access.binding(tx, request.scope); await lease.revalidate(); return binding;
   }, { isolationLevel: "ReadCommitted" });

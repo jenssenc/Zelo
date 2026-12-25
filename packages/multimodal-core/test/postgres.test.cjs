@@ -4,15 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
-const cp = require('node:child_process');
+const { startTestPostgres } = require('../../../tests/fixtures/isolated-pg17.cjs');
 const crypto = require('node:crypto');
 const Module = require('node:module');
 const root = path.resolve(__dirname, '../../..');
 const task = path.join(root, 'output/.tmp/pg-05-mm');
 const temporary = path.join(task, 'tests');
-const psql = process.env.MM_POSTGRES_PSQL_BIN || (process.platform === 'darwin' ? '/Applications/Postgres.app/Contents/Versions/17/bin/psql' : 'psql');
-const username = os.userInfo().username;
 const database = 'zelo_pg_pm_mm_test_' + process.pid;
 const baseline = fs.readFileSync(path.join(__dirname, '../migrations/001-postgres-baseline.sql'), 'utf8');
 const origin = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/postgres-origin.json'), 'utf8'));
@@ -30,16 +27,13 @@ const selected = process.env.MM_POSTGRES_PHYSICAL_MODULE;
 if (selected && !path.resolve(selected).startsWith(task + path.sep)) throw new Error('固定依赖须位于本任务目录');
 const structure = require(selected ? path.join(path.dirname(selected), 'postgres-structure.js') : '@rental-os/platform-core-host/postgres-structure');
 const physical = require(selected || '@rental-os/platform-core-host/postgres-physical');
-const query = (name, statement) => cp.execFileSync(psql, ['-X', '-h', '127.0.0.1', '-p', '5432', '-U', username,
-  '-d', name, '-v', 'ON_ERROR_STOP=1', '-At'], { input: statement, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
-  env: { PATH: process.env.PATH, PGOPTIONS: '-c timezone=UTC', PGCONNECT_TIMEOUT: '10' } }).trim();
-const connection = schema => 'postgresql://' + encodeURIComponent(username) + '@127.0.0.1:5432/' + database
-  + '?schema=' + schema + '&connection_limit=2&pool_timeout=10&connect_timeout=5';
 const escaped = text => "'" + text.replaceAll("'", "''") + "'";
 const checksum = text => crypto.createHash('sha256').update(text).digest('hex');
 const expected = structure.postgresStructureFromMigrations([baseline]);
 
 test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, async suite => {
+  const { sql: query, url, close } = startTestPostgres();
+  const connection = schema => url(database) + '&schema=' + schema + '&connection_limit=2&pool_timeout=10&connect_timeout=5';
   const clients = [];
   let created = false;
   let createdTemporary = false;
@@ -56,6 +50,7 @@ test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, 
         finally { Module._resolveFilename = originalResolve; }
       }
     }
+    try { close(); } catch (error) { errors.push(error); }
     console.log(JSON.stringify({database, databaseDropped: absent,
       testTemporaryRemoved: !fs.existsSync(temporary), resolverRestored: Module._resolveFilename === originalResolve, cleanupErrors: errors.length}));
     if (errors.length) throw new AggregateError(errors, '全部独占 PG 验证资源已逐项尝试释放');
