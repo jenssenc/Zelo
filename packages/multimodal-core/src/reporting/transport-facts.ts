@@ -16,7 +16,7 @@ import type { ReportingDataset } from "./sources";
 import { assertStatisticalObject, usesStatisticalScope } from "./statistics-scope";
 
 type Context = ReturnType<typeof financeContext>;
-export type ReportServices = Pick<MultimodalService, "orders" | "transportPlans" | "waybills" | "exceptions" | "handovers">;
+export type ReportServices = Pick<MultimodalService, "orders" | "transportPlans" | "waybills" | "exceptions" | "handovers" | "routePlans">;
 type Movement = CargoMovement | ProjectMovement;
 
 /** 接受、签署均有原时间。付款门槛和成团须有历史生效证据，不能借当前门槛状态推定日期。 */

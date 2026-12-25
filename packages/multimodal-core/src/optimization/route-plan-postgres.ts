@@ -39,6 +39,22 @@ export class PostgresRoutePlanRepository implements RoutePlanRepository {
   async get(id: string) { return (await this.read(sql`r.id=${id} AND v.revision=r.revision`))[0]; }
   async version(id: string, revision: number) { return (await this.read(sql`r.id=${id} AND v.revision=${revision}`))[0]; }
   forSearch(enterpriseId: string, routeSearchId: string) { return this.read(sql`r.enterprise_id=${enterpriseId} AND r.route_search_id=${routeSearchId} AND v.revision=r.revision`); }
+  async adoptions(enterpriseId: string, offset: number, limit: number) {
+    // 首版为候选关联，唯一后继为正式采用。以关联为主表，缺收据不能悄悄少计一笔。
+    const results = await this.tx.$queryRaw<Array<{ id: string; revision: bigint; operationId: string | null; total: bigint }>>(sql`
+      SELECT l."id", l."revision", o."operation_id" AS "operationId", COUNT(*) OVER () AS "total"
+      FROM "multimodal_route_plan_links" l
+      LEFT JOIN "multimodal_optimization_receipts" o
+        ON o."tenant_id" = l."tenant_id" AND o."enterprise_id" = l."enterprise_id"
+        AND o."result_json" ->> 'routePlanId' = l."id" AND o."result_json" ->> 'action' = 'adopt_route_plan'
+      WHERE l."tenant_id" = ${this.tenantId} AND l."enterprise_id" = ${enterpriseId} AND l."revision" > 1
+      ORDER BY l."id", o."operation_id" LIMIT ${limit} OFFSET ${offset}`);
+    const rows = results.map(row => {
+      if (!row.operationId) throw new MultimodalError("state_conflict", "线路计划采用缺少原操作收据");
+      return { id: row.id, revision: Number(row.revision), operationId: row.operationId };
+    });
+    return { rows, total: Number(results[0]?.total ?? 0) };
+  }
   async findDraftOperation(enterpriseId: string, actorId: string, kind: "contract" | "project", planId: string) {
     const rows = await this.tx.$queryRaw<Array<PlansOperationRow & { operationId: string }>>(sql`SELECT operation_id AS "operationId",actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,plans_result AS "plansResult"
       FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND actor_id=${actorId}
