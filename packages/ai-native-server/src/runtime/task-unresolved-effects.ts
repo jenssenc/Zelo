@@ -7,7 +7,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 const terminal = ['SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'FAILED', 'CANCELLED'] as const;
 export async function aiTaskHasUnresolvedEffects(tx: Prisma.TransactionClient, scopeId: string, taskId: string,
   owner: { tenantId: string | null; workspaceId: string | null; kind?: 'TENANT' }): Promise<boolean> {
-  return hasUnresolvedEffects(tx, scopeId, taskId, owner, true);
+  return hasUnresolvedEffects(tx, scopeId, taskId, owner, 'terminal');
 }
 
 /** A newly authenticated original member may continue a waiting Task only
@@ -15,17 +15,34 @@ export async function aiTaskHasUnresolvedEffects(tx: Prisma.TransactionClient, s
  * require the Task itself to be terminal; it still rejects any held Run. */
 export async function aiTaskHasUnsettledExecution(tx: Prisma.TransactionClient, scopeId: string, taskId: string,
   owner: { tenantId: string | null; workspaceId: string | null; kind?: 'TENANT' }): Promise<boolean> {
-  return hasUnresolvedEffects(tx, scopeId, taskId, owner, false);
+  return hasUnresolvedEffects(tx, scopeId, taskId, owner, 'continuation');
+}
+
+/** Recheck under the original lock before settling. A stop can race the gap between resuming
+ * an approved proposal and admitting its Step. PENDING alone proves nothing.
+ * Require an untouched registration and a released Run with all prior effects settled. */
+export async function canSettlePendingCancellation(tx: Prisma.TransactionClient, scopeId: string, taskId: string,
+  stepId: string, tenantId: string) {
+  const pending = await tx.aiStep.findFirst({ where: { scopeId, taskId, id: stepId, revision: 1, status: 'PENDING',
+    effect: 'NONE', resultRef: null, errorCode: null, executionCharges: { none: {} }, executionPhases: { none: {} },
+    gatewayInvocations: { none: {} }, resultArtifacts: { none: {} },
+    task: { status: 'CANCEL_REQUESTED', cancelRequestedAt: { not: null }, scopeKind: 'TENANT',
+      executionBudget: { reservedSteps: 0n, reservedCalls: 0n, reservedActiveMs: 0n, reservedOutputBytes: 0n },
+      scope: { tenantId, kind: 'TENANT', workspaceId: null } },
+    run: { status: 'RUNNING', endedAt: null, leaseOwnerId: null, leaseExpiresAt: null } }, select: { id: true } });
+  if (pending?.id !== stepId || await tx.aiApprovalConsumption.findFirst({ where: { scopeId, taskId }, select: { actionId: true } })) return false;
+  return !await hasUnresolvedEffects(tx, scopeId, taskId, { kind: 'TENANT', tenantId, workspaceId: null }, 'stopping');
 }
 
 async function hasUnresolvedEffects(tx: Prisma.TransactionClient, scopeId: string, taskId: string,
-  owner: { tenantId: string | null; workspaceId: string | null; kind?: 'TENANT' }, requireTerminal: boolean): Promise<boolean> {
+  owner: { tenantId: string | null; workspaceId: string | null; kind?: 'TENANT' }, mode: 'terminal' | 'continuation' | 'stopping'): Promise<boolean> {
+  const requireTerminal = mode === 'terminal';
   const platform = owner.tenantId === null && owner.workspaceId === null;
   const tenant = owner.kind === 'TENANT' && owner.tenantId !== null && owner.workspaceId === null;
   if (owner.kind === 'TENANT' && !tenant || !tenant && !platform && (owner.tenantId === null || owner.workspaceId === null)) return true;
-  if (await tx.aiTask.findFirst({ where: { id: taskId, scopeId,
-    status: requireTerminal ? { notIn: [...terminal] } : { in: ['RUNNING', 'CANCEL_REQUESTED'] } }, select: { id: true } })
-    || await tx.aiStep.findFirst({ where: { taskId, scopeId, status: { in: ['RUNNING', 'UNKNOWN'] } }, select: { id: true } })
+  if (mode !== 'stopping' && await tx.aiTask.findFirst({ where: { id: taskId, scopeId,
+    status: requireTerminal ? { notIn: [...terminal] } : { in: ['RUNNING', 'CANCEL_REQUESTED'] } }, select: { id: true } })) return true;
+  if (await tx.aiStep.findFirst({ where: { taskId, scopeId, status: { in: ['RUNNING', 'UNKNOWN'] } }, select: { id: true } })
     || await tx.aiTaskExecutionCharge.findFirst({ where: { taskId, scopeId, status: { in: ['RESERVED', 'UNKNOWN'] } }, select: { chargeId: true } })
     || await tx.aiApprovalConsumption.findFirst({ where: { taskId, scopeId, status: { in: ['RESERVED', 'UNKNOWN'] } }, select: { actionId: true } })
     || await tx.aiStep.findFirst({ where: { taskId, scopeId, effect: 'POSSIBLE' }, select: { id: true } })) return true;

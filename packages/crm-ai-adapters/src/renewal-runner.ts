@@ -337,6 +337,11 @@ export function createRenewalRun(host: RenewalRunHost) {
     });
   }
   async function reconcile(claim: Claim, recovery: Recovery) {
+    // 已取消且未获准开始的步骤没有计量票据。沿原围栏重新核账，不能交给 Runner 补跑。
+    if (claim.pendingCancellation) {
+      if (!root.cancelRequestedAt || claim.purpose !== 'original_only') throw denied();
+      return collaboration.settleStoppedRun(claim);
+    }
     const result = await run(claim, false, recovery);
     if (result.cleanupFailed || result.status === 'unknown') return;
     const analysisOnly = lead && result.status === 'unavailable' && result.completedSteps === 1 && !result.nextAction;

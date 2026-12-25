@@ -9,7 +9,8 @@ import { AI_TASK_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION }
 import type { AiCollaborationPlan } from '@rental-os/platform-contracts/ai-collaboration';
 import type { AiProposalPayloadDraft } from '@rental-os/platform-contracts';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
-import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects } from '@rental-os/ai-native-server/task-observation';
+import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects,
+  canSettlePendingCancellation } from '@rental-os/ai-native-server/task-observation';
 import { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
 import { createAiProposalBinding, AiApprovalRepositoryError } from '@rental-os/ai-native-server/approval-persistence';
 import { bindAiBodyStorageTransaction, createAiBodyStorageDatabase } from '@rental-os/ai-native-server/task-persistence';
@@ -685,7 +686,9 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             const last = run?.steps[0];
             const interrupted = !!item && !held && (root.cancelRequestedAt ? item.status === 'CANCEL_REQUESTED'
               : item.status === 'RUNNING' || item.status === 'WAITING_EXTERNAL')
-              && last && ['RUNNING', 'UNKNOWN', 'SUCCEEDED', 'FAILED'].includes(last.status);
+              && last && (['RUNNING', 'UNKNOWN', 'SUCCEEDED', 'FAILED'].includes(last.status)
+                || !!root.cancelRequestedAt && last.status === 'PENDING' && last.effect === 'NONE'
+                  && await canSettlePendingCancellation(tx, scopeId, item.id, last.id, principal.tenantId));
             const needsReconciliation = !!item && (!verified || !!interrupted || ['WAITING_EXTERNAL', 'CANCEL_REQUESTED'].includes(item.status)
               || run.steps.some(step => step.status === 'UNKNOWN' || !held && (step.status === 'RUNNING' || step.effect === 'POSSIBLE'))
               || !held && (item.status === 'RUNNING' && node.role !== 'coordinator' || !!run.leaseOwnerId || !!run.leaseExpiresAt));

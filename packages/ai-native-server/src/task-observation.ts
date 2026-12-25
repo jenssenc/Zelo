@@ -23,7 +23,7 @@ import type { AiTaskGoalVerificationReadDraft } from '@rental-os/platform-contra
 export { aiTaskMetadataQuerySchema, type AiTaskListAuthority } from './runtime/ai-task-list.repository';
 export { TaskEventReader, type TaskEventDatabase, type TaskResultKind } from './runtime/task-event-reader';
 export { aiTaskAccessFromContext } from './runtime/task-owner-access';
-export { aiTaskHasUnresolvedEffects } from './runtime/task-unresolved-effects';
+export { aiTaskHasUnresolvedEffects, canSettlePendingCancellation } from './runtime/task-unresolved-effects';
 export { createRelatedTaskObservation, type TaskReadRelationSource, type TaskRelationSubject } from './runtime/task-related-read';
 export { createPersistedTaskReadRelationSource, type TaskReadRelationDatabase, type TaskReadRelationPolicy } from './runtime/task-read-relation.source';
 export { createTaskReadRelationManagement, readStoredTaskReadRelation, type TaskReadRelationLocator,

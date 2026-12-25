@@ -14,7 +14,7 @@ import { AI_CRM_RENEWAL_TEMPLATE_V1, identifyAiCollaborationCreation, prepareAiC
 import { AiTaskRepositoryError } from './task-errors';
 import type { AiTaskCreationAuthority } from './task-persistence';
 import type { AiApprovalRecord } from './runtime/approval-persistence.repository';
-import { aiTaskHasUnresolvedEffects, aiTaskHasUnsettledExecution } from './runtime/task-unresolved-effects';
+import { aiTaskHasUnresolvedEffects, aiTaskHasUnsettledExecution, canSettlePendingCancellation } from './runtime/task-unresolved-effects';
 import { createGuiTakeoverFenceCoordinator, createPrismaGuiFenceStore, type GuiBusinessObjectFingerprint } from './runtime/gui-takeover-fence';
 import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy, assertAiCollaborationPolicyPlan } from './collaboration-policy';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary, type AiTaskTransactionReference } from './task-transactions';
@@ -328,14 +328,18 @@ export function createPublicAiCollaborationPersistence(input: {
     const task = await tx.aiTask.findFirst({ where: { ...caller.where, scopeId: row.scopeId }, select: taskTransitionSelect });
     if (!task) throw denied();
     if (!task.cancelRequestedAt) {
-      const idle = ['QUEUED', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)
-        && caller.scope.tenantId && !await aiTaskHasUnsettledExecution(tx, row.scopeId, taskId,
+      const idle = ['QUEUED', 'WAITING_INPUT'].includes(task.status) && caller.scope.tenantId
+        && !await aiTaskHasUnsettledExecution(tx, row.scopeId, taskId,
           { kind: 'TENANT', tenantId: caller.scope.tenantId, workspaceId: null });
       const command: TaskTransitionCommand = { taskId, expectedRevision: task.revision, to: 'cancel_requested', reason: 'cancel_requested' };
       const steps = await lockTaskTransition(tx, caller, task, command, () => {});
       await recordTaskTransition(tx, caller, task, steps, command, false, access);
       // 已派发或占用未核清时只记录停止请求，不能据此释放账本或宣称业务回滚。
-      if (idle && steps.every(step => step.effect === 'NONE')) {
+      const last = steps.at(-1);
+      const canSettle = last?.status === 'PENDING' ? caller.scope.tenantId
+        && steps.slice(0, -1).every(step => step.status === 'SUCCEEDED' && step.runId === last.runId)
+        && await canSettlePendingCancellation(tx, row.scopeId, taskId, last.id, caller.scope.tenantId) : idle;
+      if (canSettle && steps.every(step => step.effect === 'NONE')) {
         await settleStoppedOn(tx, row, taskId, task.revision + 1,
           task.status === 'QUEUED' ? 'QUEUED' : 'RUNNING', row.expiresAt, 'transition_task');
       }
@@ -529,7 +533,7 @@ export function createPublicAiCollaborationPersistence(input: {
     },
     /** 停止期间的在途步骤仍由原 Runner 核账。释放后只结算已核清的原步骤，
      * 不把取消请求当作没有业务结果的证明。 */
-    async settleStoppedRun(claim: object, checkReceipt: (tx: Tx, resultRef: string) => Promise<void>) {
+    async settleStoppedRun(claim: object, checkReceipt?: (tx: Tx, resultRef: string) => Promise<void>) {
       const lease = claims.get(claim);
       if (!lease?.reconcile || lease.purpose !== 'original_only') throw denied();
       const { taskId, collaborationId, reconcile: original } = lease;
@@ -542,12 +546,19 @@ export function createPublicAiCollaborationPersistence(input: {
         const steps = await tx.aiStep.findMany({ where: key, orderBy: { sequence: 'desc' }, take: 3 });
         const last = steps[0];
         if (!last || last.id !== original.stepId || steps.length > (taskId === collaborationId ? 2 : 1)
-          || steps.some((step, index) => step.runId !== original.runId || step.sequence !== steps.length - index || !step.resultRef
-            || !['SUCCEEDED', 'FAILED'].includes(step.status) || index > 0 && step.effect !== 'NONE')) throw conflict();
-        if (last.effect === 'COMMITTED') {
-          if (taskId !== collaborationId || last.sequence !== 2 || !last.resultRef) throw conflict();
-          await checkReceipt(tx, last.resultRef);
-        } else if (await tx.aiApprovalConsumption.findFirst({ where: key, select: { actionId: true } })) throw conflict();
+          || steps.some((step, index) => step.runId !== original.runId || step.sequence !== steps.length - index
+            || index > 0 && (step.status !== 'SUCCEEDED' || !step.resultRef || step.effect !== 'NONE'))) throw conflict();
+        if (last.status === 'PENDING') {
+          const context = await authority.actionOn(tx, taskId, 'claim_recovery_run');
+          if (context.scope.kind !== 'tenant' || !await canSettlePendingCancellation(tx, root.scopeId, taskId, last.id,
+            context.scope.tenantId)) throw conflict();
+        } else {
+          if (!checkReceipt || !last.resultRef || !['SUCCEEDED', 'FAILED'].includes(last.status)) throw conflict();
+          if (last.effect === 'COMMITTED') {
+            if (taskId !== collaborationId || last.sequence !== 2) throw conflict();
+            await checkReceipt(tx, last.resultRef);
+          } else if (await tx.aiApprovalConsumption.findFirst({ where: key, select: { actionId: true } })) throw conflict();
+        }
         const task = await tx.aiTask.findFirst({ where: { id: taskId, scopeId: root.scopeId, status: 'CANCEL_REQUESTED',
           // 核对仅可补记最后一步的一次结果。任何其他修订都需重新打开原任务。
           revision: { in: [original.participantRevision, original.participantRevision + 1] } }, select: { revision: true } });
@@ -718,12 +729,13 @@ export function createPublicAiCollaborationPersistence(input: {
         }
         const purpose = expected ? 'new_work' as const : row.cancelRequestedAt || row.expiresAt <= clock()
           ? 'original_only' as const : await dispatchPurpose(tx, row, original.taskId);
+        let pendingCancellation = false;
         if (command.reconcile) {
-          // 人工核对必须命中所见的原运行和最后一步。排队、尚未开始和仍在执行的步骤不得转交。
+          // 核对必须命中所见的原运行和最后一步。已请求停止的未启动步骤仅允许核账结束。
           const { participantTaskId, participantRevision, runId, stepId } = command.reconcile;
           if (purpose !== 'original_only' || participantTaskId !== original.taskId) throw conflict();
           // 原账按当前本人核对权办理，失效的旧会话不能授予任何新工作资格。
-          await authority.actionOn(tx, participantTaskId, 'claim_recovery_run');
+          const context = await authority.actionOn(tx, participantTaskId, 'claim_recovery_run');
           await verifyDispatchInput(tx, row, node, original, 'reconcile');
           const run = await tx.aiRun.findFirst({ where: { id: runId, scopeId: row.scopeId, taskId: participantTaskId,
             sequence: 1, actorKind: 'USER', actorId: row.ownerId, status: 'RUNNING', endedAt: null,
@@ -733,7 +745,12 @@ export function createPublicAiCollaborationPersistence(input: {
             OR: [{ leaseOwnerId: null, leaseExpiresAt: null }, { leaseOwnerId: { not: null }, leaseExpiresAt: { lte: clock() } }] },
             select: { steps: { orderBy: { sequence: 'desc' }, take: 1, select: { id: true, status: true } } } });
           const step = run?.steps[0];
-          if (!step || step.id !== stepId || !['RUNNING', 'UNKNOWN', 'SUCCEEDED', 'FAILED'].includes(step.status)) throw conflict();
+          if (!step || step.id !== stepId) throw conflict();
+          if (step.status === 'PENDING') {
+            if (!row.cancelRequestedAt || context.scope.kind !== 'tenant'
+              || !await canSettlePendingCancellation(tx, row.scopeId, participantTaskId, stepId, context.scope.tenantId)) throw conflict();
+            pendingCancellation = true;
+          } else if (!['RUNNING', 'UNKNOWN', 'SUCCEEDED', 'FAILED'].includes(step.status)) throw conflict();
         }
         const policy = readAiCollaborationOriginalPolicy(row);
         const now = clock(), until = command.leaseExpiresAt;
@@ -750,7 +767,8 @@ export function createPublicAiCollaborationPersistence(input: {
         const receipt = (replayed: boolean) => {
           const value = Object.freeze({ collaborationId: row.id, nodeId: node.nodeId,
             taskId: original.taskId, dispatchKey: original.dispatchKey, fence: String(nextFence), holderId: command.holderId,
-            leaseExpiresAt: new Date(until), purpose, revision: replayed ? row.revision : row.revision + 1, replayed });
+            leaseExpiresAt: new Date(until), purpose, revision: replayed ? row.revision : row.revision + 1, replayed,
+            ...(pendingCancellation && { pendingCancellation: true as const }) });
           claims.set(value, parse(dispatchLease, { collaborationId: value.collaborationId, nodeId: value.nodeId,
             taskId: value.taskId, dispatchKey: value.dispatchKey, fence: value.fence, holderId: value.holderId,
             leaseExpiresAt: new Date(until), purpose, reconcile: command.reconcile }));
