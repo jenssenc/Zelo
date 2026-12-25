@@ -216,7 +216,8 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
     const previous = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "multimodal_message_recipients"
       WHERE tenant_id=${this.tenantId} AND event_id=${event.id} AND user_id=${userId} AND audience=${audience}`);
     if (previous.length) return;
-    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_message_recipients" (tenant_id,id,event_id,user_id,audience,revision,received_at,read_at,archived_at,cleared_at)
-      VALUES (${this.tenantId},${randomUUID()},${event.id},${userId},${audience},1,(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),NULL,NULL,NULL)`);
+    // 业务事件在事务内形成。以收件语句的起点记时，避免事务起点早于事件发生时间。
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_message_recipients" ("tenant_id","id","event_id","user_id","audience","revision","received_at","read_at","archived_at","cleared_at")
+      VALUES (${this.tenantId},${randomUUID()},${event.id},${userId},${audience},1,(statement_timestamp() AT TIME ZONE 'UTC'),NULL,NULL,NULL)`);
   }
 }
