@@ -1,10 +1,11 @@
 "use strict";
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const readline = require("node:readline");
-require("ts-node").register({ transpileOnly: false, compilerOptions: { module: "commonjs", moduleResolution: "node" } });
-const { modelEgressUrl, publicModelAddress } = require("../apps/api/src/modules/ai-native/model-egress-policy");
+
+const { modelEgressUrl, publicModelAddress } = loadRental('@rental-os/rental-legacy-ai-server/runtime/model-egress-policy');
 
 async function rows() {
   const result = [];

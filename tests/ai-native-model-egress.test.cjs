@@ -1,7 +1,8 @@
 "use strict";
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require("node:test"), assert = require("node:assert/strict"), h = require("./fixtures/ai-native/contract-consumer.cjs"); h.blockNetwork(test);
-require("ts-node").register({ transpileOnly: false, compilerOptions: { module: "commonjs", moduleResolution: "node", target: "es2022", lib: ["es2022"] } });
-const { ModelEgressTransport } = require("../apps/api/src/modules/ai-native/model-egress.transport"), { publicModelAddress } = require("../apps/api/src/modules/ai-native/model-egress-policy"), { harness } = require("./fixtures/ai-native/model-egress.cjs");
+
+const { ModelEgressTransport } = loadRental('@rental-os/rental-legacy-ai-server/runtime/model-egress.transport'), { publicModelAddress } = loadRental('@rental-os/rental-legacy-ai-server/runtime/model-egress-policy'), { harness } = require("./fixtures/ai-native/model-egress.cjs");
 const fail = (operation, code) => assert.rejects(operation, error => error.code === code);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 test("S04 real request construction pins address while retaining Host/SNI/certificate validation", async () => {

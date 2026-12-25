@@ -1,9 +1,10 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { blockNetwork, compileConsumer } = require('./fixtures/ai-native/contract-consumer.cjs'); blockNetwork(test);
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node' } });
-const { ModelEgressTransport } = require('../apps/api/src/modules/ai-native/model-egress.transport');
+
+const { ModelEgressTransport } = loadRental('@rental-os/rental-legacy-ai-server/runtime/model-egress.transport');
 const { harness } = require('./fixtures/ai-native/model-egress.cjs');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function flow(count = 320, noEnd = false) {
@@ -53,5 +54,5 @@ test('pause/resume does not release an incomplete stream as a successful respons
   await assert.rejects(pending, e => e.code === 'CANCELLED'); assert.equal(f.state.timers.size, 0);
 });
 test('backpressure transport compiles under real strict noEmit', () => {
-  assert.deepEqual(compileConsumer('import { ModelEgressTransport } from "../apps/api/src/modules/ai-native/model-egress.transport";'), []);
+  assert.deepEqual(compileConsumer('/// <reference types="node" />\nimport { ModelEgressTransport } from "@rental-os/rental-legacy-ai-server/runtime/model-egress.transport";'), []);
 });

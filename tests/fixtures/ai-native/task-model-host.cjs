@@ -1,20 +1,21 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { authorizedRunnerHarness } = require('./task-authorized-runner.cjs');
-const { ApiAuthGuard } = require('../../../apps/api/src/common/api-auth.guard');
-const { composePersistedTaskAuthorization } = require('../../../apps/api/src/modules/ai-native/task-authorization.composition');
-const { composeTaskModelHost } = require('../../../apps/api/src/modules/ai-native/runner/model-task-host.composition');
-const { PrismaGatewayInvocationBindings } = require('../../../apps/api/src/modules/ai-native/budget/prisma-gateway-invocation-bindings');
-const { PrismaGatewayAccountingFacts } = require('../../../apps/api/src/modules/ai-native/budget/prisma-gateway-accounting-facts');
-const { requestFingerprint } = require('../../../apps/api/src/modules/rental-core/rental-idempotency.repository');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { composePersistedTaskAuthorization } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-authorization.composition');
+const { composeTaskModelHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/model-task-host.composition');
+const { PrismaGatewayInvocationBindings } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/prisma-gateway-invocation-bindings');
+const { PrismaGatewayAccountingFacts } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/prisma-gateway-accounting-facts');
+const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
 
 async function modelHostHarness(kind) {
   const profile = { id: 'profile-a', scopeId: 'scope-tenant', scopeKind: 'TENANT', configRevision: 1,
     credentialRef: 'vault-a', protocol: 'openai_chat_completions', provider: 'synthetic', model: 'synthetic-model',
     serviceMode: 'tenant_managed', enabled: true, disabledAt: null };
   const h = await authorizedRunnerHarness({ aiTaskPlanPolicy: [], aiTaskActionInput: [], aiProviderProfile: [profile],
-    aiBudgetReservation: [], aiTaskExecutionPhaseStart: [] });
+    aiBudgetReservation: [], aiTaskExecutionPhaseStart: [] }, loadRental);
   h.state.aiTaskRunPlan = []; h.state.aiTask[0].status = 'QUEUED'; h.state.aiRun[0].status = 'QUEUED';
   h.state.aiRun[0].sequence = 1;
   h.identity.user.permissions.push('system:params:manage');
@@ -86,7 +87,7 @@ async function modelHostHarness(kind) {
     }, stream: async function* () { throw Error('invoke-only host'); } }
   };
   if (kind) {
-    const { AuthorizedGatewayMediaAttachmentResolver } = require('../../../apps/api/src/modules/ai-native/gateway-media-attachment.resolver');
+    const { AuthorizedGatewayMediaAttachmentResolver } = loadRental('@rental-os/rental-legacy-ai-server/runtime/gateway-media-attachment.resolver');
     const bytes = kind === 'audio' ? Buffer.alloc(1644) : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4aQAAAAASUVORK5CYII=', 'base64');
     if (kind === 'audio') {
       bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);bytes.writeUInt32LE(16,16);

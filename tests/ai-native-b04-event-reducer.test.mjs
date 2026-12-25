@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialEventTimeline, reduceEvent } from '../apps/admin/src/features/ai-native/event-reducer.ts';
+import { initialEventTimeline, reduceEvent } from '../packages/rental-legacy-ai-admin/src/ai-native/event-reducer.ts';
 const event = (cursor, revision = '1', extra = {}) => ({ cursor, revision, taskId: 'task-1', version: 'v1', type: 'step.updated', ...extra });
 test('deduplicates string cursors without converting them to Number', () => { let state = initialEventTimeline('task-1', 'v1'); state = reduceEvent(state, event('9007199254740993')).state; const duplicate = reduceEvent(state, event('9007199254740993')); assert.equal(duplicate.accepted, false); assert.equal(duplicate.reason, 'duplicate'); assert.equal(duplicate.state.events.length, 1); });
 test('rejects cursor order, task/version mixing and revision rollback', () => { let state = initialEventTimeline('task-1', 'v1'); state = reduceEvent(state, event('10', '5')).state; assert.equal(reduceEvent(state, event('9', '6')).reason, 'out_of_order'); assert.equal(reduceEvent(state, event('11', '4')).reason, 'revision_rollback'); assert.equal(reduceEvent(state, event('11', '6', { taskId: 'task-2' })).reason, 'scope_reset'); });

@@ -1,13 +1,12 @@
 "use strict";
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const net = require("node:net");
-require("ts-node").register({ transpileOnly: true, compilerOptions: {
-  module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true
-} });
-const { RentalCoreService } = require("../apps/api/src/modules/rental-core/rental-core.service");
-const { RentalBusinessService } = require("../apps/api/src/modules/rental-core/rental-business.service");
-const { RENTAL_CATEGORY_DEFINITIONS } = require("@rental-os/shared");
+
+const { RentalCoreService } = loadRental('@rental-os/rental-core/postgres-core-runtime');
+const { RentalBusinessService } = loadRental('@rental-os/rental-core/postgres-business-runtime');
+const { RENTAL_CATEGORY_DEFINITIONS } = loadRental('@rental-os/shared');
 const stores = require("./helpers/absorbing-config-store.cjs");
 const f = require("./fixtures/ai-native/history-context-baseline.cjs");
 const attempts = [], connect = net.Socket.prototype.connect, fetch = global.fetch;
@@ -23,8 +22,8 @@ async function harness(unit = "calendar_day") {
   const businessConfig = stores.createAbsorbingBusinessConfigStore(), businessFacts = stores.createAbsorbingBusinessFactStore();
   const business = new RentalBusinessService(businessConfig, businessFacts, config);
   await core.onApplicationBootstrap(); await business.onApplicationBootstrap();
-  const context = { profile: core.getProfile(f.TENANT), category: RENTAL_CATEGORY_DEFINITIONS.find(x => x.code === "camera"),
-    settings: structuredClone(core.getBusinessSettings(f.TENANT)), groups: core.listItemGroups(f.TENANT),
+  const context = { profile: await core.getProfile(f.TENANT), category: RENTAL_CATEGORY_DEFINITIONS.find(x => x.code === "camera"),
+    settings: structuredClone(await core.getBusinessSettings(f.TENANT)), groups: core.listItemGroups(f.TENANT),
     pricingGroups: [], locations: core.listLocations(f.TENANT), operators: core.listOperators(f.TENANT), couponTemplates: [] };
   require('./helpers/fulfillment-admission-fixture.cjs').bindFulfillmentAdmission([core, business], f.TENANT,
     (await config.listWorkspaces()).find(row => row.tenantId === f.TENANT).id, context);
@@ -35,6 +34,13 @@ async function harness(unit = "calendar_day") {
   state.pricingPlans = [f.plan([f.rate(group, unit)])];
   state.calendars = [f.calendar("1.0")];
   state.discountPlans = [];
+  config.listItemGroupsPage = async (tenant, workspace, query) => {
+    assert.equal(tenant, f.TENANT);
+    assert.equal(workspace, business.workspaceOf(f.TENANT));
+    assert.equal(query.limit, 1);
+    const rows = context.groups.filter(item => item.id === query.itemGroupId);
+    return { source: 'persisted_workspace_configuration', rows: structuredClone(rows), truncated: false, limit: query.limit };
+  };
   const quote = await business.createQuote(f.TENANT, context, { customerType: "personal", fulfillmentMode: "store_pickup_return",
     fulfillmentLocationId: context.locations[0].id, startAt: f.START, endAt: f.END,
     lines: [{ itemGroupId: group.id, quantity: 1, pricingUnit: unit }] });
@@ -59,7 +65,14 @@ async function harness(unit = "calendar_day") {
   }
   const effective = (priced, sequence = 1) => ({ ...structuredClone(priced), tenantId: f.TENANT,
     workspaceId: business.workspaceOf(f.TENANT), orderId: args.order.id, id: `history-extension-${sequence}`, status: 'effective', sequence });
-  return { core, business, context, group, state, quote, args, writes, current, preview, effective };
+  const tx = { orderId: args.order.id };
+  businessConfig.readServicesForExchange = async (tenant, workspace, currentTx) => {
+    assert.equal(tenant, f.TENANT);
+    assert.equal(workspace, business.workspaceOf(tenant));
+    assert.equal(currentTx, tx);
+    return []; // The synthetic order contains no service lines or mandatory services.
+  };
+  return { core, business, context, group, state, quote, args, writes, current, preview, effective, tx };
 }
 
 test("complete saved context wins over changed current timezone/calendar/rates", async () => {
@@ -205,7 +218,7 @@ test("a frozen weekly template remains usable; only newly reached years can acqu
   assert.equal(result.pricingSnapshot.context.calendars[0].status, 'draft');
   assert.equal(result.pricingSnapshot.context.calendars[0].version, '1.0');
   assert.ok(result.calendarSnapshot.every(row => row.calendarVersion === 'draft' && row.multiplier === 2));
-  const { restoreRentalRepricingContext } = require('../apps/api/src/modules/rental-core/rental-repricing-context');
+  const { restoreRentalRepricingContext } = loadRental('@rental-os/rental-core/repricing-context');
   const original = structuredClone(h.quote.pricingContext), next = { ...f.calendar('next-year', 'workday'), year: 2028,
     days: [1, 2, 3, 4, 5].map(day => ({ ...f.calendar('unused', 'workday').days[0], date: `2028-01-0${day}` })) };
   let calls = 0;
@@ -409,7 +422,7 @@ for (const priceBasis of ["original_order_price", "replacement_current_price"]) 
       effectiveFrom: h.args.appliedAt, rates: structuredClone(h.state.pricingPlans[0].rates) });
     const order = { ...h.args.order, serviceSnapshots: [], lines: [{ ...h.args.lines[0], itemGroupCode: h.group.code, itemGroupName: h.group.name, amount: h.quote.rentalAmount }] };
     const quoteBefore = structuredClone(h.quote), orderBefore = structuredClone(order), writesBefore = structuredClone(h.writes());
-    const result = await h.business.quotePostPickupExchange(f.TENANT, h.context, { order, orderLineId: "synthetic-line",
+    const result = await h.business.quotePostPickupExchange(f.TENANT, h.context, { tx: h.tx, order, orderLineId: "synthetic-line",
       replacementItemGroupId: replacement.id, priceBasis, appliedAt: h.args.appliedAt,
       fulfillmentMode: h.args.fulfillmentMode, locationIds: h.args.locationIds, customerType: "personal" });
     assert.equal(result.priced.rateSnapshot[0].baseAmount, priceBasis === "original_order_price" ? 100 : 888);
@@ -428,7 +441,7 @@ for (const priceBasis of ["original_order_price", "replacement_current_price"]) 
     h.state.pricingPlans[0].rates.push(f.rate(replacement, "calendar_day", 888));
     const order = { ...h.args.order, serviceSnapshots: [], lines: [{ ...h.args.lines[0], itemGroupCode: h.group.code, itemGroupName: h.group.name, amount: h.quote.rentalAmount }] };
     const beforeQuote = structuredClone(h.quote), beforeOrder = structuredClone(order), beforeWrites = structuredClone(h.writes());
-    await assert.rejects(h.business.quotePostPickupExchange(f.TENANT, h.context, { order, orderLineId: "synthetic-line",
+    await assert.rejects(h.business.quotePostPickupExchange(f.TENANT, h.context, { tx: h.tx, order, orderLineId: "synthetic-line",
       replacementItemGroupId: replacement.id, priceBasis, appliedAt: h.args.appliedAt,
       fulfillmentMode: h.args.fulfillmentMode, locationIds: h.args.locationIds, customerType: "personal" }), /日历或时区快照/u);
     assert.deepEqual(h.quote, beforeQuote); assert.deepEqual(order, beforeOrder); assert.deepEqual(h.writes(), beforeWrites);
@@ -454,7 +467,7 @@ for (const priceBasis of ["original_order_price", "replacement_current_price"]) 
     h.quote.rentalLineAmounts = { [h.group.id]: original.amount };
     const order = { ...h.args.order, serviceSnapshots: [], lines: [{ ...h.args.lines[0], itemGroupCode: h.group.code, itemGroupName: h.group.name, amount: h.quote.rentalAmount }] };
     const beforeQuote = structuredClone(h.quote), beforeOrder = structuredClone(order), beforeWrites = structuredClone(h.writes());
-    const invoke = () => h.business.quotePostPickupExchange(f.TENANT, h.context, { order, orderLineId: "synthetic-line",
+    const invoke = () => h.business.quotePostPickupExchange(f.TENANT, h.context, { tx: h.tx, order, orderLineId: "synthetic-line",
       replacementItemGroupId: replacement.id, priceBasis, appliedAt: h.args.appliedAt,
       fulfillmentMode: h.args.fulfillmentMode, locationIds: h.args.locationIds, customerType: "personal" });
     const result = await invoke();

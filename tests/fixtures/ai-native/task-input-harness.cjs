@@ -1,24 +1,26 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { Decimal } = require('@prisma/client/runtime/library');
-const { load, prepare } = require('./rental-compatibility-source.cjs');
-const { AI_TASK_DRAFT_VERSION, AI_CONTRACT_DRAFT_VERSION } = require('./local-shared.cjs');
 const { createTaskInputStore, clone } = require('./task-input-store.cjs');
 const scope = { kind: 'workspace', tenantId: 'tenant-a', workspaceId: 'workspace-a' };
-const syntheticContext = { contractVersion: AI_CONTRACT_DRAFT_VERSION, requestId: 'synthetic-request', authorizedAt: '2026-10-06T12:00:00Z',
-  audience: 'operator', actor: { kind: 'user', userId: 'user-a' }, scope,
-  access: { permissions: ['rental-os:order:view'], dataScope: 'all', locationScope: { mode: 'all', locationIds: [] } } };
-
 // Auth, plan policy, registered input and tool responses are explicit synthetic dependencies.
-async function taskInputHarness(extraTables = {}, constraints = {}) {
-  await prepare();
-  const { AiTaskRepository } = load('@rental-os/ai-native-server/runtime/ai-task.repository');
-  const { AiStepRegistrationRepository } = load('@rental-os/ai-native-server/runtime/ai-step-registration.repository');
-  const { AiStepTransitionRepository } = load('@rental-os/ai-native-server/runtime/ai-step-transition.repository');
-  const { AiTaskTransitionRepository } = load('@rental-os/ai-native-server/runtime/ai-task-transition.repository');
-  const { createAiTaskRunnerOutcomePort } = load('@rental-os/ai-native-server/runtime/runner/ai-task-runner-outcome-adapter');
-  const { composePersistentTaskRunner } = load('@rental-os/ai-native-server/runtime/runner/persistent-task-runner.composition');
-  const { aiPersistenceScopeColumns } = load('@rental-os/ai-native-server/runtime/persistence-scope');
+async function taskInputHarness(extraTables = {}, constraints = {}, workspaceLoad) {
+  // Independent distribution tests keep their original source and schema checks.
+  const selected = workspaceLoad ? undefined : require('./rental-compatibility-source.cjs');
+  if (selected) await selected.prepare();
+  const load = workspaceLoad ?? selected.load;
+  const runtime = workspaceLoad ? '@rental-os/rental-legacy-ai-server/runtime/' : '@rental-os/ai-native-server/runtime/';
+  const { AI_TASK_DRAFT_VERSION, AI_CONTRACT_DRAFT_VERSION } = load('@rental-os/shared');
+  const syntheticContext = { contractVersion: AI_CONTRACT_DRAFT_VERSION, requestId: 'synthetic-request', authorizedAt: '2026-10-06T12:00:00Z',
+    audience: 'operator', actor: { kind: 'user', userId: 'user-a' }, scope,
+    access: { permissions: ['rental-os:order:view'], dataScope: 'all', locationScope: { mode: 'all', locationIds: [] } } };
+  const { AiTaskRepository } = load(runtime + 'ai-task.repository');
+  const { AiStepRegistrationRepository } = load(runtime + 'ai-step-registration.repository');
+  const { AiStepTransitionRepository } = load(runtime + 'ai-step-transition.repository');
+  const { AiTaskTransitionRepository } = load(runtime + 'ai-task-transition.repository');
+  const { createAiTaskRunnerOutcomePort } = load(runtime + 'runner/ai-task-runner-outcome-adapter');
+  const { composePersistentTaskRunner } = load(runtime + 'runner/persistent-task-runner.composition');
+  const { aiPersistenceScopeColumns } = load(runtime + 'persistence-scope');
   const { requestFingerprint } = load('@rental-os/platform-contracts/request-fingerprint');
   const control = { now: new Date('2026-10-06T12:00:00Z'), tick: 0, revoked: false, context: structuredClone(syntheticContext), execute: null };
   const stored = createTaskInputStore({

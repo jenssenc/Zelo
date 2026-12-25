@@ -1,7 +1,8 @@
 "use strict";
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require("node:test"), assert = require("node:assert/strict"), net = require("node:net"), dns = require("node:dns/promises");
-require("ts-node").register({ transpileOnly: true, compilerOptions: { module: "commonjs", moduleResolution: "node" } });
-const { parseOutboundUrl, assertOutboundUrl, validateProviderOutboundUrls, UnsafeOutboundUrlError } = require("../apps/api/src/common/outbound-url");
+
+const { parseOutboundUrl, assertOutboundUrl, validateProviderOutboundUrls, UnsafeOutboundUrlError } = loadRental('@rental-os/platform-server/outbound-url');
 const f = require("./fixtures/ai-native/outbound-differential.cjs");
 const original = { connect: net.Socket.prototype.connect, fetch: global.fetch, lookup: dns.lookup,
   nodeEnv: process.env.NODE_ENV, privateEndpoints: process.env.INTEGRATION_ALLOW_PRIVATE_ENDPOINTS };

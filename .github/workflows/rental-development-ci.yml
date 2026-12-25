@@ -128,7 +128,21 @@ jobs:
             tests/ai-native-scope-resolution.test.cjs \
             tests/ai-native-task-list.test.cjs \
             tests/ai-native-task-list-composition.test.cjs \
-            tests/ai-native-task-authorization-composition.test.cjs
+            tests/ai-native-task-authorization-composition.test.cjs \
+            tests/admin-sound.test.cjs \
+            tests/ai-native-b04-display-models.test.mjs \
+            tests/ai-native-b04-event-reducer.test.mjs \
+            tests/ai-native-b07-w02-ssrf.test.cjs \
+            tests/ai-native-b07-w13-polling.test.cjs \
+            tests/ai-native-b09-calendar-format.test.cjs \
+            tests/ai-native-b09-format.test.cjs \
+            tests/ai-native-b16-proposal.test.cjs \
+            tests/ai-native-history-context-baseline.test.cjs \
+            tests/ai-native-model-egress.test.cjs \
+            tests/ai-native-model-task-host.test.cjs \
+            tests/ai-native-outbound-differential.test.cjs \
+            tests/ai-native-response-memory.test.cjs \
+            tests/ai-native-stream-backpressure.test.cjs
           test ! -e "$AI_OFFLINE_AUDIT"
       - name: 核 CRM、多式联运包与独占 PG17 并发读取
         env:
