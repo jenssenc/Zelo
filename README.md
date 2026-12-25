@@ -79,7 +79,7 @@ clients/
 
 The current PostgreSQL delivery uses L1: public services, selected Cores, and optional AI/MCP share the host database and transaction. Supported hosts may select an empty schema through the PostgreSQL URL. Separate pools and hosts (L2/L3) belong to UB-DND and require their own delivery; a URL change does not establish those boundaries.
 
-Module documentation: [Core Integration Guide](packages/core-contracts/README.md) · [Platform Server](packages/platform-server/README.md) · [Platform Admin Shell](packages/platform-admin/README.md) · [Events & Automation](packages/platform-server/src/modules/automation/README.md) · [Business Components](packages/platform-server/src/modules/business-components/README.md) · [AI Native Server](packages/ai-native-server/README.md) · [MCP Server](packages/mcp-server/README.md).
+Module documentation: [Core Hard Integration Standard](packages/core-contracts/CORE_INTEGRATION_STANDARD.md) · [Core Integration Guide](packages/core-contracts/README.md) · [Platform Server](packages/platform-server/README.md) · [Platform Admin Shell](packages/platform-admin/README.md) · [Events & Automation](packages/platform-server/src/modules/automation/README.md) · [Business Components](packages/platform-server/src/modules/business-components/README.md) · [AI Native Server](packages/ai-native-server/README.md) · [MCP Server](packages/mcp-server/README.md).
 
 <a id="本地运行"></a>
 
@@ -137,6 +137,7 @@ Attach a new domain Core without modifying `platform-*` or `core-*`—full walkt
 
 ```bash
 npm run build -w @rental-os/core-contracts
+npm run core:gate -- packages/<core-dir> --verify-exports
 node packages/core-contracts/dist/capabilities.js --query SaveButton --json
 node packages/core-contracts/dist/check.js <core-dir> --host <host-json> --json
 npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zelo --commit <full-sha> --out zelo-platform.tgz

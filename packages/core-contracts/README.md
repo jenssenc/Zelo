@@ -1,5 +1,7 @@
 # Core 接入契约
 
+> **强制红线总纲**：新 Core 接入、路由挂载、前端 UI 边界与 Agent 技能暴露的硬性标准及自动化阻断门禁，见 [Core 强制接入规范](CORE_INTEGRATION_STANDARD.md)（执行 `npm run core:gate -- packages/<core> --verify-exports`）。
+
 **首次接入或升级** 先查[公共能力接入与升级规范](#platform-capabilities)，再按[岗位助手登记](../platform-admin/README.md#agent-contributions-v1)选择只读、目标准备或正式会话。
 
 **业务页接入 Agent** 请先阅读[公共后台接入规范 v1](../platform-admin/README.md#business-agent-v1)。标准租户工作台由底座默认提供。Core 在原获权业务组件中通过 `@rental-os/platform-admin/core` 的 `CoreAgentReference` 声明可选的订单、运单或设置项引用。正式对话、工具、审批与结果另按当前业务合同登记。不得复制一套侧栏、模型连接、权限或执行账。

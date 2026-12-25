@@ -79,7 +79,7 @@ clients/
 
 当前 PostgreSQL 交付采用 L1：公共服务、所选 Core 和可选 AI/MCP 共用宿主数据库及原事务。适用宿主可通过 PostgreSQL URL 选择独立空 schema。L2/L3 的分池与跨机能力归 UB-DND 另行交付；仅修改 URL 不能视为已实现这些隔离。
 
-模块入口：[Core 接入手册](packages/core-contracts/README.md) · [公共服务端](packages/platform-server/README.md) · [公共后台外壳](packages/platform-admin/README.md) · [可靠事件与自动化](packages/platform-server/src/modules/automation/README.md) · [通用业务构件](packages/platform-server/src/modules/business-components/README.md) · [AI Native 服务端](packages/ai-native-server/README.md) · [MCP 服务](packages/mcp-server/README.md)。
+模块入口：[Core 强制接入规范](packages/core-contracts/CORE_INTEGRATION_STANDARD.md) · [Core 接入手册](packages/core-contracts/README.md) · [公共服务端](packages/platform-server/README.md) · [公共后台外壳](packages/platform-admin/README.md) · [可靠事件与自动化](packages/platform-server/src/modules/automation/README.md) · [通用业务构件](packages/platform-server/src/modules/business-components/README.md) · [AI Native 服务端](packages/ai-native-server/README.md) · [MCP 服务](packages/mcp-server/README.md)。
 
 ## 快速启动
 
@@ -135,6 +135,7 @@ npm run dev                    # Web: http://127.0.0.1:5175 | API: http://127.0.
 
 ```bash
 npm run build -w @rental-os/core-contracts
+npm run core:gate -- packages/<Core目录> --verify-exports
 node packages/core-contracts/dist/capabilities.js --query SaveButton --json
 node packages/core-contracts/dist/check.js <Core目录> --host <宿主版本JSON> --json
 npm run export:platform -- --repo . --repository https://github.com/JinPen-G/Zelo --commit <完整SHA> --out zelo-platform.tgz

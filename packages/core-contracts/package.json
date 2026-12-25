@@ -77,6 +77,9 @@
       ],
       "business-components-http": [
         "dist/business-components-http.d.ts"
+      ],
+      "gate": [
+        "dist/gate.d.ts"
       ]
     }
   },
@@ -173,13 +176,18 @@
     "./business-components-http": {
       "types": "./dist/business-components-http.d.ts",
       "default": "./dist/business-components-http.js"
+    },
+    "./gate": {
+      "types": "./dist/gate.d.ts",
+      "default": "./dist/gate.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/core-contracts.test.cjs",
+    "test": "node --test test/core-contracts.test.cjs test/core-gate.test.cjs",
     "check": "node dist/check.js",
+    "gate": "node dist/gate-cli.js",
     "create": "node dist/create.js",
     "capabilities": "node dist/capabilities.js",
     "plan": "node dist/plan.js",

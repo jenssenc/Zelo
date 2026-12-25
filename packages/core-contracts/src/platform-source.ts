@@ -202,6 +202,9 @@ export function createPlatformSource(
     "platform:install": "node scripts/ops/platform-doctor-install.cjs",
     "platform:upgrade": "node scripts/ops/platform-doctor-upgrade.cjs"
   });
+  if (files.has("packages/core-contracts/src/gate-cli.ts")) Object.assign(root.scripts, {
+    "core:gate": "node packages/core-contracts/dist/gate-cli.js"
+  });
   files.set("package.json", jsonBytes(root));
   files.set("package-lock.json", jsonBytes(projectLock(json<Lock>(files, "package-lock.json"), root, packages)));
   files.set("README.md", Buffer.from(platformReadme(source, installation)));

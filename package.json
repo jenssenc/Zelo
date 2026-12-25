@@ -64,6 +64,7 @@
     "build:client-wechat-staff": "npm run build -w @rental-os/client-template-wechat-staff",
     "prepare:rental-workspace": "node scripts/prepare-rental-workspace.cjs",
     "docs:check": "node scripts/validate-docs.cjs",
+    "core:gate": "node packages/core-contracts/dist/gate-cli.js",
     "test:docs": "node --test tests/docs-check.test.cjs",
     "test:demo-requests": "npm run build -w @rental-os/platform-server && node --test tests/demo-requests.test.cjs",
     "test:demo-requests:legacy": "node --test tests/demo-requests-legacy.test.cjs",

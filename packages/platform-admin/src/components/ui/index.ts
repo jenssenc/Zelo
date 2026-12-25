@@ -63,7 +63,7 @@ export { RichTextEditor } from "./RichTextEditor";
 export { Upload } from "./Upload";
 export { Table } from "./Table";
 export { ListSelectionBar, ListTransferTools, ListViewSwitch, ListCards } from "./data-table/ListCapabilities";
-export { defineListImport, exportRows, downloadCsv, ListPreflightError } from "./data-table/listTransfer";
+export { defineListImport, exportRows, downloadCsv, parseCsv, ListPreflightError } from "./data-table/listTransfer";
 export type { ListExport, ListImport, ImportField } from "./data-table/listTransfer";
 export type { ListBatchAction, ListCard } from "./data-table/ListCapabilities";
 export { ListSection } from "./ListSection";
