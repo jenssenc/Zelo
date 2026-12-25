@@ -49,12 +49,14 @@ function Records({ source, detail, disabled, choose }: SourceProps & { source: "
   const limit = 10;
   const query = useQuery({ queryKey: [...queryKey, "reply-material", enterpriseId, id, source, current], gcTime: 0,
     meta: { liveRefresh: false }, refetchOnMount: "always", retry: false, queryFn: async ({ signal }) => {
-      const result = await request(reportPath(enterpriseId, source), { params: { offset: (current - 1) * limit, limit }, signal });
+      const params = { offset: (current - 1) * limit, limit, ...(source === "periods" && { state: "confirmed" }) };
+      const result = await request(reportPath(enterpriseId, source), { params, signal });
       if (!session.isCurrent("multimodal") || session.data?.tenantId !== tenantId) throw new Error("请重新核实当前企业身份");
       if (source === "periods") {
         const { rows, total } = PeriodPage.parse(result);
-        if (rows.some(row => row.tenantId !== tenantId || row.enterpriseId !== enterpriseId)) throw new Error("期间资料与责任企业不一致");
-        const choices: Choice[] = rows.filter(row => row.state === "confirmed" && row.confirmedAt).map(row => ({
+        if (rows.some(row => row.tenantId !== tenantId || row.enterpriseId !== enterpriseId || row.state !== "confirmed" || !row.confirmedAt))
+          throw new Error("期间资料与责任企业或确认状态不一致");
+        const choices: Choice[] = rows.map(row => ({
           reference: { enterpriseId, kind: "period", id: row.id, version: String(row.revision) },
           label: [row.replacesId ? "替代 " + row.replacesId.slice(0, 8) : "原期间", reportTime(row.from, row.timeZone) + " 至 " + reportTime(row.until, row.timeZone) + "（不含）",
             row.accountingBasis, row.currency, row.id.slice(0, 8), "版本 " + row.revision].join(" · ")

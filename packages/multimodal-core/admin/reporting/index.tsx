@@ -4,19 +4,20 @@ import { useQuery } from "@tanstack/react-query";
 import { FileBarChart2 } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import dayjs from "dayjs";
-import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
 import { Alert, CorePage, DataTableText, QueryState, Select, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
 import { ListSection, RecordFacts, CardFacts, CardSection, DatePicker, ListFilterItem, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
-import { PerformancePolicyPage, PerformanceReviewPage, PeriodPage as PeriodDataPage, ReportExportSchema, ReportPage, ReportSnapshotSchema, SupervisionCasePage,
-  type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportSnapshot, type SupervisionFilters, type SupervisionListItem } from "../../src/reporting/contracts";
+import { PerformancePolicyPage, PerformanceReviewPage, PeriodListQuery, PeriodPage as PeriodDataPage, ReportExportSchema, ReportPage, ReportSnapshotSchema, SupervisionCasePage,
+  type PerformancePolicy, type PerformanceReview, type PeriodListRow, type ReportSnapshot, type SupervisionFilters, type SupervisionListItem } from "../../src/reporting/contracts";
 import type { z } from "zod";
 import type { ReplyAssignmentFilter } from "../../src/reporting/contracts";
 import { PeriodPage } from "./period";
+import { reportSnapshotReferences } from "../../src/reporting/receipts";
 import { ReportingWorkspace } from "./workspace";
-import { replyDeadline, reportTime, ReportOrigin, sourceNames, supervisionFilters } from "./shared";
+import { replyDeadline, reportingDates, reportTime, ReportOrigin, sourceNames, supervisionFilters } from "./shared";
 import { ReportingOutput } from "./view";
 import { ReportingReferencePage } from "./reference";
 import { ReportingGovernancePage } from "./governance";
@@ -75,22 +76,26 @@ function replyAssignee(row: SupervisionListItem) {
 }
 function RecordList() {
   const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const [range, setRange] = useMultimodalListState<{ from?: string; until?: string }>(queryKey, "report-window:" + enterpriseId + ":" + kind, {});
+  type Filters = Pick<PeriodListQuery, "from" | "until" | "periodFrom" | "periodUntil" | "state" | "currency" | "sourceReference"> & { revision?: string };
+  const [range, setRange] = useMultimodalListState<Filters>(queryKey, "report-window:" + enterpriseId + ":" + kind, {});
+  const applyRange = (fields: Filters) => { setOffset(0); setRange({ ...range, ...fields }); };
   const session = useCoreSession();
   const canHandle = kind === "supervision-cases" && can("reporting:supervision-reply");
   const showMetric = kind === "supervision-cases" && (can("supervision:read") || !can("platform-operations:read"));
   type CaseFilters = SupervisionFilters & { assignment?: z.infer<typeof ReplyAssignmentFilter> };
   const [cases, setCases] = useMultimodalListState<CaseFilters>([...queryKey, canHandle], "supervision-cases:" + enterpriseId, { timing: "all" });
   const filters = kind === "supervision-cases" ? cases : undefined;
-  const selection = filters && showMetric ? { ...filters, includeMetric: "true" } : filters ?? range;
+  const selection = kind === "periods" ? { ...range, includeAmounts: "true" } : filters && showMetric ? { ...filters, includeMetric: "true" } : filters ?? range;
   const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, selection];
-  type Row = PeriodData | ReportSnapshot | SupervisionListItem | PerformancePolicy | PerformanceReview;
+  type Row = PeriodListRow | ReportSnapshot | SupervisionListItem | PerformancePolicy | PerformanceReview;
   const definitions = { periods: { title: "期间损益资料", schema: PeriodDataPage }, reports: { title: "周期报告", schema: ReportPage },
     "supervision-cases": { title: "监管说明事项", schema: SupervisionCasePage }, "performance-policies": { title: "企业绩效权重", schema: PerformancePolicyPage },
     "performance-reviews": { title: "绩效奖励与改进确认", schema: PerformanceReviewPage } };
   const definition = definitions[kind as keyof typeof definitions];
   const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, meta: { liveRefresh: false }, gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
     if (!definition) throw new Error("报表记录类型无效");
+    if (kind === "periods" && range.revision && (!/^\d+$/.test(range.revision) || !PeriodListQuery.shape.revision.safeParse(Number(range.revision)).success))
+      throw new Error("请按正整数填写资料修订号");
     const result = definition.schema.parse(await request(reportPath(enterpriseId, kind), { params: { offset, limit, ...selection }, signal }));
     if (!session.isCurrent("multimodal") || result.rows.some(row => row.tenantId !== session.data?.tenantId || row.enterpriseId !== enterpriseId
       || filters?.metricId && (!("metric" in row) || row.metric?.metricId !== filters.metricId)))
@@ -122,6 +127,14 @@ function RecordList() {
           <CardMetaRow icon={FileBarChart2}>编号：{row.id.slice(0, 8)}…{row.id.slice(-4)}</CardMetaRow>
         </CardMetaList>
         <CardDividerRow label={"question" in row ? "首次签发" : "创建时间"} value={shortAt(row.createdAt)} />
+        {"coverage" in row && <CardDividerRow label="资料修订" value={(row.replacesId ? "更正" : "原件") + " · 第 " + row.revision + " 版"} />}
+        {"reconciliation" in row && <>
+          <CardDividerRow label="账内收入 / 成本（元）" value={(row.reconciliation?.revenueNet ?? "待核实") + " / " + (row.reconciliation?.cost ?? "待核实")} />
+          <CardDividerRow label="账外收入 / 成本（元）" value={(row.confirmedAmounts?.externalRevenue ?? "待核实") + " / " + (row.confirmedAmounts?.externalCost ?? "待核实")} />
+          <CardDividerRow label="期间费用（元）" value={row.confirmedAmounts?.expenses ?? "待核实"} />
+          <CardDividerRow label="其他损益（元）" value={row.confirmedAmounts?.otherPnl ?? "待核实"} />
+          <CardDividerRow label="实缴税费（元）" value={row.confirmedAmounts?.taxesPaid ?? "待核实"} />
+        </>}
         {"question" in row && <CardDividerRow label="回复期限" value={replyDeadline(row.schedule)} />}
         {showMetric && "question" in row && <CardDividerRow label="核查指标" value={row.metric?.label ?? "原事项未关联"} />}
         {canHandle && "question" in row && <CardDividerRow label="本轮经办" value={replyAssignee(row)} />}
@@ -158,17 +171,44 @@ function RecordList() {
           options={[{ value: "mine", label: "我负责的" }, { value: "unclaimed", label: "待认领" }, { value: "assigned", label: "已认领" }]}
           onChange={assignment => { setOffset(0); setCases({ ...cases, assignment }); }} />
       </ListFilterItem>}
+      {kind === "periods" && <>
+        <ListFilterItem label="来源凭据" kind="search" active={!!range.sourceReference}>
+          <AppliedListSearch label="来源凭据" placeholder="来源凭据" maxLength={191} value={range.sourceReference ?? ""}
+            onApply={value => applyRange({ sourceReference: value || undefined })} />
+        </ListFilterItem>
+        <ListFilterItem label="资料修订" width="select" active={!!range.revision}>
+          <AppliedListSearch label="资料修订" placeholder="修订号" maxLength={16} value={range.revision ?? ""} onApply={value => applyRange({ revision: value || undefined })} />
+        </ListFilterItem>
+        <ListFilterItem label="确认状态" width="select" active={!!range.state}>
+          <Select aria-label="确认状态" allowClear placeholder="全部确认状态" value={range.state}
+            options={[{ value: "draft", label: "待确认草稿" }, { value: "confirmed", label: "已确认" }]} onChange={state => applyRange({ state })} />
+        </ListFilterItem>
+        {reportingDates("核算期（北京时间）", range.periodFrom, range.periodUntil, (periodFrom, periodUntil) => applyRange({ periodFrom, periodUntil }))}
+        <ListFilterItem label="币种" width="select" active={!!range.currency}>
+          <Select aria-label="币种" allowClear placeholder="全部币种" value={range.currency} options={[{ value: "CNY", label: "人民币（CNY）" }]}
+            onChange={currency => applyRange({ currency })} />
+        </ListFilterItem>
+      </>}
       {!filters && <ListFilterItem label="创建日期" width="dateRange" active={Boolean(range.from)}><DatePicker.RangePicker placeholder={["创建开始日期", "创建截止日期"]} value={range.from && range.until ? [dayjs(range.from), dayjs(range.until).subtract(1, "day")] : null}
-      onChange={dates => { setOffset(0); setRange(dates?.[0] && dates?.[1] ? { from: dates[0].startOf("day").toISOString(), until: dates[1].startOf("day").add(1, "day").toISOString() } : {}); }} /></ListFilterItem>}
+      onChange={dates => applyRange({ from: dates?.[0]?.startOf("day").toISOString(), until: dates?.[1]?.startOf("day").add(1, "day").toISOString() })} /></ListFilterItem>}
     </>} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: kind === "reports" ? "报告名称" : kind === "periods" ? "损益期间" : kind === "supervision-cases" ? "待说明事项" : kind === "performance-policies" ? "生效时间" : "考核对象", key: "title", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={rowTitle(row)} secondary={<ShortCode value={row.id} />} /> },
       { title: kind === "reports" ? "统计期间" : kind === "periods" ? "会计口径" : kind === "supervision-cases" ? "原业务" : "依据", key: "basis", ...columnRole.text(220), render: (_, row) =>
           "output" in row ? reportTime(row.query.from, row.query.timeZone) + " 至 " + reportTime(row.query.until, row.query.timeZone) + "（不含）"
             : "accountingBasis" in row ? row.accountingBasis : "question" in row ? <DataTableText primary={sourceNames[row.reference.kind]} secondary={<ShortCode value={row.reference.id} />} /> : row.evidence },
       ...(kind === "periods" ? [
+        { title: "资料修订", key: "revision", ...columnRole.compact(110), render: (_: unknown, row: Row) => "coverage" in row && (row.replacesId ? "更正" : "原件") + " · 第 " + row.revision + " 版" },
+        { title: "账内未税收入（元）", key: "revenue", ...columnRole.money(148), render: (_: unknown, row: Row) => "reconciliation" in row &&
+          <DataTableText primary={row.reconciliation?.revenueNet ?? "待核实"} secondary={"另补收入 " + (row.confirmedAmounts?.externalRevenue ?? "待核实")} /> },
+        { title: "账内业务成本（元）", key: "cost", ...columnRole.money(148), render: (_: unknown, row: Row) => "reconciliation" in row &&
+          <DataTableText primary={row.reconciliation?.cost ?? "待核实"} secondary={"另补成本 " + (row.confirmedAmounts?.externalCost ?? "待核实")} /> },
+        { title: "期间费用（元）", key: "expenses", ...columnRole.money(128), render: (_: unknown, row: Row) => "reconciliation" in row && (row.confirmedAmounts?.expenses ?? "待核实") },
+        { title: "其他损益（元）", key: "otherPnl", ...columnRole.money(128), render: (_: unknown, row: Row) => "reconciliation" in row && (row.confirmedAmounts?.otherPnl ?? "待核实") },
+        { title: "实缴税费（元）", key: "taxesPaid", ...columnRole.money(128), render: (_: unknown, row: Row) => "reconciliation" in row && (row.confirmedAmounts?.taxesPaid ?? "待核实") },
         { title:"资料核实", key:"coverage", ...columnRole.compact(110), render:(_:unknown,row:Row) => "coverage" in row && Object.values(row.coverage).filter(Boolean).length + " / " + Object.keys(row.coverage).length + " 项" },
         { title:"补充明细", key:"items", ...columnRole.text(126), render:(_:unknown,row:Row) => "items" in row && <DataTableText primary={row.items.length + " 项"} secondary={row.currency} /> },
         { title:"确认时间", key:"confirmed", ...columnRole.dateTime(148), render:(_:unknown,row:Row) => "confirmedAt" in row && shortAt(row.confirmedAt, "—") },
+        { title: "确认人", key: "confirmedBy", ...columnRole.code(138), render: (_: unknown, row: Row) => "confirmedBy" in row && <ShortCode value={row.confirmedBy} /> },
       ] : kind === "reports" ? [
         { title:"报告类型", key:"kind", ...columnRole.compact(98), render:(_:unknown,row:Row) => "output" in row && reportTypes[row.kind] },
         { title:"来源截止", key:"cutoff", ...columnRole.dateTime(148), render:(_:unknown,row:Row) => "output" in row && reportTime(row.query.cutoff,row.query.timeZone) },
@@ -200,7 +240,7 @@ function ReportDetail() {
   const { params } = useReportingNavigation(); return <ReportRecord key={`${params.enterpriseId}:${params.recordId}`} />;
 }
 function ReportRecord() {
-  const { params, navigate, observer } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
+  const { params, navigate, observer, can } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const lifetime = useRef(new AbortController()); useEffect(() => () => lifetime.current.abort(), []);
   const session = useCoreSession();
   const query = useQuery({ queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
@@ -210,8 +250,11 @@ function ReportRecord() {
     return saved;
   } });
   const report = query.isSuccess && query.isFetchedAfterMount && !query.isPlaceholderData && query.fetchStatus === "idle" ? query.data : undefined;
+  const period = report && (can("settlements:read") || can("reporting:period"))
+    ? reportSnapshotReferences(report).find(ref => ref.kind === "period" && ref.enterpriseId === enterpriseId) : undefined;
   return <RecordDetailLayout title="原周期报告" onBack={() => navigate("reporting-records", { enterpriseId, kind: "reports" })} header={<CorePage actions={[
     { id: "back", kind: "navigate", label: "返回周期报告", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "reports" }) },
+    ...(period ? [{ id: "period", kind: "navigate" as const, label: "查看引用期间", to: destination("reporting-period", { enterpriseId, recordId: period.id }) }] : []),
     ...(observer ? [] : [{ id: "export", kind: "command" as const, label: "导出原报告", intent: "review" as const, disabled: !report, execute: async () => {
       if (!report) throw new Error("请重新读取原报告");
       const value = ReportExportSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}/export`), { signal: lifetime.current.signal }));

@@ -119,10 +119,10 @@ export function replyDeadline(schedule?: SupervisionSchedule) {
   return shortAt(schedule.dueAt) + (schedule.overdue ? " · 已逾期" : "");
 }
 
-// 签发日与回复期限均按上海业务日选择。显示的结束日含当天，服务端按次日零点截断。
+// 监管日期与核算期筛选均按上海业务日选择。显示的结束日含当天，服务端按次日零点截断。
 const businessDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
 const start = (date: Dayjs) => new Date(date.format("YYYY-MM-DD") + "T00:00:00+08:00").toISOString();
-function supervisionDates(label: string, from: string | undefined, until: string | undefined,
+export function reportingDates(label: string, from: string | undefined, until: string | undefined,
   apply: (from?: string, until?: string) => void) {
   return <ListFilterItem label={label} width="dateRange" active={!!(from || until)}>
     <DatePicker.RangePicker placeholder={[label + "起日", label + "止日"]}
@@ -150,8 +150,8 @@ export function supervisionFilters(current: SupervisionFilters & { assignment?: 
       <Select aria-label="核查指标" allowClear showSearch={{ optionFilterProp: "label" }} placeholder="全部指标" value={metricId}
         options={MetricId.options.map(value => ({ value, label: metricLabels[value] }))} onChange={metricId => apply({ ...current, metricId })} />
     </ListFilterItem>}
-    {supervisionDates("首次签发", from, until, (from, until) => apply({ ...current, from, until }))}
-    {supervisionDates("回复期限", dueFrom, dueUntil, (dueFrom, dueUntil) => apply({ ...current, dueFrom, dueUntil }))}
+    {reportingDates("首次签发", from, until, (from, until) => apply({ ...current, from, until }))}
+    {reportingDates("回复期限", dueFrom, dueUntil, (dueFrom, dueUntil) => apply({ ...current, dueFrom, dueUntil }))}
     {(search || sourceKind || metricId || state || timing !== "all" || from || until || dueFrom || dueUntil || current.assignment) &&
       <Button type="text" data-list-filter-reset onClick={() => apply({ timing: "all" })}>重置</Button>}
   </>;

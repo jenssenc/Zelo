@@ -141,7 +141,8 @@ export function createFinanceHttpHandlers(service: MultimodalService): Record<Fi
 export function invokeFinanceHttp(service: MultimodalService, id: FinanceHttpRouteId, principal: CorePrincipal, rawParams: unknown, rawBody: unknown, rawQuery: unknown) {
   const route = MULTIMODAL_HTTP[id];
   const query = rawQuery && typeof rawQuery === "object" ? Object.fromEntries(Object.entries(rawQuery).map(([key, value]) =>
-    [key, ["offset", "limit"].includes(key) && typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value])) : rawQuery;
+    [key, (["offset", "limit"].includes(key) || id === "periodData" && key === "revision")
+      && typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value])) : rawQuery;
   const body = "body" in route && route.body ? route.body.parse(rawBody) : undefined;
   const parsedQuery = "query" in route && route.query ? route.query.parse(id === "supervisionCase" && query === undefined ? {} : query) : undefined;
   return createFinanceHttpHandlers(service)[id]({ principal, params: route.params.parse(rawParams), body, query: parsedQuery });

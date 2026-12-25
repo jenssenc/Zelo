@@ -3,16 +3,16 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id, MultimodalError } from "../contracts";
-import { ConfirmPeriodData, PeriodDataSchema, PeriodCategory, ReportExportSchema, ReportOutputSchema, ReportQuery, type ReportReference, ReportSourceRequest, ReportSnapshotSchema, ReportingQuery,
+import { ConfirmPeriodData, PeriodDataSchema, PeriodCategory, PeriodListQuery, ReportExportSchema, ReportListQuery, ReportOutputSchema, ReportQuery, type ReportReference, ReportSourceRequest, ReportSnapshotSchema, sameReportReference,
   SavePeriodData, SaveReport, SaveSupervisionNote, SupervisionNoteSchema, type ReportMetric, type ReportSnapshot, type ReportingPermission,
-  type ReportingResult, type SupervisionCase } from "./contracts";
+  type ReportingQuery, type ReportingResult, type SupervisionCase } from "./contracts";
 import { ReportingDataset } from "./sources";
 import type { ReportingAccess, ReportingContext as Context, ReportingEnterpriseReader, ReportingExecution, ReportingSources, ReportingStore,
   ReportingStoredReceipt, SupervisionStepIndex } from "./ports";
 import { collectFinancial } from "./finance";
 import type { Charge, ChargeAdjustment } from "../settlements/contracts";
 import { financialPagesIn } from "./financial-pages";
-import { activePeriods, businessKey, coverageMissing, knownBy, operationalMetrics, percent, periodProfit, reportReference, reportRow, reportingConflict, resourceReports, signedCents, validateQuery, validateWindow } from "./rules";
+import { activePeriods, businessKey, confirmedPeriodAmounts, coverageMissing, knownBy, operationalMetrics, percent, periodProfit, reportReference, reportRow, reportingConflict, resourceReports, signedCents, validateQuery, validateWindow } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult, reportSnapshotReferences, ReportingReceiptSchema } from "./receipts";
 import { ReportingPerformanceService, ReportingSupervisionService, supervisionProgress, supervisionSelection, type ReportingWorkflow } from "./governance";
 import { orderComposition, reportAggregates, tripReports } from "./aggregates";
@@ -343,14 +343,26 @@ export class MultimodalReportingService {
       definitionVersion: output.definitionVersion, enterprises: [...output.scope.enterpriseIds].sort() }) };
   }
   periods(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = ReportingQuery.parse(input);
-    return this.read(principal, enterpriseId, context => {
+    const { includeAmounts, ...query } = PeriodListQuery.parse(input);
+    if (query.periodFrom && query.periodUntil && Date.parse(query.periodFrom) >= Date.parse(query.periodUntil))
+      reportingConflict("核算期结束时间须晚于开始时间");
+    return this.read(principal, enterpriseId, async context => {
       requirePeriodAccess(context);
-      return context.store.reporting.periods(enterpriseId, query);
+      const page = await context.store.reporting.periods(enterpriseId, query);
+      if (!includeAmounts) return page;
+      return { total: page.total, rows: page.rows.map(row => ({ ...row, confirmedAmounts: confirmedPeriodAmounts(row) })) };
     });
   }
+  private async periodIn(context: Context, id: string) {
+    requirePeriodAccess(context);
+    const value = await context.store.reporting.period(context.enterprise.id, id);
+    if (!value || value.id !== id || value.enterpriseId !== context.enterprise.id || value.tenantId !== context.access.tenantId)
+      throw new MultimodalError("not_found", "期间资料不存在或不可见");
+    return value;
+  }
   period(principal: CorePrincipal, enterpriseId: string, id: string) {
-    Id.parse(id); return this.read(principal, enterpriseId, async context => { requirePeriodAccess(context); const value = await context.store.reporting.period(enterpriseId, id); if (!value) throw new MultimodalError("not_found", "期间资料不存在"); return value; });
+    Id.parse(id);
+    return this.read(principal, enterpriseId, context => this.periodIn(context, id));
   }
   savePeriod(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = SavePeriodData.parse(input); validateWindow(parsed);
@@ -358,6 +370,14 @@ export class MultimodalReportingService {
       const previous = parsed.id ? await context.store.reporting.period(enterpriseId, parsed.id) : undefined;
       if ((previous?.revision ?? 0) !== parsed.expectedRevision || parsed.id && !previous) throw new MultimodalError("revision_conflict", "期间资料修订已变化");
       if (previous?.state === "confirmed") reportingConflict("已确认期间资料不可覆盖，请建立替代版本");
+      if (previous && previous.replacesId !== parsed.replacesId) reportingConflict("已保存的草稿不能更换或解除被替代的期间");
+      if (parsed.replacesId) {
+        const original = await this.periodIn(context, parsed.replacesId);
+        if (original.state !== "confirmed" || !original.confirmedAt || original.from !== parsed.from || original.until !== parsed.until || original.timeZone !== parsed.timeZone)
+          reportingConflict("更正须对应同一核算期与业务时区的已确认资料");
+        const successors = await context.store.reporting.periods(enterpriseId, { replacesId: original.id, state: "confirmed", offset: 0, limit: 1 });
+        if (successors.total) reportingConflict("原期间已被替代，请打开后续版本办理");
+      }
       if (new Set(parsed.items.map(value => value.sourceReference)).size !== parsed.items.length) reportingConflict("同一期间来源金额不得重复补入");
       const { operationId: _operation, expectedRevision: _revision, id: _id, ...fields } = parsed;
       const value = PeriodDataSchema.parse({ ...fields, ...this.stamp(context, previous), state: "draft", confirmedBy: null, confirmedAt: null, reconciliation: null });
@@ -390,8 +410,15 @@ export class MultimodalReportingService {
     for (const reference of reportSnapshotReferences(value)) await this.referenceIn(context, reference);
   }
   reports(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = ReportingQuery.parse(input);
-    return this.read(principal, enterpriseId, context => this.reportPage(context, query));
+    const { periodId, ...query } = ReportListQuery.parse(input);
+    return this.read(principal, enterpriseId, async context => {
+      if (!periodId) return this.reportPage(context, query);
+      // 同一核算期可能已更正多次。仅匹配原报告实际引用的确认版本，仍逐条复核整份报告的读取权。
+      const period = await this.periodIn(context, periodId);
+      if (period.state !== "confirmed" || !period.confirmedAt) reportingConflict("须选择已确认的期间资料查询关联报告");
+      const source = reportReference(enterpriseId, "period", period.id, period.revision);
+      return this.reportPage(context, query, report => reportSnapshotReferences(report).some(ref => sameReportReference(ref, source)));
+    });
   }
   private reportPage(context: Context, query: ReportingQuery, matches?: (value: ReportSnapshot) => boolean) {
     return visibleReportingPage(query,

@@ -8,10 +8,10 @@ import type { ReportingDataset } from "./sources";
 import type { CostTaxBasisReader } from "../settlements/charge-history";
 import type { CostPeriodReader } from "../settlements/cost-periods/reporting";
 import type { SupervisionTermsRepository } from "./supervision-submissions/ports";
-import type { ReplyWorkIndex, SupervisionReminder } from "./contracts";
+import type { PeriodListQuery, ReplyWorkIndex, SupervisionReminder } from "./contracts";
 export type SupervisionStepIndex = Pick<SupervisionCaseEvent, "tenantId" | "enterpriseId" | "caseId" | "caseRevision" | "kind" | "actorKind" | "createdAt">;
 export interface ReportingRepository {
-  periods(enterpriseId: string, query: ReportingQuery): Promise<{ rows: PeriodData[]; total: number }>;
+  periods(enterpriseId: string, query: PeriodListQuery): Promise<{ rows: PeriodData[]; total: number }>;
   period(enterpriseId: string, id: string): Promise<PeriodData | undefined>;
   confirmedPeriods(enterpriseId: string): Promise<PeriodData[]>;
   savePeriod(value: PeriodData, expectedRevision: number): Promise<void>;

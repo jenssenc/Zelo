@@ -11,7 +11,7 @@ import type { MultimodalSqlTransaction } from "../postgres";
 import { PerformancePolicySchema, PerformanceReviewSchema, PeriodDataSchema, ReportSnapshotSchema, SupervisionCaseEventSchema, SupervisionCaseSchema, SupervisionNoteSchema,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportReference, type ReportSnapshot, type ReportingQuery, type SupervisionCase, type SupervisionCaseEvent, type SupervisionNote } from "./contracts";
 import type { ReportingRepository, SupervisionStepIndex } from "./ports";
-import { ReplyWorkIndex, SupervisionReminder } from "./contracts";
+import { ReplyWorkIndex, SupervisionReminder, type PeriodListQuery } from "./contracts";
 type Value = PeriodData | ReportSnapshot | SupervisionNote | SupervisionCase | SupervisionCaseEvent | PerformancePolicy | PerformanceReview;
 type Row = { id: string; revision: number | bigint; body: unknown };
 const tables = { period: sql`"multimodal_period_financials"`, report: sql`"multimodal_report_snapshots"`, note: sql`"multimodal_supervision_notes"`,
@@ -28,10 +28,11 @@ export class PostgresReportingRepository implements ReportingRepository {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND (${predicate}) ORDER BY created_at,id`);
     return rows.map(row => this.decode(schema, row, enterpriseId));
   }
-  private async page<Result extends Value>(kind: Kind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, query: ReportingQuery) {
+  private async page<Result extends Value>(kind: Kind, schema: z.ZodType<Result, z.ZodTypeDef, unknown>, enterpriseId: string, query: ReportingQuery, filters: Sql = empty) {
     const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(sql`WITH visible AS (SELECT * FROM ${tables[kind]}
       WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId}
-      ${query.from ? sql`AND created_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND created_at<${new Date(query.until)}` : empty})
+      ${query.from ? sql`AND created_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND created_at<${new Date(query.until)}` : empty}
+      ${filters})
       SELECT page.*,totals.total FROM (SELECT COUNT(*)::int AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.created_at DESC,page.id DESC`);
     if (!rows.length) throw new Error("报表分页缺少同范围总数");
@@ -49,7 +50,20 @@ export class PostgresReportingRepository implements ReportingRepository {
       if (count !== 1) throw new MultimodalError("revision_conflict", "报表记录已变化");
     }
   }
-  periods(enterpriseId: string, query: ReportingQuery) { return this.page("period", PeriodDataSchema, enterpriseId, query); }
+  periods(enterpriseId: string, query: PeriodListQuery) {
+    const filters = sql`
+      ${query.state ? sql`AND "state" = ${query.state}` : empty}
+      ${query.replacesId ? sql`AND "replaces_id" = ${query.replacesId}` : empty}
+      ${query.periodFrom ? sql`AND "until_at" > ${new Date(query.periodFrom)}` : empty}
+      ${query.periodUntil ? sql`AND "from_at" < ${new Date(query.periodUntil)}` : empty}
+      ${query.revision ? sql`AND "revision" = ${query.revision}` : empty}
+      ${query.currency ? sql`AND "body"->>'currency' = ${query.currency}` : empty}
+      ${query.sourceReference ? sql`AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements("body"->'items') AS line
+        WHERE strpos(lower(line->>'sourceReference'), lower(${query.sourceReference})) > 0
+      )` : empty}`;
+    return this.page("period", PeriodDataSchema, enterpriseId, query, filters);
+  }
   async period(enterpriseId: string, id: string) { return (await this.list("period", PeriodDataSchema, enterpriseId, sql`id=${id}`))[0]; }
   confirmedPeriods(enterpriseId: string) { return this.list("period", PeriodDataSchema, enterpriseId, sql`state='confirmed'`); }
   async savePeriod(value: PeriodData, expectedRevision: number) {

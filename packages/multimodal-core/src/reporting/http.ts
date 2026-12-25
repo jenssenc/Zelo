@@ -1,6 +1,6 @@
 /** 报表HTTP贡献明确区分只读查询、企业期间确认与监管意见；所有字段投影在原执行事务内复权。 */
 import { z } from "zod";
-import { ConfirmPeriodData, PeriodDataSchema, PeriodPage, ReportExportSchema, ReportOutputSchema, ReportPage, ReportQuery, ReportSourceRequest, ReportSnapshotSchema,
+import { ConfirmPeriodData, PeriodDataSchema, PeriodListQuery, PeriodPage, ReportExportSchema, ReportListQuery, ReportOutputSchema, ReportPage, ReportQuery, ReportSourceRequest, ReportSnapshotSchema,
   ReportingId, ReportingQuery, ReportSourceDetail, SavePeriodData, SaveReport, SaveSupervisionNote, ConfirmPerformanceReview, OpenSupervisionCase, SupervisionCaseQuery, SupervisionDetailQuery,
   PerformancePolicyPage, PerformancePolicySchema, PerformanceReviewPage, PerformanceReviewSchema, ReplySupervisionCase, ReviewSupervisionCase, SavePerformancePolicy, SupervisionCaseDetail, SupervisionCasePage, type ReportingPermission } from "./contracts";
 import { ReportingReceiptSchema } from "./receipts";
@@ -31,11 +31,11 @@ export const MULTIMODAL_REPORTING_HTTP: Readonly<Record<ReportingHttpRouteId, Ro
   confirmPerformanceReview: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/performance-reviews", permission: "reporting:performance-confirm", summary: "企业确认奖励或改进记录，不执行资金与扣罚", params: scope, body: ConfirmPerformanceReview, response: ReportingReceiptSchema },
   previewReport: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/preview", permission: "reporting:read", summary: "按来源读取企业指标及缺项", params: scope, body: ReportQuery, response: ReportOutputSchema },
   supervisionReport: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision", permission: "reporting:read", summary: "独立政府权限读取当前全平台企业指标", params: scope, body: ReportQuery, response: ReportOutputSchema },
-  periodData: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/periods", permission: "reporting:read", summary: "查询期间损益资料及历史", params: scope, query: ReportingQuery, response: PeriodPage },
+  periodData: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/periods", permission: "reporting:read", summary: "按核算期、状态、修订或原期间查询损益资料", params: scope, query: PeriodListQuery, response: PeriodPage },
   periodDatum: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/periods/:recordId", permission: "reporting:read", summary: "读取原期间金额和确认依据", params: record, response: PeriodDataSchema },
   savePeriodData: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/periods", permission: "reporting:period", summary: "保存或导入期间数据草稿", params: scope, body: SavePeriodData, response: ReportingReceiptSchema },
   confirmPeriodData: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/periods/:recordId/confirmation", permission: "reporting:period", summary: "人工核对原账与期间补充并确认", params: record, body: ConfirmPeriodData, response: ReportingReceiptSchema },
-  reportSnapshots: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/reports", permission: "reporting:read", summary: "查询已保存周期报告", params: scope, query: ReportingQuery, response: ReportPage },
+  reportSnapshots: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/reports", permission: "reporting:read", summary: "查询已保存周期报告，可限定原确认期间", params: scope, query: ReportListQuery, response: ReportPage },
   reportSnapshot: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/reports/:recordId", permission: "reporting:read", summary: "读取原查询截止时间与不可变报告", params: record, response: ReportSnapshotSchema },
   saveReportSnapshot: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/reports", permission: "reporting:reports", summary: "生成保存四方式及中转周期报告", params: scope, body: SaveReport, response: ReportingReceiptSchema },
   reportExport: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/reports/:recordId/export", permission: "reporting:read", summary: "按当前权限导出原报告快照", params: record, response: ReportExportSchema },

@@ -39,6 +39,32 @@ export function activePeriods(values: PeriodData[], cutoff?: string) {
   const replaced = new Set(confirmed.map(value => value.replacesId));
   return confirmed.filter(value => !replaced.has(value.id));
 }
+// 期间列表和利润共用逐类排重口径。任一行不明确时不能把其余已知行相加冒充该类合计。
+function periodTotals(period: PeriodData) {
+  const totals = new Map<PeriodData["items"][number]["category"], bigint>();
+  for (const category of PeriodCategory.options) {
+    const items = period.items.filter(item => item.category === category);
+    if (items.length && items.every(item => item.amount !== null && item.coreExclusionConfirmed))
+      totals.set(category, items.reduce((sum, item) => sum + signedCents(item.amount!), 0n));
+  }
+  return totals;
+}
+export function confirmedPeriodAmounts(period: PeriodData) {
+  if (period.state !== "confirmed" || !period.confirmedAt) return;
+  const totals = periodTotals(period);
+  const amount = (category: PeriodData["items"][number]["category"], covered: boolean) => {
+    const value = totals.get(category);
+    return covered && value !== undefined ? signedMoney(value) : null;
+  };
+  const gain = totals.get("other_gain"), loss = totals.get("other_loss");
+  return {
+    externalRevenue: amount("external_revenue", period.coverage.revenue),
+    externalCost: amount("external_cost", period.coverage.cost),
+    expenses: amount("period_expense", period.coverage.expenses),
+    taxesPaid: amount("tax_paid", period.coverage.taxes),
+    otherPnl: period.coverage.otherPnl && gain !== undefined && loss !== undefined ? signedMoney(gain - loss) : null
+  };
+}
 export function periodProfit(period: PeriodData | undefined, core: CoreFinancialSummary, query: ReportQuery) {
   const missing: string[] = [];
   if (!period || period.from !== query.from || period.until !== query.until || period.timeZone !== query.timeZone || Object.keys(query.filter).length)
@@ -48,12 +74,8 @@ export function periodProfit(period: PeriodData | undefined, core: CoreFinancial
   if (!reconciled) missing.push("期间资料在截止时尚未确认或核对后业务来源已变化，须保留原版并追加更正确认");
   if (!Object.values(period.coverage).every(Boolean)) missing.push("收入、成本、期间费用、税费及其他损益尚未全部确认完整");
   if (core.revenueNet === null || core.cost === null || core.missing.length) missing.push("Core业务收入与成本存在待齐资料");
-  const totals = new Map<string, bigint>();
-  for (const category of PeriodCategory.options) {
-    const items = period.items.filter(item => item.category === category);
-    if (!items.length || items.some(item => item.amount === null || !item.coreExclusionConfirmed)) missing.push(`补充期间项目${category}尚未明确金额或排除Core重复`);
-    else totals.set(category, items.reduce((sum, item) => sum + signedCents(item.amount!), 0n));
-  }
+  const totals = periodTotals(period);
+  for (const category of PeriodCategory.options) if (!totals.has(category)) missing.push(`补充期间项目${category}尚未明确金额或排除Core重复`);
   const taxes = reconciled && period.coverage.taxes && totals.has("tax_paid") ? signedMoney(totals.get("tax_paid")!) : null;
   if (missing.length) return { value: null, taxes, missing };
   return { value: signedMoney(signedCents(core.revenueNet!) - signedCents(core.cost!) + totals.get("external_revenue")! - totals.get("external_cost")!

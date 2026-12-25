@@ -81,7 +81,21 @@ export const SaveReport = z.object({ operationId: ReportingId, kind: ReportSnaps
 export const ReportingQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20),
   from: z.string().datetime().optional(), until: z.string().datetime().optional() }).strict();
 export type ReportingQuery = z.infer<typeof ReportingQuery>;
-export const PeriodPage = z.object({ rows: z.array(PeriodDataSchema), total: z.number().int().min(0) }).strict();
+// from/until 沿用创建时间。核算期按半开时间段相交，已确认更正另有独立编号。
+export const PeriodListQuery = ReportingQuery.extend({
+  state: PeriodDataSchema.shape.state.optional(), replacesId: ReportingId.optional(),
+  periodFrom: ReportWindow.shape.from.optional(), periodUntil: ReportWindow.shape.until.optional(),
+  revision: Revision.optional(), sourceReference: PeriodItem.shape.sourceReference.optional(), currency: PeriodFields.shape.currency.optional(),
+  includeAmounts: z.literal("true").optional()
+});
+export type PeriodListQuery = z.infer<typeof PeriodListQuery>;
+export const ReportListQuery = ReportingQuery.extend({ periodId: ReportingId.optional() });
+const PeriodListRow = PeriodDataSchema.extend({ confirmedAmounts: z.object({
+  externalRevenue: BillingMoney.nullable(), externalCost: BillingMoney.nullable(), expenses: BillingMoney.nullable(),
+  taxesPaid: BillingMoney.nullable(), otherPnl: SignedSettlementMoney.nullable()
+}).strict().optional() });
+export type PeriodListRow = z.infer<typeof PeriodListRow>;
+export const PeriodPage = z.object({ rows: z.array(PeriodListRow), total: z.number().int().min(0) }).strict();
 export const ReportPage = z.object({ rows: z.array(ReportSnapshotSchema), total: z.number().int().min(0) }).strict();
 export const ReportExportSchema = z.object({ fileName: z.string(), mediaType: z.literal("application/json"), content: z.string() }).strict();
 export const SupervisionNoteSchema = z.object({ ...stamp, reference: ReportReference, sourceVersion: z.string().min(1).max(191),
