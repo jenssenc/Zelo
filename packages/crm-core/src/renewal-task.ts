@@ -22,6 +22,10 @@ export function createCrmRenewalTaskParticipant<Tx extends PlatformCoreTransacti
     authority.authorize(tx, { principal: request.principal, action: request.action === "process" ? "update" : request.action,
       purpose: request.purpose, mutation: request.action !== "read" }, "task", request.action === "create" ? ["crm:task:process"] : []) });
   return Object.freeze({
+    readDraftOn<T>(tx: Tx, principal: CorePrincipal, customerId: string, read: () => Promise<T>) {
+      if (principal.audience !== "operator") throw new CrmError("denied", "仅限本人核对跟进草稿");
+      return participant.readForCustomer(tx, principal, CrmIdSchema.parse(customerId), read);
+    },
     verifyAssignmentOn(tx: Tx, principal: CorePrincipal, customerId: string) {
       return participant.join(tx, tasks => tasks.verifyAssignment(structuredClone(principal), customerId));
     },

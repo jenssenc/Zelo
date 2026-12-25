@@ -13,6 +13,7 @@ import { CRM_RENEWAL_SCENE as scene, type CrmRenewalProgress } from '@rental-os/
 import { initialProposal, registerRenewalActions, type createRenewalAssignments } from './renewal-assignment';
 import { CrmRenewalSourceManifestSchema, type CrmRenewalSourceManifest } from './renewal-inputs';
 import { createRenewalRun, type RenewalRunHost } from './renewal-runner';
+import { appendRenewalDraftOn } from './renewal-drafts';
 
 type Tx = Prisma.TransactionClient;
 type Host = Pick<RenewalRunHost, 'db' | 'authority' | 'transactions' | 'clock' | 'capacity' | 'secrets' | 'receiptOn'> & {
@@ -75,6 +76,7 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     return { taskId, state: 'reauthorized' as const };
   }
   if (active.revokedAt || active.expiresAt <= clock() || command.action === 'analyze' && task.status !== 'QUEUED') throw conflict();
+  const { actionPolicyRevision } = active;
   const leaseDeadline = () => new Date(Math.min(root.expiresAt.getTime(), active.expiresAt.getTime(), clock().getTime() + limits.maxLeaseMs));
   let revision = root.revision, planRevision = root.planRevision;
   const dispatchKey = (node: AiCollaborationPlanNode) => ({ scopeId, collaborationId: taskId, nodeId: node.nodeId });
@@ -133,6 +135,21 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     const [run, extra] = await db.aiRun.findMany({ where: { scopeId, taskId: id }, take: 2 });
     if (!run || extra || run.sequence !== 1 || run.actorKind !== 'USER' || run.actorId !== ownerId) throw conflict();
     if (node.nodeId !== lead && run.status === 'SUCCEEDED') return;
+    if (command.action === 'save_draft') {
+      if (node.nodeId !== lead || task?.status !== 'WAITING_INPUT') throw conflict();
+      return transactions.withAiTaskTransactionAuthority(authority.transaction, () => db.$transaction(tx =>
+        transactions.withAiTaskTransaction(tx, { kind: 'task_control', taskId }, async () => {
+          const held = await collaboration.assertCoordinatorOn(tx, taskId);
+          const result = await followup.sources.readAnalysisOn(tx, scopeId, taskId);
+          if (held.scopeId !== scopeId || held.ownerId !== ownerId || result.runId !== run.id || hash(result.manifest) !== hash(manifest)
+            || held.planHash !== result.manifest.planHash || held.expiresAt <= clock()) throw conflict();
+          const { resultId, contentHash } = result;
+          const draft = await appendRenewalDraftOn(tx, { scopeId, taskId, runId: run.id, ownerId, resultId, contentHash },
+            command, actionPolicyRevision, new Date(result.readUntil), clock());
+          if (held.expiresAt <= clock()) throw conflict();
+          return { state: 'draft_saved' as const, taskId, resultId, contentHash, draft };
+        }), options));
+    }
     const runtime = createRenewalRun({ ...host, collaboration, followup, original, node, manifest,
       inputRef: node.nodeId === lead ? original.inputRef : childReference(taskId, node.nodeId),
       parents: node.nodeId === lead ? parents : [], taskId: id, runId: run.id });
@@ -189,6 +206,8 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
       planRevision = saved.plan.revision;
     }
   } else freeze(coordinator, plan);
-  await advance(coordinator);
+  const receipt = await advance(coordinator);
+  if (receipt) return receipt;
+  if (command.action === 'save_draft') throw conflict();
   return { taskId, state: command.action === 'propose' ? 'awaiting_approval' as const : 'read_original' as const };
 }

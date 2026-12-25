@@ -224,7 +224,7 @@ export function createCrmRenewalInputParticipant(input: {
       ownerId: basis.ownerId, collaborationId: taskId, planRevision: basis.planRevision, planHash: basis.planHash,
       goalHash: basis.goalHash, sourcesHash: hash({ resultId, contentHash, manifestHash: hash(basis), assignment }),
       resultId, customerId, customerRevision: revision, command });
-    return { ...prepared, review: { customerName: objects.target.fields.name, recommendation, analyses, actualModel,
+    return { ...prepared, contentHash, review: { customerName: objects.target.fields.name, recommendation, analyses, actualModel,
       visibleUntil: new Date(readUntil).toISOString(),
       orders: projectCrmRenewalReview(objects, customerId, { expectedRevision }), selection: orderSelection,
       knowledge: projectRenewalExcerpts(documents) } };
@@ -278,7 +278,7 @@ export function createCrmRenewalInputParticipant(input: {
       if (!step?.resultRef || extra || step.sequence !== 1) throw denied();
       const result = await modelResult(tx, scopeId, taskId, step.resultRef);
       const { analyses, snapshot, readUntil } = await validate(tx, taskId, result.manifest, 'read');
-      return { ...result, resultId: step.resultRef, analyses, readUntil, knowledge: snapshot.documents.selection };
+      return { ...result, resultId: step.resultRef, runId: step.runId, analyses, readUntil, knowledge: snapshot.documents.selection };
     },
     /** Called only by savePlan's original held preparation. Atomic with that Run plan. */
     async publishOn(native: Tx, command: { scopeId: string; taskId: string; runId: string; registrationRef: string;

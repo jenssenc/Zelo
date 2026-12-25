@@ -277,9 +277,13 @@ export class CrmController {
   @Post(CRM_HTTP.renewalProgress.path) @HttpCode(200)
   renewalProgress(@Req() request: IncomingMessage, @Param() params: unknown, @Body() body: unknown) {
     return this.invoke(async who => {
-      const route = CRM_HTTP.renewalProgress, { taskId } = route.params.parse(params);
-      const result = route.response.safeParse(await this.renewalRuntime().progress(request, who, taskId, route.body.parse(body)));
+      const route = CRM_HTTP.renewalProgress, { taskId } = route.params.parse(params), command = route.body.parse(body);
+      const result = route.response.safeParse(await this.renewalRuntime().progress(request, who, taskId, command));
       if (!result.success || result.data.taskId !== taskId) throw new ServiceUnavailableException("请核对原任务");
+      if (result.data.state === "draft_saved") {
+        if (command.action !== "save_draft" || result.data.resultId !== command.resultId || result.data.contentHash !== command.contentHash
+          || result.data.draft.revision !== (command.base?.revision ?? 0) + 1) throw new ServiceUnavailableException("请核对原草稿版本");
+      } else if (command.action === "save_draft") throw new ServiceUnavailableException("请核对原草稿版本");
       return result.data;
     });
   }

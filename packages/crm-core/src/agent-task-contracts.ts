@@ -147,22 +147,33 @@ export const CrmRenewalAssignmentLookupSchema = z.discriminatedUnion("state", [
 ]);
 const proposal = z.object({ proposalId: CrmIdSchema, proposalRevision: CrmRevisionSchema, reviewedPayloadHash: payloadHash }).strict();
 const taskVersion = z.object({ expectedRevision: CrmRevisionSchema, taskRevision: CrmRevisionSchema }).strict();
+const followup = CreateCrmCustomerTaskSchema.omit({ operationId: true });
+export const CrmRenewalDraftVersionSchema = z.object({ revision: CrmRevisionSchema.max(2147483647), fingerprint: payloadHash }).strict();
+const draftFields = followup.partial({ dueAt: true });
+export const CrmRenewalFollowupDraftSchema = CrmRenewalDraftVersionSchema.extend({ fields: draftFields, savedAt: timestamp });
+export type CrmRenewalFollowupDraft = z.infer<typeof CrmRenewalFollowupDraftSchema>;
+const drafts = z.array(CrmRenewalFollowupDraftSchema).max(2);
+const analysisVersion = taskVersion.extend({ resultId: CrmIdSchema, contentHash: payloadHash });
 export const CrmRenewalProgressSchema = z.discriminatedUnion("action", [
   taskVersion.extend({ action: z.literal("analyze") }),
-  taskVersion.extend({ action: z.literal("propose"), resultId: CrmIdSchema, contentHash: payloadHash,
-    command: CreateCrmCustomerTaskSchema.omit({ operationId: true }) }),
+  analysisVersion.extend({ action: z.literal("save_draft"), base: CrmRenewalDraftVersionSchema.nullable(), fields: draftFields }),
+  analysisVersion.extend({ action: z.literal("propose"), draft: CrmRenewalDraftVersionSchema.optional(), command: followup }),
   taskVersion.extend({ action: z.literal("execute"), ...proposal.shape }),
   taskVersion.extend({ action: z.literal("reauthorize"), reviewedHash: payloadHash }),
 ]);
 export type CrmRenewalProgress = z.infer<typeof CrmRenewalProgressSchema>;
-export const CrmRenewalProgressReceiptSchema = z.object({ taskId: CrmIdSchema,
-  state: z.enum(["read_original", "awaiting_approval", "reauthorized"]) }).strict();
+export const CrmRenewalProgressReceiptSchema = z.discriminatedUnion("state", [
+  z.object({ taskId: CrmIdSchema, state: z.enum(["read_original", "awaiting_approval", "reauthorized"]) }).strict(),
+  z.object({ taskId: CrmIdSchema, state: z.literal("draft_saved"), resultId: CrmIdSchema,
+    contentHash: payloadHash, draft: CrmRenewalFollowupDraftSchema }).strict(),
+]);
 const actualModel = z.custom<AiGatewayModelObservationDraft>(isAiGatewayModelObservation).optional();
 const renewalAnalyses = z.array(z.object({ role: z.enum(["customer_analysis", "rental_analysis", "policy_knowledge"]),
   actualModel,
   roleVersion: CrmRevisionSchema, generation: z.union([z.literal(1), z.literal(2)]), resultId: CrmIdSchema,
   planRevision: CrmRevisionSchema, generatedAt: timestamp, text: z.string().min(1).max(128000) }).strict()).max(6);
 export const CrmRenewalResultSchema = z.object({ taskId: CrmIdSchema, resultId: CrmIdSchema, contentHash: payloadHash,
+  drafts: drafts.optional(),
   actualModel,
   recommendation: z.string().min(1).max(128000), generatedAt: timestamp, checkedAt: timestamp, visibleUntil: timestamp,
   selection: CrmRenewalSelectionSchema, knowledge: knowledgeReferences, analyses: renewalAnalyses,
@@ -170,6 +181,7 @@ export const CrmRenewalResultSchema = z.object({ taskId: CrmIdSchema, resultId: 
 export const CrmRenewalDecisionSchema = proposal.extend({ decision: z.enum(["approved", "rejected"]) });
 export const CrmRenewalDecisionReceiptSchema = CrmRenewalDecisionSchema.extend({ taskId: CrmIdSchema, decidedAt: timestamp });
 export const CrmRenewalApprovalReviewSchema = proposal.extend({ taskId: CrmIdSchema, planRevision: CrmRevisionSchema,
+  drafts: drafts.optional(),
   approvalState: z.enum(["pending", "approved"]),
   actualModel,
   ownerId: CrmMemberIdSchema, customerName: CrmCustomerNameSchema, command: CreateCrmCustomerTaskSchema,

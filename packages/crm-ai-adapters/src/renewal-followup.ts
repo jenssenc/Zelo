@@ -13,7 +13,8 @@ import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import type { TaskRegisteredExecutor } from '@rental-os/ai-native-server/task-measured-effects';
 import { bindAiBodyStorageTransaction } from '@rental-os/ai-native-server/task-persistence';
 import { withRequiredHeldAiTaskTransaction } from '@rental-os/ai-native-server/task-transactions';
-import { CreateCrmCustomerTaskSchema, CrmRenewalApprovalReviewSchema } from '@rental-os/crm-core/contracts';
+import { CreateCrmCustomerTaskSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDraftVersionSchema } from '@rental-os/crm-core/contracts';
+import { readRenewalDraftsOn, verifyRenewalDraft } from './renewal-drafts';
 import { createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
 import type { createCrmRenewalInputParticipant } from './renewal-inputs';
 import { createCrmRenewalAiParticipant, CrmRenewalAiActionSchema, CRM_RENEWAL_AI_TOOL as tool,
@@ -36,7 +37,7 @@ type Options = {
 };
 const id = z.string().min(1).max(36).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/u);
 const command = CreateCrmCustomerTaskSchema.omit({ operationId: true });
-const publish = z.object({ taskId: id, runId: id, resultId: id, command, expiresAt: z.date() }).strict();
+const publish = z.object({ taskId: id, runId: id, resultId: id, command, expiresAt: z.date(), draft: CrmRenewalDraftVersionSchema.optional() }).strict();
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const options = { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 } as const;
@@ -56,11 +57,15 @@ export function createCrmRenewalFollowup(input: Options) {
 
   // 计划写入时冻结可编辑字段。原操作键、客户、成果版本和来源摘要不能由表单指定。
   async function publishOn(native: Tx, request: z.input<typeof publish>) {
-    const { taskId, runId, resultId, command, expiresAt } = publish.parse(request);
+    const { taskId, runId, resultId, command, expiresAt, draft } = publish.parse(request);
     return withRequiredHeldAiTaskTransaction(transactions, native, { kind: 'task', taskId }, async () => {
       const root = await collaboration.assertCoordinatorOn(native, taskId), { scopeId } = root;
       const tx = bindAiBodyStorageTransaction(bodyDatabase, native);
       const prepared = await sources.prepareFollowupOn(native, { scopeId, taskId, resultId, command });
+      const [latest] = await readRenewalDraftsOn(tx, { scopeId, taskId, runId, ownerId: root.ownerId, resultId, contentHash: prepared.contentHash });
+      verifyRenewalDraft(latest, { draft, command });
+      await tasks.verifyCreationOn(native, { tenantId: prepared.value.tenantId, subjectId: root.ownerId, audience: 'operator' },
+        prepared.value.customerId, prepared.value.command);
       const run = await tx.aiRun.findFirst({ where: { id: runId, scopeId, taskId, status: 'RUNNING',
         actorKind: 'USER', actorId: root.ownerId, endedAt: null }, select: { leaseExpiresAt: true } });
       const policy = await tx.aiTaskActionPolicy.findUnique({ where: { scopeId_taskId_operation: {
@@ -137,7 +142,10 @@ export function createCrmRenewalFollowup(input: Options) {
     if (prepared.fingerprint !== record.step.requestFingerprint) throw conflict();
     await tasks.verifyCreationOn(tx, { tenantId: record.value.tenantId, subjectId: record.value.ownerId, audience: 'operator' },
       record.value.customerId, record.value.command);
-    return { record, review: prepared.review, approvalState: head.status === 'CONFIRMED' ? 'approved' as const : 'pending' as const };
+    const drafts = await readRenewalDraftsOn(bindAiBodyStorageTransaction(bodyDatabase, tx), { scopeId: record.scopeId, taskId,
+      runId: record.step.runId, ownerId: record.value.ownerId, resultId: id.parse(record.value.resultId), contentHash: prepared.contentHash });
+    if (drafts.length && hash(drafts[0].fields) !== hash(fields)) throw conflict();
+    return { record, review: { ...prepared.review, drafts }, approvalState: head.status === 'CONFIRMED' ? 'approved' as const : 'pending' as const };
   }
   const persistence = createPublicAiApprovalPersistence({ ...approval, db,
     onRejected: (tx, decision) => collaboration.stopRejectedOn(tx, decision),

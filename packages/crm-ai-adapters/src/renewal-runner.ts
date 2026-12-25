@@ -207,7 +207,8 @@ export function createRenewalRun(host: RenewalRunHost) {
       const result = await followup.sources.readAnalysisOn(tx, scopeId, taskId);
       if (result.resultId !== command.resultId || result.contentHash !== command.contentHash) throw denied();
       const coordinator = await collaboration.assertCoordinatorOn(tx, taskId);
-      await followup.publishOn(tx, { taskId, runId, resultId: command.resultId, command: command.command, expiresAt: coordinator.expiresAt });
+      await followup.publishOn(tx, { taskId, runId, resultId: command.resultId, draft: command.draft,
+        command: command.command, expiresAt: coordinator.expiresAt });
       const step = await repository.registerPendingOn(tx, { taskId, expectedTaskRevision: taskRevision,
         registrationRef: followupStep.registrationRef, lease: leaseKey(lease) });
       if (step.replayed || !step.runRevision || step.sequence !== 2) throw denied();

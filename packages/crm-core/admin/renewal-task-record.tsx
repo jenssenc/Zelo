@@ -14,7 +14,7 @@ import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runt
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { ActionButton, Alert, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { RenewalExcerpts, RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
-import { RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
+import { DraftSummary, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
 
 const statuses = {
   queued: ["已登记", "Registered"], running: ["运行中", "Running"], waiting_confirmation: ["等待确认", "Awaiting confirmation"],
@@ -129,12 +129,16 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
         <ListSection title={text("创建客户跟进待办", "Create a customer follow-up")}>
           <RecordFacts items={[
             { key: "version", label: text("审批版本", "Proposal version"), value: "v" + review.proposalRevision },
+            ...(review.drafts?.length ? [{ key: "draft", label: text("提审草稿", "Submitted draft"), value: "v" + review.drafts[0].revision }] : []),
             { key: "customer", label: text("客户", "Customer"), value: review.customerName },
             { key: "owner", label: text("办理人", "Assigned to"), value: text("我本人", "Me") },
             { key: "title", label: text("跟进内容", "Follow-up"), value: command.title },
             { key: "due", label: text("截止时间", "Due"), value: at(command.dueAt) },
             { key: "reminder", label: text("提醒时间", "Reminder"), value: command.remindAt ? at(command.remindAt) : text("截止时提醒", "At deadline") },
+            { key: "impact", label: text("执行范围", "Effect"), value: text("仅创建 1 条本人待办，客户联系与订单变更需另行办理。",
+              "Creates one personal follow-up. Contacting the customer and changing orders are separate actions.") },
           ]} />
+          {review.drafts?.[1] && <DraftSummary saved={review.drafts[1]} />}
         </ListSection>
         <ListSection title={text("销售助手建议", "Sales assistant recommendation")}>
           <RenewalModel observation={review.actualModel} />

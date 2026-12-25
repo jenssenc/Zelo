@@ -12,7 +12,7 @@ import { requestFingerprint as hash } from '@rental-os/platform-contracts/reques
 import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects } from '@rental-os/ai-native-server/task-observation';
 import { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
 import { createAiProposalBinding, AiApprovalRepositoryError } from '@rental-os/ai-native-server/approval-persistence';
-import { createAiBodyStorageDatabase } from '@rental-os/ai-native-server/task-persistence';
+import { bindAiBodyStorageTransaction, createAiBodyStorageDatabase } from '@rental-os/ai-native-server/task-persistence';
 import { authorizePublicKnowledgeReadOn, createPublicAiKnowledgeSourceReader, KnowledgeError } from '@rental-os/ai-native-server/knowledge-persistence';
 import { createAiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 import { createPrismaGuiFenceStore } from '@rental-os/ai-native-server/runtime/gui-takeover-fence';
@@ -28,6 +28,7 @@ import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 import { CRM_RENEWAL_AI_TOOL as tool, CRM_RENEWAL_AI_ACTION_ID, renewalActionId, renewalOperationId } from './renewal-task';
 import { createCrmRenewalInputParticipant } from './renewal-inputs';
 import { createCrmRenewalFollowup } from './renewal-followup';
+import { readRenewalDraftsOn } from './renewal-drafts';
 import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } from './renewal-assignment';
 import { advanceRenewal, childReference } from './renewal-progress';
 import { checkRenewalPlan, renewalGoalEvidence } from './renewal-goal';
@@ -385,11 +386,18 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         if (result.manifest.nodeId !== 'coordinator:1' || result.manifest.collaborationId !== taskId
           || result.manifest.goalHash !== root.confirmedInputHash || result.manifest.planRevision !== root.planRevision
           || hash(result.knowledge) !== hash(original.documents.selection)) throw denied();
+        const drafts = await tasks.readDraftOn(tx, principal, basis.orders.customerId, () => readRenewalDraftsOn(
+          bindAiBodyStorageTransaction(bodyDatabase, tx), { scopeId: root.scopeId, taskId, ownerId: root.ownerId,
+            runId: result.runId, resultId: result.resultId, contentHash: result.contentHash })).catch(error => {
+          if (error instanceof CrmError && (error.code === 'denied' || error.code === 'not_found')) return undefined;
+          throw error;
+        });
+        await authority.readActionOn(tx, taskId, 'read_step_terminal');
         const checkedAt = clock();
         const visibleUntil = new Date(Math.min(result.readUntil, Date.parse(basis.visibleUntil)));
         if (visibleUntil <= checkedAt) throw denied();
         return CrmRenewalResultSchema.parse({ taskId, resultId: result.resultId, contentHash: result.contentHash,
-          recommendation: result.text, generatedAt: result.generatedAt, sources: basis.orders, goal: basis.goal,
+          recommendation: result.text, generatedAt: result.generatedAt, sources: basis.orders, goal: basis.goal, drafts,
           selection: basis.selection, analyses: result.analyses, actualModel: result.actualModel,
           knowledge: basis.knowledge ?? [],
           customerName: basis.customerName, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });

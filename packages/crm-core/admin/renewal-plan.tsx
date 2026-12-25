@@ -1,18 +1,18 @@
-/** 在原任务内核对模型成果并补全 CRM 字段。表单值只留在本次本人阅读中，
- * 交办版本、模型成果及审批决定分别由服务端重新核实。 */
+/** 在原任务内核对模型成果并补全 CRM 字段。未保存输入只留在本人当前页面，
+ * 原草稿、提审和执行分别以相应的服务端收据为准。 */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CRM_CORE_ID, CrmRenewalResultSchema, CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema,
-  type CrmRenewalTaskRecord, type CrmRenewalProgress } from "@rental-os/crm-core/contracts";
-import { Form, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
+  type CrmRenewalTaskRecord, type CrmRenewalProgress, type CrmRenewalFollowupDraft } from "@rental-os/crm-core/contracts";
+import { Form, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale, useCoreForm, UnsavedChangesGuard,
   useOriginalTaskReadExpiry } from "@rental-os/platform-admin/core";
-import { ActionButton, Alert, ConfirmAction, Input, ListSection, QueryState, RecordDisclosure, RecordFacts } from "@rental-os/platform-admin/ui";
-import { taskTimeFromZone, useCrmTaskSchedule } from "./task-schedule-time";
+import { ActionButton, Alert, ConfirmAction, Input, ListSection, QueryState, RecordDisclosure, RecordFacts, SaveButton } from "@rental-os/platform-admin/ui";
+import { taskTimeFromZone, taskWallTime, useCrmTaskSchedule } from "./task-schedule-time";
 import { RenewalExcerpts, renewalRoleNames } from "./renewal-review";
 
 type Result = ReturnType<typeof CrmRenewalResultSchema.parse>;
 type Action<T> = T extends CrmRenewalProgress ? Omit<T, "expectedRevision" | "taskRevision"> : never;
-type Draft = { title: string; dueAt: string; remindAt?: string };
-export type RenewalDraft = { contentHash: string; timeZone: string; fields: Draft };
+type Draft = CrmRenewalFollowupDraft["fields"];
+export type RenewalDraft = { resultId: string; contentHash: string; timeZone: string; fields: Draft; base?: string };
 const path = (id: string) => "/agent/renewals/" + encodeURIComponent(id);
 
 export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, current: () => boolean,
@@ -38,13 +38,19 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
     try {
       const receipt = CrmRenewalProgressReceiptSchema.parse(await request(path(task.taskId) + "/progress", {
         method: "post", retryAuthentication: false, data }));
+      if (receipt.taskId !== task.taskId || !current()) throw Error("AI_RESULT_UNKNOWN");
+      if (action.action === "save_draft") {
+        if (receipt.state !== "draft_saved" || receipt.resultId !== action.resultId || receipt.contentHash !== action.contentHash
+          || receipt.draft.revision !== (action.base?.revision ?? 0) + 1 || !sameFields(receipt.draft.fields, action.fields)) throw Error("AI_RESULT_UNKNOWN");
+        return receipt.draft;
+      }
       const expected = action.action === "propose" ? "awaiting_approval" : action.action === "reauthorize" ? "reauthorized" : "read_original";
-      if (receipt.taskId !== task.taskId || receipt.state !== expected) throw Error("AI_RESULT_UNKNOWN");
+      if (receipt.state !== expected) throw Error("AI_RESULT_UNKNOWN");
     } catch (error) {
-      if (current()) setFailed(true);
+      if (current() && action.action !== "save_draft") setFailed(true);
       throw error;
     } finally {
-      try { if (current()) await refresh(); }
+      try { if (current() && action.action !== "save_draft") await refresh(); }
       finally { running.current = false; setBusy(false); }
     }
   }
@@ -52,20 +58,70 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
 }
 export type Progress = ReturnType<typeof useRenewalProgress>;
 
-function FollowupFields({ result, progress, current, draft }: { result: Result; progress: Progress;
-  current(): boolean; draft: RefObject<RenewalDraft | undefined> }) {
-  const { locale } = useLocale(), schedule = useCrmTaskSchedule();
+const sameFields = (a: Draft, b: Draft) => a.title === b.title && a.dueAt === b.dueAt && a.remindAt === b.remindAt;
+const version = ({ revision, fingerprint }: CrmRenewalFollowupDraft) => ({ revision, fingerprint });
+function localFields(fields: Draft, zone: string): Draft {
+  return { title: fields.title, dueAt: fields.dueAt ? taskWallTime(fields.dueAt, zone) : "",
+    remindAt: fields.remindAt ? taskWallTime(fields.remindAt, zone) : "" };
+}
+
+export function DraftSummary({ saved }: { saved: CrmRenewalFollowupDraft }) {
+  const { locale } = useLocale(), en = locale === "en-US";
+  const { title, dueAt, remindAt } = saved.fields;
+  return <RecordFacts items={[
+    { key: "version", label: en ? "Saved draft" : "已保存草稿", value: "v" + saved.revision + " · " + new Date(saved.savedAt).toLocaleString(locale) },
+    { key: "title", label: en ? "Follow-up" : "跟进内容", value: title },
+    { key: "due", label: en ? "Due" : "截止时间", value: dueAt ? new Date(dueAt).toLocaleString(locale) : en ? "To be set" : "待补充" },
+    { key: "remind", label: en ? "Reminder" : "提醒时间", value: remindAt ? new Date(remindAt).toLocaleString(locale) : en ? "At deadline" : "截止时提醒" },
+  ]} />;
+}
+
+function FollowupFields({ result, progress, current, draft, zone, reload }: { result: Result; progress: Progress; zone: string;
+  current(): boolean; draft: RefObject<RenewalDraft | undefined>; reload(): Promise<void> }) {
+  const { locale } = useLocale();
   const [form] = Form.useForm<Draft>();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
-  const zone = schedule.data?.timeZone;
-  const restored = draft.current?.contentHash === result.contentHash && draft.current.timeZone === zone ? draft.current.fields : undefined;
+  const { contentHash, resultId } = result;
+  const restored = draft.current?.resultId === resultId && draft.current.contentHash === contentHash && draft.current.timeZone === zone
+    ? draft.current : undefined;
+  const [versions, setVersions] = useState(result.drafts ?? []);
+  const [latest, previous] = versions;
+  const matchesSaved = !!restored && !!latest && sameFields(restored.fields, localFields(latest.fields, zone));
+  const [changed, setChanged] = useState(!!restored && !matchesSaved);
+  const [failed, setFailed] = useState(false);
+  const [conflict, setConflict] = useState(!!restored && !matchesSaved && restored.base !== latest?.fingerprint);
+  const blocked = failed || conflict || progress.busy;
+  const initial = restored?.fields ?? (latest ? localFields(latest.fields, zone) : { title: text("确认客户续租意向", "Confirm renewal plans") });
+  const fieldsFor = (fields: Draft): Draft => ({ title: fields.title.trim(),
+    ...(fields.dueAt && { dueAt: taskTimeFromZone(fields.dueAt, zone, latest?.fields.dueAt) }),
+    ...(fields.remindAt && { remindAt: taskTimeFromZone(fields.remindAt, zone, latest?.fields.remindAt) }) });
+  const editor = useCoreForm({ form, disabled: blocked || !!latest && !changed, permissions: [{ resource: "agent", action: "run" }],
+    async onSave(fields) {
+      if (!current()) throw Error("AI_SCOPE_CHANGED");
+      try {
+        const saved = await progress.submit({ action: "save_draft", resultId, contentHash,
+          base: latest ? version(latest) : null, fields: fieldsFor(fields) });
+        if (!current() || !saved) throw Error("AI_RESULT_UNKNOWN");
+        setVersions(latest ? [saved, latest] : [saved]);
+        const local = form.getFieldsValue();
+        const edited = !sameFields(local, fields);
+        draft.current = edited ? { resultId, contentHash, timeZone: zone, fields: local, base: saved.fingerprint } : undefined;
+        setChanged(edited);
+      } catch (error) {
+        if (current()) setFailed(true);
+        throw error;
+      }
+    } });
+  const useLatest = async () => {
+    if (!current() || !latest) throw Error("AI_SCOPE_CHANGED");
+    form.setFieldsValue(localFields(latest.fields, zone));
+    draft.current = undefined;
+    editor.markClean(); setChanged(false); setConflict(false);
+  };
   const submit = async () => {
-    const fields = await form.validateFields();
-    if (!zone || !current() || schedule.isError) throw Error("AI_SCOPE_CHANGED");
-    const dueAt = taskTimeFromZone(fields.dueAt, zone);
-    const remindAt = fields.remindAt ? taskTimeFromZone(fields.remindAt, zone) : undefined;
-    await progress.submit({ action: "propose", resultId: result.resultId, contentHash: result.contentHash,
-      command: { title: fields.title, dueAt, ...(remindAt ? { remindAt } : {}) } });
+    const fields = fieldsFor(await form.validateFields());
+    if (!current() || blocked || !latest || !fields.dueAt || !sameFields(latest.fields, fields)) throw Error("AI_SCOPE_CHANGED");
+    await progress.submit({ action: "propose", resultId, contentHash, draft: version(latest), command: { ...fields, dueAt: fields.dueAt } });
   };
   const validateTime = async (_: unknown, value?: string) => {
     if (!value || !zone) return;
@@ -73,13 +129,31 @@ function FollowupFields({ result, progress, current, draft }: { result: Result; 
     catch { throw Error(text("请填写有效的本地时间", "Enter a valid local time")); }
   };
   return <ListSection title={text("安排本人跟进", "Plan my follow-up")}>
-    <QueryState loading={schedule.isPending} error={schedule.error} onRetry={() => schedule.refetch()}>
-      {zone && <Form form={form} layout="vertical" initialValues={restored ?? { title: text("确认客户续租意向", "Confirm renewal plans") }}
-        onValuesChange={(_, fields) => { if (current()) draft.current = { contentHash: result.contentHash, timeZone: zone, fields }; }}>
+    <UnsavedChangesGuard dirty={changed} busy={editor.busy || progress.busy} />
+    {failed && <Alert type="warning" title={text("保存结果待核对，已保留本页输入。", "Save unverified. Your edits are retained.")}
+      action={<ActionButton label={text("核对原草稿", "Check saved draft")} onAction={reload} />} />}
+    {latest && <RecordDisclosure title={text("查看已保存版本", "View saved versions") + " · v" + latest.revision}>
+      <DraftSummary saved={latest} />{previous && <DraftSummary saved={previous} />}
+    </RecordDisclosure>}
+    {conflict && latest && <Alert type="warning" title={text("已保存版本有变化，请核对后选择。", "The saved version changed. Compare before continuing.")}
+      description={<><DraftSummary saved={latest} /><div className="crm-uxd-row-actions">
+        <ActionButton label={text("采用已保存版", "Use saved version")} onAction={useLatest} />
+        <ActionButton variant="secondary" label={text("保留我的修改继续编辑", "Keep editing my changes")} onAction={async () => {
+          if (!current() || !draft.current) throw Error("AI_SCOPE_CHANGED");
+          draft.current.base = latest.fingerprint; setConflict(false);
+        }} />
+      </div></>} />}
+    <Form form={form} layout="vertical" initialValues={initial} {...editor.formProps}
+      onValuesChange={(delta, fields) => {
+        editor.formProps.onValuesChange?.(delta, fields);
+        if (!current()) return;
+        draft.current = { resultId, contentHash, timeZone: zone, fields, base: conflict ? restored?.base : latest?.fingerprint };
+        setChanged(true);
+      }}>
         <Form.Item name="title" label={text("跟进内容", "Follow-up")} rules={[{ required: true, whitespace: true, max: 160 }]}>
           <Input maxLength={160} disabled={progress.busy} />
         </Form.Item>
-        <Form.Item name="dueAt" label={text("截止时间", "Due at") + " · " + zone} rules={[{ required: true }, { validator: validateTime }]}>
+        <Form.Item name="dueAt" label={text("截止时间（提审前必填）", "Due at (required for approval)") + " · " + zone} rules={[{ validator: validateTime }]}>
           <Input type="datetime-local" step="0.001" disabled={progress.busy} />
         </Form.Item>
         <Form.Item name="remindAt" dependencies={["dueAt"]} label={text("提醒时间（选填，默认在截止时提醒）", "Reminder (defaults to deadline)")}
@@ -90,9 +164,12 @@ function FollowupFields({ result, progress, current, draft }: { result: Result; 
           } }]}>
           <Input type="datetime-local" step="0.001" disabled={progress.busy} />
         </Form.Item>
-        <ActionButton disabled={progress.busy} label={text("提交本版安排供审批", "Submit this version for approval")} onAction={submit} />
-      </Form>}
-    </QueryState>
+      <div className="crm-uxd-row-actions">
+        <SaveButton form={form} onSave={editor.submit} disabled={blocked || editor.busy || !!latest && !changed} label={text("保存草稿", "Save draft")} />
+        <ActionButton disabled={blocked || editor.busy || changed || !latest?.fields.dueAt}
+          label={text("提交已保存版供审批", "Submit saved draft for approval")} onAction={submit} />
+      </div>
+    </Form>
   </ListSection>;
 }
 
@@ -158,7 +235,10 @@ export function RenewalPlan({ task, progress, current, showResult, draft }: { ta
       const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, Date.parse(data.visibleUntil) - Date.parse(data.checkedAt));
       if (signal?.aborted || !readable() || until <= performance.now() || data.taskId !== task.taskId) throw Error("AI_SCOPE_CHANGED");
       setVisible({ data, until });
-    } catch (error) { if (!signal?.aborted && readable()) setFailed(true); throw error; }
+    } catch (error) {
+      if (!signal?.aborted && readable()) { setVisible(undefined); setFailed(true); }
+      throw error;
+    }
   };
   useLayoutEffect(() => {
     active.current = true;
@@ -199,7 +279,15 @@ export function RenewalPlan({ task, progress, current, showResult, draft }: { ta
       </RecordDisclosure>
       <RenewalAnalyses analyses={result.analyses} />
     </ListSection>
-    {task.status === "waiting_input" && progress.allowed && !task.approval && <FollowupFields result={result}
-      progress={progress} draft={draft} current={() => readable() && until > performance.now()} />}
+    {task.status === "waiting_input" && progress.allowed && !task.approval && <ScheduledFollowup result={result}
+      progress={progress} draft={draft} current={() => readable() && until > performance.now()} reload={() => read()} />}
   </div>;
+}
+
+function ScheduledFollowup(props: Omit<Parameters<typeof FollowupFields>[0], "zone">) {
+  const schedule = useCrmTaskSchedule(), { locale } = useLocale();
+  if (!props.result.drafts) return <Alert type="warning" title={locale === "en-US" ? "Check access to your saved drafts." : "请核对本人草稿读取权限。"} />;
+  return <QueryState loading={schedule.isPending} error={schedule.error} onRetry={() => schedule.refetch()}>
+    {schedule.data && <FollowupFields {...props} key={schedule.data.timeZone + props.result.checkedAt} zone={schedule.data.timeZone} />}
+  </QueryState>;
 }
