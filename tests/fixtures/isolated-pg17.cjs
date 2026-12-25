@@ -47,7 +47,7 @@ function startTestPostgres() {
     const sql = (db, input) => run('psql', ['-X', ...args, '-d', db, '-v', 'ON_ERROR_STOP=1', '-At'], input).trim();
     assert.equal(sql('postgres', 'SHOW data_directory'), data);
     const url = db => 'postgresql://' + encodeURIComponent(user) + '@localhost:' + port + '/' + db + '?host=' + encodeURIComponent(dir);
-    return { sql, url, close, dir, args, run };
+    return { sql, url, close, dir, args, run, port, user };
   } catch (error) { close(); throw error; }
 }
 module.exports = { startTestPostgres };

@@ -296,7 +296,7 @@ function preparePackages(expectedBuildInputSha256) {
   const sourceSha256 = sourceSnapshotSha256();
   // 此记录明确是工作目录材料：HEAD 只标基础提交，实际可变源码另记摘要，不冒充固定发行。
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
-  const source = { repository: 'https://github.com/JinPen-G/Zelo', commit };
+  const source = { repository: 'https://github.com/jenssenc/skylark-saas', commit };
   const api = require('../packages/core-contracts/dist/index.js');
   const { renderCoreGuide } = api;
   const { corePackageFiles, readCorePackageFiles } = require('../packages/core-contracts/dist/package.js');

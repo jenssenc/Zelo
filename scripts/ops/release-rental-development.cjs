@@ -7,7 +7,7 @@ const path = require("node:path");
 const { isFullCommit, sha256 } = require("./release-composition.cjs");
 const { digestFiles } = require("./release-facts.cjs");
 
-const ZELO = "https://github.com/jenssenc/Zelo";
+const ZELO = "https://github.com/jenssenc/skylark-saas";
 const TOOLS = ["prepare-rental-workspace.cjs", "rental-build-snapshot.cjs", "rental-host-lock.cjs",
   "check-rental-package-build.cjs", "build-selected-prisma.cjs", "verify-rental-distribution.cjs", "rental-build-memory.cjs"];
 

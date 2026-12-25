@@ -35,7 +35,7 @@ OVERRIDE_HEADER = "# Nativark hourly update managed images\n"
 PAIR_OVERRIDE = ROOT / "compose.pair-images.yml"
 ACTIVE_PAIR = STATE / "paired-active.json"
 AUTHORIZATION = STATE / "paired-authorization.json"
-REPOSITORY = "JinPen-G/Zelo"
+REPOSITORY = "jenssenc/skylark-saas"
 REPOSITORY_ID = 1332293015
 WORKFLOW_ID = 431931928
 WORKFLOW_PATH = ".github/workflows/rental-release-candidate.yml"
@@ -46,7 +46,7 @@ VERSION_ROLES = ("platform", "rental")
 # 固定核收工具随本更新器安装。不能执行下载候选自行提供的验证代码。
 VERIFIER_FILES = {
     "scripts/ops/release-verify.cjs": "125d958dfb95fbac33a0461eff54aadc5ed82ed2a722fc4f32d65c95b288e7f2",
-    "scripts/ops/release-composition.cjs": "1ab045072028bf89221ebfea52b2fe4694b605b6555299fa6adae047f43f3dba",
+    "scripts/ops/release-composition.cjs": "c627cf20b6c0f6aacbc0e858b9955fa067ffcc0242dd4c5810c34098127395ea",
     "scripts/ops/release-build-evidence.cjs": "55846235cd96db49a1bcf87d58b742b581be09a4c6ff5bad7def331f1ac922f8",
 }
 
@@ -708,7 +708,7 @@ def check_candidate(run_record, directory, images, apply):
     archives = {}
     for role, repository, prefix, digest in (
         ("platform", REPOSITORY, "platform-source", lock["platform"]["sha256"]),
-        ("rental", "JinPen-G/Zelo-rental-core", "rental", lock["cores"][0]["sha256"]),
+        ("rental", "jenssenc/Zelo-rental-core", "rental", lock["cores"][0]["sha256"]),
     ):
         archives[role] = verify_release(repository, versions[role], record[role + "Commit"], digest, prefix, directory)
     detail = {"platformCommit": record["platformCommit"], "rentalCommit": record["rentalCommit"],

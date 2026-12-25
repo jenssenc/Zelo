@@ -89,6 +89,11 @@ jobs:
           node packages/multimodal-core/test/postgres-package.test.cjs
           node packages/multimodal-core/test/postgres.test.cjs
           node tests/core-read-concurrency.test.cjs
+          node --test tests/pg17-workspace-restore.test.cjs
+      - name: 核正式发行来源、公共 AI 迁移和恢复约束
+        run: |
+          node --test tests/ops-release-gate.test.cjs tests/ops-release-postgres-composition.test.cjs \
+            tests/ops-platform-backup.test.cjs tests/ops-upgrade-drill.test.cjs
       - name: 在 PG17 独占临时库核 Outbox、物理结构与认证热路径
         env:
           ZELO_OUTBOX_PG_SMOKE: '1'
@@ -139,56 +144,13 @@ jobs:
             sleep 1
           done
           node - "$api_pid" <<'SMOKE'
-          const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-          const { createHash } = require('node:crypto'), { setTimeout: delay } = require('node:timers/promises');
-          const { PrismaClient } = require('./apps/rental-api/generated/client');
-          const origin = 'http://127.0.0.1:3092';
-          async function request(route, method = 'GET', value, token, status = 200) {
-            const response = await fetch(origin + route, { method, signal: AbortSignal.timeout(20000),
-              headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-              ...(value ? { body: JSON.stringify(value) } : {}) });
-            assert.equal(response.status, status, route);
-            const body = await response.json(); return body.data ?? body;
-          }
-          (async () => {
-            let healthy = false;
-            for (let attempt = 0; attempt < 240; attempt++) {
-              process.kill(Number(process.argv[2]), 0);
-              try { const response = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(1000) }); healthy = response.ok; }
-              catch {}
-              if (healthy) break;
-              await delay(1000);
-            }
-            assert(healthy, '当前三 Core 宿主须真实监听');
-            const session = await request('/api/auth/login', 'POST', { tenantCode: 'platform', account: 'admin',
-              password: process.env.SEED_PLATFORM_PASSWORD }, undefined, 201);
-            assert(session.accessToken);
-            const changed = await request('/api/auth/change-password', 'POST', { currentPassword: process.env.SEED_PLATFORM_PASSWORD,
-              newPassword: process.env.SEED_PLATFORM_PASSWORD + '-Changed8!' }, session.accessToken, 201);
-            assert(changed.accessToken);
-            await request('/api/auth/me', 'GET', undefined, changed.accessToken);
-            const lock = JSON.parse(fs.readFileSync('apps/rental-api/prisma-development/core.deployment.lock.json'));
-            assert.deepEqual(lock.cores.map(pin => pin.manifest.id).sort(), ['crm', 'multimodal', 'rental']);
-            const registered = await request('/api/platform/core-host/registered', 'GET', undefined, changed.accessToken);
-            assert.deepEqual(registered.map(core => core.id).sort(), lock.cores.map(pin => pin.manifest.id).sort());
-            const database = new PrismaClient();
-            try {
-              const rows = await database.$queryRawUnsafe('SELECT migration_name AS "name", checksum, finished_at AS "finishedAt", rolled_back_at AS "rolledBackAt" FROM _prisma_migrations ORDER BY started_at, id');
-              const directory = 'apps/rental-api/prisma-development/migrations';
-              const names = fs.readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-              assert.deepEqual(rows.map(row => row.name).sort(), names);
-              for (const row of rows) {
-                assert(row.finishedAt instanceof Date); assert.equal(row.rolledBackAt, null);
-                assert.equal(row.checksum, createHash('sha256').update(fs.readFileSync(path.join(directory, row.name, 'migration.sql'))).digest('hex'));
-              }
-              console.log(JSON.stringify({ source: process.env.GITHUB_SHA, cores: registered.map(core => core.id).sort(),
-                postgres: 17, migrations: rows.length, authenticated: true, deployment: 'ci-only' }));
-            } finally { await database.$disconnect(); }
-          })().catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
+          require('./tests/helpers/workspace-host-smoke.cjs')({ pid: Number(process.argv[2]), port: '3092',
+            password: process.env.SEED_PLATFORM_PASSWORD, database: process.env.DATABASE_URL
+          }).catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
           SMOKE
   development-evidence:
     name: 独立 Rental 固定来源复建
-    if: ${{ github.repository == 'jenssenc/Zelo' && github.event_name == 'workflow_dispatch' && inputs.independent_sources }}
+    if: ${{ github.repository == 'jenssenc/skylark-saas' && github.event_name == 'workflow_dispatch' && inputs.independent_sources }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -204,7 +166,7 @@ jobs:
       - name: 检出固定 Zelo 工具和输入
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: jenssenc/Zelo
+          repository: jenssenc/skylark-saas
           ref: ${{ env.ZELO_COMMIT }}
           path: ${{ env.BUILD_DIR }}/zelo
           persist-credentials: false
