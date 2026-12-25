@@ -9,6 +9,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { hasEffectivePermission } from "../../permission-match";
 import type { PlatformAuthTransaction } from "../platform/platform-auth-data-store";
 import { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
+import { lockOperatorRoles } from "../platform/platform-operator-roles";
 import { lockAutomationTenant, parseAutomationJson, readAutomationExecution, readAutomationVersion,
   type AutomationTransaction, type StoredAutomationRule } from "./store";
 
@@ -102,20 +103,8 @@ async function withLockedAutomationUser<Tx extends AutomationIdentityTransaction
   const rows = await transaction.$queryRaw<Array<{ roleId: string | null }>>`
     SELECT "roleId" FROM "User" WHERE "tenantId" = ${target.tenantId} AND "id" = ${target.userId} FOR UPDATE`;
   if (rows.length !== 1) throw new ForbiddenException("自动化委托账号不可用");
-  const assignments = await transaction.$queryRaw<Array<{ roleId: string }>>`
-    SELECT "roleId" FROM "UserRole" WHERE "userId" = ${target.userId} ORDER BY "roleId" FOR UPDATE`;
-  const roles = new Set(assignments.map(row => row.roleId));
-  if (rows[0].roleId) roles.add(rows[0].roleId);
-  const permissions = new Set<string>();
-  for (const roleId of [...roles].sort()) {
-    const role = await transaction.$queryRaw<Array<{ id: string }>>`
-      SELECT "id" FROM "Role" WHERE "tenantId" = ${target.tenantId} AND "id" = ${roleId} FOR UPDATE`;
-    if (role.length !== 1) throw new ForbiddenException("自动化委托角色已变化");
-    const allowed = await transaction.$queryRaw<Array<{ permissionId: string }>>`
-      SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ${roleId} ORDER BY "permissionId" FOR UPDATE`;
-    allowed.forEach(row => permissions.add(row.permissionId));
-  }
-  for (const id of [...permissions].sort()) await transaction.$queryRaw`SELECT "id" FROM "Permission" WHERE "id" = ${id} FOR UPDATE`;
+  if (!await lockOperatorRoles(transaction, target.tenantId, target.userId, rows[0].roleId))
+    throw new ForbiddenException("自动化委托角色已变化");
   const user = await users.findUserByIdInPostgresTransaction(target.userId, transaction);
   assertBound(user); await assertCurrent(user); assertBound(user);
   if (!user) throw new ForbiddenException("原自动化委托账号不可用");
