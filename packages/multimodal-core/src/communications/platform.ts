@@ -167,7 +167,12 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     const event = PublishingEvent.parse(inputEvent); await input.handoff().append(tx, publishingEnvelope(event, input.manifest.version), event.operationId);
   }, async append(tx: Tx, inputEvent: CommunicationEvent) {
     const event = CommunicationEvent.parse(inputEvent);
-    await input.handoff().append(tx, communicationEnvelope(event, input.manifest.version), event.operationId);
+    const envelope = communicationEnvelope(event, input.manifest.version);
+    const result = await input.handoff().append(tx, envelope, event.operationId);
+    // 催办本身就是投递，缺收件参加者、无人获权或全员停订均不能产生成功收据。
+    if (event.type === "supervision_reminded" && (result.state !== "recorded" || result.id !== envelope.id
+      || !await retention.retain(tx, event.tenantId, envelope.id)))
+      throw new MultimodalError("state_conflict", "本轮暂无可接收站内催办的企业经办人，请核对授权和订阅");
   } };
 }
 

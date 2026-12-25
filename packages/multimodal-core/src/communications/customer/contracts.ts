@@ -1,11 +1,11 @@
 /** 本人消息和客服投影；沿原消息、订阅、工单及操作结果，不发布内部人员或附件定位。 */
 import { z } from "zod";
-import { ChangeMessages, CommunicationQuery, CommunicationSource, CreateSupportCase, MessageTopic, SaveMessageSubscription,
+import { ChangeMessages, CommunicationQuery, CommunicationSource, CreateSupportCase, CustomerInboxTopic, SaveMessageSubscription,
   SupportAction, SupportCase, SupportClosure, SupportEntry, SupportQuery } from "../contracts";
 import { CustomerSuggestionRewards } from "../../benefits/customer-rewards/contracts";
 
 const Id = z.string().uuid();
-export const CustomerMessageTopic = MessageTopic.exclude(["news"]);
+export const CustomerMessageTopic = CustomerInboxTopic.exclude(["news"]);
 export const CustomerSaveSubscription = SaveMessageSubscription.extend({ topic: CustomerMessageTopic }).strict();
 export const CustomerChangeMessages = ChangeMessages;
 export const CustomerSupportQuery = SupportQuery.omit({ enterpriseId: true }).strict();

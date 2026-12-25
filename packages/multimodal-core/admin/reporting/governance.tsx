@@ -23,6 +23,10 @@ const replyPermission = "reporting:supervision-reply";
 const replyResults = { claim: "已认领本轮说明", save: "已保存企业草稿", transfer: "已转办本轮说明" };
 function describeReceipt(receipt: ReportingReceipt, recordId: string) {
   const { operationId, reporting } = receipt;
+  if (reporting.kind === "supervision_reminder" && reporting.value.caseId === recordId) {
+    const { caseRevision, revision } = reporting.value;
+    return { operationId, title: "本轮第 " + revision + " 次催办已写入企业站内收件箱", caseRevision };
+  }
   if (reporting.kind === "supervision_reply_work" && reporting.value.caseId === recordId) {
     const { action, revision, caseRevision } = reporting.value;
     return { operationId, title: replyResults[action], caseRevision, workRevision: revision };
@@ -46,7 +50,7 @@ function useSupervision() {
   const policy = { gcTime: 0, retry: false, refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: false,
     meta: { liveRefresh: false } } as const;
   const query = useQuery({ ...policy, queryKey: scope, queryFn: async ({ signal }) => {
-      const detail = SupervisionCaseDetail.parse(await request(reportPath(enterpriseId, `supervision-cases/${recordId}`), { signal, params: { include: "schedule" } }));
+      const detail = SupervisionCaseDetail.parse(await request(reportPath(enterpriseId, `supervision-cases/${recordId}`), { signal, params: { include: "followup" } }));
       if (!session.isCurrent("multimodal") || detail.record.tenantId !== session.data?.tenantId || detail.record.id !== recordId || detail.record.enterpriseId !== enterpriseId
         || detail.events.some(row => row.caseId !== recordId || row.enterpriseId !== enterpriseId || row.tenantId !== detail.record.tenantId))
         throw new Error("监管事项或办理记录与当前企业不一致");
@@ -87,12 +91,21 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
   const lastReply = value?.events.filter(event => event.kind === "replied").at(-1);
   const lastReview = value?.events.filter(event => event.kind === "supplement_requested" || event.kind === "closed").at(-1);
   const round = value?.events.filter(event => event.kind === "requested" || event.kind === "supplement_requested").length;
+  const reminders = value?.reminders ?? [];
+  const previousReminders = reminders.filter(entry => entry.caseRevision === value?.record.revision).length;
   const work = useReplyEditor(desk, operation, context);
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回说明事项", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "supervision-cases" }) }];
   if (value?.record.state === "awaiting_review" && can("reporting:supervision-note") && !operation.unknown) actions.push({ id: "review", kind: "navigate", label: "复核企业说明",
     permissions: permit("reporting:supervision-note"), to: destination("reporting-supervision-submission", { enterpriseId, mode: "review", recordId }) });
   if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原办理结果", intent: "review", execute: operation.reconcile });
   else actions.push(...work.actions);
+  if (value?.schedule?.overdue && reply && value.reminders && can("reporting:supervision-note") && !operation.unknown) {
+    actions.push({ id: "remind", kind: "command", label: "站内催办", permissions: permit("reporting:supervision-note"),
+      disabled: operation.busy || !operation.ready || !!operation.receipt,
+      confirmation: "确认向责任企业发出本轮第 " + (previousReminders + 1) + " 次站内催办？",
+      execute: () => operation.execute(reportPath(enterpriseId, "supervision-cases/" + recordId + "/reminders"),
+        { expectedRevision: value.record.revision, previousReminders }) });
+  }
   return <>
     <UnsavedChangesGuard dirty={operation.unknown || work.dirty && !operation.receipt} busy={work.editor.busy || operation.busy} />
     <RecordDetailLayout title="监管说明事项" onBack={() => navigate("reporting-records", { enterpriseId, kind: "supervision-cases" })} header={<CorePage actions={actions}>{null}</CorePage>}>
@@ -122,6 +135,12 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
           revision: value.record.revision, disabled: work.locked })}
         {editable && <QueryState loading={workQuery.isPending || workQuery.isFetching} error={workQuery.error}
           onRetry={() => workQuery.refetch({ throwOnError: true })}>{work.panel}</QueryState>}
+        {reminders.length > 0 && <ListSection title="站内催办记录"><Table rowKey={entry => entry.caseRevision + ":" + entry.revision}
+          pagination={{ pageSize: 5 }} dataSource={reminders} columns={[
+            { title: "原要求版本", dataIndex: "caseRevision", ...columnRole.compact(110), render: revision => "第 " + revision + " 版" },
+            { title: "本轮催办", dataIndex: "revision", ...columnRole.primary(120), render: revision => "第 " + revision + " 次" },
+            { title: "催办时间", dataIndex: "updatedAt", ...columnRole.dateTime(160), render: time => <TabularText>{at(time)}</TabularText> }
+          ]} /></ListSection>}
         <ListSection title="双方往返依据"><Table rowKey="id" pagination={{ pageSize: 10 }} dataSource={value.events} columns={[
           { title: "次序", dataIndex: "caseRevision", ...columnRole.compact(72), render: value => <TabularText>{`#${value}`}</TabularText> },
           { title: "办理动作", key: "kind", ...columnRole.compact(112), render: (_, event) => ({ requested: "要求说明", replied: "企业答复", supplement_requested: "退回补充", closed: "复核办结" })[event.kind] },

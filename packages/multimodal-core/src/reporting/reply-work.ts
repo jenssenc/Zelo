@@ -21,7 +21,7 @@ export async function assertReplyHandler(context: ReportingContext) {
   return members;
 }
 
-export async function replyAssignmentsIn(context: ReportingContext, records: readonly SupervisionCase[]) {
+export async function replyAssignmentsIn(context: Pick<ReportingContext, "store" | "enterprise"> & { access: { tenantId: string } }, records: readonly SupervisionCase[]) {
   const pending = new Map(records.filter(row => row.state === "awaiting_reply").map(row => [row.id, row.revision]));
   const assignments = new Map<string, ReplyWorkIndex>();
   if (!pending.size) return assignments;

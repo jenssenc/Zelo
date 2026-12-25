@@ -1,6 +1,6 @@
 /** 发布及周期报告是原消息域的业务扩展；正文只来自人工公告或当前获权来源，结果仍存原 communications_result。 */
 import { z } from "zod";
-import { CommunicationAudience, CommunicationQuery, MessageSubscription, MessageTopic } from "../contracts";
+import { CommunicationAudience, CommunicationQuery, MessageSubscription, CustomerInboxTopic as MessageTopic } from "../contracts";
 import { ReportFilter, ReportQuery } from "../../reporting/contracts";
 const id = z.string().uuid(), key = z.string().trim().min(1).max(191), revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const timestamp = z.string().datetime({ precision: 3 }), hash = z.string().regex(/^[a-f0-9]{64}$/);

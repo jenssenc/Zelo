@@ -34,6 +34,7 @@ export class MultimodalSmsService {
     await this.authority.assertEvent(context, source.event); return source;
   }
   private async sender(context: SmsContext, event: CoreEventEnvelope) {
+    if (event.object.objectType === "supervision-case") denied();
     if (context.principal.audience !== "operator" || !context.access.communicationPermissions.includes("messages:manage")) denied();
     if (context.access.supervisionRead && event.payload.enterpriseId !== null) denied();
     await this.sources.assertSenderIn(context, event);

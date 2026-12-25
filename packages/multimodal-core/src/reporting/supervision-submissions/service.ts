@@ -15,7 +15,7 @@ const denied = (): never => { throw new MultimodalError("denied", "当前政府�
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 export class SupervisionSubmissionService {
   constructor(readonly execution: SupervisionSubmissionExecution, private readonly visible: ReportingEnterpriseReader,
-    private readonly sources: Pick<ReportingSources, "reference"> & Partial<Pick<ReportingSources, "attachment">>, private readonly clock: () => Date = () => new Date()) {}
+    private readonly sources: Pick<ReportingSources, "reference"> & Partial<Pick<ReportingSources, "attachment" | "supervisionEvent">>, private readonly clock: () => Date = () => new Date()) {}
   private async context(principal: CorePrincipal, store: SupervisionSubmissionStore, access: ReportingAccess, enterpriseId: string, government = true): Promise<Context> {
     ReportingId.parse(enterpriseId);
     if (principal.audience !== "operator" || access.userId !== principal.subjectId || access.tenantId !== principal.tenantId || !access.reportingPermissions?.includes("reporting:read")) return denied();

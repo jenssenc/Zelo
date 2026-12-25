@@ -172,6 +172,7 @@ import type { PublishingPermission } from "./communications/publishing/contracts
 import { createMultimodalPublishingSources, type PublishingRecipientAuthority } from "./publishing-sources";
 import { readPublishingEvent } from "./communications/publishing/events";
 import { createReportingSubscriptionSources } from "./reporting/subscriptions";
+import { assertSupervisionMessage, supervisionEvent } from "./reporting/supervision-events";
 import { MultimodalPortalService } from "./portal/service";
 import type { PortalPermission } from "./portal/contracts";
 import type { PortalRepository, PortalSources, StoredPortalReceipt } from "./portal/ports";
@@ -424,6 +425,7 @@ export interface MultimodalExecution {
 }
 
 export interface MultimodalBusinessHost {
+  supervisionNotifications?: boolean;
   replyOperator?: import("./reporting/ports").ReportingSources["replyOperator"];
   accounts?: Omit<EnterpriseAccountContext, "execution" | "communications" | "directory" | "handovers">;
   evaluations: CustomerEvaluationHost;
@@ -738,11 +740,14 @@ export class MultimodalService {
     const reportingNative: ChargeHistorySourceOptions["nativeIn"] = (store, access) => multimodalNative(financeContext(store, access).store);
     const history = createChargeHistoryReportingSources({ nativeIn: reportingNative, referenceIn: reportingSources.reference,
       assertReceiptIn: (store, access, receipt) => this.settlements.assertReceipt(store, access, receipt) });
+    const notify: import("./reporting/ports").ReportingSources["supervisionEvent"] = businessHost?.supervisionNotifications
+      ? (context, operationId, value) => this.communications.appendIn(financeContext(context.store, context.access), supervisionEvent(operationId, value))
+      : undefined;
     this.reporting = new MultimodalReportingService(execution, visible, {
-      ...reportingSources, ...history, replyOperator: businessHost?.replyOperator,
+      ...reportingSources, ...history, replyOperator: businessHost?.replyOperator, supervisionEvent: notify,
       costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.costPeriodReference, nativeIn: reportingNative })
     }, clock);
-    this.supervisionSubmissions = new SupervisionSubmissionService(execution, visible, { reference: history.reference }, clock);
+    this.supervisionSubmissions = new SupervisionSubmissionService(execution, visible, { reference: history.reference, supervisionEvent: notify }, clock);
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);
     const governance = createGovernanceSources({ operations: operationsSources, services: () => this, subject: publishingHost.governanceSubject,
@@ -773,6 +778,7 @@ export class MultimodalService {
       messageSource: (context, event) => event.object.objectType === "waybill"
         ? waybillMessageSource(context, event) : invoiceSplitMessageSource(context, event),
       event: (context, event) => readPublishingEvent(event) ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, readPublishingEvent(event)!).then(() => undefined) : event.object.objectType === "project-plan" ? createProjectCommunicationSource(() => this.transportPlans.projects, () => this.orders)(context, event)
+        : event.object.objectType === "supervision-case" ? assertSupervisionMessage(this.reporting, context, event)
         : event.object.objectType === "route-plan" ? createRoutePlanCommunicationSource(() => this.routePlans)(context, event)
         : event.object.objectType === "invoice-request-split" ? invoiceSplitCommunication(context, event)
         : ["content", "cooperation"].includes(event.object.objectType) ? createPortalCommunicationSource(() => this.portal)(context, event)

@@ -9,7 +9,8 @@ import { AttachmentId } from "../attachments/contracts";
 const Id = z.string().uuid(), UserId = z.string().min(1).max(191), Text = z.string().trim().min(1).max(2000);
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1), Expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 export const CommunicationAudience = z.enum(["operator", "client"]);
-export const MessageTopic = z.enum(["quotation", "orders", "departure", "arrival", "handover", "delay", "delivery", "payment_due", "invoice", "support", "news"]);
+export const CustomerInboxTopic = z.enum(["quotation", "orders", "departure", "arrival", "handover", "delay", "delivery", "payment_due", "invoice", "support", "news"]);
+export const MessageTopic = z.enum([...CustomerInboxTopic.options, "supervision"]);
 /** MM09只登记原生产者已有事件；独立对象名避免将最终签收误当原服务回执delivery。 */
 export const ExceptionCommunicationEventType = z.enum(["delivery_offered", "delivery_proxy_recorded", "delivery_proxy_disputed", "delivery_confirmed", "delivery_cancelled",
   "incident_reported", "incident_resolved", "disposition_proposed", "disposition_withdrawn", "disposition_decided", "reverse_return_handed_over", "disposition_executed",
@@ -28,13 +29,14 @@ export const CommunicationEventType = z.enum(["demand_submitted", "inquiry_assig
   "container_grant_offered", "container_grant_decided", "container_packed", "container_unpacked", "container_seal_changed", "tracking_point_recorded",
   "content_published", "content_corrected", "content_withdrawn", "cooperation_updated",
   "invoice_request_split", "route_plan_adopted",
+  "supervision_requested", "supervision_supplement_requested", "supervision_replied", "supervision_closed", "supervision_reminded",
   "support_opened", "support_replied", "support_assigned", "support_assignment_accepted", "support_assignment_rejected", "support_resolved", "support_followed_up", "support_closed", "support_reopened", "support_recalculation_requested", "suggestion_decided",
   ...ExceptionCommunicationEventType.options, ...railwayCommunicationStageTypes]);
 export const CommunicationEvent = z.object({ tenantId: UserId, enterpriseId: Id.nullable(), operationId: Id, type: CommunicationEventType,
   projectId: Id.optional(),
   requesterUserId: UserId.nullable(), actorEnterpriseId: Id.nullable().optional(), supplierEnterpriseId: Id.nullable().optional(), operatorEnterpriseId: Id.optional(), receiverEnterpriseId: Id.nullable().optional(), orderId: Id.nullable().optional(),
   railwayPhase: RailwayRequestPhase.optional(),
-  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "plan", "reverse_plan", "project_plan", "route_plan", "commission", "waybill", "booking", "handover", "pickup_handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation", "invoice_request_split", ...ExceptionCommunicationRecordKind.options]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
+  record: z.object({ kind: z.enum(["demand", "share", "inquiry", "quote", "order", "delivery", "support", "supervision_case", "plan", "reverse_plan", "project_plan", "route_plan", "commission", "waybill", "booking", "handover", "pickup_handover", "quality", "task", "grant", "binding", "seal", "tracking", "content", "cooperation", "invoice_request_split", ...ExceptionCommunicationRecordKind.options]), id: Id, revision: Revision, state: z.string().min(1).max(40) }).strict(),
   evidence: Text, occurredAt: z.string().datetime({ precision: 3 }) }).strict();
 export type CommunicationEvent = z.infer<typeof CommunicationEvent>;
 export type CommunicationAudience = z.infer<typeof CommunicationAudience>;

@@ -4,7 +4,7 @@ import { ConfirmPeriodData, PeriodDataSchema, PeriodPage, ReportExportSchema, Re
   ReportingId, ReportingQuery, ReportingReferenceDetail, SavePeriodData, SaveReport, SaveSupervisionNote, ConfirmPerformanceReview, OpenSupervisionCase, SupervisionCaseQuery, SupervisionDetailQuery,
   PerformancePolicyPage, PerformancePolicySchema, PerformanceReviewPage, PerformanceReviewSchema, ReplySupervisionCase, ReviewSupervisionCase, SavePerformancePolicy, SupervisionCaseDetail, SupervisionCasePage, type ReportingPermission } from "./contracts";
 import { ReportingReceiptSchema } from "./receipts";
-import { ChangeSupervisionReply, SupervisionReplyDesk } from "./contracts";
+import { ChangeSupervisionReply, RemindSupervisionCase, SupervisionReplyDesk } from "./contracts";
 const scope = z.object({ enterpriseId: ReportingId }).strict(), record = scope.extend({ recordId: ReportingId });
 const business = { purpose: "business", startsNewBusiness: false } as const;
 type Route = { purpose: "business"; startsNewBusiness: false; permission: ReportingPermission; method: "GET" | "POST"; path: string; summary: string;
@@ -12,9 +12,10 @@ type Route = { purpose: "business"; startsNewBusiness: false; permission: Report
 export type ReportingHttpRouteId = "previewReport" | "supervisionReport" | "periodData" | "periodDatum" | "savePeriodData" | "confirmPeriodData"
   | "reportSnapshots" | "reportSnapshot" | "saveReportSnapshot" | "reportExport" | "reportReference" | "saveSupervisionNote"
   | "supervisionCases" | "supervisionCase" | "openSupervisionCase" | "replySupervisionCase" | "reviewSupervisionCase"
-  | "supervisionReplyDesk" | "changeSupervisionReply"
+  | "supervisionReplyDesk" | "changeSupervisionReply" | "remindSupervisionCase"
   | "performancePolicies" | "performancePolicy" | "savePerformancePolicy" | "performanceReviews" | "performanceReview" | "confirmPerformanceReview";
 export const MULTIMODAL_REPORTING_HTTP: Readonly<Record<ReportingHttpRouteId, Route>> = {
+  remindSupervisionCase: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-cases/:recordId/reminders", permission: "reporting:supervision-note", summary: "按原轮次和期限向责任企业站内催办", params: record, body: RemindSupervisionCase, response: ReportingReceiptSchema },
   supervisionReplyDesk: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/supervision-cases/:recordId/reply-work", permission: "reporting:supervision-reply", summary: "核对本轮经办、本人草稿和可转办成员", params: record, response: SupervisionReplyDesk },
   changeSupervisionReply: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-cases/:recordId/reply-work", permission: "reporting:supervision-reply", summary: "企业认领、转办、保存或审核提交本轮说明", params: record, body: ChangeSupervisionReply, response: ReportingReceiptSchema },
   supervisionCases: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/supervision-cases", permission: "reporting:read", summary: "按原对象、状态与回复期限查询监管说明事项", params: scope, query: SupervisionCaseQuery, response: SupervisionCasePage },

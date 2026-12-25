@@ -445,6 +445,12 @@ export class MultimodalReportingService {
       if (result.kind === "performance_policy" || result.kind === "performance_review") requireInternalPerformance(context.access);
       if (result.kind === "report") await this.assertReportReferences(context, result.value);
       if (result.kind === "supervision_case") await readReportingReferenceIn(context, this.sources, result.value.reference, "supervision_case");
+      if (result.kind === "supervision_reminder") {
+        const record = await store.reporting.supervisionCase(context.enterprise.id, result.value.caseId);
+        if (!record || record.revision < result.value.caseRevision || result.value.updatedBy !== receipt.actorId)
+          throw new MultimodalError("state_conflict", "催办收据的原要求或签发人不可用");
+        await readReportingReferenceIn(context, this.sources, record.reference, "supervision_case");
+      }
       if (result.kind === "supervision_reply_work") {
         // 内部原件只回给仍具本企业答复资格的原经办人。取得监管、运营或普通报表读权均不能恢复草稿。
         await assertReplyHandler(context);

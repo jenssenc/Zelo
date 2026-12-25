@@ -64,7 +64,7 @@ MM20 来源沿 [events.ts](../../src/communications/events.ts)、[platform.ts](.
 | [原自动化权威](../../../platform-server/src/modules/automation/authority.ts) 已有 `withAutomationDelegate`，读取原规则固定 operator 及当前角色；[公共 Task 上下文](../../../platform-contracts/src/ai-context.ts) 对 automation 是独立契约 | 并非“底座没有委托”。缺的是该正式委托→本 Core 范围/原预算/Task 当前权威的受控桥接和本组只读意图登记；待中心/MM21 接入，不能用普通会话适配器伪装 worker |
 | [公共 Task 仓储](../../../ai-native-server/src/runtime/task-creation-persistence.repository.ts) 的原唯一键按 scope/audience/owner 隔离；[AiTask schema](../../../ai-native-data/prisma-public/schema.prisma) 同样如此 | 本组已补原 Core 锁下跨 owner 排他。MM17/21 尚须实现 `assertAnalysisIn(native,item,identity)`，核原业务意图/TMS/自动化唯一责任，不默认允许或重写政策 |
 | `createPublicAiTaskPersistence` 提供 create/readCreation，没有本 Core 首次调用的持久派发门禁；[work-center/application.ts](../../../ai-native-server/src/work-center/application.ts) 只承接其原诊断会话 | 中心/MM21 绑定原请求/动作节点提供 `EventTaskFirstStart.enter`，原入口未接时不创建/运行。不能借用管理诊断场景、写第二张请求/操作表，或因一次查询为空重启 |
-| [监管生产者](../../src/reporting/governance.ts) 保存原 case/event/收据，尚无 MM20 事件 append/handoff | 中心与 MM13 给同 Native 原事件参加者及有限企业受众。现有 `supervision` 输入仍能验证原收据并形成普通待办，投递保持 `not_connected` |
+| [监管生产者](../../src/reporting/governance.ts) 经[站内事件](../../src/reporting/supervision-events.ts)在同一事务交接要求、回复、退补、催办及办结 | 企业要求与催办按同一原要求和轮次定位普通待办。本人收件沿原消息关系核对，未产生消息的历史要求仍可从原事项办理。 |
 | MM21 场景发布、有限计划、成果投影及原 UI 尚未装配 | 本组四个 scene v1 是静态建议贡献，没有宣称工具已发布/模型已跑/多 Agent 已接。缺结果门禁只回元数据；普通消息/监管/客服页面继续办理 |
 
 ## 固定来源和必要验证

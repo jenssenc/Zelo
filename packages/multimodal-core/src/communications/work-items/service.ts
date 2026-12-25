@@ -10,6 +10,7 @@ import { orderEventItems } from "./orders";
 import { governanceEventItems } from "./governance";
 import { supervisionEventItems } from "./supervision";
 import { readOrderEventReceiptIn } from "./receipt-sources";
+import { communicationEnvelope, communicationEventId } from "../events";
 
 export type { EventWorkItems } from "./contracts";
 export class MultimodalEventConsumerService {
@@ -109,13 +110,30 @@ export class MultimodalEventConsumerService {
     let items: EventWorkItem[], waiting = false;
     if (origin.kind === "supervision") {
       const index = await this.records.operationIndex(context, origin.operationId);
-      items = await supervisionEventItems(context, origin, this.services, index);
+      items = await supervisionEventItems(context, origin, this.services, index, async event => {
+        if (!access.communicationPermissions.includes("messages:read")) return { state: "not_connected", messageId: null };
+        const original = await this.records.communication(context, communicationEventId(event));
+        // 历史签发和未装配消息的宿主只有原监管操作。缺事件不推定已收到，也不补发。
+        if (!original) return { state: "not_connected", messageId: null };
+        if (original.operationId !== origin.operationId || requestFingerprint(communicationEnvelope(event, original.event.coreVersion)) !== original.fingerprint)
+          throw new MultimodalError("state_conflict", "监管要求与原消息来源不一致");
+        return this.deliveryIn(context, original);
+      });
     }
     else {
       const original = await this.records.communication(context, origin.eventId);
+      if (!original) throw new MultimodalError("state_conflict", "原事件尚未持久确认");
       await this.services.core.communications.assertEvent(context, original.event);
       const delivery = await this.deliveryIn(context, original);
       switch (original.event.type) {
+        case "supervision.requested": case "supervision.supplement.requested": case "supervision.reminded": {
+          const { object, payload } = original.event;
+          const enterpriseId = Id.parse(payload.enterpriseId);
+          const operationId = await this.records.supervisionOperation(context, enterpriseId, object.objectId, Number(object.revision));
+          const index = await this.records.operationIndex(context, operationId);
+          items = await supervisionEventItems(context, { kind: "supervision", enterpriseId, operationId }, this.services, index, async () => delivery);
+          break;
+        }
         case "demand.submitted": case "inquiry.assigned": case "quote.ready":
           items = await orderEventItems(context, original, this.services, delivery, this.clock());
           if (!items.length && original.event.type === "demand.submitted") {

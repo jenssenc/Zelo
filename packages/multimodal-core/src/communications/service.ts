@@ -154,6 +154,7 @@ export class MultimodalCommunicationService {
   }
   subscribe(principal: CorePrincipal, input: unknown) {
     const parsed = SaveMessageSubscription.parse(input);
+    if (parsed.topic === "supervision" && principal.audience !== "operator") denied();
     return this.change(principal, "messages:manage", "subscribe", parsed, async context => {
       if (parsed.enabled !== (parsed.channels.length === 1)) conflict("订阅启用时须选择站内渠道，停用时须清空渠道");
       const existing = (await context.store.communications.subscriptions(context.access.userId, this.audience(context))).find(row => row.topic === parsed.topic);

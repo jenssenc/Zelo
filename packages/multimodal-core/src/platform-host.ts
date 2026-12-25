@@ -129,6 +129,7 @@ import { INVOICE_PERMISSIONS } from "./invoices/contracts";
 import { invoiceAuditProjection } from "./invoices/receipts";
 import { REPORTING_PERMISSIONS } from "./reporting/contracts";
 import { reportingAuditProjection } from "./reporting/receipts";
+import { createSupervisionEventSource } from "./reporting/supervision-events";
 import { operationsCaseDraftAuditProjection } from "./reporting/operations-cases/receipts";
 import { createCoreAutomationDelegation, type CoreAutomationDelegation, type AutomationEventHandoff, type AutomationIdentityReader } from "@rental-os/platform-server/automation";
 export { combineMultimodalAutomation } from "./communications/platform";
@@ -576,7 +577,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         throw new MultimodalError("state_conflict", "原承运商查询路由尚未挂载");
     }
   }, input.prepaid, input.sms, input.knowledge, {
-    accounts,
+    accounts, supervisionNotifications: !!input.communications,
     replyOperator: (context, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
       const tx = native as Tx, user = await input.users.findUserById(userId, tx);
       if (!user || user.tenantId !== context.access.tenantId) return undefined;
@@ -606,7 +607,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       repository: (tx, tenantId) => createPostgresMultimodalRepository(tx, tenantId, false),
       nativeIn: store => multimodalNative(store as import("./service").MultimodalRepository) as Tx,
       ...createInvoiceSplitFamilyReadPort(service.invoiceRequestSplits) });
-    const eventSource = (kind: string) => ["notification", "report-subscription"].includes(kind) ? {
+    const supervisionSource = createSupervisionEventSource(sourceInput);
+    const eventSource = (kind: string) => kind === "supervision-case" ? supervisionSource : ["notification", "report-subscription"].includes(kind) ? {
       confirm: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope, reference: string) => confirmPublishingEvent(sourceInput.repository(tx, event.tenantId).publishing, event, reference).then(() => undefined),
       recipients: (tx: Tx, event: import("@rental-os/core-contracts/events").CoreEventEnvelope) => service.publishing.eventRecipientsIn(sourceInput.repository(tx, event.tenantId).publishing, readPublishingEvent(event)!)
     } : kind === "invoice-request-split" ? invoiceSplitSource : kind === "project-plan" ? projectSource : kind === "route-plan" ? routePlanSource : ["content", "cooperation"].includes(kind) ? portalSource : ["grant", "binding", "seal", "tracking"].includes(kind) ? containersSource : isExceptionEventKind(kind) ? exceptionSource : ["handover", "pickup-handover", "quality", "task"].includes(kind) ? handoversSource : ["waybill", "booking"].includes(kind) ? waybillsSource : ["plan", "reverse-plan", "commission"].includes(kind) ? plansSource : ordersSource;

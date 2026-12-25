@@ -90,7 +90,12 @@ export function MessageDetailPage() {
       id: "invoice-split-source", kind: "navigate", label: "原开票申请与子申请", permissions: permit("invoices:read"),
       to: destination("invoice-request-splits", { enterpriseId: value.enterpriseId, requestId: value.source.id })
     });
-  if (value) actions.push(smsDeliveryAction(value.eventId));
+  if (value?.source.kind === "supervision_case" && value.enterpriseId && can("reporting:read")
+    && query.isSuccess && !query.isFetching && !query.isPlaceholderData && query.fetchStatus === "idle") {
+    actions.push({ id: "supervision-case", kind: "navigate", label: "查看原监管事项", permissions: permit("reporting:read"),
+      to: destination("reporting-governance", { enterpriseId: value.enterpriseId, kind: "supervision-cases", recordId: value.source.id }) });
+  }
+  if (value && value.topic !== "supervision") actions.push(smsDeliveryAction(value.eventId));
   return <RecordDetailLayout title={value?.title ?? "消息详情"} onBack={() => navigate("messages")} header={<CorePage actions={actions}>{null}</CorePage>}>
     <CommunicationFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value && <RecordFacts items={[{ key: "topic", label: "类别", value: topicLabels[value.topic] }, { key: "occurred", label: "业务发生", value: at(value.occurredAt) },

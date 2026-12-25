@@ -20,7 +20,7 @@ export interface EventRecords extends EventNatives {
   operationIndex(context: EventContext, operationId: string): Promise<MultimodalOperationIndex>;
   /** 精确事项／要求修订对应的已存原号；不能把事项ID或事件ID当作操作号。 */
   supervisionOperation(context: EventContext, enterpriseId: string, caseId: string, revision: number): Promise<string>;
-  communication(context: EventContext, eventId: string): Promise<CommittedCommunication>;
+  communication(context: EventContext, eventId: string): Promise<CommittedCommunication | undefined>;
   delivery(context: EventContext, eventId: string): Promise<EventWorkItem["delivery"]>;
 }
 export interface EventServices {

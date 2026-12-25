@@ -8,7 +8,7 @@ import type { MultimodalSqlTransaction } from "../postgres";
 import { PerformancePolicySchema, PerformanceReviewSchema, PeriodDataSchema, ReportSnapshotSchema, SupervisionCaseEventSchema, SupervisionCaseSchema, SupervisionNoteSchema,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportReference, type ReportSnapshot, type ReportingQuery, type SupervisionCase, type SupervisionCaseEvent, type SupervisionNote } from "./contracts";
 import type { ReportingRepository } from "./ports";
-import { ReplyWorkIndex } from "./contracts";
+import { ReplyWorkIndex, SupervisionReminder } from "./contracts";
 type Value = PeriodData | ReportSnapshot | SupervisionNote | SupervisionCase | SupervisionCaseEvent | PerformancePolicy | PerformanceReview;
 type Row = { id: string; revision: number | bigint; body: unknown };
 const tables = { period: sql`"multimodal_period_financials"`, report: sql`"multimodal_report_snapshots"`, note: sql`"multimodal_supervision_notes"`,
@@ -90,6 +90,21 @@ export class PostgresReportingRepository implements ReportingRepository {
     });
   }
   async supervisionCase(enterpriseId: string, id: string) { return (await this.list("supervision", SupervisionCaseSchema, enterpriseId, sql`id=${id}`))[0]; }
+  async reminders(enterpriseId: string, caseId: string) {
+    const rows = await this.tx.$queryRaw<Array<{ actor: string; body: unknown }>>(sql`
+      SELECT "actor_id" AS "actor", "reporting_result" -> 'value' AS "body"
+      FROM "multimodal_operations"
+      WHERE "tenant_id"=${this.tenantId} AND "enterprise_id"=${enterpriseId}
+        AND "reporting_result" ->> 'kind'='supervision_reminder'
+        AND "reporting_result" #>> '{value,caseId}'=${caseId}
+      ORDER BY ("reporting_result" #>> '{value,caseRevision}')::bigint, ("reporting_result" #>> '{value,revision}')::bigint`);
+    return rows.map(row => {
+      const value = SupervisionReminder.parse(row.body);
+      if (value.tenantId !== this.tenantId || value.enterpriseId !== enterpriseId || value.caseId !== caseId || value.updatedBy !== row.actor)
+        throw new MultimodalError("state_conflict", "催办收据与原事项或办理人不符");
+      return value;
+    });
+  }
   async replyAssignments(enterpriseId: string, caseIds: readonly string[]) {
     if (!caseIds.length) return [];
     // 原租户锁串行化认领与报送。每轮从企业原操作中定位最新一版，列表不取草稿、内审或附件。

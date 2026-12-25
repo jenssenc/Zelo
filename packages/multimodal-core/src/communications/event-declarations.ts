@@ -60,6 +60,11 @@ export const communicationEvents: Record<CommunicationEvent["type"], { topic: Me
   content_corrected: { topic: "news", title: "官网内容已发布修订", kind: "content" },
   content_withdrawn: { topic: "news", title: "官网原发布内容已撤回或归档", kind: "content" },
   cooperation_updated: { topic: "support", title: "合作申请办理进展已更新", kind: "cooperation" },
+  supervision_requested: { topic: "supervision", title: "监管方要求企业说明", kind: "supervision_case" },
+  supervision_supplement_requested: { topic: "supervision", title: "监管方要求补充说明", kind: "supervision_case" },
+  supervision_replied: { topic: "supervision", title: "企业已提交说明，请复核", kind: "supervision_case" },
+  supervision_closed: { topic: "supervision", title: "监管说明事项已办结", kind: "supervision_case" },
+  supervision_reminded: { topic: "supervision", title: "监管方催办逾期说明", kind: "supervision_case" },
   support_opened: { topic: "support", title: "客服工单已提交", kind: "support" },
   support_replied: { topic: "support", title: "客服工单有新答复", kind: "support" },
   support_assigned: { topic: "support", title: "客服转交待接手，原责任方继续跟进", kind: "support" },
@@ -113,5 +118,5 @@ export function communicationEventFields(type: CommunicationEvent["type"]) {
     : kind === "waybill" ? [...COMMUNICATION_EVENT_FIELDS, "operatorEnterpriseId"]
     : kind === "project_plan" || isExceptionKind(kind) ? [...COMMUNICATION_EVENT_FIELDS, "projectId"]
     : kind === "route_plan" ? [...COMMUNICATION_EVENT_FIELDS, "operationId", "projectId"]
-    : kind === "invoice_request_split" ? [...COMMUNICATION_EVENT_FIELDS, "operationId"] : [...COMMUNICATION_EVENT_FIELDS];
+    : kind === "invoice_request_split" || kind === "supervision_case" ? [...COMMUNICATION_EVENT_FIELDS, "operationId"] : [...COMMUNICATION_EVENT_FIELDS];
 }

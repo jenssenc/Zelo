@@ -1,11 +1,11 @@
 /** 普通收件箱及站内订阅页面；只消费公共Client数据/动作，不创建Shell或消息缓存。 */
 import { z } from "zod";
 import { ClientError, type ClientItem, type ClientPageRequest, type ClientRoute, type ClientScope, type ClientLifetime } from "@rental-os/platform-client-contracts";
-import { Message, MessagePage, MessageQuery, type MessageTopic } from "../contracts";
+import { CustomerInboxTopic, Message, MessagePage, MessageQuery } from "../contracts";
 import { INVOICE_REQUEST_SPLIT_CLIENT_ROUTE } from "../../invoices/request-splits/client";
 import { CustomerChangeMessages, CustomerMessageTopic, CustomerSaveSubscription, CustomerSubscriptions } from "./contracts";
 import { CUSTOMER_COMMUNICATION_ROUTES as routes, idOf, label, offsetOf, pagination, type CustomerCommunicationTransport } from "./client-common";
-export const messageTopicLabels: Record<MessageTopic, string> = { quotation: "报价", orders: "订单", departure: "发运", arrival: "到达",
+export const messageTopicLabels: Record<z.infer<typeof CustomerInboxTopic>, string> = { quotation: "报价", orders: "订单", departure: "发运", arrival: "到达",
   handover: "交接", delay: "延误", delivery: "服务交付", payment_due: "应付款", invoice: "发票", support: "客服", news: "新闻" };
 const states = { inbox: "收件箱", unread: "未读", archived: "已归档" } as const;
 const changes = { read: "标为已读", unread: "标为未读", archive: "归档消息", restore: "移回收件箱", clear: "个人清空" } as const;
@@ -14,7 +14,7 @@ const SubscriptionBasis = z.object({ topic: CustomerMessageTopic, revision: z.nu
 export function customerInboxRoutes(port: CustomerCommunicationTransport): ClientRoute[] {
   const message = async (request: ClientPageRequest, scope: ClientScope, life: ClientLifetime) => {
     const id = idOf(request), value = Message.parse(await port.read(`inbox/${id}`, scope, life));
-    if (value.id !== id) throw new ClientError("unavailable"); return value;
+    if (value.id !== id || !CustomerInboxTopic.safeParse(value.topic).success) throw new ClientError("unavailable"); return value;
   };
   const subscription = async (request: ClientPageRequest, scope: ClientScope, life: ClientLifetime) => {
     const topic = CustomerMessageTopic.parse(request.params.topic), view = CustomerSubscriptions.parse(await port.read("subscriptions", scope, life));
@@ -22,7 +22,7 @@ export function customerInboxRoutes(port: CustomerCommunicationTransport): Clien
   };
   return [
     { id: routes.inbox, label: label("消息中心"), navigation: true, searchable: true, async load(request, scope, life) {
-      const offset = offsetOf(request), state = MessageQuery.shape.state.parse(request.params.state), topic = request.params.topic ? MessageQuery.shape.topic.parse(request.params.topic) : undefined;
+      const offset = offsetOf(request), state = MessageQuery.shape.state.parse(request.params.state), topic = CustomerInboxTopic.optional().parse(request.params.topic || undefined);
       const query = MessageQuery.parse({ offset, limit: 20, state, topic, search: request.search || request.params.search || undefined });
       const page = MessagePage.parse(await port.read("inbox", scope, life, query));
       const params: Record<string, string> = { state, ...(topic ? { topic } : {}), ...(query.search ? { search: query.search } : {}) };
@@ -32,7 +32,7 @@ export function customerInboxRoutes(port: CustomerCommunicationTransport): Clien
         ...Object.entries(messageTopicLabels).map(([id, title]) => ({ id: `topic-${id}`, title, status: id === topic ? "当前类型" : undefined,
           destination: { routeId: routes.inbox, params: { state, topic: id } } })),
         ...page.rows.map(row => ({ id: row.id, title: row.title,
-          detail: `${messageTopicLabels[row.topic]} · ${row.receivedAt}`, status: row.state === "withdrawn" ? "已撤回" : row.state === "expired" ? "已失效" : row.readAt ? "已读" : "未读",
+          detail: `${messageTopicLabels[CustomerInboxTopic.parse(row.topic)]} · ${row.receivedAt}`, status: row.state === "withdrawn" ? "已撤回" : row.state === "expired" ? "已失效" : row.readAt ? "已读" : "未读",
           destination: { routeId: routes.message, params: { id: row.id } } })),
         { id: "subscriptions", title: "管理业务通知订阅", destination: { routeId: routes.subscriptions } });
       if (!page.rows.length) items.push({ id: "empty", title: "当前条件下没有消息" });

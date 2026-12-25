@@ -31,7 +31,7 @@ export function createSmsAutomationParticipant<Tx extends AutomationTransaction>
   context(transaction: Tx, tenantId: string, eventId: string): Promise<SmsContext | null>;
 }) {
   const outbound: AutomationOutboundHandoff<Tx> = { id: "multimodal.sms", async append(tx, event, state) {
-    if (event.format !== "zelo-core-event-1" || event.coreId !== "multimodal" || state !== "recorded") return;
+    if (event.format !== "zelo-core-event-1" || event.coreId !== "multimodal" || state !== "recorded" || event.object.objectType === "supervision-case") return;
     const context = await input.context(tx, event.tenantId, event.id);
     if (!context) return;
     await input.service.prepareIn(context, event.id);

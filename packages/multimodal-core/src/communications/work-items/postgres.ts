@@ -31,6 +31,7 @@ export function createPostgresEventRecords(natives: EventNatives): EventRecords 
     }),
     communication: (context, eventId) => natives.withNative(context, async native => {
       const rows = await readMultimodalPlatformFact<StoredAutomationEvent[]>(native, "communications.work_items.postgres.1", [context.access.tenantId, eventId]);
+      if (!rows.length) return undefined;
       const row = rows[0];
       if (rows.length !== 1 || !row || row.state !== "recorded" || !row.receiptReference || row.coreId !== "multimodal"
         || row.tenantId !== context.access.tenantId || row.id !== eventId)

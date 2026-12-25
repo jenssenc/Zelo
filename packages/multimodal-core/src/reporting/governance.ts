@@ -13,7 +13,7 @@ import { reportingConflict } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult } from "./receipts";
 import { visibleReportingPage } from "./list-scope";
 import { requireInternalPerformance } from "./trip-performance";
-import { ChangeSupervisionReply, externalReplyText, SupervisionReplyWork } from "./contracts";
+import { ChangeSupervisionReply, externalReplyText, RemindSupervisionCase, SupervisionReminder, SupervisionReplyWork } from "./contracts";
 import { assertReplyHandler, assignmentView, checkReplyMaterial, mayHandleReply, originalReplyWork, readReplyDesk,
   replyAssignmentsIn, replyCandidate } from "./reply-work";
 export interface ReportingWorkflow {
@@ -120,12 +120,50 @@ export class ReportingSupervisionService {
         projected.push({ ...event, attachments, withheldAttachments: event.attachments.length - attachments.length });
       }
       const detail = SupervisionCaseDetail.parse({ record, events: projected });
-      if (query.include === "schedule") {
+      if (query.include) {
         const [row] = await supervisionSelection(context.store, { timing: "all" }, this.clock()).batch([record]);
         detail.schedule = row.schedule;
+        if (query.include === "followup") {
+          const reminders = await this.reminders(context, record, row.schedule?.dueAt);
+          detail.reminders = reminders.map(({ caseRevision, revision, updatedAt }) => ({ caseRevision, revision, updatedAt }));
+        }
       }
       return detail;
     });
+  }
+  private async reminders(context: ReportingContext, record: SupervisionCase, dueAt?: string | null) {
+    const reminders = await context.store.reporting.reminders(record.enterpriseId, record.id);
+    let previous: SupervisionReminder | undefined;
+    for (const entry of reminders) {
+      if (entry.caseRevision !== previous?.caseRevision) previous = undefined;
+      if (entry.caseRevision > record.revision || entry.dueAt !== dueAt || Date.parse(entry.updatedAt) <= Date.parse(entry.dueAt)
+        || entry.revision !== (previous?.revision ?? 0) + 1 || previous && previous.id !== entry.id)
+        reportingConflict("催办记录与原轮次、期限或次数不符");
+      previous = entry;
+    }
+    return reminders;
+  }
+  remind(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    const command = RemindSupervisionCase.parse(input);
+    return this.workflow.change(principal, enterpriseId, "reporting:supervision-note", "supervision-remind:" + id, command, async context => {
+      const record = await this.find(context, id);
+      if (record.revision !== command.expectedRevision) throw new MultimodalError("revision_conflict", "监管要求已变化，请核对当前轮次");
+      const [row] = await supervisionSelection(context.store, { timing: "overdue" }, this.clock()).batch([record]);
+      if (!row.schedule?.overdue || !row.schedule.dueAt) return reportingConflict("仅可催办超过原回复期限且仍待企业说明的事项");
+      const dueAt = row.schedule.dueAt;
+      const previous = (await this.reminders(context, record, dueAt)).filter(entry => entry.caseRevision === record.revision).at(-1);
+      if ((previous?.revision ?? 0) !== command.previousReminders) throw new MultimodalError("revision_conflict", "本轮已有新催办，请核对记录");
+      const notify = this.workflow.sources.supervisionEvent;
+      if (!notify) return reportingConflict("当前宿主未接入站内催办");
+      const value = SupervisionReminder.parse({ ...this.workflow.stamp(context, previous), caseId: id, caseRevision: record.revision, dueAt });
+      await notify(context, command.operationId, value);
+      return { kind: "supervision_reminder", value };
+    });
+  }
+  private async saveStep(context: ReportingContext, operationId: string, value: SupervisionCase, event: z.infer<typeof SupervisionCaseEventSchema>) {
+    await context.store.reporting.saveCase(value, event, value.revision - 1);
+    await this.workflow.sources.supervisionEvent?.(context, operationId, value);
+    return { kind: "supervision_case" as const, value };
   }
   open(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = OpenSupervisionCase.parse(input);
@@ -134,7 +172,7 @@ export class ReportingSupervisionService {
         reference: parsed.reference, sourceVersion: source.sourceVersion, question: parsed.question, evidence: parsed.evidence, state: "awaiting_reply" });
       const event = SupervisionCaseEventSchema.parse({ ...this.workflow.stamp(context), caseId: value.id, caseRevision: value.revision, kind: "requested", actorKind: "government",
         text: parsed.question, evidence: parsed.evidence, attachments: [], corrections: [] });
-      await context.store.reporting.saveCase(value, event, 0); return { kind: "supervision_case", value };
+      return this.saveStep(context, parsed.operationId, value, event);
     });
   }
   replyDesk(principal: CorePrincipal, enterpriseId: string, id: string) {
@@ -167,7 +205,7 @@ export class ReportingSupervisionService {
         const text = externalReplyText(draft);
         if (text.length > 5000) reportingConflict("对外说明合计不能超过5000字，请精简后再提交");
         // 只从原保存版逐项取出获准对外的材料，不复制内部意见和流转信息。
-        return this.deliver(context, record, { text, evidence: draft.evidence, attachments: draft.attachments, corrections: draft.corrections });
+        return this.deliver(context, record, { operationId: command.operationId, text, evidence: draft.evidence, attachments: draft.attachments, corrections: draft.corrections });
       }
       const next = { ...work, ...this.workflow.stamp(context, work), action: command.action };
       if (command.action === "save") {
@@ -193,12 +231,11 @@ export class ReportingSupervisionService {
       return this.deliver(context, record, parsed);
     });
   }
-  private async deliver(context: ReportingContext, previous: SupervisionCase, reply: Omit<z.infer<typeof ReplySupervisionCase>, "operationId" | "expectedRevision">) {
+  private async deliver(context: ReportingContext, previous: SupervisionCase, reply: Omit<z.infer<typeof ReplySupervisionCase>, "expectedRevision">) {
     const value = SupervisionCaseSchema.parse({ ...previous, ...this.workflow.stamp(context, previous), state: "awaiting_review" });
     const event = SupervisionCaseEventSchema.parse({ ...this.workflow.stamp(context), caseId: previous.id, caseRevision: value.revision, kind: "replied", actorKind: "enterprise",
       text: reply.text, evidence: reply.evidence, attachments: reply.attachments, corrections: reply.corrections });
-    await context.store.reporting.saveCase(value, event, previous.revision);
-    return { kind: "supervision_case" as const, value };
+    return this.saveStep(context, reply.operationId, value, event);
   }
   review(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const parsed = ReviewSupervisionCase.parse(input);
@@ -209,7 +246,7 @@ export class ReportingSupervisionService {
       const value = SupervisionCaseSchema.parse({ ...previous, ...this.workflow.stamp(context, previous), state: parsed.decision === "close" ? "closed" : "awaiting_reply" });
       const event = SupervisionCaseEventSchema.parse({ ...this.workflow.stamp(context), caseId: id, caseRevision: value.revision,
         kind: parsed.decision === "close" ? "closed" : "supplement_requested", actorKind: "government", text: parsed.text, evidence: parsed.evidence, attachments: [], corrections: [] });
-      await context.store.reporting.saveCase(value, event, previous.revision); return { kind: "supervision_case", value };
+      return this.saveStep(context, parsed.operationId, value, event);
     });
   }
 }
