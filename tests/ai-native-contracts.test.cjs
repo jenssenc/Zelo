@@ -10,15 +10,15 @@ const ts = require("typescript");
 const Ajv = require("ajv");
 const addFormats = require("ajv-formats");
 const root = path.resolve(__dirname, "..");
-const apiRequire = createRequire(path.join(root, "apps/api/package.json"));
+const apiRequire = createRequire(path.join(root, "apps/rental-api/package.json"));
 
 // Workspace packages must come from this checkout, not another session's build.
 const sharedEntry = apiRequire.resolve("@rental-os/shared");
 const sharedRoot = fs.realpathSync(path.join(root, "packages/shared"));
 assert.ok(fs.realpathSync(sharedEntry).startsWith(sharedRoot + path.sep),
-  "Build this worktree's shared package and link it in apps/api/node_modules/@rental-os/shared first");
+  "Prepare and build @rental-os/shared in this workspace first");
 const shared = apiRequire("@rental-os/shared");
-require("ts-node").register({ transpileOnly: true, compilerOptions: { module: "commonjs", moduleResolution: "node" } });
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 
 let networkAttempts = 0;
 const originalConnect = net.Socket.prototype.connect;
@@ -32,9 +32,10 @@ test.after(() => {
   assert.equal(networkAttempts, 0);
 });
 
-const { AI_NATIVE_COMPONENT_SCHEMAS: schemas } = require("../apps/api/src/contracts/ai-native-schemas");
-const { OPENAPI_DOCUMENT, OPENAPI_COMPONENT_SCHEMAS, API_CONTRACT_OPERATIONS } = require("../apps/api/src/contracts/openapi-document");
-const { AI_TOOL_BASELINE } = require("../apps/api/src/modules/ai-native/tool-baseline");
+const { AI_NATIVE_COMPONENT_SCHEMAS: schemas } = loadRental('@rental-os/rental-legacy-ai-server/runtime/contracts/ai-native-schemas');
+const { AI_HTTP_COMPONENT_SCHEMAS, AI_HTTP_OPERATIONS } = loadRental('@rental-os/rental-legacy-ai-server/runtime/contracts/http-openapi');
+const { createRentalOpenApi, buildPaths } = loadRental('@rental-os/rental-core/http-openapi');
+const { AI_TOOL_BASELINE } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tool-baseline');
 const ajv = new Ajv({ allErrors: true, strict: true });
 addFormats(ajv);
 // Register the components in a JSON-Schema namespace for offline validation; OpenAPI's
@@ -84,14 +85,21 @@ const tool = {
   blockers: ["AIN-04 authorization and AIN-08 projection are not implemented"]
 };
 
-test("AI components are published as draft schemas, never as executable routes", () => {
+test("AI draft components stay separate from ordinary Rental operations and do not enable tools", () => {
   for (const [name, schema] of Object.entries(schemas)) {
-    assert.deepEqual(OPENAPI_COMPONENT_SCHEMAS[name], schema);
-    assert.deepEqual(OPENAPI_DOCUMENT.components.schemas[name], schema);
+    assert.deepEqual(AI_HTTP_COMPONENT_SCHEMAS[name], schema);
   }
-  assert.ok(API_CONTRACT_OPERATIONS.every(operation => !/\/ai(?:-native)?\//.test(operation.path)));
-  assert.ok(!fs.readFileSync(path.join(root, "apps/api/src/app.module.ts"), "utf8").includes("ai-native"));
-  assert.deepEqual([...shared.AI_TOOL_CODES].sort(), AI_TOOL_BASELINE.map(row => row.code).sort());
+  const plain = createRentalOpenApi().paths, optional = buildPaths(AI_HTTP_OPERATIONS);
+  const aiRoute = path => path.includes('/ai/') || path.includes('/ai-native/');
+  assert.ok(Object.keys(optional).some(aiRoute));
+  assert.ok(!Object.keys(plain).some(aiRoute));
+  const binding = plain['/api/staff/v1/uploads/{fileAssetId}/inspection-binding'].post;
+  assert.equal(binding['x-availability'], 'disabled-ai-host-unavailable');
+  assert.ok(binding.responses['503']);
+  const bootstrap = fs.readFileSync(path.join(root, 'apps/rental-api/src/bootstrap.ts'), 'utf8');
+  assert.ok(bootstrap.includes('return bootstrapRentalComposition("disabled", async lock =>'));
+  // 首期基线冻结后只增加了会员资料提交的合同标识，不能由此推导其运行许可。
+  assert.deepEqual([...shared.AI_TOOL_CODES].sort(), [...AI_TOOL_BASELINE.map(row => row.code), 'membership.profile.commit'].sort());
   for (const row of AI_TOOL_BASELINE) {
     assert.equal(row.aiMaturity, "unavailable");
     assert.equal("handler" in row, false);

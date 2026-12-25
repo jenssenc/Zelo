@@ -120,6 +120,8 @@ jobs:
             tests/ai-native-b13-pages.test.cjs \
             tests/tenant-messaging.test.cjs \
             tests/ai-native-authorization-baseline.test.cjs \
+            tests/ai-native-contracts.test.cjs \
+            tests/ai-native-events-contracts.test.cjs \
             tests/ai-native-automation-policy-request-bound.test.cjs \
             tests/ai-native-automation-request-bound.test.cjs \
             tests/ai-native-gateway-routing.test.cjs \
