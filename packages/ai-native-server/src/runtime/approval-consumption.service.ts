@@ -3,7 +3,8 @@ import type {
   AiApprovalConsumptionAuthority,
   AiApprovalConsumptionInput,
   AiApprovalConsumptionRecord,
-  AiApprovalConsumptionRepository
+  AiApprovalConsumptionRepository,
+  AiApprovalConsumptionTransition
 } from './approval-consumption.ports';
 
 const validId = (value: string) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(value);
@@ -50,15 +51,20 @@ export class AiApprovalConsumptionService {
       if (error instanceof ModelGatewayError) throw error;
       const code = (error as { code?: string })?.code;
       if (code === 'INVALID_BINDING') throw new ModelGatewayError('FORBIDDEN');
-      if (code === 'CONFLICT') throw new ModelGatewayError('CONFIG_INVALID');
+      if (code === 'UNKNOWN') throw new ModelGatewayError('ACCOUNTING_PENDING');
       throw new ModelGatewayError('CONFIG_INVALID');
     }
   }
 
-  private async mutate(input: AiApprovalConsumptionInput, operation: Parameters<AiApprovalConsumptionAuthority['authorize']>[1], mutation: () => Promise<AiApprovalConsumptionRecord>) {
+  private async mutate(input: AiApprovalConsumptionInput, operation: Parameters<AiApprovalConsumptionAuthority['authorize']>[1],
+    mutation: (key: AiApprovalConsumptionTransition) => Promise<AiApprovalConsumptionRecord>) {
     const copy = this.validate(input);
     await this.authorized(copy, operation);
-    try { return structuredClone(await mutation()); }
+    const { scopeId, taskId, actionId, businessIdempotencyKey, approvalId, proposalId, proposalRevision, actionFingerprint } = copy;
+    try {
+      return structuredClone(await mutation({ scopeId, taskId, actionId, businessIdempotencyKey,
+        approval: { approvalId, proposalId, proposalRevision, actionFingerprint } }));
+    }
     catch (error) {
       if (error instanceof ModelGatewayError) throw error;
       if ((error as { code?: string })?.code === 'UNKNOWN') throw new ModelGatewayError('ACCOUNTING_PENDING');
@@ -68,17 +74,14 @@ export class AiApprovalConsumptionService {
 
   async commit(input: AiApprovalConsumptionInput, resultRef: string) {
     if (!validId(resultRef)) throw new ModelGatewayError('INVALID_REQUEST');
-    const copy = this.validate(input);
-    return this.mutate(copy, 'commit', () => this.repository.commit({ scopeId: copy.scopeId, taskId: copy.taskId, actionId: copy.actionId, businessIdempotencyKey: copy.businessIdempotencyKey, resultRef }));
+    return this.mutate(input, 'commit', key => this.repository.commit({ ...key, resultRef }));
   }
 
   async markUnknown(input: AiApprovalConsumptionInput) {
-    const copy = this.validate(input);
-    return this.mutate(copy, 'unknown', () => this.repository.markUnknown({ scopeId: copy.scopeId, taskId: copy.taskId, actionId: copy.actionId, businessIdempotencyKey: copy.businessIdempotencyKey }));
+    return this.mutate(input, 'unknown', key => this.repository.markUnknown(key));
   }
 
   async markFailedNoEffect(input: AiApprovalConsumptionInput) {
-    const copy = this.validate(input);
-    return this.mutate(copy, 'failed_no_effect', () => this.repository.markFailedNoEffect({ scopeId: copy.scopeId, taskId: copy.taskId, actionId: copy.actionId, businessIdempotencyKey: copy.businessIdempotencyKey }));
+    return this.mutate(input, 'failed_no_effect', key => this.repository.markFailedNoEffect(key));
   }
 }

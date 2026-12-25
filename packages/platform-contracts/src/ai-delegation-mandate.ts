@@ -350,6 +350,8 @@ export function validateAiWakeupTriggerEnvelopeDraft(value: unknown): value is A
   if (typeof r.tenantId !== 'string' || !ID_PATTERN.test(r.tenantId)) return false;
   if (typeof r.eventKey !== 'string' || !ID_PATTERN.test(r.eventKey)) return false;
   if (!isValidTriggerRuleDraft(r.trigger)) return false;
+  if (Object.hasOwn(r, 'sourceRef') && (!isValidCrossCoreObjectRefDraft(r.sourceRef)
+    || r.sourceRef.tenantId !== r.tenantId || r.trigger.kind === 'domain_event' && r.sourceRef.coreId !== r.trigger.coreId)) return false;
   if (!isIsoTime(r.occurredAt)) return false;
   if (!Array.isArray(r.causalityChain) || r.causalityChain.length > AI_DELEGATION_MANDATE_LIMITS.maxCausalityDepth) return false;
   for (const item of r.causalityChain) {

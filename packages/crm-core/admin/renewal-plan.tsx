@@ -20,13 +20,17 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
   const { request } = useCoreRequest(), host = useCorePageHost();
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   const running = useRef(false);
-  const allowed = task?.role === "coordinator" && task.business.state === "unconfirmed" && !task.cancellationRequested
-    && task.control.state === "active" && !task.control.manualSaved && Date.parse(task.expiresAt) > Date.parse(task.checkedAt)
+  const authorized = task?.role === "coordinator" && task.business.state === "unconfirmed" && !task.cancellationRequested
+    && !task.control.manualSaved && Date.parse(task.expiresAt) > Date.parse(task.checkedAt)
     && host.canAccess(CRM_CORE_ID, [{ resource: "agent", action: "run" }, { resource: "customer", action: "read" },
       { resource: "customer-field-name", action: "read" }, { resource: "task", action: "read" },
       { resource: "task", action: "create" }, { resource: "task", action: "process" }]);
+  const allowed = authorized && task.control.state === "active";
+  // 续签只更新本次交办的会话。暂停和接管仍需成员另行恢复。
+  const canRenew = authorized && (["queued", "waiting_input", "waiting_confirmation"].includes(task.status)
+    || task.status === "running" && task.approval?.state === "approved" && task.approval.expiresAt > task.checkedAt);
   async function submit(action: Action<CrmRenewalProgress>) {
-    if (!task || !allowed || !available() || running.current) throw Error("AI_SCOPE_CHANGED");
+    if (!task || !(action.action === "reauthorize" ? canRenew : allowed) || !available() || running.current) throw Error("AI_SCOPE_CHANGED");
     const data = CrmRenewalProgressSchema.parse({ ...action, expectedRevision: task.collaborationRevision, taskRevision: task.revision });
     running.current = true;
     setBusy(true);
@@ -44,7 +48,7 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
       finally { running.current = false; setBusy(false); }
     }
   }
-  return { busy, failed, allowed, submit };
+  return { busy, failed, allowed, canRenew, submit };
 }
 export type Progress = ReturnType<typeof useRenewalProgress>;
 
@@ -115,12 +119,23 @@ export function RenewalEvidence({ orders, selection, knowledge }: {
   </>;
 }
 
+export function RenewalModel({ observation }: { observation: Result["actualModel"] }) {
+  const en = useLocale().locale === "en-US";
+  if (observation?.state !== "observed" || observation.evidence !== "live" || observation.resultStatus !== "completed")
+    return <p>{en ? "Actual model unverified" : "实际模型尚未核实"}</p>;
+  const source = observation.serviceMode === "tenant_managed"
+    ? observation.model + (en ? " · Billed by provider" : " · 供应商直接计费")
+    : (en ? "Platform AI" : "平台 AI 计费");
+  return <p>{en ? "Actual model" : "实际调用"} · {source} · {en ? "Configuration" : "配置"} v{observation.configRevision}</p>;
+}
+
 export function RenewalAnalyses({ analyses }: Pick<Result, "analyses">) {
   const { locale } = useLocale(), en = locale === "en-US";
   return <>{analyses.map(item => <RecordDisclosure key={item.resultId}
     title={renewalRoleNames[item.role][en ? 1 : 0] + " v" + item.roleVersion
       + (item.generation === 2 ? (en ? " · Supplement" : " · 补充分析") : "")}
     description={(en ? "Plan v" : "计划 v") + item.planRevision + " · " + new Date(item.generatedAt).toLocaleString(locale)}>
+    <RenewalModel observation={item.actualModel} />
     <div className="crm-renewal-recommendation">{item.text}</div>
   </RecordDisclosure>)}</>;
 }
@@ -176,6 +191,7 @@ export function RenewalPlan({ task, progress, current, showResult, draft }: { ta
       ]} />
       {result.sources.mappingCoverage === "partial" && <Alert type="warning" title={text("仅覆盖部分关联订单", "Partial linked order coverage")} />}
       {!result.knowledge.length && <p>{text("本次未选知识片段，续租政策需人工确认。", "No knowledge excerpts selected. Confirm renewal terms manually.")}</p>}
+      <RenewalModel observation={result.actualModel} />
       <div className="crm-renewal-recommendation">{result.recommendation}</div>
       <RecordDisclosure title={text("查看客户与订单依据", "Customer and order evidence")}>
         <RenewalEvidence orders={result.sources} selection={result.selection} knowledge={result.knowledge} />

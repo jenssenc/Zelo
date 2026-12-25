@@ -148,7 +148,14 @@ async function readOriginalUsage(tx: Tx, root: Root, taskIds: readonly string[],
 export async function readAiCollaborationModelUsage(tx: Tx, root: Root, taskIds: readonly string[], tenantId: string,
   limits: { total: AiUsageQuantityDraft; maximumReservations: number }) {
   if (!taskIds.includes(root.rootTaskId) || taskIds.length > 7 || limits.maximumReservations > 256) throw unavailable();
-  const { usage, calls } = await readOriginalUsage(tx, root, taskIds, tenantId, limits.total, limits.maximumReservations);
+  // An incomplete budget projection must not hide a separately authorized Core
+  // receipt. Admission still calls readOriginalUsage directly and fails closed.
+  const original = await readOriginalUsage(tx, root, taskIds, tenantId, limits.total, limits.maximumReservations).catch(error => {
+    if (error instanceof BudgetError && error.code === 'UNAVAILABLE') return null;
+    throw error;
+  });
+  if (!original) return null;
+  const { usage, calls } = original;
   // An invocation may have started before a ledger row became observable. Never report that gap as zero use.
   const invocations = await tx.aiGatewayInvocation.findMany({ where: { scopeId: root.scopeId, taskId: { in: [...taskIds] } },
     select: { callId: true }, take: limits.maximumReservations + 1 });

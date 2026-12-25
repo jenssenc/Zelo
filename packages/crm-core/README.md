@@ -51,7 +51,9 @@ Agent 工具和销售策略由本 Core 提供，宿主通过公开出口组合�
 
 [纯合同](src/ai-research-contracts.ts)由 `/contracts` 和 `/ai` 提供；[输入准备](src/ai-research-input.ts)返回规范化内容、所需权限与原指纹。默认[平台组合](src/platform-host.ts)提供 `aiResearch`，复用当前公共身份、原客户/线索仓储与同事务复权。读取须 Agent 读权和显式 `crm:agent:run`，管理或通配权限不能替代执行权。
 
-在同宿主装配 Rental 时，[续租跟进](admin/renewal-review.tsx) 通过 [原成员读口](src/renewal-reads.ts) 复核客户与最多十条显式映射的订单。选定的到期字段按起点含、终点不含的时间范围核对。关联覆盖不足或缺日期时需人工补查。销售助手入口另需启用并分配 `renewal-review@1.0.0` 和当前成员明确的 Agent 执行权限。销售助手只提供查询，用户在客户待办页手动安排本人行动。
+在同宿主装配 Rental 时，[续租跟进](admin/renewal-review.tsx) 通过 [原成员读口](src/renewal-reads.ts) 复核客户与最多十条显式映射的订单。选定的到期字段按起点含、终点不含的时间范围核对。关联覆盖不足或缺日期时需人工补查。销售助手的只读核对入口需启用并分配 `renewal-review@1.0.0` 和当前成员明确的 Agent 执行权限。用户可直接在客户待办页手动安排本人行动。
+
+[组合宿主](../crm-ai-adapters/README.md)还可选装 `follow-up@1.0.0`，沿企业策略交办单岗位或多岗位分析。在[原任务](admin/renewal-task-record.tsx)查看各岗位依据和实际调用模型，修改跟进安排并提审，按本人原批准创建一条跟进待办。人工接管和 Agent 执行共用同一业务操作键。持续委托须另行选择客户、触发条件、期限和巡检预算。
 
 带 `renewal` 的手动创建在[原待办事务](src/customer-task-service.ts) 中按版本复核客户、整个获权窗口及所选订单。原操作号和完整输入绑定，失去应答后按原操作读取 CRM 收据。返回助手后可复读同一笔待办及历史。该收据只证明已创建待办。
 

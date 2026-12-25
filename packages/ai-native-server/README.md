@@ -229,9 +229,11 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 
 业务兼容源码和测试由[独立 Rental 仓库](https://github.com/JinPen-G/Zelo-rental-core)维护。源码迁移期间保留清单外的旧叶供固定对照，统一移除由集成方在原兼容验证闭合后办理。公开使用只依赖清单内的源码和正式出口。
 
-`collaboration-policy` 校验有限并发、期限、纯读重试、角色配额、上下文/输出、模型总额与专业份额，并把创建时政策保存在协作根。`createPublicAiCollaborationBudgets` 从该原快照绑定两类原账参加者；补充分析与同角色首节点共用角色额度。`collaboration-settings` 的读/保存/停用沿原租户配置主体参加者办理，宿主须检查真实路由和工具登记；未提供这些检查不可启用。默认单 Agent，显式多 Agent仍须当前原权限。此应用服务尚未注册宿主 HTTP 或管理页面。
+`collaboration-policy` 校验有限并发、期限、纯读重试、角色配额、上下文/输出、模型总额与专业份额，并把创建时政策保存在协作根。`createPublicAiCollaborationBudgets` 从该原快照绑定两类原账参加者；补充分析与同角色首节点共用角色额度。`collaboration-settings` 的读/保存/停用沿原租户配置主体参加者办理，宿主须检查真实路由和工具登记；未提供这些检查不可启用。默认单 Agent，显式多 Agent仍须当前原权限。管理页面和 HTTP 按宿主选装。
 
-`collaboration-persistence.claimDispatch` 在原scope/根锁下领取已有派发，保留原Task键并递增fence；同CAS只回读原领取。只有未领取、无Step/资源记录的原首Run能进入新工作，其他情形只准原结果观察。`bindPublicAiCollaborationDispatchAuthority` 返回原Task/Run/Step仓储可消费的Native参加者；它不返回完整Gateway/effect权威，也不认证worker。所有效果和Gateway入口还须装配同一围栏与当前授权；未完成这些接线时不可启用后台外发。领取回执在当前绑定内有效，复制或反序列化回执不能获得写权。租户和根并发在scope锁下核对，RUNNING/unknown不会因派发租约过期被当作空槽。
+`collaboration-persistence.claimDispatch` 在原 scope 和协作根锁下核对并发、任务、派发围栏和有效委托。新分析只接受未开始的原首轮。执行获批待办时还须核对当前审批版本、原动作指纹及未执行的待办步骤。续签和恢复都沿用原任务、操作键和余额。启动证据、资源占用或结果待核时，先核原账。`bindPublicAiCollaborationDispatchAuthority` 返回的领取权威只在原绑定内有效。
+
+`runtime/plan-graph-replan` 在编译前核对原任务累计资源、已保留步骤的依赖和同一 Core 的检查点。`attestedCheckpoints` 使用 `JSON.stringify([coreId, checkpointId])` 定位。只有在目录内唯一的检查点名才可单独使用。重规划依赖已完成节点时，宿主应从原步骤传入已核实的 `originalReceiptRef`。执行仍需原批准和实时权限。
 
 ### 跨业务跟进的原资料与审批收据
 

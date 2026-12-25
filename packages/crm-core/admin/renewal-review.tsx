@@ -203,6 +203,8 @@ export function RenewalLimits({ review }: { review: CrmRenewalPreparationReview 
   const seconds = (ms: number) => (ms / 1000).toLocaleString(locale) + (en ? " s" : " 秒");
   return <RecordFacts items={[
     { key: "roles", label: en ? "Assigned roles" : "参与岗位", value: review.roles.map(role => renewalRoleNames[role][en ? 1 : 0]).join(" · ") },
+    ...(review.organizationModel ? [{ key: "route", label: en ? "Organization model" : "企业指定模型",
+      value: review.organizationModel.model + " · v" + review.organizationModel.routeRevision }] : []),
     { key: "model", label: en ? "Model limit" : "模型预算上限", value: renewalQuantity(review.modelLimit, locale) },
     { key: "resources", label: en ? "Task limits" : "任务资源上限", value: en
       ? review.resources.steps + " steps · " + review.resources.calls + " calls"
