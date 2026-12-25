@@ -7,7 +7,7 @@ import { ConfirmPerformanceReview, OpenSupervisionCase, PerformancePolicyPage, P
   ReplySupervisionCase, ReportingQuery, ReviewSupervisionCase, SavePerformancePolicy, SupervisionCaseDetail, SupervisionCaseEventSchema, SupervisionCaseSchema,
   SupervisionCaseQuery, SupervisionDetailQuery, type SupervisionFilters, type SupervisionListItem, type SupervisionSchedule,
   type ReportingPermission, type ReportingReferenceDetail, type ReportingResult, type ReportReference, type SupervisionCase } from "./contracts";
-import type { ReportingContext, ReportingSources, ReportingStore } from "./ports";
+import type { ReportingContext, ReportingSources, ReportingStore, SupervisionStepIndex } from "./ports";
 import type { SupervisionTerms } from "./supervision-submissions/contracts";
 import type { ReportingReceiptSchema } from "./receipts";
 import { reportingConflict } from "./rules";
@@ -27,6 +27,7 @@ export interface ReportingWorkflow {
 }
 // 同一次查询的所有批次共用同一时点。只在企业待答复阶段判逾期，补充说明沿用原签发期限。
 export function supervisionSelection(store: ReportingStore, query: SupervisionFilters, now: Date) {
+  if (query.from && query.until && Date.parse(query.from) >= Date.parse(query.until)) reportingConflict("签发日期结束须晚于开始时间");
   const from = query.dueFrom ? Date.parse(query.dueFrom) : undefined;
   const until = query.dueUntil ? Date.parse(query.dueUntil) : undefined;
   if (from !== undefined && until !== undefined && from >= until) reportingConflict("回复期限结束须晚于开始时间");
@@ -73,12 +74,35 @@ export function supervisionSelection(store: ReportingStore, query: SupervisionFi
   return { batch, matches };
 }
 
+/** 列表和详情沿同一往返顺序核对轮次。独立催办、认领和转办不计作一轮答复。 */
+export function supervisionProgress(record: SupervisionCase, steps: readonly SupervisionStepIndex[]) {
+  if (!steps.length || steps.length !== record.revision) reportingConflict("原监管往返记录不完整");
+  let round = 0, lastReplyAt: string | null = null;
+  let state: SupervisionCase["state"] | undefined;
+  for (const [index, step] of steps.entries()) {
+    if (step.tenantId !== record.tenantId || step.enterpriseId !== record.enterpriseId || step.caseId !== record.id
+      || step.caseRevision !== index + 1) reportingConflict("原监管往返记录的企业、事项或版本不一致");
+    if (step.kind === "replied") {
+      if (state !== "awaiting_reply" || step.actorKind !== "enterprise") reportingConflict("答复与本轮监管要求不符");
+      lastReplyAt = step.createdAt;
+      state = "awaiting_review";
+    } else {
+      if (step.actorKind !== "government" || (step.kind === "requested" ? index !== 0 : state !== "awaiting_review"))
+        reportingConflict("监管签发或复核与原办理顺序不符");
+      state = step.kind === "closed" ? "closed" : "awaiting_reply";
+      if (state === "awaiting_reply") round++;
+    }
+  }
+  if (state !== record.state) reportingConflict("监管事项与最近一次办理结果不一致");
+  return { sourceKind: record.reference.kind, issuedAt: record.createdAt, round, lastReplyAt };
+}
+
 export class ReportingSupervisionService {
   constructor(private readonly workflow: ReportingWorkflow, private readonly clock: () => Date = () => new Date()) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const { offset, limit, from, until, assignment, ...filters } = SupervisionCaseQuery.parse(input);
     return this.workflow.read(principal, enterpriseId, async context => {
-      const selection = supervisionSelection(context.store, filters, this.clock());
+      const selection = supervisionSelection(context.store, { ...filters, from, until }, this.clock());
       const handles = mayHandleReply(context);
       if (assignment && !handles) throw new MultimodalError("denied", "仅本企业答复岗位可按经办人查询");
       const visible = await visibleReportingPage({ offset, limit, from, until }, async page => {
@@ -108,10 +132,8 @@ export class ReportingSupervisionService {
     return this.workflow.read(principal, enterpriseId, async context => {
       const record = await this.find(context, id), events = await context.store.reporting.caseEvents(enterpriseId, id);
       const projected = [];
-      if (events.length !== record.revision) reportingConflict("原监管往返记录不完整");
+      supervisionProgress(record, events);
       for (const event of events) {
-        if (event.tenantId !== record.tenantId || event.enterpriseId !== enterpriseId || event.caseId !== record.id
-          || event.caseRevision !== projected.length + 1) reportingConflict("原监管往返记录的企业、事项或版本不一致");
         for (const reference of event.corrections) await this.workflow.reference(context, reference, "supervision_case");
         const attachments = [];
         for (const attachment of event.attachments) {

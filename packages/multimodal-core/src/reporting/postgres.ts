@@ -10,7 +10,7 @@ import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { PerformancePolicySchema, PerformanceReviewSchema, PeriodDataSchema, ReportSnapshotSchema, SupervisionCaseEventSchema, SupervisionCaseSchema, SupervisionNoteSchema,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportReference, type ReportSnapshot, type ReportingQuery, type SupervisionCase, type SupervisionCaseEvent, type SupervisionNote } from "./contracts";
-import type { ReportingRepository } from "./ports";
+import type { ReportingRepository, SupervisionStepIndex } from "./ports";
 import { ReplyWorkIndex, SupervisionReminder } from "./contracts";
 type Value = PeriodData | ReportSnapshot | SupervisionNote | SupervisionCase | SupervisionCaseEvent | PerformancePolicy | PerformanceReview;
 type Row = { id: string; revision: number | bigint; body: unknown };
@@ -79,17 +79,41 @@ export class PostgresReportingRepository implements ReportingRepository {
   }
   supervisionCases(enterpriseId: string, query: ReportingQuery) { return this.page("supervision", SupervisionCaseSchema, enterpriseId, query); }
   /** 监管工作台按当前授权企业集合取原件。先查非空批次，再由领域服务核每条引用并分页。 */
-  async supervisionBatch(enterpriseIds: readonly string[], offset: number) {
+  async supervisionBatch(enterpriseIds: readonly string[], offset: number, window: Pick<ReportingQuery, "from" | "until"> = {}) {
     if (!enterpriseIds.length) return [];
-    const rows = await this.tx.$queryRaw<(Row & { enterpriseId: string; state: string })[]>(sql`
-      SELECT id,enterprise_id AS "enterpriseId",state,revision,body FROM "multimodal_supervision_cases"
-      WHERE tenant_id=${this.tenantId} AND enterprise_id IN (${join([...enterpriseIds])})
-      ORDER BY updated_at DESC,enterprise_id,id LIMIT 100 OFFSET ${offset}`);
+    const rows = await this.tx.$queryRaw<(Row & { enterpriseId: string; state: string; issuedAt: Date })[]>(sql`
+      SELECT "id", "enterprise_id" AS "enterpriseId", "state", "revision", "body", "created_at" AS "issuedAt"
+      FROM "multimodal_supervision_cases"
+      WHERE "tenant_id"=${this.tenantId} AND "enterprise_id" IN (${join([...enterpriseIds])})
+        ${window.from ? sql`AND "created_at" >= ${new Date(window.from)}` : empty}
+        ${window.until ? sql`AND "created_at" < ${new Date(window.until)}` : empty}
+      ORDER BY "updated_at" DESC, "enterprise_id", "id" LIMIT 100 OFFSET ${offset}`);
     return rows.map(row => {
       const value = this.decode(SupervisionCaseSchema, row, row.enterpriseId);
-      if (value.state !== row.state || value.reference.enterpriseId !== row.enterpriseId)
-        throw new MultimodalError("state_conflict", "监管事项与原企业或状态不一致");
+      if (value.state !== row.state || value.reference.enterpriseId !== row.enterpriseId || Date.parse(value.createdAt) !== row.issuedAt.getTime())
+        throw new MultimodalError("state_conflict", "监管事项与原企业、签发时间或状态不一致");
       return value;
+    });
+  }
+  /** 只查本页获权事项的往返索引。正文、经办人、内审与附件均留在原办理入口。 */
+  async supervisionSteps(records: readonly Pick<SupervisionCase, "enterpriseId" | "id">[]): Promise<SupervisionStepIndex[]> {
+    if (!records.length) return [];
+    const keys = records.map(record => sql`(${record.enterpriseId}, ${record.id})`);
+    const rows = await this.tx.$queryRaw<Array<{ enterpriseId: string; caseId: string; revision: bigint; kind: string; createdAt: Date; step: unknown }>>(sql`
+      SELECT "enterprise_id" AS "enterpriseId", "case_id" AS "caseId", "case_revision" AS "revision", "kind", "created_at" AS "createdAt",
+        jsonb_build_object('tenantId', "body" -> 'tenantId', 'enterpriseId', "body" -> 'enterpriseId', 'caseId', "body" -> 'caseId',
+          'caseRevision', "body" -> 'caseRevision', 'kind', "body" -> 'kind', 'actorKind', "body" -> 'actorKind', 'createdAt', "body" -> 'createdAt') AS "step"
+      FROM "multimodal_supervision_case_events"
+      WHERE "tenant_id" = ${this.tenantId} AND ("enterprise_id", "case_id") IN (${join(keys)})
+      ORDER BY "enterprise_id", "case_id", "case_revision"`);
+    const schema = SupervisionCaseEventSchema.pick({ tenantId: true, enterpriseId: true, caseId: true, caseRevision: true,
+      kind: true, actorKind: true, createdAt: true });
+    return rows.map(row => {
+      const step = schema.parse(row.step);
+      if (step.tenantId !== this.tenantId || step.enterpriseId !== row.enterpriseId || step.caseId !== row.caseId
+        || step.caseRevision !== Number(row.revision) || step.kind !== row.kind || Date.parse(step.createdAt) !== row.createdAt.getTime())
+        throw new MultimodalError("state_conflict", "监管往返索引与原办理记录不符");
+      return step;
     });
   }
   async supervisionCase(enterpriseId: string, id: string) { return (await this.list("supervision", SupervisionCaseSchema, enterpriseId, sql`id=${id}`))[0]; }

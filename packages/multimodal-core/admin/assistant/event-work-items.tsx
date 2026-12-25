@@ -23,9 +23,9 @@ export function EventWorkItemsPanel(props: EventWorkItemsProps) {
             : view.state === "waiting_assignment" || view.state === "not_applicable" ? <>
               <Alert type="info" title={view.state === "waiting_assignment" ? text.waiting : text.empty}
                 description={view.state === "waiting_assignment" ? text.waitingDetail : text.emptyDetail} />
-              {props.openOrigin ? <Button htmlType="button" disabled={disabled} onClick={event => {
+              {props.openOrigin && <Button htmlType="button" disabled={disabled} onClick={event => {
                 event.stopPropagation(); void controls.run(props.openOrigin!);
-              }}>{text.origin}</Button> : <p role="status">{text.noNavigation}</p>}
+              }}>{text.origin}</Button>}
             </> : view.value?.items.map(item => {
               const display = eventWorkItemPresentation(item, locale), navigate = props.navigation?.[item.target.kind];
               return <ListSection key={item.key} title={display.title} extra={<>
@@ -47,7 +47,6 @@ export function EventWorkItemsPanel(props: EventWorkItemsProps) {
                   { key: "delivery", label: text.delivery, value: display.delivery },
                 ]} />
                 <p>{display.deliveryDetail}</p>
-                {!navigate && <p role="status">{text.noNavigation}</p>}
               </ListSection>;
             })}
     </QueryState>

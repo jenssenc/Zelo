@@ -81,7 +81,8 @@ function RecordList() {
   type CaseFilters = SupervisionFilters & { assignment?: z.infer<typeof ReplyAssignmentFilter> };
   const [cases, setCases] = useMultimodalListState<CaseFilters>([...queryKey, canHandle], "supervision-cases:" + enterpriseId, { timing: "all" });
   const filters = kind === "supervision-cases" ? cases : undefined;
-  const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, range, filters];
+  const selection = filters ?? range;
+  const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, selection];
   type Row = PeriodData | ReportSnapshot | SupervisionListItem | PerformancePolicy | PerformanceReview;
   const definitions = { periods: { title: "期间损益资料", schema: PeriodDataPage }, reports: { title: "周期报告", schema: ReportPage },
     "supervision-cases": { title: "监管说明事项", schema: SupervisionCasePage }, "performance-policies": { title: "企业绩效权重", schema: PerformancePolicyPage },
@@ -89,7 +90,7 @@ function RecordList() {
   const definition = definitions[kind as keyof typeof definitions];
   const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, meta: { liveRefresh: false }, gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
     if (!definition) throw new Error("报表记录类型无效");
-    const result = definition.schema.parse(await request(reportPath(enterpriseId, kind), { params: { offset, limit, ...range, ...filters }, signal }));
+    const result = definition.schema.parse(await request(reportPath(enterpriseId, kind), { params: { offset, limit, ...selection }, signal }));
     if (!session.isCurrent("multimodal") || result.rows.some(row => row.tenantId !== session.data?.tenantId || row.enterpriseId !== enterpriseId))
       throw new Error("报表归属已变化，请重新查询");
     return result;
@@ -118,7 +119,7 @@ function RecordList() {
         <CardMetaList>
           <CardMetaRow icon={FileBarChart2}>编号：{row.id.slice(0, 8)}…{row.id.slice(-4)}</CardMetaRow>
         </CardMetaList>
-        <CardDividerRow label="创建时间" value={shortAt(row.createdAt)} />
+        <CardDividerRow label={"question" in row ? "首次签发" : "创建时间"} value={shortAt(row.createdAt)} />
         {"question" in row && <CardDividerRow label="回复期限" value={replyDeadline(row.schedule)} />}
         {canHandle && "question" in row && <CardDividerRow label="本轮经办" value={replyAssignee(row)} />}
       </CardStack>
@@ -154,8 +155,8 @@ function RecordList() {
           options={[{ value: "mine", label: "我负责的" }, { value: "unclaimed", label: "待认领" }, { value: "assigned", label: "已认领" }]}
           onChange={assignment => { setOffset(0); setCases({ ...cases, assignment }); }} />
       </ListFilterItem>}
-      <ListFilterItem label="创建日期" width="dateRange" active={Boolean(range.from)}><DatePicker.RangePicker placeholder={["创建开始日期", "创建截止日期"]} value={range.from && range.until ? [dayjs(range.from), dayjs(range.until).subtract(1, "day")] : null}
-      onChange={dates => { setOffset(0); setRange(dates?.[0] && dates?.[1] ? { from: dates[0].startOf("day").toISOString(), until: dates[1].startOf("day").add(1, "day").toISOString() } : {}); }} /></ListFilterItem>
+      {!filters && <ListFilterItem label="创建日期" width="dateRange" active={Boolean(range.from)}><DatePicker.RangePicker placeholder={["创建开始日期", "创建截止日期"]} value={range.from && range.until ? [dayjs(range.from), dayjs(range.until).subtract(1, "day")] : null}
+      onChange={dates => { setOffset(0); setRange(dates?.[0] && dates?.[1] ? { from: dates[0].startOf("day").toISOString(), until: dates[1].startOf("day").add(1, "day").toISOString() } : {}); }} /></ListFilterItem>}
     </>} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: kind === "reports" ? "报告名称" : kind === "periods" ? "损益期间" : kind === "supervision-cases" ? "待说明事项" : kind === "performance-policies" ? "生效时间" : "考核对象", key: "title", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={rowTitle(row)} secondary={<ShortCode value={row.id} />} /> },
       { title: kind === "reports" ? "统计期间" : kind === "periods" ? "会计口径" : kind === "supervision-cases" ? "原业务" : "依据", key: "basis", ...columnRole.text(220), render: (_, row) =>
@@ -186,7 +187,7 @@ function RecordList() {
         { title:"确认内容", key:"decision", ...columnRole.text(180), render:(_:unknown,row:Row) => "text" in row && row.text },
       ]),
       { title: "状态", key: "state", ...columnRole.status(136), render: (_, row) => rowStatus(row) },
-      { title: "创建时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
+      { title: filters ? "首次签发" : "创建时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
       { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => openRow(row)}>查看记录</RowAction></RowActions> },
     ]} />
   </CorePage>;

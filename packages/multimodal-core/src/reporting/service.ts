@@ -3,15 +3,17 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { ConfirmPeriodData, PeriodDataSchema, PeriodCategory, ReportExportSchema, ReportOutputSchema, ReportQuery, ReportReference, ReportSnapshotSchema, ReportingQuery,
-  SavePeriodData, SaveReport, SaveSupervisionNote, SupervisionNoteSchema, type ReportMetric, type ReportSnapshot, type ReportingPermission, type ReportingResult } from "./contracts";
+  SavePeriodData, SaveReport, SaveSupervisionNote, SupervisionNoteSchema, type ReportMetric, type ReportSnapshot, type ReportingPermission,
+  type ReportingResult, type SupervisionCase } from "./contracts";
 import { ReportingDataset } from "./sources";
-import type { ReportingAccess, ReportingContext as Context, ReportingEnterpriseReader, ReportingExecution, ReportingSources, ReportingStore, ReportingStoredReceipt } from "./ports";
+import type { ReportingAccess, ReportingContext as Context, ReportingEnterpriseReader, ReportingExecution, ReportingSources, ReportingStore,
+  ReportingStoredReceipt, SupervisionStepIndex } from "./ports";
 import { collectFinancial } from "./finance";
 import type { Charge, ChargeAdjustment } from "../settlements/contracts";
 import { financialPagesIn } from "./financial-pages";
 import { activePeriods, businessKey, coverageMissing, knownBy, operationalMetrics, percent, periodProfit, reportReference, reportRow, reportingConflict, resourceReports, signedCents, validateQuery, validateWindow } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult, reportSnapshotReferences, ReportingReceiptSchema } from "./receipts";
-import { ReportingPerformanceService, ReportingSupervisionService, supervisionSelection, type ReportingWorkflow } from "./governance";
+import { ReportingPerformanceService, ReportingSupervisionService, supervisionProgress, supervisionSelection, type ReportingWorkflow } from "./governance";
 import { orderComposition, reportAggregates, tripReports } from "./aggregates";
 import { assertOperationsEnterprises } from "./operations/access";
 import { SupervisionInbox, SupervisionInboxQuery } from "../enterprise-workspace/contracts";
@@ -242,11 +244,12 @@ export class MultimodalReportingService {
       const ids = (await scope(store, government)).map(id => Id.parse(id)), allowed = new Set(ids);
       if (allowed.size !== ids.length) reportingConflict("监管企业范围重复");
       const counts = { awaiting_reply: 0, awaiting_review: 0, closed: 0 }, rows: SupervisionInbox["rows"] = [];
+      const page = new Map<string, { record: SupervisionCase; row: SupervisionInbox["rows"][number]; steps: SupervisionStepIndex[] }>();
       const seen = new Set<string>(), contexts = new Map<string, Context>();
       const selection = supervisionSelection(store, query, this.clock());
       let total = 0;
       for (let offset = 0; ids.length; offset += 100) {
-        const batch = await store.reporting.supervisionBatch(ids, offset);
+        const batch = await store.reporting.supervisionBatch(ids, offset, { from: query.from, until: query.until });
         if (batch.length > 100) reportingConflict("监管事项分批返回异常");
         for (const { record: value, schedule } of await selection.batch(batch)) {
           const { enterpriseId, id, revision, state, question, updatedAt } = value;
@@ -269,10 +272,21 @@ export class MultimodalReportingService {
           }
           counts[state]++;
           if (query.state && query.state !== state) continue;
-          if (total++ >= query.offset && rows.length < query.limit)
-            rows.push({ enterpriseId, legalName: context.enterprise.legalName, id, revision, state, question, updatedAt, ...(schedule && { schedule }) });
+          if (total++ >= query.offset && rows.length < query.limit) {
+            const row = { enterpriseId, legalName: context.enterprise.legalName, id, revision, state, question, updatedAt, ...(schedule && { schedule }) };
+            rows.push(row);
+            if (query.include === "progress") page.set(key, { record: value, row, steps: [] });
+          }
         }
         if (batch.length < 100) break;
+      }
+      if (page.size) {
+        for (const step of await store.reporting.supervisionSteps(rows)) {
+          const entry = page.get(JSON.stringify([step.enterpriseId, step.caseId]));
+          if (!entry) return reportingConflict("监管往返记录越出本页授权范围");
+          entry.steps.push(step);
+        }
+        for (const { row, record, steps } of page.values()) row.progress = supervisionProgress(record, steps);
       }
       await access.revalidate?.();
       const current = await scope(store, government);

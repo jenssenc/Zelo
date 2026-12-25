@@ -7,7 +7,7 @@ import { OperationsEnterpriseProfile, SupervisionInbox, SupervisionInboxQuery, W
 export const WORKSPACE_HTTP = {
   supervisionInbox:{method:"GET",path:"enterprise-workspaces/supervision",
     permission:"reporting:read",purpose:"business",startsNewBusiness:false,audience:"operator",
-    summary:"按当前监管及原业务范围读取说明事项与待复核数量",query:SupervisionInboxQuery,response:SupervisionInbox},
+    summary:"按监管范围、签发日及回复期限查询说明事项、轮次和待复核数量",query:SupervisionInboxQuery,response:SupervisionInbox},
   operationsEnterpriseProfile:{method:"GET",path:"enterprise-workspaces/profiles/:enterpriseId",
     permission:"platform-operations:read",purpose:"business",startsNewBusiness:false,audience:"operator",
     summary:"按独立运营范围查阅企业登记资料",params:z.object({enterpriseId:Id}).strict(),

@@ -100,7 +100,8 @@ export type SupervisionCaseEvent = z.infer<typeof SupervisionCaseEventSchema>;
 // 期限来自原签发材料。旧事项可没有期限，原收据和未请求期限的客户端沿用原结构。
 export const SupervisionSchedule = z.object({ dueAt: z.string().datetime().nullable(), overdue: z.boolean() }).strict();
 export type SupervisionSchedule = z.infer<typeof SupervisionSchedule>;
-export const SupervisionFilters = z.object({
+// from / until 沿用报表记录的创建区间，即首次签发时间。退补或催办不改变该区间。
+export const SupervisionFilters = ReportingQuery.pick({ from: true, until: true }).extend({
   state: SupervisionCaseSchema.shape.state.optional(), search: z.string().trim().max(191).optional(),
   sourceKind: ReportReference.shape.kind.optional(), timing: z.enum(["all", "overdue", "pending", "unspecified"]).optional(),
   dueFrom: z.string().datetime().optional(), dueUntil: z.string().datetime().optional()

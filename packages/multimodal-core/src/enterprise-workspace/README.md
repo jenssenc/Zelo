@@ -18,6 +18,8 @@
 
 专职监管人员从[监管工作台](../../admin/workplace-overview.tsx)直接核对当前获权范围内的说明事项、待复核数量及企业回复进度。[原报表服务](../reporting/service.ts)沿政府授权集合分批查询[既有监管记录](../reporting/postgres.ts)，逐项核实原业务读权再计数和分页，不输出附件或审批凭据。运营和监管兼任时默认运营入口，监管动作仍由原事项页核准。仅有监管权不能代企业办理。
 
+首次签发与回复期限可分别筛选，后台按上海业务日提交起始时刻和结束日的次日零点。请求 `include=progress` 时，服务端只对本页已经核权的事项批量读取[往返索引](../reporting/postgres.ts)，与[原事项详情](../reporting/governance.ts)共用轮次核对，返回原业务类型、首次签发、当前轮次和最近答复时间。退补沿用原签发日，催办和企业内部转办不增加轮次。未请求进度的调用方沿用原字段。
+
 - 在[服务端子域](../subdomains/registry.ts)登记 [enterpriseWorkspaceModule](module.ts)，由[原服务](../service.ts)使用同一 execution 调用 createWorkspaceServices 并提供 enterpriseWorkspace。原成员表与企业表通过同一 Native 读取，不增表或新权限。
 - [HTTP 汇总](../subdomains/http.ts)仅引入[浏览器安全合同](http.ts)中的 WORKSPACE_HTTP。原宿主安装控制器和服务提供者。岗位、企业资料和监管事项均要求后台身份且不缓存，范围与主体不由请求提交。
 - [后台子域](../../admin/subdomains.ts)登记 enterpriseWorkspacePages。独立多式联运后台在 createPlatformAdminApplication 的 initialPage 指定 coreId 为 multimodal、pageId 为 my-business。宿主仍按已登记页面权限决定能否进入，不改变其他 Core、SaaS 管理员或客户官网的登录行为。

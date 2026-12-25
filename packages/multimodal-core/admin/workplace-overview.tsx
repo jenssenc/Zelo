@@ -1,11 +1,11 @@
 /** 登录首页只显示当前岗位原列表的可见总数。每个业务沿原权限、分页和登记导航，不将查询失败计作零。 */
 import { useQuery } from "@tanstack/react-query";
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
-import { Alert, Button, CorePage, QueryState, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, DataTableText, QueryState, useCorePageHost, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { ListSection, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import styles from "./list-ui.module.css";
-import { columnRole, RowAction, shortAt } from "./list-ui";
-import { replyDeadline, supervisionFilters, supervisionStateLabels } from "./reporting/shared";
+import { columnRole, RowAction, ShortCode, shortAt } from "./list-ui";
+import { replyDeadline, sourceNames, supervisionFilters, supervisionStateLabels } from "./reporting/shared";
 import { useMultimodalListState } from "./transport-resources/shared";
 import type { SupervisionFilters } from "../src/reporting/contracts";
 import { SupervisionInbox } from "../src/enterprise-workspace/contracts";
@@ -159,13 +159,16 @@ function GovernmentOverview() {
   const [filters, filter] = useMultimodalListState<SupervisionFilters & { offset: number }>(queryKey, "supervision-inbox", { timing: "all", offset: 0 });
   const { state, offset } = filters;
   const limit=20, detail=host.pages.get(corePageKey("multimodal","reporting-governance"));
-  const query=useQuery({queryKey:[...queryKey,"supervision-inbox",filters],gcTime:0,retry:false,
+  const query=useQuery({queryKey:[...queryKey,"supervision-inbox","progress",filters],gcTime:0,retry:false,
     refetchOnMount:"always",meta:{liveRefresh:false},queryFn:async({signal})=>{
       const result=SupervisionInbox.parse(await request("/enterprise-workspaces/supervision",{
-        params:{ ...filters, limit },signal}));
+        params:{ ...filters, limit, include: "progress" },signal}));
       if(!session.isCurrent("multimodal") || result.tenantId!==session.data?.tenantId || result.userId!==session.data.subjectId
         || result.total!==(state?result.counts[state]:Object.values(result.counts).reduce((n,v)=>n+v,0))
-        || result.rows.some(row=>state && row.state!==state)
+        || result.rows.some(row => !row.progress || state && row.state !== state
+          || filters.sourceKind && row.progress.sourceKind !== filters.sourceKind
+          || filters.from && Date.parse(row.progress.issuedAt) < Date.parse(filters.from)
+          || filters.until && Date.parse(row.progress.issuedAt) >= Date.parse(filters.until))
         || result.rows.length!==Math.max(0,Math.min(limit,result.total-offset)))throw mismatch();
       return result;
     }});
@@ -177,10 +180,14 @@ function GovernmentOverview() {
         {data && <Table<CaseRow> caption="可查监管事项" rowKey={r=>r.enterpriseId+":"+r.id} dataSource={data.rows}
           pagination={{current:offset/limit+1,pageSize:limit,total:data.total,showSizeChanger:false,onChange:p=>filter({ ...filters, offset:(p-1)*limit })}}
           columns={[
-            {title:"责任企业",...columnRole.primary(186),render:(_,r)=>r.legalName},
-            {title:"说明要求",...columnRole.text(260),render:(_,r)=>r.question},
-            {title:"当前状态",...columnRole.compact(118),render:(_,r)=>supervisionStateLabels[r.state]},
+            {title:"责任企业",...columnRole.primary(186),render:(_,r)=><DataTableText primary={r.legalName}
+              secondary={r.progress && sourceNames[r.progress.sourceKind]} />},
+            {title:"说明要求",...columnRole.text(260),render:(_,r)=><DataTableText primary={r.question} secondary={<ShortCode value={r.id} />} />},
+            {title:"当前状态",...columnRole.compact(118),render:(_,r)=><DataTableText primary={supervisionStateLabels[r.state]}
+              secondary={r.progress && "第 " + r.progress.round + " 轮"} />},
+            {title:"首次签发",...columnRole.dateTime(148),render:(_,r)=>shortAt(r.progress?.issuedAt)},
             {title:"回复期限",...columnRole.dateTime(168),render:(_,r)=>replyDeadline(r.schedule)},
+            {title:"最近答复",...columnRole.dateTime(148),render:(_,r)=>shortAt(r.progress?.lastReplyAt, "尚未答复")},
             {title:"最近办理",...columnRole.compact(164),render:(_,r)=>shortAt(r.updatedAt)},
             {title:"操作",...columnRole.actions(88),render:(_,r)=>detail && host.canAccess("multimodal",detail.definition.permissions)?
               <RowAction onClick={()=>{

@@ -9,6 +9,7 @@ import type { CostTaxBasisReader } from "../settlements/charge-history";
 import type { CostPeriodReader } from "../settlements/cost-periods/reporting";
 import type { SupervisionTermsRepository } from "./supervision-submissions/ports";
 import type { ReplyWorkIndex, SupervisionReminder } from "./contracts";
+export type SupervisionStepIndex = Pick<SupervisionCaseEvent, "tenantId" | "enterpriseId" | "caseId" | "caseRevision" | "kind" | "actorKind" | "createdAt">;
 export interface ReportingRepository {
   periods(enterpriseId: string, query: ReportingQuery): Promise<{ rows: PeriodData[]; total: number }>;
   period(enterpriseId: string, id: string): Promise<PeriodData | undefined>;
@@ -20,7 +21,8 @@ export interface ReportingRepository {
   notes(enterpriseId: string, reference: ReportReference): Promise<SupervisionNote[]>;
   appendNote(value: SupervisionNote): Promise<void>;
   supervisionCases(enterpriseId: string, query: ReportingQuery): Promise<{ rows: SupervisionCase[]; total: number }>;
-  supervisionBatch(enterpriseIds: readonly string[], offset: number): Promise<SupervisionCase[]>;
+  supervisionBatch(enterpriseIds: readonly string[], offset: number, window?: Pick<ReportingQuery, "from" | "until">): Promise<SupervisionCase[]>;
+  supervisionSteps(records: readonly Pick<SupervisionCase, "enterpriseId" | "id">[]): Promise<SupervisionStepIndex[]>;
   supervisionCase(enterpriseId: string, id: string): Promise<SupervisionCase | undefined>;
   replyAssignments(enterpriseId: string, caseIds: readonly string[]): Promise<ReplyWorkIndex[]>;
   reminders(enterpriseId: string, caseId: string): Promise<SupervisionReminder[]>;

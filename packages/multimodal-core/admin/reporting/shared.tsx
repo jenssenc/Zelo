@@ -57,12 +57,20 @@ export function replyDeadline(schedule?: SupervisionSchedule) {
   return shortAt(schedule.dueAt) + (schedule.overdue ? " · 已逾期" : "");
 }
 
-// 共用筛选项直接交给公共列表工具栏排版。回复期限按上海业务日选择，结束日含当天。
+// 签发日与回复期限均按上海业务日选择。显示的结束日含当天，服务端按次日零点截断。
 const businessDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
 const start = (date: Dayjs) => new Date(date.format("YYYY-MM-DD") + "T00:00:00+08:00").toISOString();
-export function supervisionFilters(current: SupervisionFilters, apply: (value: SupervisionFilters) => void,
+function supervisionDates(label: string, from: string | undefined, until: string | undefined,
+  apply: (from?: string, until?: string) => void) {
+  return <ListFilterItem label={label} width="dateRange" active={!!(from || until)}>
+    <DatePicker.RangePicker placeholder={[label + "起日", label + "止日"]}
+      value={from && until ? [dayjs(businessDay.format(new Date(from))), dayjs(businessDay.format(new Date(until))).subtract(1, "day")] : null}
+      onChange={dates => dates?.[0] && dates[1] ? apply(start(dates[0]), start(dates[1].add(1, "day"))) : apply()} />
+  </ListFilterItem>;
+}
+export function supervisionFilters(current: SupervisionFilters & { assignment?: string }, apply: (value: SupervisionFilters) => void,
   counts?: Record<keyof typeof supervisionStateLabels, number>) {
-  const { search, sourceKind, state, dueFrom, dueUntil, timing = "all" } = current;
+  const { search, sourceKind, state, from, until, dueFrom, dueUntil, timing = "all" } = current;
   const states = options(supervisionStateLabels).map(item => ({ ...item, label: counts
     ? item.label + " · " + counts[item.value as keyof typeof counts] : item.label }));
   return <>
@@ -76,13 +84,10 @@ export function supervisionFilters(current: SupervisionFilters, apply: (value: S
         onChange={timing => apply({ ...current, timing: timing ?? "all" })} />
     </ListFilterItem>
     <Select aria-label="原业务类型" allowClear placeholder="全部业务类型" value={sourceKind} options={options(sourceNames)} onChange={sourceKind => apply({ ...current, sourceKind })} />
-    <ListFilterItem label="回复期限" width="dateRange" active={!!dueFrom}>
-      <DatePicker.RangePicker placeholder={["回复期限起日", "回复期限止日"]}
-        value={dueFrom && dueUntil ? [dayjs(businessDay.format(new Date(dueFrom))), dayjs(businessDay.format(new Date(dueUntil))).subtract(1, "day")] : null}
-        onChange={dates => apply({ ...current, dueFrom: dates?.[0] ? start(dates[0]) : undefined,
-          dueUntil: dates?.[1] ? start(dates[1].add(1, "day")) : undefined })} />
-    </ListFilterItem>
-    {(search || sourceKind || state || timing !== "all" || dueFrom) && <Button type="text" data-list-filter-reset onClick={() => apply({ timing: "all" })}>重置</Button>}
+    {supervisionDates("首次签发", from, until, (from, until) => apply({ ...current, from, until }))}
+    {supervisionDates("回复期限", dueFrom, dueUntil, (dueFrom, dueUntil) => apply({ ...current, dueFrom, dueUntil }))}
+    {(search || sourceKind || state || timing !== "all" || from || until || dueFrom || dueUntil || current.assignment) &&
+      <Button type="text" data-list-filter-reset onClick={() => apply({ timing: "all" })}>重置</Button>}
   </>;
 }
 
