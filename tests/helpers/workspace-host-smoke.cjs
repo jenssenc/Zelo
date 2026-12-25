@@ -1,9 +1,9 @@
 'use strict';
-/** 仅用于两个独占测试库。按同一入口核登录、首次改密、登记和迁移原件。 */
+/** 仅用于独占测试库。按同一入口核登录、首次改密、登记和迁移原件。 */
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { createHash } = require('node:crypto'), { setTimeout: delay } = require('node:timers/promises');
 const { PrismaClient } = require('../../apps/rental-api/generated/client');
-module.exports = async function verifyWorkspaceHost({ pid, port, password, database: url }) {
+module.exports = async function verifyWorkspaceHost({ pid, port, password, database: url, rentalDirectory }) {
   assert.ok(Number.isInteger(pid) && pid > 0);
   const origin = 'http://127.0.0.1:' + port;
   const started = Date.now();
@@ -22,7 +22,7 @@ module.exports = async function verifyWorkspaceHost({ pid, port, password, datab
     if (healthy) break;
     await delay(1000);
   }
-  assert(healthy, '当前三 Core 宿主须真实监听');
+  assert(healthy, '当前宿主须真实监听');
   const readyMs = Date.now() - started;
   const session = await request('/api/auth/login', 'POST', { tenantCode: 'platform', account: 'admin',
     password }, undefined, 201);
@@ -31,14 +31,15 @@ module.exports = async function verifyWorkspaceHost({ pid, port, password, datab
     newPassword: password + '-Changed8!' }, session.accessToken, 201);
   assert(changed.accessToken);
   await request('/api/auth/me', 'GET', undefined, changed.accessToken);
-  const lock = JSON.parse(fs.readFileSync('apps/rental-api/prisma-development/core.deployment.lock.json'));
-  assert.deepEqual(lock.cores.map(pin => pin.manifest.id).sort(), ['crm', 'multimodal', 'rental']);
+  const deployment = rentalDirectory || 'apps/rental-api/prisma-development';
+  const lock = JSON.parse(fs.readFileSync(path.join(deployment, 'core.deployment.lock.json')));
+  assert.deepEqual(lock.cores.map(pin => pin.manifest.id).sort(), rentalDirectory ? ['rental'] : ['crm', 'multimodal', 'rental']);
   const registered = await request('/api/platform/core-host/registered', 'GET', undefined, changed.accessToken);
   assert.deepEqual(registered.map(core => core.id).sort(), lock.cores.map(pin => pin.manifest.id).sort());
   const database = new PrismaClient({ datasourceUrl: url });
   try {
     const rows = await database.$queryRawUnsafe('SELECT migration_name AS "name", checksum, finished_at AS "finishedAt", rolled_back_at AS "rolledBackAt" FROM _prisma_migrations ORDER BY started_at, id');
-    const directory = 'apps/rental-api/prisma-development/migrations';
+    const directory = path.join(deployment, 'migrations');
     const names = fs.readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
     assert.deepEqual(rows.map(row => row.name).sort(), names);
     for (const row of rows) {

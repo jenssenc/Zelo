@@ -4,7 +4,9 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { platformAdminVite } from "@rental-os/platform-admin/vite";
 import { rentalClientVite } from "../../scripts/rental-client-vite";
-import { loadViteEnvironment, publicEnvironmentDefinitions } from "../../config/environment.cjs";
+import { createRequire } from "node:module";
+// Vite runner 加载公共 TS 适配，公共 CJS 环境入口仍由 Node 解析。
+const { loadViteEnvironment, publicEnvironmentDefinitions } = createRequire(import.meta.url)("../../config/environment.cjs") as typeof import("../../config/environment.cjs");
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 function customerBoundary(): Plugin {
   return { name: "enterprise-no-operator-runtime", enforce: "pre", configureServer(server) {
@@ -28,6 +30,7 @@ export default defineConfig(({ command, mode }) => {
   const port = Number(env.ENTERPRISE_PORTAL_PORT ?? 4191);
   const platform = platformAdminVite();
   return {
+  publicDir: platform.publicDir,
   envDir: false,
   envPrefix: [],
   define: publicEnvironmentDefinitions("enterprisePortal", env),

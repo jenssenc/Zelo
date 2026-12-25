@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --strictPort",
-    "build": "tsc --noEmit && vite build",
+    "dev": "vite --configLoader runner --host 127.0.0.1 --strictPort",
+    "build": "tsc --noEmit && vite build --configLoader runner",
     "lint": "tsc --noEmit",
     "prebuild": "npm run build -w @rental-os/rental-api"
   },

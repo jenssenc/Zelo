@@ -113,6 +113,8 @@ npm run dev                    # Web: http://127.0.0.1:5175 | API: http://127.0.
 
 完成同仓 `npm run dev:prepare` 后，`npm run test:payment-provider-currency`、`npm run test:tenant-integration-default`、`npm run test:integration-connectivity` 和 `npm run test:saas-subscription` 分别核对收单币种、原商户与文件依赖、离线探针和订阅。`node --test tests/rental-coupling.test.cjs` 需要首父提交，用来核对 Rental 公共表静态访问和旧 AI 兼容导入的增量。具备本机 PG17 工具时，`node --test tests/pg17-workspace-restore.test.cjs` 会自行新建和清理独占集群，核对三种组合的迁移、恢复和合成在途样本。它不读取业务库，也不验证真实支付和旧发行版迁入。
 
+同仓准备完成后，`node --test tests/rental-workspace-clients.test.cjs` 构建 [独立 Rental 后台](apps/rental-admin)、[商户官网](apps/tenant-website)、[企业门户](apps/enterprise-portal)、[客户小程序](apps/miniprogram) 和 [员工小程序](apps/staff-miniprogram)。后台与 PG17 恢复演练复用[同一归档生成的单 Rental 部署锁](tests/helpers/rental-workspace-deployment.cjs)。两个小程序仅供本地预览。五端离线构建不覆盖实页、微信审核、真实交易或正式发布。
+
 ### macOS 启动
 
 在项目目录运行 [start-dev.sh](start-dev.sh)，或在 Finder 双击 [start-dev.command](start-dev.command)：

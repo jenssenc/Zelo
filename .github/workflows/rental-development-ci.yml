@@ -65,6 +65,8 @@ jobs:
           npm run dev:check
           node --test tests/rental-coupling.test.cjs
           npm run dev:prepare
+      - name: 核独立 Rental 后台、官网、企业门户及两个小程序实际构建
+        run: node --test tests/rental-workspace-clients.test.cjs
       - name: 核 Rental 资金、锁序、原收据与授权
         env:
           ZELO_SUBSCRIPTION_READ_BASELINE: '1'

@@ -78,6 +78,10 @@
       "types": "./dist/ai-task.d.ts",
       "default": "./dist/ai-task.js"
     },
+    "./ai-task-metadata": {
+      "types": "./dist/ai-task-metadata.d.ts",
+      "default": "./dist/ai-task-metadata.js"
+    },
     "./ai-task-plan": {
       "types": "./dist/ai-task-plan-observation.d.ts",
       "default": "./dist/ai-task-plan-observation.js"
@@ -178,6 +182,7 @@
       "ai-task": [
         "dist/ai-task.d.ts"
       ],
+      "ai-task-metadata": ["dist/ai-task-metadata.d.ts"],
       "ai-task-plan": [
         "dist/ai-task-plan-observation.d.ts"
       ],

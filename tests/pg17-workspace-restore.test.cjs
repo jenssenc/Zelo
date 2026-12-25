@@ -24,23 +24,24 @@ function fingerprint(pg, db) {
   return { tables, rows: pg.sql(db, all.join('\n')).split('\n') };
 }
 
-async function verifyRecoveredHost(database, password, temp) {
+async function verifyRecoveredHost(database, password, temp, rentalDirectory) {
   const { once } = require('node:events');
   const reservation = require('node:net').createServer().listen(0, '127.0.0.1');
   await once(reservation, 'listening');
   const port = String(reservation.address().port);
   await new Promise(resolve => reservation.close(resolve));
-  const lock = path.join(prepared, 'core.deployment.lock.json');
+  const lock = path.join(rentalDirectory || prepared, 'core.deployment.lock.json');
   const env = { PATH: process.env.PATH, HOME: temp, TMPDIR: temp, NODE_ENV: 'development',
     AUTH_TOKEN_SECRET: randomBytes(32).toString('hex'), INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
     DATABASE_URL: database, DATABASE_CONNECT_ON_START: 'true', RENTAL_DUE_JOBS_DISABLED: 'true', FILE_UPLOAD_CLEANUP_DISABLED: 'true',
     API_PORT: port, API_HOST: '127.0.0.1', CORE_DEPLOYMENT_LOCK: lock, RENTAL_DEPLOYMENT_LOCK: lock, RENTAL_AI_MODE: 'disabled',
-    ZELO_SOURCE_DEVELOPMENT: '1', CRM_PROCESS_ENV: '1' };
-  const child = require('node:child_process').spawn(process.execPath, ['apps/crm-api/dist-collaboration/rental-collaboration-main.js'],
+    ...(!rentalDirectory && { ZELO_SOURCE_DEVELOPMENT: '1', CRM_PROCESS_ENV: '1' }) };
+  const entry = rentalDirectory ? 'apps/rental-api/dist/main.js' : 'apps/crm-api/dist-collaboration/rental-collaboration-main.js';
+  const child = require('node:child_process').spawn(process.execPath, [entry],
     { cwd: root, env, stdio: 'ignore' });
   const exited = once(child, 'exit');
   try {
-    await require('./helpers/workspace-host-smoke.cjs')({ pid: child.pid, port, password, database });
+    await require('./helpers/workspace-host-smoke.cjs')({ pid: child.pid, port, password, database, rentalDirectory });
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     const deadline = setTimeout(() => child.kill('SIGKILL'), 10000);
@@ -121,6 +122,15 @@ async function exercise(pg, profile, directory, migrations, platformTables, upgr
   const isolated = await postgres.isolateRestoredAccess(destination, tables);
   assert.equal(isolated.sessions, 'revoked');
   migrate(target, 'status');
+  if (profile === 'rental') {
+    const { files } = require('./helpers/rental-workspace-deployment.cjs')();
+    for (const [name, bytes] of files) {
+      const file = path.join(directory, name);
+      if (name === 'core.deployment.lock.json') fs.writeFileSync(file, bytes, { flag: 'wx' });
+      else if (name !== 'schema.prisma') assert.ok(bytes.equals(fs.readFileSync(file)), name);
+    }
+    await verifyRecoveredHost(pg.url(target), password, pg.dir, directory);
+  }
   if (profile === 'l1') await verifyRecoveredHost(pg.url(target), password, pg.dir);
   if (platformTables) await require('./fixtures/rental-in-flight.cjs')(pg, target);
   assert.deepEqual(fingerprint(pg, db), original);

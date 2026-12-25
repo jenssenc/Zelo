@@ -7,10 +7,10 @@
   "description": "公共后台与完整 Rental Core 页面贡献的独立宿主",
   "scripts": {
     "predev": "npm run build -w @rental-os/rental-api",
-    "dev": "vite --host 127.0.0.1 --strictPort",
+    "dev": "vite --configLoader runner --host 127.0.0.1 --strictPort",
     "prebuild": "npm run build -w @rental-os/rental-api",
-    "build": "tsc -p tsconfig.json && vite build",
-    "build:fresh": "tsc -p tsconfig.json && vite build --mode rental-fresh-ai",
+    "build": "tsc -p tsconfig.json && vite build --configLoader runner",
+    "build:fresh": "tsc -p tsconfig.json && vite build --configLoader runner --mode rental-fresh-ai",
     "lint": "tsc -p tsconfig.json",
     "prelint": "npm run build -w @rental-os/rental-api"
   },

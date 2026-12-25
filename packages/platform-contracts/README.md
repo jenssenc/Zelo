@@ -2,6 +2,8 @@
 
 `@rental-os/platform-contracts/ai-gateway` 的 [aiLeafToOpenApi30](src/ai-leaf-openapi.ts) 将原 AI JSON Schema 投影为 OpenAPI 3.0，也可再次接收同一投影。组合时保留 `nullable`、仅 null 的枚举和带原数值的布尔独占边界；非法布尔值、缺少原数值的独占边界、冲突的 null 声明及未知关键字继续拒绝。转换只处理结构，不提供任务、业务或模型执行权；原载荷仍经 [同源叶校验](src/ai-leaf-schema-validation.ts) 核验。
 
+`/ai-task-metadata` 提供任务状态、查询与时间线的元数据校验。小程序只从该出口读取所需的叶合同，不打包平台根出口。查询条件和游标均不授予任务访问权。
+
 `/ai-collaboration` 定义协作提案和服务端确认的计划。节点仅描述职责、版本与依赖。模型提交的提案不包含执行权、派发键或业务对象读权。
 
 `/events`、`/automation`提供受权事件元数据、规则及执行状态投影，事实信封和规则输入复用Core正式窄出口。[装配/权限/恢复说明](../platform-server/src/modules/automation/README.md)；状态不会授予业务写入权。
