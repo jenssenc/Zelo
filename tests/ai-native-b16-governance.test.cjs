@@ -12,7 +12,7 @@ function load(file) {
   vm.runInNewContext(output, { exports: mod, require, console });
   return mod;
 }
-const { toCategoryDifferenceRows, toCategoryGovernanceDisplay } = load('apps/admin/src/features/ai-native/category-governance-display.ts');
+const { toCategoryDifferenceRows, toCategoryGovernanceDisplay } = load('packages/rental-core/admin/assistant/ai-native/category-governance-display.ts');
 const summary = { code: 'photo', name: '摄影设备', openingScope: 'pilot', openingRevision: 2, recommendedVersionId: 'v2', recommendedVersionLabel: '2.0', latestPublished: { id: 'v1', versionLabel: '1.0' }, drafts: [{ id: 'd1', versionLabel: '2.1' }], adoptedSpaces: 3, adoptedTenants: 2 };
 
 test('governance summary preserves published, draft and adoption facts', () => {

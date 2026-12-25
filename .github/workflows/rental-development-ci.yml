@@ -130,6 +130,10 @@ jobs:
             tests/ai-native-task-list-composition.test.cjs \
             tests/ai-native-task-authorization-composition.test.cjs \
             tests/admin-sound.test.cjs \
+            tests/ai-native-b16-governance.test.cjs \
+            tests/ai-native-b16-readiness.test.cjs \
+            tests/ai-native-b10-workbench.test.cjs \
+            tests/admin-appearance-settings.test.cjs \
             tests/ai-native-b04-display-models.test.mjs \
             tests/ai-native-b04-event-reducer.test.mjs \
             tests/ai-native-b07-w02-ssrf.test.cjs \

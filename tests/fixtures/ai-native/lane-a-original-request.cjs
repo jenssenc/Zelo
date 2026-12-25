@@ -1,12 +1,13 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { setup: businessSetup } = require('./lane-a-business-consumption.cjs');
 const { createTaskInputStore, clone } = require('./task-input-store.cjs');
-const { ApiAuthGuard } = require('../../../apps/api/src/common/api-auth.guard');
-const { SubscriptionService } = require('../../../apps/api/src/modules/subscription/subscription.service');
-const { aiPersistenceScopeColumns } = require('../../../apps/api/src/modules/ai-native/persistence-scope');
-const { composeAiOriginalScenes } = require('../../../apps/api/src/modules/ai-native/scenes/original-scenes.composition');
-const { AI_SCENE_REQUEST_DRAFT_VERSION } = require('../../../packages/shared/src/ai-scene-request-draft');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { SubscriptionService } = loadRental('@rental-os/platform-server/subscription');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
+const { composeAiOriginalScenes } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/original-scenes.composition');
+const { AI_SCENE_REQUEST_DRAFT_VERSION } = loadRental('@rental-os/shared');
 const { order } = require('./authorization-baseline.cjs');
 
 exports.setup = async (extraTables = {}, withMembership = false, categoryCode = 'camera') => {

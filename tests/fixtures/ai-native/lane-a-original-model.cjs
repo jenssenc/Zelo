@@ -1,14 +1,15 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { setup } = require('./lane-a-original-request.cjs');
 const { clone } = require('./task-input-store.cjs');
-const { composeAiOriginalSceneModel } = require('../../../apps/api/src/modules/ai-native/scenes/original-scene-model.composition');
-const { aiPersistenceScopeColumns } = require('../../../apps/api/src/modules/ai-native/persistence-scope');
-const { TASK_TEXT_MODEL_TOOL } = require('../../../apps/api/src/modules/ai-native/model-input/task-model-input');
-const { PrismaGatewayInvocationBindings } = require('../../../apps/api/src/modules/ai-native/budget/prisma-gateway-invocation-bindings');
-const { PrismaGatewayAccountingFacts } = require('../../../apps/api/src/modules/ai-native/budget/prisma-gateway-accounting-facts');
-const { AI_TOOL_DRAFT_VERSION } = require('./local-shared.cjs');
+const { composeAiOriginalSceneModel } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/original-scene-model.composition');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
+const { TASK_TEXT_MODEL_TOOL } = loadRental('@rental-os/rental-legacy-ai-server/runtime/model-input/task-model-input');
+const { PrismaGatewayInvocationBindings } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/prisma-gateway-invocation-bindings');
+const { PrismaGatewayAccountingFacts } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/prisma-gateway-accounting-facts');
+const { AI_TOOL_DRAFT_VERSION } = loadRental('@rental-os/shared');
 
 exports.originalModelApplicationHarness = async (sceneCode = 'order_explanation', knowledgeSetup, quoteCandidate, extraTools = [], prepareBusiness, planLimits = {}, extraTables = {}, openingSections, categoryCode = 'camera') => {
   const profile = { id: 'profile-a', scopeId: 'scope-tenant', scopeKind: 'TENANT', configRevision: 1, credentialRef: 'vault-a',
@@ -23,7 +24,7 @@ exports.originalModelApplicationHarness = async (sceneCode = 'order_explanation'
   if (prepareBusiness) await prepareBusiness(h.b);
   h.control.beforeRead = async (table, args) => {
     if (table === 'aiGatewayInvocation' && typeof args.where?.fencingToken === 'string') {
-      args.where.fencingToken = new (require('../../../apps/api/node_modules/@prisma/client').Prisma.Decimal)(args.where.fencingToken);
+      args.where.fencingToken = new (require('@prisma/client/runtime/library').Decimal)(args.where.fencingToken);
     }
   };
   h.control.beforeWrite = async (table, args, data) => {
@@ -88,7 +89,7 @@ exports.originalModelApplicationHarness = async (sceneCode = 'order_explanation'
       const row = { id: randomUUID(), scopeId: 'scope-a', scopeKind: 'WORKSPACE', tenantId: call.context.tenantId,
         workspaceId: call.context.workspaceId, actorId: bound.actorId, sceneCode: bound.sceneCode, callId: a.requestId,
         requestId: a.requestId, idempotencyKey: a.idempotencyKey, runId: a.runId, stepId: a.stepId, actionId: a.actionId,
-        configRevision: a.config.configRevision, configurationHash: require('../../../apps/api/src/modules/rental-core/rental-idempotency.repository').requestFingerprint(a.config),
+        configRevision: a.config.configRevision, configurationHash: loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository').requestFingerprint(a.config),
         priceVersion: a.priceVersion, status: 'reserved', dispatchState: 'not_dispatched' };
       await h.db.aiBudgetReservation.create({ data: row }); await financial.link(call, row.id); return { id: row.id };
     }, dispatch: async (call, id) => {
@@ -122,8 +123,8 @@ exports.originalModelApplicationHarness = async (sceneCode = 'order_explanation'
 
 exports.requestBoundOriginalModelHarness = async (sceneCode = 'order_explanation', knowledgeSetup, quoteCandidate, prepareBusiness) => {
   const h = await exports.originalModelApplicationHarness(sceneCode, knowledgeSetup, quoteCandidate, [], prepareBusiness);
-  const { AiOriginalScenesModule, AI_ORIGINAL_SCENE_MODEL_REQUESTS } = require('../../../apps/api/src/modules/ai-native/scenes/original-scenes.module');
-  const { composePersistedTaskAuthorization } = require('../../../apps/api/src/modules/ai-native/task-authorization.composition');
+  const { AiOriginalScenesModule, AI_ORIGINAL_SCENE_MODEL_REQUESTS } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/original-scenes.module');
+  const { composePersistedTaskAuthorization } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-authorization.composition');
   const { credentials, ...dependencies } = h.modelDependencies, factoryCalls = [];
   const options = { enabled: true, audience: 'operator', host: { holderId: 'request-worker', leaseMs: 100000 },
     runServices: input => {
@@ -143,9 +144,9 @@ exports.requestBoundOriginalModelHarness = async (sceneCode = 'order_explanation
 
 exports.originalSceneKnowledgeFixture = async h => {
   const { dbFactory } = require('./knowledge-persistent-content.cjs');
-  const { composePrismaFormalHumanKnowledge } = require('../../../apps/api/src/modules/ai-native/knowledge/prisma-formal-knowledge.composition');
-  const { AiTaskCurrentIdentityAuthority } = require('../../../apps/api/src/modules/ai-native/task-current-identity.authority');
-  const { actor, fingerprint } = require('../../../apps/api/src/modules/ai-native/knowledge/knowledge-validation');
+  const { composePrismaFormalHumanKnowledge } = loadRental('@rental-os/rental-legacy-ai-server/runtime/knowledge/prisma-formal-knowledge.composition');
+  const { AiTaskCurrentIdentityAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-current-identity.authority');
+  const { actor, fingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/knowledge/knowledge-validation');
   const db = dbFactory(), policyRows = [], policyReads = [];
   const context = await new AiTaskCurrentIdentityAuthority(h.dependencies.auth, h.dependencies.credentials, h.dependencies.clock).resolve();
   const scope = context.scope, owner = actor(context), expiresAt = new Date(h.dependencies.clock().getTime() + 3600000);

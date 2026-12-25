@@ -1,10 +1,11 @@
 const test = require('node:test');
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-require('ts-node').register({ transpileOnly: true, compilerOptions: { module: 'commonjs', moduleResolution: 'node', experimentalDecorators: true, emitDecoratorMetadata: true } });
-const { TenantAppearanceProfileService } = require('../apps/api/src/modules/client/tenant-appearance-profile.service');
-const { ClientChannelProfileService } = require('../apps/api/src/modules/client/client-channel-profile.service');
+
+const { TenantAppearanceProfileService } = loadRental('@rental-os/platform-server/tenant-appearance');
+const { ClientChannelProfileService } = loadRental('@rental-os/rental-core/postgres-client-channel-profile');
 const user = { tenantId: 'appearance-test' };
 const now = new Date('2026-09-30T00:00:00Z');
 const initial = { tenantId: user.tenantId, revision: 3, brandName: 'Existing brand', brandLogoUrl: '/logo.png', faviconUrl: '/icon.png', themeColor: '#336699', adminCornerRadius: 12, adminContainerRadius: 20, adminButtonRadius: 999, adminInputRadius: 16, updatedAt: now };
@@ -42,7 +43,7 @@ function fixture(appearance = initial) {
   }
   const db = {
     async $queryRaw(query) {
-      assert.equal(query.sql, 'SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE');
+      assert.equal(query.sql, 'SELECT id FROM "Tenant" WHERE id=? FOR SHARE');
       assert.deepEqual(query.values, [user.tenantId]);
       return [{ id: user.tenantId }];
     },
@@ -213,8 +214,8 @@ test('first login branding save creates canonical config and transactional failu
 
 test('current radius bounds reject new extremes in both DTOs and services while stored values remain readable', async () => {
   const { validateSync } = require('class-validator');
-  const { SaveTenantAppearanceDto } = require('../apps/api/src/modules/client/tenant-appearance-profile.dto');
-  const { SaveClientChannelProfileDto } = require('../apps/api/src/modules/client/client-channel-profile.dto');
+  const { SaveTenantAppearanceDto } = loadRental('@rental-os/platform-server/tenant-appearance-dto');
+  const { SaveClientChannelProfileDto } = loadRental('@rental-os/rental-core/http-channel-dto');
   const base = { smsLoginEnabled: true, passwordLoginEnabled: true, publishedWorkspaceIds: [] };
   assert.equal(validateSync(Object.assign(new SaveTenantAppearanceDto(), base, { adminCornerRadius: 4, adminContainerRadius: 20, adminButtonRadius: 20, adminInputRadius: null })).length, 0);
   assert.equal(validateSync(Object.assign(new SaveClientChannelProfileDto(), base, { adminCornerRadius: 4, adminContainerRadius: 20, adminButtonRadius: 16, adminInputRadius: null })).length, 0);
@@ -256,29 +257,40 @@ test('appearance form maps old radii only into its draft and saves the original 
   const tokenModule = { exports: {} };
   new Function('require', 'module', 'exports', tokenCode)(require, tokenModule, tokenModule.exports);
   const { resolveAdminCornerRadius, resolveAdminRadiusGroup, resolveAdminRadii } = tokenModule.exports;
+  const loader = require('../scripts/controller-sources.cjs').createControllerSourceLoader(path.resolve(__dirname, '..'));
+  const adminSource = file => loader.load(path.resolve(__dirname, '../packages/platform-admin/src', file));
+  const { canManagePublicResource } = adminSource('application-access.ts');
+  const { canReadOrganizations } = adminSource('features/platform-settings/platformSettingsAccess.ts');
   const { ADMIN_UI_CORNER_RADIUS_CONTROL_MAX, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } = require('@rental-os/platform-contracts');
   for (const stored of [{ revision: 7, adminCornerRadius: 999, adminContainerRadius: 24, adminButtonRadius: 40, adminInputRadius: 999 }, { revision: 8, adminCornerRadius: 40 }]) {
     const values = {}, saves = [];
     const form = { setFieldsValue: next => Object.assign(values, next), getFieldValue: key => values[key] };
-    let save;
+    let save, granted = false;
     const dependencies = {
+      useState: () => ['radius', () => {}], styles: {}, canManagePublicResource, canReadOrganizations,
       Form: Object.assign(() => null, { useForm: () => [form], useWatch: key => values[key] }),
       useLocale: () => ({ t: text => text }), App: { useApp: () => ({ message: {} }) },
       useQueryClient: () => ({}), useContext: () => undefined, PlatformApplicationContext: {},
-      useAdminSession: () => ({ tenant: { tenantId: 'appearance-test' } }),
+      useAdminSession: () => ({ sessionVerified: true, tenant: { tenantId: 'appearance-test' }, user: {
+        permissions: ['system:integration:manage'], tenantMembership: { dataScope: 'all', permissions: granted ? ['system:integration:manage'] : [] }
+      } }),
       AppearanceHeading: 'PageHeader', AppearanceSection: 'CopilotSection',
       useAppearanceApi: () => ({ appearanceApi: { getProfile() {}, saveProfile: payload => { saves.push(payload); return payload; } } }),
       queryOptions: options => options, useQuery: () => ({ data: stored }),
-      useServerFormSync: (_form, _source, apply) => apply(),
+      useServerFormSync: (_form, _source, apply, _deps, mounted) => { if (mounted) apply(); },
       useMutation: options => { save = options.mutationFn; return { isPending: false }; },
       appearanceApi: { getProfile() {}, saveProfile: payload => { saves.push(payload); return payload; } },
       resolveAdminCornerRadius, resolveAdminRadiusGroup, resolveAdminRadii,
       ADMIN_UI_CORNER_RADIUS_CONTROL_MAX, ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN,
       isTransientRefreshError: () => false, Typography: { Paragraph: 'p' },
-      ...Object.fromEntries(['PageHeader','SettingsWorkspace','WorkspacePageActions','ThemeModeChoices','AccountThemeColorCard','LoadingState','Alert','Button','CopilotSection','Card','Row','Col','AdminRadiusSlider','RadiusPreview','SaveButton','MotionSettingCard','SoundSettingCard'].map(name => [name, name]))
+      ...Object.fromEntries(['User','Building2','Monitor','RotateCcw','PageHeader','SettingsWorkspace','WorkspacePageActions','ThemeModeChoices','AccountThemeColorCard','LoadingState','Alert','Button','CopilotSection','Card','Row','Col','AdminRadiusSlider','RadiusPreview','SaveButton','MotionSettingCard','SoundSettingCard'].map(name => [name, name]))
     };
     const exports = {};
     new Function('require','exports',...Object.keys(dependencies),code)(require,exports,...Object.values(dependencies));
+    exports.AppearancePage();
+    assert.deepEqual(values, {});
+    assert.throws(() => save({}), /无权修改租户外观/);
+    granted = true;
     exports.AppearancePage();
     assert.deepEqual(saves, [], 'initializing the draft never saves');
     assert.deepEqual(values, stored.revision === 7
@@ -292,9 +304,10 @@ test('appearance form maps old radii only into its draft and saves the original 
 
 test('settings are mounted in the requested pages and sound has an unambiguous module path', () => {
   const ts = require('typescript');
-  const read = rel => fs.readFileSync(path.join(__dirname, '..', 'apps/admin/src', rel), 'utf8');
+  const read = rel => fs.readFileSync(path.join(__dirname, '..', 'packages/platform-admin/src', rel), 'utf8');
   const appearance = fs.readFileSync(path.join(__dirname, '..', 'packages/platform-admin/src/features/appearance/AppearancePage.tsx'), 'utf8');
-  assert.match(read('features/appearance/AppearancePage.tsx'), /@rental-os\/platform-admin\/appearance/);
+  assert.match(read('SettingsPage.tsx'), /export const AccountAppearancePage = AppearancePage/);
+  assert.match(read('application.tsx'), /path: "\/settings\/appearance", element: <AccountAppearancePage/);
   const appearanceAst = ts.createSourceFile('AppearancePage.tsx', appearance, ts.ScriptTarget.Latest, true);
   const tenantPage = appearanceAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'AppearancePage');
   const accountColorCard = appearanceAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'AccountThemeColorCard');
@@ -317,6 +330,6 @@ test('settings are mounted in the requested pages and sound has an unambiguous m
   assert.doesNotMatch(accountAppearance, /\bappearanceApi\.saveProfile\b/);
   assert.match(appearance, /<SoundSettingCard\s*\/>/);
   assert.doesNotMatch(channel, /SoundSettingCard/);
-  assert.match(read('app/navigation.tsx'), /label: "外观与音效"/);
-  assert.match(read('app/App.tsx'), /features\/sound\/GlobalInteractionSounds/);
+  assert.match(read('application-navigation.tsx'), /label: "外观与音效"/);
+  assert.match(read('AdminUiProvider.tsx'), /features\/sound\/GlobalInteractionSounds/);
 });
