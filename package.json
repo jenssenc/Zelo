@@ -74,7 +74,7 @@
     "test:sms-notification": "npm run build -w @rental-os/platform-server && node tests/tenant-sms-notification.test.cjs",
     "test:tenant-integration-default": "node tests/tenant-integration-default.test.cjs",
     "test:payment-provider-currency": "node tests/payment-provider-currency.test.cjs",
-    "test:access-data-scope": "node scripts/ops/legacy-checkout.cjs",
+    "test:access-data-scope": "node --test --test-concurrency=1 tests/access-data-scope-regression.test.cjs tests/admin-session-recovery-review.test.cjs tests/admin-authorization-review.test.cjs",
     "test:tenant-admin-privilege": "npm run test:tenant-admin-privilege-write",
     "dev": "node scripts/dev-workspace.cjs start",
     "dev:api": "node scripts/dev-workspace.cjs api",

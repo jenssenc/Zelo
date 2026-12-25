@@ -1,17 +1,13 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-require('ts-node').register({ transpileOnly: true, preferTsExts: true, compilerOptions: {
-  target: 'ES2022', module: 'commonjs', moduleResolution: 'node', experimentalDecorators: true, emitDecoratorMetadata: true
-} });
-const { PlatformRepository } = require('../apps/api/src/modules/platform/platform.repository');
-const { OriginalPublicManagementAdapter } = require('../apps/api/src/modules/platform/public-management.adapter');
 const { fixture: publicManagementFixture } = require('./fixtures/platform-management.cjs');
 const { getRequestIdentity } = require('@rental-os/platform-server/request-identity');
-const { rentalPublicManagementCompatibility } = require('@rental-os/rental-core/public-management-compatibility');
-const { PlatformService } = require('../apps/api/src/modules/platform/platform.service');
-const { PlatformController } = require('../apps/api/src/modules/platform/platform.controller');
-const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-const { Prisma } = require('@prisma/client');
+const { rentalPublicManagementCompatibility: compatibility } = require('@rental-os/rental-core/public-management-compatibility');
+const { RentalWorkspaceManagementRepository } = require('@rental-os/rental-core/postgres-workspace-management');
+const { RentalWorkspaceManagementApplication } = require('@rental-os/rental-core/workspace-management');
+const { PlatformManagementController } = require('@rental-os/platform-server/management-http');
+const { Guard: ApiAuthGuard } = require('@rental-os/rental-core/http-auth').createRentalAuthorization(require('@rental-os/shared'));
+const { prismaRuntime: Prisma } = require('@rental-os/platform-server/prisma-runtime');
 
 test('platform parameter navigation follows explicit server grants without giving other tenant capabilities', async () => {
   const fs = require('node:fs');
@@ -49,48 +45,45 @@ test('SaaS parameter access permits the baseline but never opens tenant utilitie
   }
 });
 
-test('the route view observes permission and capability changes without changing account or workspace', () => {
-  const fs = require('node:fs'), path = require('node:path'), ts = require('typescript');
-  const declaration = (file, name) => {
-    const source = ts.createSourceFile(file, fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), ts.ScriptTarget.Latest, true);
-    const node = source.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === name);
-    assert.ok(node, name);
-    return ts.transpileModule(node.getText(source), { compilerOptions: { module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  };
-  const access = {};
-  new Function('exports', 'APP_ROUTES', declaration('apps/admin/src/app/navigation.tsx', 'canAccessRoute'))(access, { aiOperator: { path: '/ai-operator' }, platformCorePackages: { path: '/platform/core-packages' } });
-  const source = declaration('apps/admin/src/app/AppRouter.tsx', 'RouteAccess');
-  const cases = [
-    { route: { path: '/platform/system', audience: 'saas', permission: 'system:params:manage' }, saas: true, change: 'permission' },
-    { route: { path: '/rental/items', audience: 'tenant', permission: 'rental-core:catalog:view' }, change: 'permission' },
-    { route: { path: '/rental/items', audience: 'tenant', permission: 'rental-core:catalog:view', capability: 'catalog' }, change: 'capability' },
-    { route: { path: '/rental/members', audience: 'tenant', permission: 'rental-os:member:manage', scope: 'tenant-membership' }, change: 'membership' },
-  ];
-  for (const scenario of cases) {
-    let state = { user: { id: 'same-user', isSaasAdmin: Boolean(scenario.saas), permissions: [scenario.route.permission],
-      tenantMembership: { permissions: [scenario.route.permission] } }, tenant: { categoryCode: 'camera', capabilities: ['catalog'] } };
-    const methods = {
-      hasPermission: permission => !permission || state.user.permissions.includes(permission),
-      hasCapability: capability => !capability || state.tenant.capabilities.includes(capability),
-      hasTenantMembershipPermission: permission => !permission || state.user.tenantMembership.permissions.includes(permission),
-    };
-    let observed = [];
-    const render = new Function('exports', 'require', 'useAuthStore', 'useLocale', 'useNavigate', 'canAccessRoute', 'Result', 'Button', `${source};return RouteAccess;`)(
-      {}, require, selector => { const value = selector({ ...state, ...methods }); observed.push({ selector, value }); return value; },
-      () => ({ t: text => text }), () => () => {}, access.canAccessRoute, 'access-result', 'return-button');
-    assert.equal(render({ route: scenario.route, children: 'protected-content' }).props.children, 'protected-content');
-    const initial = state;
-    if (scenario.change === 'capability') state = { ...state, tenant: { ...state.tenant, capabilities: [] } };
-    else if (scenario.change === 'membership') state = { ...state, user: { ...state.user, tenantMembership: { permissions: [] } } };
-    else state = { ...state, user: { ...state.user, permissions: [] } };
-    assert.ok(observed.some(({ selector, value }) => !Object.is(selector({ ...state, ...methods }), value)), `${scenario.change}: the real store subscriptions must notify the route after revocation`);
-    observed = [];
-    assert.equal(render({ route: scenario.route, children: 'protected-content' }).type, 'access-result');
-    state = initial;
-    assert.ok(observed.some(({ selector, value }) => !Object.is(selector({ ...state, ...methods }), value)), `${scenario.change}: restored permission must also notify the route`);
-    assert.equal(render({ route: scenario.route, children: 'protected-content' }).props.children, 'protected-content');
-  }
+test('the current admin session observes permission, capability and membership changes on the same account and workspace', () => {
+  const ts = require('typescript');
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../packages/rental-core/admin/browser-auth-store.ts'), 'utf8');
+  const exported = {};
+  const window = { localStorage: { getItem: key => key === 'rental_access_token' ? 'synthetic-session' : null },
+    addEventListener() {}, removeEventListener() {} };
+  new Function('exports', 'require', 'window', ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(exported, require, window);
+  let refresh;
+  const { canManagePublicResource } = require('../packages/platform-admin/src/application-access.ts');
+  const store = exported.createRentalAdminAuthStore({ queries: { clearSessionQueryCache() {} },
+    onSessionRefreshed: handler => { refresh = handler; return () => { refresh = undefined; }; } });
+  const observed = [];
+  const unsubscribe = store.useAuthStore.subscribe(state => observed.push([
+    state.sessionVerified, state.hasPermission('rental-core:catalog:view'), state.hasCapability('catalog'),
+    state.hasTenantMembershipPermission('rental-os:member:manage'),
+    canManagePublicResource(state.user, 'tenant', 'rental-os:member:manage'),
+    canManagePublicResource(state.user, 'saas', 'system:params:manage')
+  ]));
+  const issue = (permissions, capabilities, base, saas = false) => refresh({ accessToken: 'synthetic-session',
+    currentWorkspaceId: 'workspace-a', tenant: { tenantId, capabilities },
+    user: { ...actor(permissions), isSaasAdmin: saas, tenantMembership: { dataScope: 'all', permissions: base } } });
+  const catalog = ['rental-core:catalog:view'], capabilities = ['catalog'], members = ['rental-os:member:manage'];
+  try {
+    issue(catalog, capabilities, members);
+    issue([], capabilities, members);
+    issue(catalog, [], members);
+    issue(catalog, capabilities, []);
+    issue(catalog, capabilities, members);
+    issue(['system:params:manage'], [], [], true);
+    issue([], [], [], true);
+    assert.deepEqual(observed, [
+      [true, true, true, true, true, false], [true, false, true, true, true, false],
+      [true, true, false, true, true, false], [true, true, true, false, false, false],
+      [true, true, true, true, true, false], [true, false, false, false, false, true],
+      [true, false, false, false, false, false]
+    ]);
+  } finally { unsubscribe(); store.dispose(); }
+  assert.equal(refresh, undefined);
 });
 
 const tenantId = 'tenant-a';
@@ -112,11 +105,10 @@ async function guardCall(user, method, path) {
 
 function fixture() {
   const current = publicManagementFixture();
-  return { ...current, management: new OriginalPublicManagementAdapter(current.service),
-    workspaceRepository: new PlatformRepository(current.database) };
+  return { ...current, workspaceRepository: new RentalWorkspaceManagementRepository(current.database) };
 }
 
-test('SaaS workspace management reads the tenant through public management before Core delegation', async () => {
+test('SaaS workspace management reads the tenant identity before Core delegation', async () => {
   const current = fixture();
   const tenant = {
     id: tenantId, code: 'TENANT_A', name: 'Tenant A', status: 'ACTIVE',
@@ -125,12 +117,13 @@ test('SaaS workspace management reads the tenant through public management befor
   };
   const tenantReads = [], workspaceCalls = [];
   let tenantExists = true;
-  current.tx.tenant.findMany = async (query) => {
+  current.tx.tenant.findUnique = async (query) => {
     tenantReads.push(query);
-    return tenantExists ? [tenant] : [];
+    return tenantExists ? tenant : null;
   };
   const workspace = { id: 'workspace-a', tenantId };
   const repository = {
+    getTenant: id => current.workspaceRepository.getTenant(id),
     async listBusinessWorkspacesForTenant(id) {
       workspaceCalls.push(['list', id]);
       return [workspace];
@@ -145,9 +138,9 @@ test('SaaS workspace management reads the tenant through public management befor
       return workspace;
     }
   };
-  const platform = new PlatformService({ get: () => 'postgresql' }, repository, { async onApplicationBootstrap() {} });
-  platform.publicManagement = current.service;
-  const user = current.operators.saas;
+  const platform = new RentalWorkspaceManagementApplication({ configService: { get: () => 'postgresql' },
+    repository, rentalCoreService: { async onApplicationBootstrap() {} } });
+  const user = { ...current.operators.saas };
   const createInput = { code: 'CAMERA', name: 'Camera', categoryCode: 'camera' };
   const updateInput = { name: 'Updated workspace' };
   const operations = [
@@ -159,40 +152,43 @@ test('SaaS workspace management reads the tenant through public management befor
   assert.deepEqual(workspaceCalls, [
     ['list', tenantId], ['create', tenantId, createInput, user.id], ['update', tenantId, workspace.id, updateInput]
   ]);
-  assert.equal(tenantReads.length, 6, 'each entry reads the public tenant and the original Rental projection');
-  assert.deepEqual(tenantReads[0].where, { id: tenantId });
-  assert.deepEqual(tenantReads[1].where, { id: { in: [tenantId] } });
-  assert.ok(tenantReads[1].include.rentalProfile);
-
+  assert.deepEqual(tenantReads.map(q => q.where), [{ id: tenantId }, { id: tenantId }, { id: tenantId }]);
   await assert.rejects(current.as('actor', () => platform.listTenantBusinessWorkspaces(tenantId, current.operators.actor)), forbidden);
-  assert.equal(tenantReads.length, 6, 'ordinary tenant accounts fail before reading the tenant');
-  current.operators.saas.permissions = [];
-  await assert.rejects(current.as('saas', operations[0]), forbidden, 'the current persisted SaaS permission is rechecked');
-  assert.equal(tenantReads.length, 6);
-  current.operators.saas.permissions = ['system:tenant:manage'];
+  assert.equal(tenantReads.length, 3, 'ordinary tenant accounts fail before reading the tenant');
+  // 经营空间只读租户身份。公共管理的兼容投影另由原服务在锁内复验。
+  current.tx.tenant.findMany = async query => { tenantReads.push(query); return [tenant]; };
+  const getTenant = () => current.service.getTenant(tenantId, compatibility);
+  await current.as('saas', getTenant);
+  assert.deepEqual(tenantReads[3].where, { id: tenantId });
+  assert.deepEqual(tenantReads[4].where, { id: { in: [tenantId] } });
+  assert.ok(tenantReads[4].include.rentalProfile);
+  current.operators.saas.isSaasAdmin = false;
+  await assert.rejects(current.as('saas', getTenant), forbidden);
+  await assert.rejects(platform.listTenantBusinessWorkspaces(tenantId, current.operators.saas), forbidden);
+  assert.equal(tenantReads.length, 5);
+  current.operators.saas.isSaasAdmin = true;
   tenantExists = false;
   for (const operation of operations) await assert.rejects(current.as('saas', operation), error => error?.status === 404);
   assert.equal(workspaceCalls.length, 3, 'a missing tenant fails before every Core workspace delegate');
-
-  const unavailable = new PlatformService({ get: () => 'postgresql' }, repository);
-  await assert.rejects(unavailable.listTenantBusinessWorkspaces(tenantId, user), error => error?.status === 503);
-  const memory = new PlatformService({ get: () => 'memory' }, undefined);
-  await assert.rejects(memory.listTenantBusinessWorkspaces(tenantId, user), invalid, 'memory construction keeps its original data-source refusal');
+  const unavailable = new RentalWorkspaceManagementApplication({ configService: { get: () => 'postgresql' }, repository });
+  await assert.rejects(unavailable.createTenantBusinessWorkspace(tenantId, createInput, user), error => error?.status === 409);
+  const memory = new RentalWorkspaceManagementApplication({ configService: { get: () => 'memory' }, repository });
+  await assert.rejects(memory.listTenantBusinessWorkspaces(tenantId, user), invalid);
 });
 
 const legacyManagementWrites = [
-  { name: 'saveUser', permission: 'system:user:manage', execute: current => current.management.saveUser({
+  { name: 'saveUser', permission: 'system:user:manage', execute: current => current.service.saveUser({
     id: 'target', tenantId, account: 'target', displayName: 'Target', roleIds: ['role-a'], isPlatformAdmin: false, isActive: true
-  }) },
-  { name: 'userStatus', permission: 'system:user:manage', execute: current => current.management.setUserStatus('target', false, tenantId) },
-  { name: 'resetUserPassword', permission: 'system:user:manage', execute: current => current.management.resetUserPassword('target', tenantId) },
-  { name: 'saveRole', permission: 'system:role:manage', execute: current => current.management.saveRole({
+  }, compatibility) },
+  { name: 'userStatus', permission: 'system:user:manage', execute: current => current.service.userStatus('target', false, tenantId, compatibility) },
+  { name: 'resetUserPassword', permission: 'system:user:manage', execute: current => current.service.resetUserPassword('target', tenantId, compatibility) },
+  { name: 'saveRole', permission: 'system:role:manage', execute: current => current.service.saveRole({
     id: 'role-a', tenantId, code: 'OPERATOR', name: 'Updated role', scope: 'operator', permissions: []
-  }) },
-  { name: 'saveRolePermissions', permission: 'system:role:manage', execute: current => current.management.saveRolePermissions(
+  }, compatibility) },
+  { name: 'saveRolePermissions', permission: 'system:role:manage', execute: current => current.service.saveRolePermissions(
     'role-a', ['rental-os:order:view'], tenantId
-  ) },
-  { name: 'deleteRole', permission: 'system:role:manage', execute: current => current.management.deleteRole('role-a', tenantId) }
+  , compatibility) },
+  { name: 'deleteRole', permission: 'system:role:manage', execute: current => current.service.deleteRole('role-a', tenantId, compatibility) }
 ];
 
 test('the six legacy management writes retain exact permissions and current administrator authority', async () => {
@@ -240,14 +236,14 @@ test('loss of the legacy exact permission before commit rolls back all six write
 test('the original self-revocation checkpoints retain legal status, password and role permission changes', async () => {
   const status = fixture();
   status.operators.actor.permissions = ['system:user:manage'];
-  await status.as('actor', () => status.management.setUserStatus('actor', false, tenantId));
+  await status.as('actor', () => status.service.userStatus('actor', false, tenantId, compatibility));
   assert.equal(status.operators.actor.isActive, false);
   assert.deepEqual(status.state.revoked, ['actor']);
   assert.equal(status.state.logs.length, 1);
 
   const password = fixture();
   password.operators.actor.permissions = ['system:user:manage'];
-  const result = await password.as('actor', () => password.management.resetUserPassword('actor', tenantId));
+  const result = await password.as('actor', () => password.service.resetUserPassword('actor', tenantId, compatibility));
   assert.ok(result.temporaryPassword);
   assert.equal(password.operators.actor.mustChangePassword, true);
   assert.deepEqual(password.state.revoked, ['actor']);
@@ -256,7 +252,7 @@ test('the original self-revocation checkpoints retain legal status, password and
   const role = fixture();
   role.operators.actor.roleIds = ['role-a'];
   role.state.permissions = ['p-role'];
-  await role.as('actor', () => role.management.saveRolePermissions('role-a', [], tenantId));
+  await role.as('actor', () => role.service.saveRolePermissions('role-a', [], tenantId, compatibility));
   assert.deepEqual(role.state.permissions, []);
   assert.equal(role.state.logs.length, 1);
 });
@@ -273,22 +269,22 @@ test('the legacy hook retains public permissions, selected-location rejection an
   const missing = fixture();
   missing.operators.actor.permissions = [];
   await assert.rejects(missing.as('actor', () => missing.service.userStatus('target', false, tenantId, {
-    ...rentalPublicManagementCompatibility, allowsTenantAccess: () => true
+    ...compatibility, allowsTenantAccess: () => true
   })), forbidden, 'a compatibility predicate cannot provide missing public permission');
   assert.deepEqual(missing.state.logs, []);
   const selected = fixture();
   await assert.rejects(selected.as('admin', () => {
     getRequestIdentity().locationScope = { mode: 'selected', locationIds: ['location-a'] };
-    return selected.management.resetUserPassword('target', tenantId);
+    return selected.service.resetUserPassword('target', tenantId, compatibility);
   }), forbidden, 'the original selected-location restriction precedes the legacy predicate');
   assert.deepEqual(selected.state.userWrites, []);
   assert.deepEqual(selected.state.logs, []);
   const reads = fixture();
   reads.operators.actor.permissions = ['system:user:manage'];
-  assert.equal((await reads.as('actor', () => reads.management.listRoles(tenantId))).length, 2);
+  assert.equal((await reads.as('actor', () => reads.service.listRoles(tenantId, compatibility))).length, 2);
   reads.operators.actor.permissions = ['system:role:manage'];
   reads.operators.actor.dataScope = 'organization';
-  assert.ok((await reads.as('actor', () => reads.management.listPermissionTree())).length);
+  assert.ok((await reads.as('actor', () => reads.service.permissionTree(compatibility))).length);
   assert.deepEqual(reads.state.logs, []);
 });
 
@@ -302,46 +298,46 @@ test('global security writes require an explicitly permitted SaaS identity', asy
   await assert.rejects(current.as('actor', () => current.service.saveSecurityBaseline({})), forbidden);
   const user = { ...actor(['system:params:manage']), isSaasAdmin: true };
   let received;
-  PlatformController.prototype.saveSecurityBaseline.call({ platformService: {
-    saveSecurityBaseline: (...args) => { received = args; }
-  } }, { config: {}, operator: 'forged' }, { user });
-  assert.equal(received[1], user);
+  const controller = new PlatformManagementController({ saveSecurityBaseline: (...args) => { received = args; } });
+  controller.saveSecurityBaseline({ config: {}, operator: 'forged' }, { user });
+  assert.deepEqual(received, [{}], 'identity comes from ALS and cannot be supplied in the body');
 });
 
 test('user manager can read roles but cannot use the collection POST to modify one', async () => {
   assert.equal(await guardCall(actor(), 'GET', '/platform/roles'), true);
   await assert.rejects(guardCall(actor(), 'POST', '/platform/roles'), forbidden);
   assert.equal(await guardCall(actor(['system:role:manage']), 'POST', '/platform/roles'), true);
-  let received;
-  PlatformController.prototype.createRole.call({ platformService: { saveRole: input => { received = input; } } },
-    { id: 'existing-role', name: 'Changed' }, { user: actor(['system:role:manage']) });
-  assert.equal(received.id, undefined);
+  const current = fixture();
+  current.operators.actor.permissions = ['system:user:manage'];
+  const controller = new PlatformManagementController(current.service);
+  await assert.rejects(current.as('actor', () => controller.createRole({ id: 'role-a', name: 'Changed', tenantId })), forbidden);
+  assert.deepEqual(current.state.roles, []);
 });
 
 test('special account writes reject base and workspace administrators for an ordinary manager', async () => {
   const f = fixture();
-  await assert.rejects(f.as('actor', () => f.management.resetUserPassword('admin', tenantId)), forbidden);
-  await assert.rejects(f.as('actor', () => f.management.setUserStatus('admin', false, tenantId)), forbidden);
+  await assert.rejects(f.as('actor', () => f.service.resetUserPassword('admin', tenantId, compatibility)), forbidden);
+  await assert.rejects(f.as('actor', () => f.service.userStatus('admin', false, tenantId, compatibility)), forbidden);
   f.workspaceAdmin();
-  await assert.rejects(f.as('actor', () => f.management.resetUserPassword('target', tenantId)), forbidden);
-  await assert.rejects(f.as('actor', () => f.management.setUserStatus('target', false, tenantId)), forbidden);
+  await assert.rejects(f.as('actor', () => f.service.resetUserPassword('target', tenantId, compatibility)), forbidden);
+  await assert.rejects(f.as('actor', () => f.service.userStatus('target', false, tenantId, compatibility)), forbidden);
   assert.deepEqual(f.state.userWrites, []);
   assert.deepEqual(f.state.revoked, []);
 });
 
 test('authorized reset and disable keep password/state and session revocation in one transaction', async () => {
   const f = fixture();
-  const result = await f.as('actor', () => f.management.resetUserPassword('target', tenantId));
+  const result = await f.as('actor', () => f.service.resetUserPassword('target', tenantId, compatibility));
   assert.ok(result.temporaryPassword);
   assert.equal(f.state.userWrites[0].mustChangePassword, true);
   assert.deepEqual(f.state.revoked, ['target']);
-  await f.as('admin', () => f.management.setUserStatus('target', false, tenantId));
+  await f.as('admin', () => f.service.userStatus('target', false, tenantId, compatibility));
   assert.equal(f.state.userWrites[1].isActive, false);
   assert.deepEqual(f.state.revoked, ['target', 'target']);
   assert.ok(f.options.every(o => o.isolationLevel === Prisma.TransactionIsolationLevel.Serializable));
   const rollback = fixture();
   rollback.tx.authSession.updateMany = async () => { throw Error('revocation failed'); };
-  await assert.rejects(rollback.as('actor', () => rollback.management.resetUserPassword('target', tenantId)), /revocation failed/);
+  await assert.rejects(rollback.as('actor', () => rollback.service.resetUserPassword('target', tenantId, compatibility)), /revocation failed/);
   assert.deepEqual(rollback.state.userWrites, []);
 });
 
@@ -358,9 +354,9 @@ test('single workspace grants use fixed-role and existing-admin protection befor
 
 test('SaaS reset uses its separate authority and ordinary reset cannot borrow it', async () => {
   const f = fixture();
-  await assert.rejects(f.as('saas', () => f.management.resetUserPassword('target', tenantId)), forbidden);
-  await assert.rejects(f.as('actor', () => f.management.resetTenantAdminPassword(tenantId)), forbidden);
-  const result = await f.as('saas', () => f.management.resetTenantAdminPassword(tenantId));
+  await assert.rejects(f.as('saas', () => f.service.resetUserPassword('target', tenantId, compatibility)), forbidden);
+  await assert.rejects(f.as('actor', () => f.service.resetTenantAdminPassword(tenantId)), forbidden);
+  const result = await f.as('saas', () => f.service.resetTenantAdminPassword(tenantId));
   assert.equal(result.userId, 'admin');
   assert.deepEqual(f.state.revoked, ['admin']);
 });
@@ -368,10 +364,10 @@ test('SaaS reset uses its separate authority and ordinary reset cannot borrow it
 test('repository rechecks current base tenant permission even when a caller bypasses Guard', async () => {
   const f = fixture();
   f.operators.actor.permissions = ['system:user:manage'];
-  await assert.rejects(f.as('actor', () => f.management.saveRole({ code: 'OPERATOR', name: 'Operator', tenantId })), forbidden);
-  await assert.rejects(f.as('actor', () => f.management.saveRolePermissions('role-a', [], tenantId)), forbidden);
+  await assert.rejects(f.as('actor', () => f.service.saveRole({ code: 'OPERATOR', name: 'Operator', tenantId }, compatibility)), forbidden);
+  await assert.rejects(f.as('actor', () => f.service.saveRolePermissions('role-a', [], tenantId, compatibility)), forbidden);
   f.operators.actor.permissions = ['*'];
-  await assert.rejects(f.as('actor', () => f.management.resetUserPassword('target', tenantId)), forbidden);
+  await assert.rejects(f.as('actor', () => f.service.resetUserPassword('target', tenantId, compatibility)), forbidden);
   assert.deepEqual(f.state.userWrites, []);
   assert.deepEqual(f.state.roles, []);
 });
@@ -379,10 +375,10 @@ test('repository rechecks current base tenant permission even when a caller bypa
 test('role saves reject wildcard, unknown and incorrectly classified permissions', async () => {
   const f = fixture();
   const input = { id: 'role-a', code: 'OPERATOR', name: 'Operator', scope: 'operator', permissions: [] };
-  await assert.rejects(f.as('actor', () => f.management.saveRole({ ...input, buttonPermissions: ['*'], tenantId })), invalid);
-  await assert.rejects(f.as('actor', () => f.management.saveRole({ ...input, permissions: ['invented'], tenantId })), invalid);
-  await assert.rejects(f.as('actor', () => f.management.saveRole({ ...input, buttonPermissions: ['rental-os:order:view'], tenantId })), invalid);
-  await assert.rejects(f.as('actor', () => f.management.saveRole({ ...input, code: 'TENANT_ADMIN', tenantId })), invalid);
+  await assert.rejects(f.as('actor', () => f.service.saveRole({ ...input, buttonPermissions: ['*'], tenantId }, compatibility)), invalid);
+  await assert.rejects(f.as('actor', () => f.service.saveRole({ ...input, permissions: ['invented'], tenantId }, compatibility)), invalid);
+  await assert.rejects(f.as('actor', () => f.service.saveRole({ ...input, buttonPermissions: ['rental-os:order:view'], tenantId }, compatibility)), invalid);
+  await assert.rejects(f.as('actor', () => f.service.saveRole({ ...input, code: 'TENANT_ADMIN', tenantId }, compatibility)), invalid);
   assert.deepEqual(f.state.roles, []);
   assert.deepEqual(f.state.permissions, ['old']);
 });
@@ -390,12 +386,12 @@ test('role saves reject wildcard, unknown and incorrectly classified permissions
 test('role metadata and complete permission set roll back together on insert failure', async () => {
   const f = fixture();
   f.failPermissions();
-  await assert.rejects(f.as('actor', () => f.management.saveRole({ id: 'role-a', code: 'OPERATOR', name: 'Changed', scope: 'operator',
-    permissions: ['rental-os:order:view'], tenantId })), /injected permission failure/);
+  await assert.rejects(f.as('actor', () => f.service.saveRole({ id: 'role-a', code: 'OPERATOR', name: 'Changed', scope: 'operator',
+    permissions: ['rental-os:order:view'], tenantId }, compatibility)), /injected permission failure/);
   assert.deepEqual(f.state.roles, []);
   assert.deepEqual(f.state.permissions, ['old']);
   const good = fixture();
-  await good.as('actor', () => good.management.saveRolePermissions('role-a', ['rental-os:order:view', 'rental-os:order:pickup'], tenantId));
+  await good.as('actor', () => good.service.saveRolePermissions('role-a', ['rental-os:order:view', 'rental-os:order:pickup'], tenantId, compatibility));
   assert.deepEqual(good.state.permissions, ['p-view', 'p-pickup']);
   assert.deepEqual(good.state.roles, [{ buttonPermissions: ['rental-os:order:pickup'] }]);
   assert.equal(good.options[0].isolationLevel, Prisma.TransactionIsolationLevel.Serializable);
