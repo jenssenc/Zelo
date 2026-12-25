@@ -8,6 +8,7 @@ import type { MultimodalSqlTransaction } from "../postgres";
 import { PerformancePolicySchema, PerformanceReviewSchema, PeriodDataSchema, ReportSnapshotSchema, SupervisionCaseEventSchema, SupervisionCaseSchema, SupervisionNoteSchema,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportReference, type ReportSnapshot, type ReportingQuery, type SupervisionCase, type SupervisionCaseEvent, type SupervisionNote } from "./contracts";
 import type { ReportingRepository } from "./ports";
+import { ReplyWorkIndex } from "./contracts";
 type Value = PeriodData | ReportSnapshot | SupervisionNote | SupervisionCase | SupervisionCaseEvent | PerformancePolicy | PerformanceReview;
 type Row = { id: string; revision: number | bigint; body: unknown };
 const tables = { period: sql`"multimodal_period_financials"`, report: sql`"multimodal_report_snapshots"`, note: sql`"multimodal_supervision_notes"`,
@@ -89,6 +90,32 @@ export class PostgresReportingRepository implements ReportingRepository {
     });
   }
   async supervisionCase(enterpriseId: string, id: string) { return (await this.list("supervision", SupervisionCaseSchema, enterpriseId, sql`id=${id}`))[0]; }
+  async replyAssignments(enterpriseId: string, caseIds: readonly string[]) {
+    if (!caseIds.length) return [];
+    // 原租户锁串行化认领与报送。每轮从企业原操作中定位最新一版，列表不取草稿、内审或附件。
+    const rows = await this.tx.$queryRaw<Array<{ assignment: unknown }>>(sql`
+      WITH work AS (
+        SELECT "operation_id", "reporting_result" -> 'value' AS "result"
+        FROM "multimodal_operations"
+        WHERE "tenant_id"=${this.tenantId} AND "enterprise_id"=${enterpriseId}
+          AND "reporting_result" ->> 'kind'='supervision_reply_work'
+          AND "reporting_result" #>> '{value,caseId}' IN (${join([...caseIds])})
+      ), ranked AS (
+        SELECT "operation_id", "result", rank() OVER (PARTITION BY "result" ->> 'caseId'
+          ORDER BY ("result" ->> 'caseRevision')::bigint DESC, ("result" ->> 'revision')::bigint DESC) AS "position"
+        FROM work
+      )
+      SELECT jsonb_build_object('operationId', "operation_id", 'id', "result" -> 'id', 'tenantId', "result" -> 'tenantId',
+        'enterpriseId', "result" -> 'enterpriseId', 'caseId', "result" -> 'caseId', 'caseRevision', "result" -> 'caseRevision',
+        'revision', "result" -> 'revision', 'assigneeId', "result" -> 'assigneeId', 'assigneeName', "result" -> 'assigneeName',
+        'updatedBy', "result" -> 'updatedBy') AS "assignment"
+      FROM ranked WHERE "position" = 1`);
+    const assignments = rows.map(row => ReplyWorkIndex.parse(row.assignment));
+    if (new Set(assignments.map(item => item.caseId)).size !== assignments.length
+      || assignments.some(item => item.tenantId !== this.tenantId || item.enterpriseId !== enterpriseId || !caseIds.includes(item.caseId)))
+      throw new MultimodalError("state_conflict", "企业说明经办记录重复或归属不符");
+    return assignments;
+  }
   caseEvents(enterpriseId: string, caseId: string) { return this.list("event", SupervisionCaseEventSchema, enterpriseId, sql`case_id=${caseId}`).then(values => values.sort((left, right) => left.caseRevision - right.caseRevision)); }
   async saveCase(value: SupervisionCase, event: SupervisionCaseEvent, expectedRevision: number) {
     SupervisionCaseSchema.parse(value); SupervisionCaseEventSchema.parse(event);

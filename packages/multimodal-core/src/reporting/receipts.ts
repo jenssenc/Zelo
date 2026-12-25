@@ -29,6 +29,13 @@ export function decodeReportingResult(raw: unknown, tenantId: string, enterprise
   if (result.kind === "report") assertReportSnapshotScope(result.value, tenantId, enterpriseId);
   if ((result.kind === "supervision_note" || result.kind === "supervision_case") && result.value.reference.enterpriseId !== enterpriseId)
     throw new MultimodalError("denied", "原监管引用越出当前企业");
+  if (result.kind === "supervision_reply_work") {
+    const work = result.value;
+    if (work.draft?.corrections.some(reference => reference.enterpriseId !== enterpriseId)
+      || (work.action === "claim") !== (work.revision === 1) || work.action === "claim" && work.draft
+      || work.action === "save" && !work.draft || (work.action === "transfer") === (work.assigneeId === work.updatedBy))
+      throw new MultimodalError("state_conflict", "企业说明原经办记录与动作或材料不符");
+  }
   if (result.kind === "performance_review" && (result.value.snapshot.enterpriseId !== enterpriseId || result.value.subjectId !== result.value.snapshot.subjectId
     || result.value.subjectKind !== result.value.snapshot.subjectKind || result.value.snapshot.references.some(reference => reference.enterpriseId !== enterpriseId)))
     throw new MultimodalError("denied", "原绩效确认的对象或业务引用不符");

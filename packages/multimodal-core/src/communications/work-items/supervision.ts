@@ -2,6 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import { decodeReportingResult } from "../../reporting/receipts";
+import { replyAssignmentsIn } from "../../reporting/reply-work";
 import type { MultimodalOperationIndex } from "../../operation-index";
 import type { EventOrigin, EventWorkItem } from "./contracts";
 import { eventWorkItem } from "./identifiers";
@@ -11,7 +12,7 @@ export async function supervisionEventItems(context: EventContext, origin: Extra
   index: MultimodalOperationIndex): Promise<EventWorkItem[]> {
   if (context.principal.audience !== "operator" || context.access.supervisionRead || context.access.operationsRead
     || !context.access.reportingPermissions?.includes("reporting:supervision-reply")) return [];
-  await services.core.reporting.authorizeReportIn(context.store, context.access, context.principal, origin.enterpriseId);
+  const scope = await services.core.reporting.authorizeReportIn(context.store, context.access, context.principal, origin.enterpriseId);
   const receipt = await readSupervisionEventReceiptIn(context, origin.operationId, index);
   const result = decodeReportingResult(receipt.reporting, context.access.tenantId, origin.enterpriseId);
   if (!result || result.kind !== "supervision_case" || result.value.state !== "awaiting_reply") throw new MultimodalError("state_conflict", "原监管收据不是企业说明要求");
@@ -30,6 +31,8 @@ export async function supervisionEventItems(context: EventContext, origin: Extra
   if (!projection || projection.tenantId !== context.access.tenantId || projection.enterpriseId !== origin.enterpriseId
     || projection.sourceVersion !== fixed.sourceVersion || requestFingerprint(projection.reference) !== requestFingerprint(current.reference))
     throw new MultimodalError("denied", "监管原对象或精确来源版本当前不可读");
+  const owner = (await replyAssignmentsIn(scope, [current])).get(current.id);
+  if (owner && owner.assigneeId !== context.access.userId) return [];
   return [eventWorkItem({ scenario: "supervision", origin, tenantId: context.access.tenantId, audience: "operator", enterpriseId: origin.enterpriseId,
     source: { kind: "supervision_case", id: fixed.id, revision: fixed.revision, operationId: origin.operationId,
       occurredAt: events[0].updatedAt, fingerprint: requestFingerprint({ operationId: origin.operationId, fixed, event: events[0] }) },

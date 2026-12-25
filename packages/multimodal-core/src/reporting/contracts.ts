@@ -106,15 +106,44 @@ export const SupervisionFilters = z.object({
   dueFrom: z.string().datetime().optional(), dueUntil: z.string().datetime().optional()
 }).strict();
 export type SupervisionFilters = z.infer<typeof SupervisionFilters>;
-export const SupervisionCaseQuery = ReportingQuery.extend(SupervisionFilters.shape);
+// 经办归属只供本企业答复岗位使用，不进入市级统计筛选或对外事项。
+export const ReplyAssignmentFilter = z.enum(["mine", "unclaimed", "assigned"]);
+export const SupervisionCaseQuery = ReportingQuery.extend(SupervisionFilters.shape).extend({ assignment: ReplyAssignmentFilter.optional() });
 export const SupervisionDetailQuery = z.object({ include: z.literal("schedule").optional() }).strict();
-export const SupervisionListItem = SupervisionCaseSchema.extend({ schedule: SupervisionSchedule.optional() });
+export const ReplyAssignment = z.object({ mine: z.boolean(), name: PlatformId.nullable(), revision: Revision }).strict();
+export const SupervisionListItem = SupervisionCaseSchema.extend({ schedule: SupervisionSchedule.optional(), assignment: ReplyAssignment.nullable().optional() });
 export type SupervisionListItem = z.infer<typeof SupervisionListItem>;
 export const SupervisionCasePage = z.object({ rows: z.array(SupervisionListItem), total: z.number().int().min(0) }).strict();
 export const SupervisionCaseDetail = z.object({ record: SupervisionCaseSchema, events: z.array(SupervisionCaseEventSchema), schedule: SupervisionSchedule.optional() }).strict();
 export const OpenSupervisionCase = z.object({ operationId: ReportingId, reference: ReportReference, question: SupervisionCaseSchema.shape.question, evidence: BillingEvidence }).strict();
 export const ReplySupervisionCase = z.object({ operationId: ReportingId, expectedRevision: Revision, text: SupervisionCaseEventSchema.shape.text, evidence: BillingEvidence,
   attachments: z.array(ReportAttachment).max(20), corrections: z.array(ReportReference).max(50) }).strict();
+// 企业内审只存在于本轮经办材料中。对外提交只接受版本，正文由原保存件投影。
+export const SupervisionReplyDraft = z.object({ text: z.string().trim().max(5000), evidence: z.string().trim().max(2000),
+  measures: z.string().trim().max(2000), nextSteps: z.string().trim().max(2000), disclosure: z.string().trim().max(500),
+  internalReview: z.string().trim().max(2000), attachments: ReplySupervisionCase.shape.attachments, corrections: ReplySupervisionCase.shape.corrections }).strict();
+export type SupervisionReplyDraft = z.infer<typeof SupervisionReplyDraft>;
+export function externalReplyText(draft: SupervisionReplyDraft) {
+  return [draft.text, draft.measures && "已办措施：" + draft.measures, draft.nextSteps && "未决计划：" + draft.nextSteps,
+    draft.disclosure && "披露范围：" + draft.disclosure].filter(Boolean).join("\n");
+}
+export const SupervisionReplyWork = z.object({ ...stamp, caseId: ReportingId, caseRevision: Revision,
+  action: z.enum(["claim", "save", "transfer"]), assigneeId: PlatformId, assigneeName: PlatformId.nullable(),
+  draft: SupervisionReplyDraft.nullable() }).strict();
+export type SupervisionReplyWork = z.infer<typeof SupervisionReplyWork>;
+export const ReplyWorkIndex = SupervisionReplyWork.pick({ id: true, tenantId: true, enterpriseId: true, caseId: true, caseRevision: true,
+  revision: true, assigneeId: true, assigneeName: true, updatedBy: true }).extend({ operationId: ReportingId });
+export type ReplyWorkIndex = z.infer<typeof ReplyWorkIndex>;
+export const ReplyCandidate = z.object({ userId: PlatformId, name: PlatformId, memberRevision: Revision }).strict();
+export const SupervisionReplyDesk = z.object({ tenantId: PlatformId, enterpriseId: ReportingId, caseId: ReportingId, caseRevision: Revision,
+  assignment: ReplyAssignment.nullable(), draft: SupervisionReplyDraft.nullable(), candidates: z.array(ReplyCandidate) }).strict();
+const replyAction = z.object({ operationId: ReportingId, expectedRevision: Revision, workRevision: Revision }).strict();
+export const ChangeSupervisionReply = z.discriminatedUnion("action", [
+  replyAction.extend({ action: z.literal("claim"), workRevision: z.literal(0) }),
+  replyAction.extend({ action: z.literal("save"), draft: SupervisionReplyDraft }),
+  replyAction.extend({ action: z.literal("transfer"), userId: PlatformId, memberRevision: Revision }),
+  replyAction.extend({ action: z.literal("submit") })
+]);
 export const ReviewSupervisionCase = z.object({ operationId: ReportingId, expectedRevision: Revision, decision: z.enum(["supplement", "close"]),
   text: SupervisionCaseEventSchema.shape.text, evidence: BillingEvidence }).strict();
 export const PerformancePolicySchema = z.object({ ...stamp, weights: PerformanceWeights, effectiveAt: z.string().datetime(), replacesId: ReportingId.nullable(), evidence: BillingEvidence }).strict();
@@ -133,6 +162,7 @@ export const PerformanceReviewPage = z.object({ rows: z.array(PerformanceReviewS
 export const ReportingResultSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("period"), value: PeriodDataSchema }).strict(),
   z.object({ kind: z.literal("report"), value: ReportSnapshotSchema }).strict(), z.object({ kind: z.literal("supervision_note"), value: SupervisionNoteSchema }).strict(),
   z.object({ kind: z.literal("supervision_case"), value: SupervisionCaseSchema }).strict(), z.object({ kind: z.literal("performance_policy"), value: PerformancePolicySchema }).strict(),
+  z.object({ kind: z.literal("supervision_reply_work"), value: SupervisionReplyWork }).strict(),
   z.object({ kind: z.literal("performance_review"), value: PerformanceReviewSchema }).strict()]);
 export type ReportingResult = z.infer<typeof ReportingResultSchema>;
 export const REPORTING_PERMISSIONS = ["reporting:read", "reporting:period", "reporting:reports", "reporting:supervision-note", "reporting:supervision-reply", "reporting:performance-configure", "reporting:performance-confirm"] as const;

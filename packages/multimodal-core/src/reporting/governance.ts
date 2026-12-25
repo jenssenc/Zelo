@@ -13,6 +13,9 @@ import { reportingConflict } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult } from "./receipts";
 import { visibleReportingPage } from "./list-scope";
 import { requireInternalPerformance } from "./trip-performance";
+import { ChangeSupervisionReply, externalReplyText, SupervisionReplyWork } from "./contracts";
+import { assertReplyHandler, assignmentView, checkReplyMaterial, mayHandleReply, originalReplyWork, readReplyDesk,
+  replyAssignmentsIn, replyCandidate } from "./reply-work";
 export interface ReportingWorkflow {
   read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: ReportingContext) => Promise<Result>): Promise<Result>;
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: ReportingPermission, action: string, input: Input,
@@ -71,16 +74,25 @@ export function supervisionSelection(store: ReportingStore, query: SupervisionFi
 export class ReportingSupervisionService {
   constructor(private readonly workflow: ReportingWorkflow, private readonly clock: () => Date = () => new Date()) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const { offset, limit, from, until, ...filters } = SupervisionCaseQuery.parse(input);
+    const { offset, limit, from, until, assignment, ...filters } = SupervisionCaseQuery.parse(input);
     return this.workflow.read(principal, enterpriseId, async context => {
       const selection = supervisionSelection(context.store, filters, this.clock());
+      const handles = mayHandleReply(context);
+      if (assignment && !handles) throw new MultimodalError("denied", "仅本企业答复岗位可按经办人查询");
       const visible = await visibleReportingPage({ offset, limit, from, until }, async page => {
         const { rows, total } = await context.store.reporting.supervisionCases(enterpriseId, page);
-        return { rows: await selection.batch(rows), total };
+        const assignments = handles ? await replyAssignmentsIn(context, rows) : undefined;
+        const selected = (await selection.batch(rows)).map(row => ({ ...row, assignment: assignments && row.record.state === "awaiting_reply"
+          ? assignmentView(assignments.get(row.id), context.access.userId) : undefined }));
+        return { rows: selected, total };
       }, ({ record }) => { decodeReportingResult({ kind: "supervision_case", value: record }, context.access.tenantId, enterpriseId); },
       async ({ record }) => { await this.workflow.reference(context, record.reference, "supervision_case"); },
-      ({ record, schedule }) => (!filters.state || record.state === filters.state) && selection.matches(record, schedule, context.enterprise.legalName));
-      const rows: SupervisionListItem[] = visible.rows.map(({ record, schedule }) => schedule ? { ...record, schedule } : record);
+      ({ record, schedule, assignment: owner }) => {
+        if (assignment === "mine" && !owner?.mine || assignment === "unclaimed" && owner !== null || assignment === "assigned" && !owner) return false;
+        return (!filters.state || record.state === filters.state) && selection.matches(record, schedule, context.enterprise.legalName);
+      });
+      const rows: SupervisionListItem[] = visible.rows.map(({ record, schedule, assignment }) => ({ ...record,
+        ...(schedule && { schedule }), ...(assignment !== undefined && { assignment }) }));
       return { rows, total: visible.total };
     });
   }
@@ -125,24 +137,68 @@ export class ReportingSupervisionService {
       await context.store.reporting.saveCase(value, event, 0); return { kind: "supervision_case", value };
     });
   }
+  replyDesk(principal: CorePrincipal, enterpriseId: string, id: string) {
+    return this.workflow.read(principal, enterpriseId, async context => readReplyDesk(this.workflow, context, await this.find(context, id)));
+  }
+  private async pending(context: ReportingContext, id: string, expectedRevision: number) {
+    const record = await this.find(context, id);
+    if (record.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "事项已经变化，请核对最新回复");
+    if (record.state !== "awaiting_reply") reportingConflict("事项当前不在企业补充说明阶段");
+    const current = (await replyAssignmentsIn(context, [record])).get(id);
+    return { record, current };
+  }
+  changeReply(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    const command = ChangeSupervisionReply.parse(input);
+    return this.workflow.change(principal, enterpriseId, "reporting:supervision-reply", `supervision-reply-work:${id}`, command, async context => {
+      const members = await assertReplyHandler(context);
+      const { record, current } = await this.pending(context, id, command.expectedRevision);
+      if (command.workRevision !== (current?.revision ?? 0)) throw new MultimodalError("revision_conflict", "经办或草稿版本已变化，请重新核对");
+      if (command.action === "claim") {
+        const self = await this.workflow.sources.replyOperator?.(context, context.access.userId);
+        const value = SupervisionReplyWork.parse({ ...this.workflow.stamp(context), caseId: id, caseRevision: record.revision,
+          action: "claim", assigneeId: context.access.userId, assigneeName: self?.name ?? null, draft: null });
+        return { kind: "supervision_reply_work", value };
+      }
+      if (!current) throw new MultimodalError("state_conflict", "请先认领本轮说明");
+      const work = await originalReplyWork(this.workflow, context, current);
+      if (command.action === "submit") {
+        const draft = work.draft;
+        if (!draft?.text || !draft.evidence || !draft.disclosure) throw new MultimodalError("state_conflict", "提交前请保存企业说明、事实依据和披露范围");
+        const text = externalReplyText(draft);
+        if (text.length > 5000) reportingConflict("对外说明合计不能超过5000字，请精简后再提交");
+        // 只从原保存版逐项取出获准对外的材料，不复制内部意见和流转信息。
+        return this.deliver(context, record, { text, evidence: draft.evidence, attachments: draft.attachments, corrections: draft.corrections });
+      }
+      const next = { ...work, ...this.workflow.stamp(context, work), action: command.action };
+      if (command.action === "save") {
+        await checkReplyMaterial(this.workflow, context, command.draft);
+        next.draft = command.draft;
+      } else {
+        const member = members.find(item => item.userId === command.userId);
+        const candidate = member && await replyCandidate(this.workflow, context, record, member, work.draft);
+        if (!candidate || candidate.memberRevision !== command.memberRevision)
+          throw new MultimodalError("denied", "转办对象已变化或无权读取本轮材料，请重新选择");
+        next.assigneeId = candidate.userId;
+        next.assigneeName = candidate.name;
+      }
+      return { kind: "supervision_reply_work", value: SupervisionReplyWork.parse(next) };
+    });
+  }
   reply(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const parsed = ReplySupervisionCase.parse(input);
     return this.workflow.change(principal, enterpriseId, "reporting:supervision-reply", `supervision-reply:${id}`, parsed, async context => {
-      const previous = await this.find(context, id);
-      if (previous.revision !== parsed.expectedRevision) throw new MultimodalError("revision_conflict", "事项已经变化，请核对最新回复");
-      if (previous.state !== "awaiting_reply") reportingConflict("事项当前不在企业补充说明阶段");
-      if (new Set(parsed.attachments.map(value => value.attachmentId)).size !== parsed.attachments.length) reportingConflict("回复附件不得重复");
-      for (const attachment of parsed.attachments) {
-        const fact = await this.workflow.sources.attachment?.(context.store, context.access, enterpriseId, attachment.attachmentId);
-        if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== enterpriseId || fact.attachmentId !== attachment.attachmentId
-          || fact.sha256 !== attachment.sha256 || fact.fileName !== attachment.fileName) reportingConflict("回复附件尚未通过原公共文件范围和内容核对");
-      }
-      for (const reference of parsed.corrections) await this.workflow.reference(context, reference);
-      const value = SupervisionCaseSchema.parse({ ...previous, ...this.workflow.stamp(context, previous), state: "awaiting_review" });
-      const event = SupervisionCaseEventSchema.parse({ ...this.workflow.stamp(context), caseId: id, caseRevision: value.revision, kind: "replied", actorKind: "enterprise",
-        text: parsed.text, evidence: parsed.evidence, attachments: parsed.attachments, corrections: parsed.corrections });
-      await context.store.reporting.saveCase(value, event, previous.revision); return { kind: "supervision_case", value };
+      const { record, current } = await this.pending(context, id, parsed.expectedRevision);
+      if (current) reportingConflict("本轮说明已认领，请由当前经办人审核原草稿后提交");
+      await checkReplyMaterial(this.workflow, context, parsed);
+      return this.deliver(context, record, parsed);
     });
+  }
+  private async deliver(context: ReportingContext, previous: SupervisionCase, reply: Omit<z.infer<typeof ReplySupervisionCase>, "operationId" | "expectedRevision">) {
+    const value = SupervisionCaseSchema.parse({ ...previous, ...this.workflow.stamp(context, previous), state: "awaiting_review" });
+    const event = SupervisionCaseEventSchema.parse({ ...this.workflow.stamp(context), caseId: previous.id, caseRevision: value.revision, kind: "replied", actorKind: "enterprise",
+      text: reply.text, evidence: reply.evidence, attachments: reply.attachments, corrections: reply.corrections });
+    await context.store.reporting.saveCase(value, event, previous.revision);
+    return { kind: "supervision_case" as const, value };
   }
   review(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const parsed = ReviewSupervisionCase.parse(input);

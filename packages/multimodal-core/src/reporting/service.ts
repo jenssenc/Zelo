@@ -19,6 +19,7 @@ import { visibleReportingPage } from "./list-scope";
 import { canReadPeriod, readReportingReferenceIn, requirePeriodAccess } from "./references";
 import { supervisionOutput } from "./statistics-scope";
 import { requireInternalPerformance } from "./trip-performance";
+import { assertReplyHandler, checkReplyMaterial } from "./reply-work";
 export class MultimodalReportingService {
   readonly supervisionCases: ReportingSupervisionService;
   readonly performance: ReportingPerformanceService;
@@ -444,6 +445,16 @@ export class MultimodalReportingService {
       if (result.kind === "performance_policy" || result.kind === "performance_review") requireInternalPerformance(context.access);
       if (result.kind === "report") await this.assertReportReferences(context, result.value);
       if (result.kind === "supervision_case") await readReportingReferenceIn(context, this.sources, result.value.reference, "supervision_case");
+      if (result.kind === "supervision_reply_work") {
+        // 内部原件只回给仍具本企业答复资格的原经办人。取得监管、运营或普通报表读权均不能恢复草稿。
+        await assertReplyHandler(context);
+        const work = result.value;
+        if (receipt.actorId !== access.userId || work.updatedBy !== access.userId) throw new MultimodalError("denied", "原经办收据不属于当前账号");
+        const record = await store.reporting.supervisionCase(context.enterprise.id, work.caseId);
+        if (!record || record.revision < work.caseRevision) throw new MultimodalError("state_conflict", "原说明事项或轮次不可用");
+        await readReportingReferenceIn(context, this.sources, record.reference, "supervision_case");
+        if (work.draft) await checkReplyMaterial({ sources: this.sources, reference: (scope, reference) => this.referenceIn(scope, reference) }, context, work.draft);
+      }
       if (result.kind === "supervision_note") await this.referenceIn(context, result.value.reference);
       if (result.kind === "performance_review") for (const reference of result.value.snapshot.references) await this.referenceIn(context, reference);
       await this.authorize(await this.context(store, this.readAccess(access), receipt.enterprise.id), "reporting:read");

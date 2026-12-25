@@ -8,6 +8,7 @@ import type { ReportingDataset } from "./sources";
 import type { CostTaxBasisReader } from "../settlements/charge-history";
 import type { CostPeriodReader } from "../settlements/cost-periods/reporting";
 import type { SupervisionTermsRepository } from "./supervision-submissions/ports";
+import type { ReplyWorkIndex } from "./contracts";
 export interface ReportingRepository {
   periods(enterpriseId: string, query: ReportingQuery): Promise<{ rows: PeriodData[]; total: number }>;
   period(enterpriseId: string, id: string): Promise<PeriodData | undefined>;
@@ -21,6 +22,7 @@ export interface ReportingRepository {
   supervisionCases(enterpriseId: string, query: ReportingQuery): Promise<{ rows: SupervisionCase[]; total: number }>;
   supervisionBatch(enterpriseIds: readonly string[], offset: number): Promise<SupervisionCase[]>;
   supervisionCase(enterpriseId: string, id: string): Promise<SupervisionCase | undefined>;
+  replyAssignments(enterpriseId: string, caseIds: readonly string[]): Promise<ReplyWorkIndex[]>;
   caseEvents(enterpriseId: string, caseId: string): Promise<SupervisionCaseEvent[]>;
   saveCase(value: SupervisionCase, event: SupervisionCaseEvent, expectedRevision: number): Promise<void>;
   performancePolicies(enterpriseId: string): Promise<PerformancePolicy[]>;
@@ -44,6 +46,7 @@ export interface ReportingExecution {
 export type ReportingEnterpriseReader = (store: EnterpriseRepository, id: string, access: EnterpriseAccess) => Promise<Enterprise>;
 export interface ReportingContext { store: ReportingStore; access: ReportingAccess; enterprise: Enterprise }
 export interface ReportingSources {
+  replyOperator?(context: ReportingContext, userId: string): Promise<{ name: string; access: ReportingAccess } | undefined>;
   /** 读取原抵扣确认是否覆盖已知税额调整；缺来源不把旧登记额当作当前确定成本。 */
   costTaxBasis?: CostTaxBasisReader;
   /** 读取企业已核准的采购期间归属，和费用、调整、原抵扣一起校验。 */

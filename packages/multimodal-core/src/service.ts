@@ -424,6 +424,7 @@ export interface MultimodalExecution {
 }
 
 export interface MultimodalBusinessHost {
+  replyOperator?: import("./reporting/ports").ReportingSources["replyOperator"];
   accounts?: Omit<EnterpriseAccountContext, "execution" | "communications" | "directory" | "handovers">;
   evaluations: CustomerEvaluationHost;
 }
@@ -738,7 +739,7 @@ export class MultimodalService {
     const history = createChargeHistoryReportingSources({ nativeIn: reportingNative, referenceIn: reportingSources.reference,
       assertReceiptIn: (store, access, receipt) => this.settlements.assertReceipt(store, access, receipt) });
     this.reporting = new MultimodalReportingService(execution, visible, {
-      ...reportingSources, ...history,
+      ...reportingSources, ...history, replyOperator: businessHost?.replyOperator,
       costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.costPeriodReference, nativeIn: reportingNative })
     }, clock);
     this.supervisionSubmissions = new SupervisionSubmissionService(execution, visible, { reference: history.reference }, clock);

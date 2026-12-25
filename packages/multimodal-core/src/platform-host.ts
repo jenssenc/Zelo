@@ -577,6 +577,14 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     }
   }, input.prepaid, input.sms, input.knowledge, {
     accounts,
+    replyOperator: (context, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
+      const tx = native as Tx, user = await input.users.findUserById(userId, tx);
+      if (!user || user.tenantId !== context.access.tenantId) return undefined;
+      try {
+        const current = await accessForUser(tx, user, "business", "operator", "reporting:supervision-reply");
+        return { name: user.displayName, access: current };
+      } catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
+    }),
     evaluations: { auditIn: ({ store }, receipt) => input.audit.recordCoreBusinessReceipt(
       multimodalNative(store) as Tx, customerEvaluationAuditProjection(receipt)) }
   });

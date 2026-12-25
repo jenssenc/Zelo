@@ -8,11 +8,13 @@
 
 [入口](index.ts) → [应用服务](service.ts)及[监管／绩效服务](governance.ts) → [原事务仓储](postgres.ts)。[合同](contracts.ts)、[HTTP贡献](http.ts)与[后台贡献](../../admin/reporting/index.tsx)使用同一结构；[正式迁移](../../migrations/001-postgres-baseline.sql)已纳入中心迁移链，运行时不得扫描模块草稿。
 
-`MultimodalReportingService(execution, visibleEnterprise, sources, clock)` 使用原企业事务及唯一 `multimodal_operations.reporting_result`。新增结果种类为 `supervision_case`、`performance_policy`、`performance_review`，与 `period`、`report`、`supervision_note` 一起由原收据分派、当前复权和审计消费。不得用类型检查代替中心注册、真实持久化或页面验收。
+`MultimodalReportingService(execution, visibleEnterprise, sources, clock)` 使用原企业事务及唯一 `multimodal_operations.reporting_result`。期间、报告、监管意见、说明事项、企业经办和绩效结果均由原收据分派、当前复权和审计消费。
 
 同号办理先核原办理人、请求指纹和当前读取权，并按原引用复权历史结果；只有首次办理才要求当前写入岗位。原财务人员改为只读业务岗位后，获权的原期间收据仍可恢复，新期间保存仍拒绝，原HTTP动作权限不放宽。必要内存冒烟已核原结果不变、没有重复写入、不同正文／办理人冲突及当前成员／读取权限撤销。该修复的服务根noEmit未发现本模块诊断，但依赖图仍有中心附件`observeUpload`合同三项错误，整体编译未通过；真实SQL、HTTP和页面未验。
 
 ## 监管身份与确认预览
+
+[企业经办](reply-work.ts)以本轮要求修订定位 `supervision_reply_work` 原收据，另核经办修订。受理人可认领本企业待回复事项，保存内部草稿并转给仍能核对原件和材料的在岗答复人。企业经办列表只读归属，当前经办可取本轮草稿，原操作人回查本人收据仍须通过当前资料及答复授权。已认领事项只能审核提交本轮保存版，未认领事项兼容原直接回复。对外往返只保存选定说明、依据、措施、计划、披露范围和获权附件及更正引用。内审意见和转办记录只留在企业经办原件中。退补后新一轮重新认领。
 
 在[报表来源](../../admin/reporting/reference.tsx)选择“要求企业说明”，沿原对象及修订进入[签发预览](../../admin/reporting/supervision-submissions.tsx)。企业在[原事项](../../admin/reporting/governance.tsx)答复或补充，政府按原回复版本预览退补或办结。原号恢复、普通事项详情、企业列表和市级工作台使用同一监管事项范围。获权签发岗可核对已确认期间的身份和修订，金额、凭证、普通明细和监管批注仍分别核权。
 
