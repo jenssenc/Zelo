@@ -46,7 +46,22 @@ function Submission() {
     : destination("reporting-records", { enterpriseId, kind: "supervision-cases" });
   const result = operation.receipt && ReportingReceiptSchema.parse(operation.receipt).reporting;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: source ? "返回原明细" : "返回说明事项", slot: "navigation", to: back }];
-  if (result?.kind === "supervision_case" && (!review || result.value.id !== recordId)) actions.push({ id: "case", kind: "navigate", label: "查看已提交事项", to: detail(result.value.id) });
+  // 回查可能恢复同企业的上次操作。收据只展示原号的办理结果，最新阶段从该收据指向的事项重读。
+  if (operation.receipt && result?.kind === "supervision_case") {
+    const saved = result.value;
+    const target = detail(saved.id);
+    if (!review || saved.id !== recordId) actions.push({ id: "case", kind: "navigate", label: "查看已提交事项", to: target });
+    return <RecordDetailLayout title="监管办理结果" onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={actions}>{null}</CorePage>}>
+      <Alert type="success" title={supervisionStateLabels[saved.state]} description={`事项 ${saved.id} · 第 ${saved.revision} 版 · 原操作号 ${operation.receipt.operationId}`} />
+      <RecordFacts items={[
+        { key: "question", label: "说明要求", value: saved.question, wide: true },
+        { key: "time", label: "本次办理时间", value: at(saved.updatedAt) },
+        { key: "source", label: "原业务", value: sourceNames[saved.reference.kind] },
+        { key: "source-id", label: "原业务编号", value: saved.reference.id },
+        { key: "source-version", label: "原业务版本", value: saved.reference.version }
+      ]} />
+    </RecordDetailLayout>;
+  }
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { const receipt = await operation.reconcile(); editor.markClean(); return receipt; } });
   else if (!operation.receipt && prepared) {
     actions.push({ id: "submit", kind: "command", label: "确认提交", emphasis: "primary", permissions: permit("reporting:supervision-note"), disabled: blocked || stale,
@@ -63,13 +78,13 @@ function Submission() {
     <UnsavedChangesGuard dirty={editor.dirty || previewed && !operation.receipt || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={review ? "复核企业说明" : "提交监管说明要求"} onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={actions}>{null}</CorePage>}>
       {review && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
-      {operation.receipt && result?.kind === "supervision_case" && <Alert type="success" title={supervisionStateLabels[result.value.state]} description={`事项 ${result.value.id} · 第 ${result.value.revision} 版 · 原操作号 ${operation.receipt.operationId}`} />}
       {stale && !operation.receipt && !query.isFetching && <Alert type="warning" title="原企业回复已变化，请返回事项重新核对" />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`保留原操作号 ${operation.operationId}，只核对原提交。`} />}
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="尚未确认办理成功" description={enterpriseOperationFailure(editor.error || operation.failure)} />}
-      {current && <RecordFacts items={[{ key: "id", label: "原事项", value: current.record.id }, { key: "question", label: "说明要求", value: current.record.question },
+      {current && <RecordFacts items={[{ key: "id", label: "原事项", value: current.record.id }, { key: "version", label: "办理版本", value: String(current.record.revision) }, { key: "question", label: "说明要求", value: current.record.question },
         { key: "state", label: "状态", value: supervisionStateLabels[current.record.state] }, { key: "due", label: "原期限", value: current.terms ? at(current.terms.dueAt) : "原记录未提供" },
         { key: "reply", label: "当前企业说明", value: reply?.text ?? "暂无待复核回复", wide: true },
+        { key: "reply-time", label: "答复时间", value: reply ? at(reply.createdAt) : "—" },
         { key: "basis", label: "回复依据", value: reply?.evidence ?? "—", wide: true }]} />}
       {source && <RecordFacts items={[{ key: "kind", label: "原业务", value: sourceNames[source.kind] }, { key: "id", label: "原业务编号", value: source.id },
         { key: "version", label: "原版本", value: source.version }]} />}

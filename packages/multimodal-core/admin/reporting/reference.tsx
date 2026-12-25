@@ -1,15 +1,16 @@
 /** 下钻重新检查原记录和文件范围，监管意见以追加方式记录，原企业金额不在此页面修改。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, CorePage, Form, Input, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
 import { ReportReference, ReportingReferenceDetail, SaveSupervisionNote } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
 import { columnRole, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
-import { destination, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
+import { destination, periodCategoryLabels, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
 export function ReportingReferencePage({ context }: { context?: ReportingAdminContext }) {
-  const { params } = useReportingNavigation(); return <Reference key={`${params.enterpriseId}:${params.kind}:${params.recordId}:${params.version}`} context={context} />;
+  const { params } = useReportingNavigation(), { queryKey } = useCoreRequest();
+  return <Reference key={JSON.stringify([queryKey, params])} context={context} />;
 }
 const fieldNames = new Map(Object.entries({
   state: "业务状态", internalNumber: "内部单号", acceptedAt: "接受时间", evidence: "业务依据", createdAt: "创建时间", updatedAt: "更新时间", confirmedAt: "确认时间", occurredAt: "发生时间",
@@ -21,9 +22,20 @@ const fieldNames = new Map(Object.entries({
 const values = new Map(Object.entries({ draft: "草稿", confirmed: "已确认", customer_confirmed: "客户已确认", closed: "已关闭", cancelled: "已取消", approved: "已通过",
   completed: "已完成", active: "已生效", pending: "待处理", accepted: "已接受", signed: "已签收", received: "已接收", in_transit: "运输中",
   delivered: "已交付", receivable: "应收", payable: "应付", road: "公路", rail: "铁路", air: "航空", water: "水运", transport: "运输", service: "独立服务" }));
+const periodLabels = new Map(Object.entries(periodCategoryLabels));
+function displayLabel(label: string, period: boolean) {
+  if (!period) return fieldNames.get(label) ?? label;
+  const separator = label.indexOf(" · ");
+  const category = separator > 0 && periodLabels.get(label.slice(0, separator));
+  return category ? category + label.slice(separator) : label;
+}
 function displayField(label: string, value: string | null, timeZone?: string) {
   if (value == null) return "待核实";
-  if (label.endsWith("At") && Number.isFinite(Date.parse(value))) return new Date(value).toLocaleString("zh-CN", { timeZone });
+  if (label.endsWith("At") || ["期间开始", "期间结束（不含）", "原确认时间"].includes(label)) {
+    if (!Number.isFinite(Date.parse(value))) return value;
+    try { return new Date(value).toLocaleString("zh-CN", { timeZone, hour12: false }); }
+    catch { return value; }
+  }
   return ["state", "状态", "direction", "mode", "businessKind"].includes(label) ? values.get(value) ?? value : value;
 }
 function Reference({ context }: { context?: ReportingAdminContext }) {
@@ -32,7 +44,10 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   const session = useCoreSession();
   const [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), lifetime = useRef(new AbortController());
   const [downloadError, setDownloadError] = useState<unknown>(), [busy, setBusy] = useState(false);
-  useEffect(() => () => lifetime.current.abort(), []);
+  useEffect(() => {
+    const controller = new AbortController(); lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
   const reference = ReportReference.parse({ enterpriseId, kind, id: recordId, version });
   const query = useQuery({ queryKey: [...queryKey, "report-reference", reference], gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
     const detail = ReportingReferenceDetail.parse(await request(reportPath(enterpriseId, "reference"),
@@ -44,7 +59,9 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   const unavailable = !query.isSuccess || !query.isFetchedAfterMount || query.fetchStatus !== "idle" || query.isPlaceholderData;
   const editor = useCoreForm({ form, permissions: permit("reporting:supervision-note"), disabled: !can("reporting:supervision-note") || unavailable || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: async values => {
     const { operationId, ...body } = SaveSupervisionNote.parse({ ...values, reference, previousId: values.previousId || null, operationId: crypto.randomUUID() });
-    return operation.execute(reportPath(enterpriseId, "supervision-notes"), body, operationId);
+    const result = await operation.execute(reportPath(enterpriseId, "supervision-notes"), body, operationId);
+    void query.refetch();
+    return result;
   } });
   const back = params.caseId ? destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: params.caseId })
     : params.reportId && params.reportEnterpriseId
@@ -55,8 +72,12 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
     label: "要求企业说明", permissions: permit("reporting:supervision-note"), to: destination("reporting-supervision-source", { enterpriseId, kind, recordId, version }) });
   if (!operation.receipt && can("reporting:supervision-note")) actions.push({ id: "note", kind: "save", label: "追加监管意见", form, onSave: editor.submit,
     permissions: permit("reporting:supervision-note"), disabled: unavailable || operation.busy || operation.unknown || !operation.ready });
-  if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原意见提交", intent: "review", execute: () => operation.reconcile() });
+  if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原意见提交", intent: "review", execute: async () => {
+    const result = await operation.reconcile(); editor.markClean(); void query.refetch(); return result;
+  } });
   const value = unavailable ? undefined : query.data, receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
+  const period = reference.kind === "period";
+  const timeZone = period ? value?.fields.find(field => field.label === "业务时区")?.value ?? "UTC" : context?.timeZone;
   if (receipt?.reporting.kind === "supervision_case") actions.push({ id: "case", kind: "navigate", label: "查看说明事项", to: destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: receipt.reporting.value.id }) });
   const locked = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(receipt);
   const status = (query.error as { response?: { status?: number } } | null)?.response?.status;
@@ -65,10 +86,11 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   </CorePage>;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title="报表原组成记录" onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={actions}>{null}</CorePage>}>
-      {receipt && <Alert type="success" title="已保存原监管事项" description={receipt.operationId} />}
+      {receipt && <Alert type="success" title={receipt.reporting.kind === "supervision_note" ? "监管意见已登记" : "已核对原操作"} description={`原操作号 ${receipt.operationId}`} />}
+      {operation.unknown && <Alert type="warning" title="监管意见提交结果待核对" description={`原操作号 ${operation.operationId}`} />}
       {Boolean(editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(editor.error || operation.failure || downloadError)} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
-        <ListSection title="业务明细"><RecordFacts items={value.fields.map((field, index) => ({ key: String(index), label: fieldNames.get(field.label) ?? field.label, value: displayField(field.label, field.value, context?.timeZone) }))} /></ListSection>
+        <ListSection title="业务明细"><RecordFacts items={value.fields.map((field, index) => ({ key: String(index), label: displayLabel(field.label, period), value: displayField(field.label, field.value, timeZone) }))} /></ListSection>
         <ListSection title="相关业务附件"><Table rowKey="attachmentId" dataSource={value.attachments} pagination={false} columns={[
           { title: "原文件", dataIndex: "fileName", ...columnRole.primary(240) },
           { title: "操作", ...columnRole.actions(124), render: (_, file) => <RowActions><RowAction disabled={!context?.download || unavailable || busy} onClick={async () => {
@@ -78,17 +100,23 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
             finally { if (!lifetime.current.signal.aborted) setBusy(false); }
           }}>读取获权原文件</RowAction></RowActions> }
         ]} /></ListSection>
-        <ListSection title="监管意见及更正历史"><Table rowKey="id" dataSource={value.notes} pagination={{ pageSize: 10 }} columns={[
+        <ListSection title="监管意见及更正历史"><Table rowKey="id" dataSource={[...value.notes].reverse()} pagination={{ pageSize: 10 }} columns={[
+          { title: "意见编号", dataIndex: "id", ...columnRole.code(144), render: value => <ShortCode value={value} /> },
+          { title: "业务版本", key: "version", ...columnRole.compact(104), render: (_, note) => note.reference.version },
           { title: "意见", dataIndex: "text", ...columnRole.primary(220) },
           { title: "依据", dataIndex: "evidence", ...columnRole.text(180) },
           { title: "时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
           { title: "原更正引用", dataIndex: "previousId", ...columnRole.code(144), render: value => <ShortCode value={value} /> }
         ]} /></ListSection>
       </>}</QueryState>
-      {can("reporting:supervision-note") && value && <ListSection title="追加监管意见">
+      {can("reporting:supervision-note") && value && !receipt && <ListSection title="追加监管意见">
+        {value.notes.length > 0 && <Form.Item name="previousId" label="更正原意见（选填）">
+          <Select allowClear showSearch optionFilterProp="label" disabled={locked} placeholder="选择本业务需要更正的意见" options={[...value.notes].reverse().map(note => ({
+            value: note.id, label: `${shortAt(note.createdAt)} · 版本 ${note.reference.version} · ${note.text.slice(0, 80)} · ${note.id.slice(0, 8)}`
+          }))} />
+        </Form.Item>}
         <Form.Item name="text" label="监管意见" rules={[{ required: true }, { max: 5000 }]}><Input.TextArea disabled={locked} /></Form.Item>
         <Form.Item name="evidence" label="核查依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} /></Form.Item>
-        <Form.Item name="previousId" label="更正原意见编号（选填）"><Input disabled={locked} /></Form.Item>
       </ListSection>}
     </RecordDetailLayout>
   </Form>;

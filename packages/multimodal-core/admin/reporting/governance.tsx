@@ -23,7 +23,11 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
   const { params, navigate, can } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), lifetime = useRef(new AbortController());
   const [files, setFiles] = useState<FileUploadItem[]>([]), [downloadError, setDownloadError] = useState<unknown>(), [downloading, setDownloading] = useState(false);
-  const uploaded = useRef(new Map<File, z.infer<typeof ReportAttachment>>()); useEffect(() => () => lifetime.current.abort(), []);
+  const uploaded = useRef(new Map<File, z.infer<typeof ReportAttachment>>());
+  useEffect(() => {
+    const controller = new AbortController(); lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
   const session = useCoreSession();
   const query = useQuery({ queryKey: [...queryKey, "supervision-case", enterpriseId, recordId], meta: { liveRefresh: false },
     gcTime: 0, refetchOnMount: "always", refetchOnWindowFocus: false, queryFn: async ({ signal }) => {
@@ -41,6 +45,7 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
   const disabled = !reply || !can(permission) || operation.busy || operation.unknown || Boolean(receipt);
   const lastReply = value?.events.filter(event => event.kind === "replied").at(-1);
   const lastReview = value?.events.filter(event => event.kind === "supplement_requested" || event.kind === "closed").at(-1);
+  const round = value?.events.filter(event => event.kind === "requested" || event.kind === "supplement_requested").length;
   const editor = useCoreForm({ form, permissions: permit(permission), disabled, onSave: async fields => {
     if (!value || !reply) throw new Error("请重新核对说明要求");
     if (files.length > 20 || files.length && !context?.upload) throw new Error("回复附件须通过原公共文件服务上传，最多20份");
@@ -81,12 +86,16 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
       {Boolean(editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(editor.error || operation.failure || downloadError)} />}
       <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         <ListSection title="原要求及当前阶段"><RecordFacts items={[{ key: "state", label: "办理阶段", value: <StatusPill tone={value.record.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[value.record.state]}</StatusPill> },
-          { key: "id", label: "事项号", value: recordId }, { key: "revision", label: "办理版本", value: String(value.record.revision) },
+          { key: "party", label: "当前责任方", value: reply ? "责任企业" : value.record.state === "awaiting_review" ? "政府监管" : "已结案" },
+          { key: "round", label: "说明轮次", value: "第 " + round + " 轮" }, { key: "revision", label: "办理版本", value: String(value.record.revision) },
+          { key: "id", label: "事项号", value: recordId }, { key: "issuer", label: "签发人编号", value: value.record.createdBy },
           { key: "issued", label: "签发时间", value: at(value.record.createdAt) }, { key: "due", label: "原回复期限", value: replyDeadline(value.schedule) },
           { key: "basis", label: "原业务与版本", value: `${sourceNames[value.record.reference.kind]} · ${value.record.reference.id} · ${value.record.reference.version}` },
           { key: "question", label: "待说明事项", value: value.record.question, wide: true }, { key: "evidence", label: "原核查依据", value: value.record.evidence, wide: true },
-          ...(lastReply ? [{ key: "last-reply", label: "最近企业说明", value: lastReply.text, wide: true }] : []),
-          ...(lastReview ? [{ key: "last-review", label: lastReview.kind === "closed" ? "办结意见" : "最近退补要求", value: lastReview.text, wide: true }] : []),
+          ...(lastReply ? [{ key: "last-reply", label: "最近企业说明", value: lastReply.text, wide: true },
+            { key: "reply-time", label: "最近答复时间", value: at(lastReply.createdAt) }] : []),
+          ...(lastReview ? [{ key: "last-review", label: lastReview.kind === "closed" ? "办结意见" : "最近退补要求", value: lastReview.text, wide: true },
+            { key: "review-time", label: lastReview.kind === "closed" ? "办结时间" : "退补时间", value: at(lastReview.createdAt) }] : []),
           { key: "source", label: "原关联记录", value: <RowAction onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</RowAction> }
         ]} /></ListSection>
         {supplementCurrent && reply && can(permission) && context?.renderSupervisionSupplement?.({ enterpriseId: value.record.enterpriseId,
@@ -99,14 +108,14 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
           { title: "依据", dataIndex: "evidence", ...columnRole.text(180) },
           { title: "办理时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
           { title: "业务更正引用", key: "corrections", ...columnRole.text(140), render: (_, event) => event.corrections.length ? <RowActions>{event.corrections.map(reference => <RowAction key={`${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看更正</RowAction>)}</RowActions> : "—" },
-          { title: "回复附件", key: "attachments", ...columnRole.text(160), render: (_, event) => <RowActions>{event.attachments.map(file => <RowAction key={file.attachmentId} disabled={!context?.download || downloading} onClick={async () => {
+          { title: "回复附件", key: "attachments", ...columnRole.text(160), render: (_, event) => event.attachments.length || event.withheldAttachments ? <RowActions>{event.attachments.map(file => <RowAction key={file.attachmentId} disabled={!context?.download || downloading} onClick={async () => {
             setDownloading(true); setDownloadError(undefined);
             try { await context!.download!(file, { enterpriseId, signal: lifetime.current.signal }); }
             catch (error) { if (!lifetime.current.signal.aborted) setDownloadError(error); }
             finally { if (!lifetime.current.signal.aborted) setDownloading(false); }
-          }}>{file.fileName}</RowAction>)}{event.withheldAttachments > 0 && `另有${event.withheldAttachments}份不可读`}</RowActions> }
+          }}>{file.fileName}</RowAction>)}{event.withheldAttachments > 0 && `另有${event.withheldAttachments}份不可读`}</RowActions> : "—" }
         ]} /></ListSection>
-        {reply && can(permission) && <FormSection title="企业说明及更正依据">
+        {reply && can(permission) && !receipt && <FormSection title="企业说明及更正依据">
           <Form.Item name="text" label="企业说明" rules={[{ required: true }, { max: 5000 }]}><Input.TextArea disabled={locked} /></Form.Item>
           <Form.Item name="evidence" label="事实依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} /></Form.Item>
           <FileUpload value={files} onChange={setFiles} disabled={locked || !context?.upload} multiple label="回复附件" description={context?.upload ? "原公共文件服务核对企业范围后提交。" : "当前宿主尚未接入回复附件上传。"} />
