@@ -331,6 +331,33 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
     }
     return { reader, assertCurrent };
   }
+  // 旧版草稿和最新方案必须通过同一条原成果、映射、知识及本人待办权限链。
+  async function analysisOn(tx: Tx, authority: Bound, principal: Principal, taskId: string) {
+    const { basis, root, original } = await assignments.originalOn(tx, authority, taskId);
+    const { sources } = coordinator(authority, principal, taskId);
+    const result = await sources.readAnalysisOn(tx, root.scopeId, taskId);
+    if (result.manifest.nodeId !== 'coordinator:1' || result.manifest.collaborationId !== taskId
+      || result.manifest.goalHash !== root.confirmedInputHash || result.manifest.planRevision !== root.planRevision
+      || hash(result.knowledge) !== hash(original.documents.selection)) throw denied();
+    const draftBasis = { scopeId: root.scopeId, taskId, ownerId: root.ownerId, runId: result.runId,
+      resultId: result.resultId, contentHash: result.contentHash };
+    const readDrafts = (revision?: number) => tasks.readDraftOn(tx, principal, basis.orders.customerId, async () => {
+      const native = bindAiBodyStorageTransaction(bodyDatabase, tx);
+      const latest = await readRenewalDraftsOn(native, draftBasis);
+      if (revision === undefined) return { drafts: latest };
+      if (!latest.length || revision > latest[0].revision) throw conflict();
+      const latestRevision = latest[0].revision;
+      const drafts = revision === latestRevision ? latest : await readRenewalDraftsOn(native, draftBasis, revision);
+      return { drafts, latestRevision };
+    });
+    const validity = async () => {
+      await authority.readActionOn(tx, taskId, 'read_step_terminal');
+      const checkedAt = clock(), visibleUntil = new Date(Math.min(result.readUntil, Date.parse(basis.visibleUntil)));
+      if (visibleUntil <= checkedAt) throw denied();
+      return { checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() };
+    };
+    return { basis, result, readDrafts, validity };
+  }
   const mandates = createRenewalMandates({ db, clock, crm, transactions, watch: input.watch, assertDataAvailable: input.assertDataAvailable,
     entitlementOn: assignments.entitlementOn, withMember });
   const service: Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> = {
@@ -422,27 +449,24 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
     },
     result(request, principal, taskId) {
       return withMember(request, principal, authority => db.$transaction(async tx => {
-        const { basis, root, original } = await assignments.originalOn(tx, authority, taskId);
-        const { sources } = coordinator(authority, principal, taskId);
-        const result = await sources.readAnalysisOn(tx, root.scopeId, taskId);
-        if (result.manifest.nodeId !== 'coordinator:1' || result.manifest.collaborationId !== taskId
-          || result.manifest.goalHash !== root.confirmedInputHash || result.manifest.planRevision !== root.planRevision
-          || hash(result.knowledge) !== hash(original.documents.selection)) throw denied();
-        const drafts = await tasks.readDraftOn(tx, principal, basis.orders.customerId, () => readRenewalDraftsOn(
-          bindAiBodyStorageTransaction(bodyDatabase, tx), { scopeId: root.scopeId, taskId, ownerId: root.ownerId,
-            runId: result.runId, resultId: result.resultId, contentHash: result.contentHash })).catch(error => {
+        const { basis, result, readDrafts, validity } = await analysisOn(tx, authority, principal, taskId);
+        const saved = await readDrafts().catch(error => {
           if (error instanceof CrmError && (error.code === 'denied' || error.code === 'not_found')) return undefined;
           throw error;
         });
-        await authority.readActionOn(tx, taskId, 'read_step_terminal');
-        const checkedAt = clock();
-        const visibleUntil = new Date(Math.min(result.readUntil, Date.parse(basis.visibleUntil)));
-        if (visibleUntil <= checkedAt) throw denied();
         return CrmRenewalResultSchema.parse({ taskId, resultId: result.resultId, contentHash: result.contentHash,
-          recommendation: result.text, generatedAt: result.generatedAt, sources: basis.orders, goal: basis.goal, drafts,
+          recommendation: result.text, generatedAt: result.generatedAt, sources: basis.orders, goal: basis.goal, drafts: saved?.drafts,
           selection: basis.selection, analyses: result.analyses, actualModel: result.actualModel,
           knowledge: basis.knowledge ?? [],
-          customerName: basis.customerName, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
+          customerName: basis.customerName, ...await validity() });
+      }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
+    },
+    draftHistory(request, principal, taskId, revision) {
+      return withMember(request, principal, authority => db.$transaction(async tx => {
+        const { result, readDrafts, validity } = await analysisOn(tx, authority, principal, taskId);
+        const { latestRevision, drafts } = await readDrafts(revision);
+        if (!latestRevision) throw conflict();
+        return { taskId, resultId: result.resultId, latestRevision, drafts, ...await validity() };
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },
     prepare(request, principal, command) {
@@ -522,6 +546,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       const record = await service.read(request, principal, taskId);
       const { revision, status, approval, business, control } = record;
       const deliveries: CrmRenewalObservation['deliveries'] = [];
+      let savedDraftRevision: number | undefined;
       let attention: CrmRenewalObservation['attention'] = null, incomplete = false;
       let until = Date.parse(record.visibleUntil);
       if (record.role === 'coordinator') {
@@ -533,7 +558,8 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           item.role !== 'coordinator' && item.required && !record.cancellationRequested && item.status
             && ['failed', 'partially_succeeded', 'cancelled', 'waiting_input', 'waiting_confirmation'].includes(item.status));
         const expired = business.state === 'unconfirmed' && !record.cancellationRequested
-          && (record.expiresAt <= record.checkedAt || approval?.state === 'expired');
+          && (record.expiresAt <= record.checkedAt || approval?.state === 'expired'
+            || approval?.state === 'approved' && approval.expiresAt <= record.checkedAt);
         if (business.state === 'unknown' || status === 'waiting_external' || status === 'cancel_requested'
           || record.settlement === 'pending' || participantBlocked || expired || record.resourceUsage?.some(row => row.pending > 0)) {
           deliveries.push('unresolved');
@@ -563,6 +589,10 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             const analysis = await service.result(request, principal, taskId);
             until = Math.min(until, Date.parse(analysis.visibleUntil));
             deliveries.push('original_model_output');
+            if (analysis.drafts?.length) {
+              savedDraftRevision = analysis.drafts[0].revision;
+              deliveries.push('original_saved_output');
+            }
             if (available && !attention && status === 'waiting_input' && !approval)
               attention = { kind: 'input', id: analysis.resultId, revision, expiresAt: record.expiresAt };
             if (available && !attention && approval && approval.expiresAt > record.checkedAt
@@ -584,7 +614,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       if (until <= checkedAt.getTime()) throw denied();
       if (attention?.expiresAt && Date.parse(attention.expiresAt) <= checkedAt.getTime()) attention = null;
       return { taskId, revision, status, checkedAt: checkedAt.toISOString(), visibleUntil: new Date(until).toISOString(),
-        attention, deliveries, incomplete };
+        attention, deliveries, ...(savedDraftRevision && { savedDraftRevision }), incomplete };
     },
     read(request, principal, taskId) {
       return withMember(request, principal, bound => db.$transaction(async tx => {

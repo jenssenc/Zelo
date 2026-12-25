@@ -16,17 +16,22 @@ const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const stored = CrmRenewalFollowupDraftSchema.omit({ fingerprint: true });
 const version = (draft?: CrmRenewalFollowupDraft) => draft ? { revision: draft.revision, fingerprint: draft.fingerprint } : null;
 
-export async function readRenewalDraftsOn(tx: Tx, basis: Basis) {
+export async function readRenewalDraftsOn(tx: Tx, basis: Basis, revision?: number) {
   const { scopeId, taskId, runId } = basis;
-  const rows = await tx.aiTaskActionInput.findMany({ where: { scopeId, taskId, runId, registrationRef: { startsWith: prefix } },
+  // 历史最多取指定版与相邻上一版，缺号时不能用更早的记录代替。
+  const registrationRef = revision === undefined ? { startsWith: prefix }
+    : { in: revision === 1 ? [reference(1)] : [reference(revision), reference(revision - 1)] };
+  const rows = await tx.aiTaskActionInput.findMany({ where: { scopeId, taskId, runId, registrationRef },
     orderBy: { registrationRef: 'desc' }, take: 2 });
   const drafts = rows.map(row => {
     const draft = stored.parse(row.payload);
-    if (row.registrationRef !== reference(draft.revision) || row.toolCode !== tag.toolCode || row.toolVersion !== tag.toolVersion
+    if (row.scopeId !== scopeId || row.taskId !== taskId || row.runId !== runId
+      || row.registrationRef !== reference(draft.revision) || row.toolCode !== tag.toolCode || row.toolVersion !== tag.toolVersion
       || row.fingerprint !== hash({ basis, draft }) || row.createdAt.toISOString() !== draft.savedAt) throw conflict();
     return { ...draft, fingerprint: row.fingerprint };
   });
   if (drafts.length && drafts[0].revision !== (drafts[1]?.revision ?? 0) + 1) throw conflict();
+  if (revision !== undefined && drafts[0]?.revision !== revision) throw conflict();
   return drafts;
 }
 

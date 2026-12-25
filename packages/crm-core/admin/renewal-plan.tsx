@@ -1,11 +1,12 @@
 /** 在原任务内核对模型成果并补全 CRM 字段。未保存输入只留在本人当前页面，
  * 原草稿、提审和执行分别以相应的服务端收据为准。 */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { CRM_CORE_ID, CrmRenewalResultSchema, CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema,
+import { useQuery } from "@tanstack/react-query";
+import { CRM_CORE_ID, CrmRenewalDraftHistorySchema, CrmRenewalResultSchema, CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema,
   type CrmRenewalTaskRecord, type CrmRenewalProgress, type CrmRenewalFollowupDraft } from "@rental-os/crm-core/contracts";
 import { Form, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale, useCoreForm, UnsavedChangesGuard,
   useOriginalTaskReadExpiry } from "@rental-os/platform-admin/core";
-import { ActionButton, Alert, ConfirmAction, Input, ListSection, QueryState, RecordDisclosure, RecordFacts, SaveButton } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Button, ConfirmAction, Input, ListSection, QueryState, RecordDisclosure, RecordFacts, SaveButton } from "@rental-os/platform-admin/ui";
 import { taskTimeFromZone, taskWallTime, useCrmTaskSchedule } from "./task-schedule-time";
 import { RenewalExcerpts, renewalRoleNames } from "./renewal-review";
 
@@ -79,6 +80,56 @@ export function DraftSummary({ saved }: { saved: CrmRenewalFollowupDraft }) {
   ]} />;
 }
 
+/** 历史只读。翻页不替换编辑表单的基版，也不能把旧稿带进提审。 */
+export function DraftHistory({ taskId, revision, resultId, current }: {
+  taskId: string; revision: number; resultId?: string; current(): boolean;
+}) {
+  const { request, queryKey } = useCoreRequest(), en = useLocale().locale === "en-US";
+  const [selected, select] = useState(revision);
+  const read = useQuery({ queryKey: [...queryKey, "renewal-drafts", taskId, resultId, selected],
+    retry: false, gcTime: 0, refetchOnWindowFocus: false, meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      if (!current()) throw Error("AI_SCOPE_CHANGED");
+      const started = performance.now();
+      const data = CrmRenewalDraftHistorySchema.parse(await request(path(taskId) + "/drafts/" + selected + "/history", { signal }));
+      const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, Date.parse(data.visibleUntil) - Date.parse(data.checkedAt));
+      if (signal.aborted || !current() || performance.now() >= until || data.taskId !== taskId || resultId && resultId !== data.resultId
+        || data.latestRevision < selected || data.drafts.length !== Math.min(2, selected)
+        || data.drafts.some((version, index) => version.revision !== selected - index)) throw Error("AI_REVISION_CONFLICT");
+      return { data, until };
+    } });
+  const until = read.data?.until ?? Infinity;
+  useOriginalTaskReadExpiry(until, () => { if (current() && !read.isFetching && !read.error) void read.refetch(); });
+  const page = current() && !read.isFetching && !read.error && performance.now() < until ? read.data?.data : undefined;
+  return <ListSection title={en ? "Saved follow-up drafts" : "已保存的跟进草稿"}>
+    <QueryState loading={read.isFetching} error={read.error} onRetry={read.refetch}>
+      {page && <>
+        <div className="crm-uxd-pager">
+          <span>{en ? "Latest" : "最新版本"} · v{page.latestRevision}</span>
+          <div className="crm-uxd-row-actions">
+            <Button disabled={selected <= 2} onClick={() => select(selected - 1)}>{en ? "Earlier" : "更早版本"}</Button>
+            <Button disabled={selected === page.latestRevision} onClick={() => select(selected + 1)}>{en ? "Newer" : "更新版本"}</Button>
+            {selected < page.latestRevision - 1 && <Button onClick={() => select(page.latestRevision)}>{en ? "Latest" : "查看最新"}</Button>}
+          </div>
+        </div>
+        {page.drafts.map(saved => <DraftSummary key={saved.fingerprint} saved={saved} />)}
+      </>}
+    </QueryState>
+  </ListSection>;
+}
+
+function SavedVersions({ result, versions, current }: { result: Result; versions: CrmRenewalFollowupDraft[]; current(): boolean }) {
+  const en = useLocale().locale === "en-US", [earlier, showEarlier] = useState(false);
+  const [latest, previous] = versions;
+  if (!latest) return null;
+  return <RecordDisclosure title={(en ? "View saved versions" : "查看已保存版本") + " · v" + latest.revision}>
+    <DraftSummary saved={latest} />{previous && <DraftSummary saved={previous} />}
+    {previous && previous.revision > 1 && (earlier
+      ? <DraftHistory key={latest.fingerprint} taskId={result.taskId} revision={previous.revision} resultId={result.resultId} current={current} />
+      : <Button onClick={() => showEarlier(true)}>{en ? "View earlier versions" : "查看更早版本"}</Button>)}
+  </RecordDisclosure>;
+}
+
 function FollowupFields({ result, progress, current, draft, zone, reload }: { result: Result; progress: Progress; zone: string;
   current(): boolean; draft: RefObject<RenewalDraft | undefined>; reload(): Promise<void> }) {
   const { locale } = useLocale();
@@ -88,7 +139,7 @@ function FollowupFields({ result, progress, current, draft, zone, reload }: { re
   const restored = draft.current?.resultId === resultId && draft.current.contentHash === contentHash && draft.current.timeZone === zone
     ? draft.current : undefined;
   const [versions, setVersions] = useState(result.drafts ?? []);
-  const [latest, previous] = versions;
+  const [latest] = versions;
   const matchesSaved = !!restored && !!latest && sameFields(restored.fields, localFields(latest.fields, zone));
   const [changed, setChanged] = useState(!!restored && !matchesSaved);
   const [failed, setFailed] = useState(false);
@@ -135,9 +186,7 @@ function FollowupFields({ result, progress, current, draft, zone, reload }: { re
     <UnsavedChangesGuard dirty={changed} busy={editor.busy || progress.busy} />
     {failed && <Alert type="warning" title={text("保存结果待核对，已保留本页输入。", "Save unverified. Your edits are retained.")}
       action={<ActionButton label={text("核对原草稿", "Check saved draft")} onAction={reload} />} />}
-    {latest && <RecordDisclosure title={text("查看已保存版本", "View saved versions") + " · v" + latest.revision}>
-      <DraftSummary saved={latest} />{previous && <DraftSummary saved={previous} />}
-    </RecordDisclosure>}
+    <SavedVersions result={result} versions={versions} current={current} />
     {conflict && latest && <Alert type="warning" title={text("已保存版本有变化，请核对后选择。", "The saved version changed. Compare before continuing.")}
       description={<><DraftSummary saved={latest} /><div className="crm-uxd-row-actions">
         <ActionButton label={text("采用已保存版", "Use saved version")} onAction={useLatest} />
@@ -220,8 +269,8 @@ export function RenewalAnalyses({ analyses }: Pick<Result, "analyses">) {
   </RecordDisclosure>)}</>;
 }
 
-export function RenewalPlan({ task, progress, current, showResult, draft }: { task: CrmRenewalTaskRecord; progress: Progress;
-  current(): boolean; showResult: boolean; draft: RefObject<RenewalDraft | undefined> }) {
+export function RenewalPlan({ task, progress, current, showResult, showDrafts, draft }: { task: CrmRenewalTaskRecord; progress: Progress;
+  current(): boolean; showResult: boolean; showDrafts: boolean; draft: RefObject<RenewalDraft | undefined> }) {
   const { request } = useCoreRequest(), { locale } = useLocale();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const [visible, setVisible] = useState<{ data: Result; until: number }>();
@@ -282,8 +331,9 @@ export function RenewalPlan({ task, progress, current, showResult, draft }: { ta
       </RecordDisclosure>
       <RenewalAnalyses analyses={result.analyses} />
     </ListSection>
-    {task.status === "waiting_input" && progress.allowed && !task.approval && <ScheduledFollowup result={result}
-      progress={progress} draft={draft} current={() => readable() && until > performance.now()} reload={() => read()} />}
+    {task.status === "waiting_input" && progress.allowed && !task.approval ? <ScheduledFollowup result={result}
+      progress={progress} draft={draft} current={() => readable() && until > performance.now()} reload={() => read()} />
+      : showDrafts && result.drafts && <SavedVersions result={result} versions={result.drafts} current={() => readable() && until > performance.now()} />}
   </div>;
 }
 

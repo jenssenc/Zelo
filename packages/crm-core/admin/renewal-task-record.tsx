@@ -14,7 +14,7 @@ import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runt
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { ActionButton, Alert, Button, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { RenewalExcerpts, RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
-import { DraftSummary, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
+import { DraftHistory, DraftSummary, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
 
 const statuses = {
   queued: ["已登记", "Registered"], running: ["运行中", "Running"], waiting_confirmation: ["等待确认", "Awaiting confirmation"],
@@ -302,7 +302,7 @@ function RenewalTaskRecord() {
   const lifetime = useOriginalTaskReadLifetime(useAdminRuntime()), host = useCorePageHost(), { locale } = useLocale();
   const route = useOriginalTaskRoute("renewals"), taskId = CrmIdSchema.safeParse(route.taskId).data;
   if (!taskId) return <CorePage><Alert type="info" title={locale === "en-US" ? "Open a task from My tasks." : "请从「我的任务」打开原任务。"} /></CorePage>;
-  return lifetime.visible ? <Original key={JSON.stringify([taskId, host.lifetimeKey, lifetime.revision])}
+  return lifetime.visible ? <Original key={JSON.stringify([taskId, host.lifetimeKey, lifetime.revision, route.search.toString()])}
     taskId={taskId} route={route} current={lifetime.current} /> : null;
 }
 
@@ -314,9 +314,10 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
   const record = useOriginalTaskReadRecorder(CRM_CORE_ID, host.page.definition.id);
   const readOnly = host.page.definition.purpose === "original_read";
   const delivery = readOnly ? route.search.get("delivery") : null;
+  const draftRevision = delivery === "original_saved_output" ? Number(route.search.get("draftRevision")) : undefined;
   // 原文到期必须撤下。本人尚未提交的安排只在同一页面代次、同一原成果重新核实后恢复。
   const draft = useRef<RenewalDraft | undefined>(undefined);
-  const query = useQuery({ queryKey: [...queryKey, "renewal-task", taskId], retry: false, gcTime: 0,
+  const query = useQuery({ queryKey: [...queryKey, "renewal-task", taskId, route.search.toString()], retry: false, gcTime: 0,
     meta: { liveRefresh: false }, refetchOnWindowFocus: false, queryFn: async ({ signal }) => {
       const started = performance.now();
       const data = CrmRenewalTaskRecordSchema.parse(await request("/agent/renewals/" + encodeURIComponent(CrmIdSchema.parse(taskId)), { signal }));
@@ -325,8 +326,10 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
       const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS,
         Math.min(Date.parse(data.visibleUntil), expiresAt) - Date.parse(data.checkedAt));
       if (!current() || data.taskId !== taskId || !(until > performance.now())) throw Error("AI_SCOPE_CHANGED");
-      if (delivery !== null && (route.search.size !== 3 || route.search.get("revision") !== String(data.revision)
-        || data.role !== "coordinator" || (delivery !== "original_model_output" && delivery !== "original_core_receipt")
+      if (delivery !== null && (route.search.size !== (draftRevision === undefined ? 3 : 4) || route.search.get("revision") !== String(data.revision)
+        || data.role !== "coordinator" || !["original_model_output", "original_saved_output", "original_core_receipt"].includes(delivery)
+        || draftRevision !== undefined && (!Number.isInteger(draftRevision) || draftRevision < 1 || draftRevision > 2147483647
+          || route.search.get("draftRevision") !== String(draftRevision) || !data.hasAnalysis)
         || delivery === "original_core_receipt" && data.business.state !== "recorded")) throw Error("AI_REVISION_CONFLICT");
       return { data, until };
     } });
@@ -403,7 +406,9 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
         {progress.busy && <span role="status">{text("正在办理，请等待原任务更新…", "Processing the original task…")}</span>}
         {progress.failed && <Alert type="warning" title={text("本次办理尚未核实，请核对原任务、交办授权和模型预算。",
           "Check the original task, authorization and model budget.")} />}
-        {task.role === "coordinator" && <RenewalPlan task={task} progress={progress} draft={draft} current={available} showResult={delivery === "original_model_output"} />}
+        {draftRevision !== undefined && <DraftHistory taskId={taskId} revision={draftRevision} current={available} />}
+        {task.role === "coordinator" && <RenewalPlan task={task} progress={progress} draft={draft} current={available}
+          showResult={delivery === "original_model_output"} showDrafts={draftRevision === undefined} />}
         {!readOnly && approval && <ApprovalReview key={approval.payloadHash} task={task} approval={approval} current={available} refresh={refresh} progress={progress} />}
         <RecordFacts items={[
           { key: "role", label: text("当前角色", "Role"), value: roleNames[task.role][index] },

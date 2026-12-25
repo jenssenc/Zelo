@@ -60,6 +60,8 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
     progress(request: IncomingMessage, principal: CorePrincipal, taskId: string,
       command: z.infer<typeof CRM_HTTP.renewalProgress.body>): Promise<z.infer<typeof CRM_HTTP.renewalProgress.response>>;
     result(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalResult.response>>;
+    draftHistory(request: IncomingMessage, principal: CorePrincipal, taskId: string,
+      revision: number): Promise<z.infer<typeof CRM_HTTP.renewalDraftHistory.response>>;
     participantResult(request: IncomingMessage, principal: CorePrincipal, taskId: string,
       participantTaskId: string): Promise<z.infer<typeof CRM_HTTP.renewalParticipantResult.response>>;
     plan(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalPlan.response>>;
@@ -282,6 +284,18 @@ export class CrmController {
       const route = CRM_HTTP.renewalResult, { taskId } = route.params.parse(params);
       const result = route.response.safeParse(await this.renewalRuntime().result(request, who, taskId));
       if (!result.success || result.data.taskId !== taskId) throw new ServiceUnavailableException("原方案暂不可核对");
+      return result.data;
+    });
+  }
+  @Get(CRM_HTTP.renewalDraftHistory.path)
+  renewalDraftHistory(@Req() request: IncomingMessage, @Param() params: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalDraftHistory, { taskId, draftRevision } = route.params.parse(params);
+      const revision = route.response.shape.latestRevision.parse(Number(draftRevision));
+      const result = route.response.safeParse(await this.renewalRuntime().draftHistory(request, who, taskId, revision));
+      if (!result.success || result.data.taskId !== taskId || result.data.latestRevision < revision
+        || result.data.drafts.length !== Math.min(2, revision) || result.data.drafts.some((row, index) => row.revision !== revision - index))
+        throw new ServiceUnavailableException("原草稿版本暂不可核对");
       return result.data;
     });
   }

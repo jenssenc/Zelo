@@ -1,6 +1,7 @@
 /** CRM 研究与续租任务合同。交办登记、人工决定和已核实的 CRM 业务收据分别投影。 */
 import { z } from "zod";
 import { AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
+import { AI_TASK_DELIVERY_KINDS } from "@rental-os/platform-contracts";
 import { isAiTaskPlanObservation, type AiTaskPlanObservationDraft } from "@rental-os/platform-contracts/ai-task-plan";
 import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from "@rental-os/platform-contracts/ai-goal-verification";
 import { isAiGatewayModelObservation, type AiGatewayModelObservationDraft } from "@rental-os/platform-contracts/ai-gateway";
@@ -161,6 +162,9 @@ const draftFields = followup.partial({ dueAt: true });
 export const CrmRenewalFollowupDraftSchema = CrmRenewalDraftVersionSchema.extend({ fields: draftFields, savedAt: timestamp });
 export type CrmRenewalFollowupDraft = z.infer<typeof CrmRenewalFollowupDraftSchema>;
 const drafts = z.array(CrmRenewalFollowupDraftSchema).max(2);
+export const CrmRenewalDraftHistorySchema = z.object({ taskId: CrmIdSchema, resultId: CrmIdSchema,
+  latestRevision: CrmRenewalDraftVersionSchema.shape.revision, drafts: drafts.min(1),
+  checkedAt: timestamp, visibleUntil: timestamp }).strict();
 const analysisVersion = taskVersion.extend({ resultId: CrmIdSchema, contentHash: payloadHash });
 export const CrmRenewalProgressSchema = z.discriminatedUnion("action", [
   taskVersion.extend({ action: z.literal("analyze") }),
@@ -242,7 +246,8 @@ export const CrmRenewalObservationSchema = CrmRenewalTaskRecordSchema.pick({ tas
   checkedAt: true, visibleUntil: true }).extend({
   attention: z.object({ kind: z.enum(["input", "approval", "execution", "exception", "handoff"]), id: CrmIdSchema,
     revision: CrmRevisionSchema, expiresAt: timestamp.nullable() }).strict().nullable(),
-  deliveries: z.array(z.enum(["original_model_output", "original_core_receipt", "unresolved"])).max(3),
+  deliveries: z.array(z.enum(AI_TASK_DELIVERY_KINDS)).max(AI_TASK_DELIVERY_KINDS.length),
+  savedDraftRevision: CrmRenewalDraftVersionSchema.shape.revision.optional(),
   incomplete: z.boolean(),
 });
 export type CrmRenewalObservation = z.infer<typeof CrmRenewalObservationSchema>;

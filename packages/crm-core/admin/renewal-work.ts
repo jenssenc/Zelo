@@ -23,6 +23,7 @@ export function renewalWork(runtime: AdminRuntime, list: PlatformAgentTaskSource
       const id = CrmIdSchema.parse(task.taskId);
       const row = CrmRenewalObservationSchema.parse(await runtime.request("/cores/crm/agent/renewals/" + encodeURIComponent(id) + "/observation", { signal }));
       if (id !== row.taskId || row.status !== task.status || row.revision !== task.revision || row.visibleUntil <= row.checkedAt
+        || row.deliveries.includes("original_saved_output") !== (row.savedDraftRevision !== undefined)
         || new Set(row.deliveries).size !== row.deliveries.length) throw Error("AI_REVISION_CONFLICT");
       return { task, row };
     }));
@@ -57,9 +58,13 @@ export function renewalWork(runtime: AdminRuntime, list: PlatformAgentTaskSource
     const { items, readValidity, nextCursor, incomplete } = await observe({ ...query, limit: AI_TASK_DELIVERY_WINDOW }, signal, current);
     const entries = items.flatMap(({ task, row }) => row.deliveries.length ? [{ task,
       observations: row.deliveries.map(kind => ({ kind, observedAt: row.checkedAt })) }] : []);
-    // 每个原协作只允许一份汇总分析和一笔创建收据。待核状态仅允许进入原任务核对。
-    const locations = entries.flatMap(({ task, observations }) => observations.flatMap(({ kind }) => kind === "unresolved" ? []
-      : [{ taskId: task.taskId, kind, query: [["delivery", kind], ["revision", String(task.revision)]] as const }]));
+    // 草稿另行追加版本，任务修订可能不变。只携带版号，正文始终从原任务重新核权读取。
+    const locations = items.flatMap(({ task, row }) => row.deliveries.flatMap(kind => {
+      if (kind === "unresolved") return [];
+      const query: [string, string][] = [["delivery", kind], ["revision", String(task.revision)]];
+      if (kind === "original_saved_output") query.push(["draftRevision", String(row.savedDraftRevision)]);
+      return [{ taskId: task.taskId, kind, query }];
+    }));
     return { locations, nextCursor, page: { items: entries, incomplete, hasMore: nextCursor !== null,
       readValidity: readValidity && { ...readValidity, items: readValidity.items.filter((_, index) => items[index].row.deliveries.length) } } };
   };
@@ -75,7 +80,9 @@ export function renewalWork(runtime: AdminRuntime, list: PlatformAgentTaskSource
         const page = await observe({ taskIds: [task.taskId], limit: 1 }, signal, current);
         const item = page.items[0];
         if (!item || item.task.taskId !== location.taskId || item.task.status !== task.status || item.task.revision !== task.revision
-          || !item.row.deliveries.some(kind => kind === location.kind)) throw Error("AI_REVISION_CONFLICT");
+          || !item.row.deliveries.some(kind => kind === location.kind)
+          || location.kind === "original_saved_output" && location.query.find(([key]) => key === "draftRevision")?.[1]
+            !== String(item.row.savedDraftRevision)) throw Error("AI_REVISION_CONFLICT");
       },
     } };
 }
