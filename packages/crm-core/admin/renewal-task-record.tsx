@@ -360,11 +360,12 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
   const allowStop = !readOnly && task?.role === "coordinator" && !task.cancellationRequested && !receipt
     && ["queued", "running", "waiting_input", "waiting_confirmation", "waiting_external"].includes(task.status)
     && Date.parse(task.expiresAt) > Date.parse(task.checkedAt) && host.canAccess(CRM_CORE_ID, [{ resource: "agent", action: "run" }]);
-  const stop = async () => {
-    if (!task || !allowStop || !available()) throw Error("AI_SCOPE_CHANGED");
+  const stop = async (settle?: Participant["interruptedStop"]) => {
+    if (!task || !available() || (settle ? !progress.canReconcile || !task.cancellationRequested : !allowStop))
+      throw Error("AI_SCOPE_CHANGED");
     try {
       const result = CrmRenewalStopReceiptSchema.parse(await request("/agent/renewals/" + encodeURIComponent(taskId) + "/stop", {
-        method: "post", data: { expectedRevision: task.collaborationRevision }, retryAuthentication: false }));
+        method: "post", data: { expectedRevision: task.collaborationRevision, settle }, retryAuthentication: false }));
       if (result.taskId !== taskId || result.revision <= task.collaborationRevision) throw Error("AI_RESULT_UNKNOWN");
     } finally { if (current()) await refresh(); }
   };
@@ -467,7 +468,7 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
             prompt={text("按原任务和剩余额度恢复后续办理？", "Resume with the original task and remaining limits?")} onConfirm={() => control("resume")} />}
           <ConfirmAction label={text("停止后续办理", "Stop future work")}
           prompt={text("停止后续派发？已经提交的动作仍需核对原结果。", "Stop dispatching work? Check any actions already submitted separately.")}
-          onConfirm={stop} />
+            onConfirm={() => stop()} />
         </div>}
         {task.cancellationRequested && task.status !== "cancelled" && <Alert type="warning" title={text("已请求停止后续工作，请继续核对已提交的动作。", "Cancellation requested. Check submitted actions separately.")} />}
         {task.status === "cancelled" && !receipt && <Alert type="info" title={approval?.state === "rejected"
@@ -496,6 +497,10 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
                   return row.status ? statuses[row.status][index] : text("尚未派发", "Not dispatched");
                 }
                 const { taskId, runId, stepId, reconcileRevision } = row;
+                if (row.interruptedStop && progress.canReconcile) return <ConfirmAction label={text("核对停止结果", "Check cancellation")}
+                  disabled={progress.busy} prompt={text("核对原运行和用量，确认没有在途动作后结束该岗位任务？",
+                    "Check the original run and usage, then close this role's task if no action is outstanding?")}
+                  onConfirm={() => stop(row.interruptedStop)} />;
                 if (!progress.canReconcile || !taskId || !runId || !stepId || !reconcileRevision)
                   return text("待核对原运行", "Check original run");
                 return <ConfirmAction label={text("核对原运行", "Reconcile run")} disabled={progress.busy}

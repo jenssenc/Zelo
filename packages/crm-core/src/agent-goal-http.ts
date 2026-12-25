@@ -7,12 +7,12 @@ import { CrmRenewalPreparationSchema, CrmRenewalPreparationReviewSchema, CrmRene
   CrmRenewalPlanSchema, CrmRenewalVerificationSchema, CrmRenewalParticipantResultSchema, CrmRenewalDraftHistorySchema,
   CrmRenewalPolicyChangeSchema, CrmRenewalPolicyReceiptSchema, CrmRenewalPolicySchema, CrmRenewalOperationsSchema,
   CrmRenewalControlSchema, CrmRenewalControlReceiptSchema, CrmRenewalManualSchema, CrmRenewalManualReceiptSchema,
-  CrmRenewalTaskRecordSchema, CrmRenewalBasisSchema, CrmRenewalStopReceiptSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDecisionSchema,
+  CrmRenewalTaskRecordSchema, CrmRenewalBasisSchema, CrmRenewalStopSchema, CrmRenewalStopReceiptSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDecisionSchema,
   CrmRenewalDecisionReceiptSchema, CrmRenewalKnowledgeQuerySchema, CrmRenewalKnowledgeCatalogSchema,
   CrmRenewalMandateQuerySchema, CrmRenewalMandatePageSchema, CrmCreateRenewalMandateSchema, CrmCreateRenewalMandateReceiptSchema,
   CrmRenewalMandateCreationLookupSchema, CrmRenewalMandateTransitionSchema, CrmRenewalMandateOutcomeSchema,
   CrmRenewalWakeupReceiptSchema } from "./agent-task-contracts";
-import { CrmIdSchema, CrmRevisionSchema } from "./contract-values";
+import { CrmIdSchema } from "./contract-values";
 import { CreateCrmAgentGoalSchema, SaveCrmAgentGoalSchema, SaveCrmAgentPlanSchema, ArchiveCrmAgentGoalSchema, CrmAgentGoalReadSchema,
   CrmAgentGoalReceiptSchema, CrmAgentGoalReceiptLookupSchema, CrmAgentGoalQuerySchema, CrmAgentGoalPageSchema,
   CrmAgentGoalHistoryQuerySchema, CrmAgentGoalHistorySchema, AnswerCrmAgentGoalSchema,
@@ -40,8 +40,8 @@ export const CRM_AGENT_GOAL_HTTP = {
   renewalAssignment: { ...read, method: "GET", path: "agent/renewals/operations/:operationId/receipt", purpose: "original_receipt",
     params: z.object({ operationId: CrmIdSchema }).strict(), response: CrmRenewalAssignmentLookupSchema, summary: "按交办操作号核对本人原任务" },
   renewalStop: { ...read, permission: "run", method: "POST", path: "agent/renewals/:taskId/stop", params: renewal,
-    body: z.object({ expectedRevision: CrmRevisionSchema }).strict(), response: CrmRenewalStopReceiptSchema,
-    summary: "停止原协作后续派发并保留已提交动作" },
+    body: CrmRenewalStopSchema, response: CrmRenewalStopReceiptSchema,
+    summary: "停止原协作后续派发，或核对已经停止派发的原运行" },
   renewalBasis: { ...read, method: "GET", path: "agent/renewals/:taskId/basis", params: renewal,
     response: CrmRenewalBasisSchema, summary: "按当前来源权限重读本人交办目标、订单和原预算" },
   renewalResult: { ...read, method: "GET", path: "agent/renewals/:taskId/result", params: renewal,

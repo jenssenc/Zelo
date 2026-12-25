@@ -17,6 +17,7 @@ import type { AiApprovalRecord } from './runtime/approval-persistence.repository
 import { aiTaskHasUnresolvedEffects, aiTaskHasUnsettledExecution, canSettlePendingCancellation } from './runtime/task-unresolved-effects';
 import { createGuiTakeoverFenceCoordinator, createPrismaGuiFenceStore, type GuiBusinessObjectFingerprint } from './runtime/gui-takeover-fence';
 import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy, assertAiCollaborationPolicyPlan } from './collaboration-policy';
+import { isStoppedRunAccountedOn } from './collaboration-resource-budget';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary, type AiTaskTransactionReference } from './task-transactions';
 
 type Tx = Prisma.TransactionClient;
@@ -47,6 +48,7 @@ const dispatchCommand = mutation.extend({ nodeId: z.string().min(1).max(64), tas
 const dispatchPreparation = dispatchCommand.omit({ taskId: true });
 const fence = z.string().regex(/^[1-9][0-9]{0,18}$/u).refine(value => BigInt(value) <= 9223372036854775807n);
 const originalRun = z.object({ participantTaskId: id, participantRevision: uint, runId: id, stepId: id }).strict();
+const interruptedStop = mutation.extend({ settle: originalRun.extend({ stepId: id.nullable(), runRevision: uint }) });
 const dispatchClaim = mutation.extend({ nodeId: z.string().min(1).max(64), planRevision: uint, reconcile: originalRun.optional(),
   expectedFence: fence.refine(value => BigInt(value) < 9223372036854775807n), holderId: key, leaseExpiresAt: z.date() }).strict();
 const approvedVersion = z.object({ proposalId: id, proposalRevision: uint, reviewedPayloadHash: nodeInput.shape.inputHash }).strict();
@@ -943,6 +945,57 @@ export function createPublicAiCollaborationPersistence(input: {
           grantId: grant.id, holderId: command.holderId, leaseExpiresAt: new Date(until) } });
         await change(tx, row, {});
         return { taskId: child.task.id, dispatchKey: node.dispatchKey, fence: '1', replayed: false };
+      });
+    },
+
+    /** 停止可能发生在领取 Run 与首次登记之间，或待办登记后仍未执行时。
+     * 过期只允许竞争原租约。原任务、派发、步骤和两类账任一无法核清，整个事务回滚。 */
+    async settleInterruptedStop(value: unknown) {
+      const { collaborationId, expectedRevision, settle } = parse(interruptedStop, value);
+      const { participantTaskId: taskId, participantRevision, runId, runRevision, stepId } = settle;
+      return transact(collaborationId, async tx => {
+        const root = await locked(tx, collaborationId, 'read_metadata');
+        if (!root.cancelRequestedAt || root.revision !== expectedRevision) throw conflict();
+        const { scopeId } = root, key = { scopeId, taskId };
+        const dispatch = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_taskId: key } });
+        const now = clock();
+        if (!dispatch || dispatch.collaborationId !== collaborationId || dispatch.leaseExpiresAt > now) throw conflict();
+        const plan = await planOn(tx, root);
+        const node = plan?.nodes.find(item => item.nodeId === dispatch.nodeId);
+        if (!node || dispatch.dispatchKey !== node.dispatchKey) throw conflict();
+        const original = await locate(tx, taskId, 'read_metadata');
+        assertTaskInput(root, node, dispatch, original.task);
+        const caller = await authority.actionOn(tx, taskId, 'claim_recovery_run');
+        if (caller.scope.kind !== 'tenant' || caller.scope.tenantId !== original.tenantId) throw denied();
+        const run = await tx.aiRun.findFirst({ where: { ...key, id: runId, revision: runRevision, sequence: 1,
+          actorKind: 'USER', actorId: root.ownerId, endedAt: null,
+          task: { revision: participantRevision, status: 'CANCEL_REQUESTED', cancelRequestedAt: { not: null } },
+          OR: [{ leaseOwnerId: null, leaseExpiresAt: null }, { leaseOwnerId: { not: null }, leaseExpiresAt: { lte: now } }],
+          preparations: { none: { completedAt: null } }, overheads: { none: { completedAt: null } },
+          ...(!stepId && { steps: { none: {} }, gatewayInvocations: { none: {} }, executionPhases: { none: {} },
+            executionCharges: { none: { resource: { not: 'ACTIVE_MS' } } } }) },
+          include: { steps: { orderBy: { sequence: 'desc' }, take: 3 } } });
+        if (!run || (run.status !== 'QUEUED' && run.status !== 'RUNNING') || (run.steps[0]?.id ?? null) !== stepId
+          || run.steps.length > (taskId === collaborationId ? 2 : 1)
+          || run.steps.some((step, index) => step.sequence !== run.steps.length - index || step.effect !== 'NONE'
+            || (index === 0 ? step.status !== 'PENDING' : step.status !== 'SUCCEEDED' || !step.resultRef))) throw conflict();
+        if (run.leaseOwnerId) {
+          const retired = await tx.aiRun.updateMany({ where: { ...key, id: runId, revision: runRevision, status: run.status,
+            leaseOwnerId: run.leaseOwnerId, leaseExpiresAt: run.leaseExpiresAt, fencingToken: run.fencingToken },
+            data: { leaseOwnerId: null, leaseExpiresAt: null, revision: { increment: 1 } } });
+          if (retired.count !== 1) throw conflict();
+        }
+        if (stepId) {
+          if (!await canSettlePendingCancellation(tx, scopeId, taskId, stepId, original.tenantId)) throw conflict();
+        } else if (await tx.aiApprovalConsumption.findFirst({ where: key, select: { actionId: true } })
+          || await tx.aiTaskResultArtifact.findFirst({ where: key, select: { id: true } })
+          || await tx.aiProposal.findFirst({ where: key, select: { id: true } })) throw conflict();
+        const policy = readAiCollaborationOriginalPolicy(root);
+        await settleStoppedOn(tx, root, taskId, participantRevision, run.status,
+          new Date(now.getTime() + policy.maxLeaseMs), 'claim_recovery_run');
+        if (!await isStoppedRunAccountedOn(tx, root, taskId, policy.resources.total)) throw conflict();
+        await change(tx, root, {});
+        return { collaborationId, revision: root.revision + 1 };
       });
     },
 

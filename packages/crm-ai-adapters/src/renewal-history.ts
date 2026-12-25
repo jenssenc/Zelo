@@ -9,8 +9,7 @@ import { AI_TASK_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION }
 import type { AiCollaborationPlan } from '@rental-os/platform-contracts/ai-collaboration';
 import type { AiProposalPayloadDraft } from '@rental-os/platform-contracts';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
-import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects,
-  canSettlePendingCancellation } from '@rental-os/ai-native-server/task-observation';
+import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects } from '@rental-os/ai-native-server/task-observation';
 import { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
 import { createAiProposalBinding, AiApprovalRepositoryError } from '@rental-os/ai-native-server/approval-persistence';
 import { bindAiBodyStorageTransaction, createAiBodyStorageDatabase } from '@rental-os/ai-native-server/task-persistence';
@@ -515,12 +514,13 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         });
       }, { kind: 'manual', taskId });
     },
-    stop(request, principal, taskId, expectedRevision) {
+    stop(request, principal, taskId, expectedRevision, settle) {
       return withMember(request, principal, async bound => {
         const { collaboration } = coordinator(bound, principal, taskId);
-        const result = await collaboration.cancel({ collaborationId: taskId, expectedRevision });
+        const result = settle ? await collaboration.settleInterruptedStop({ collaborationId: taskId, expectedRevision, settle })
+          : await collaboration.cancel({ collaborationId: taskId, expectedRevision });
         return { taskId: result.collaborationId, revision: result.revision, cancellationRequested: true as const };
-      }, { kind: 'stop', taskId });
+      }, settle ? { kind: 'reconcile', taskId, participantTaskId: settle.participantTaskId } : { kind: 'stop', taskId });
     },
     review(request, principal, taskId) {
       return withMember(request, principal, bound => approvals(bound, principal, taskId).review(taskId), { kind: 'review', taskId });
@@ -674,7 +674,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             if (item?.id === taskId) role = node.role;
             if (item) tasksToVerify.add(item.id);
             const runs = item ? await tx.aiRun.findMany({ where: { scopeId, taskId: item.id }, take: 2,
-              select: { id: true, actorKind: true, actorId: true, sequence: true, status: true, fencingToken: true,
+              select: { id: true, revision: true, actorKind: true, actorId: true, sequence: true, status: true, fencingToken: true,
                 leaseOwnerId: true, leaseExpiresAt: true,
                 steps: { orderBy: { sequence: 'desc' }, take: 3, select: { id: true, status: true, effect: true } } } }) : [];
             const [run] = runs;
@@ -685,15 +685,19 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             const last = run?.steps[0];
             const interrupted = !!item && !held && (root.cancelRequestedAt ? item.status === 'CANCEL_REQUESTED'
               : item.status === 'RUNNING' || item.status === 'WAITING_EXTERNAL')
-              && last && (['RUNNING', 'UNKNOWN', 'SUCCEEDED', 'FAILED'].includes(last.status)
-                || !!root.cancelRequestedAt && last.status === 'PENDING' && last.effect === 'NONE'
-                  && await canSettlePendingCancellation(tx, scopeId, item.id, last.id, principal.tenantId));
+              && last && ['RUNNING', 'UNKNOWN', 'SUCCEEDED', 'FAILED'].includes(last.status);
+            // 仅提供核对定位。租约过期并不能证明该步骤或原用量已结清。
+            const interruptedStop = root.cancelRequestedAt && item?.status === 'CANCEL_REQUESTED' && item.cancelRequestedAt
+              && verified && !held && dispatch && dispatch.leaseExpiresAt <= now
+              && (!last || last.status === 'PENDING' && last.effect === 'NONE')
+              ? { participantTaskId: item.id, participantRevision: item.revision, runId: run.id,
+                runRevision: run.revision, stepId: last?.id ?? null } : undefined;
             const needsReconciliation = !!item && (!verified || !!interrupted || ['WAITING_EXTERNAL', 'CANCEL_REQUESTED'].includes(item.status)
               || !held && item.status === 'QUEUED' && (run.status !== 'QUEUED' || !run.fencingToken.isZero() || !!last)
               || run.steps.some(step => step.status === 'UNKNOWN' || !held && (step.status === 'RUNNING' || step.effect === 'POSSIBLE'))
               || !held && (item.status === 'RUNNING' && node.role !== 'coordinator' || !!run.leaseOwnerId || !!run.leaseExpiresAt));
             participants.push({ role: node.role, roleVersion: node.roleVersion, generation: node.generation, required: node.required,
-              ...(item && { taskId: item.id, needsReconciliation, inProgress }),
+              ...(item && { taskId: item.id, needsReconciliation, inProgress, interruptedStop }),
               ...(item && verified && interrupted && dispatch && dispatch.leaseExpiresAt <= now
                 && { reconcileRevision: item.revision }),
               ...(verified ? { runId: run.id, stepId: run.steps[0]?.id } : {}),

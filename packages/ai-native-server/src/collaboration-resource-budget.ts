@@ -55,6 +55,18 @@ export async function readAiCollaborationResourceUsage(tx: Tx, root: Root, taskI
   limits: Readonly<Record<AiTaskExecutionResource, number>>) {
   if (!taskIds.includes(root.rootTaskId) || new Set(taskIds).size !== taskIds.length
     || taskIds.length > AI_CRM_RENEWAL_TEMPLATE_V1.limits.nodes) return null;
+  return readUsageOn(tx, root, taskIds, limits);
+}
+
+/** 核销一次已停止的运行时只验证自身的账。其他岗位可能仍在等待原结果。 */
+export async function isStoppedRunAccountedOn(tx: Tx, root: Root, taskId: string,
+  limits: Readonly<Record<AiTaskExecutionResource, number>>) {
+  const usage = await readUsageOn(tx, root, [taskId], limits);
+  return !!usage && usage.every(row => !row.pending && !row.reserved);
+}
+
+async function readUsageOn(tx: Tx, root: Root, taskIds: readonly string[],
+  limits: Readonly<Record<AiTaskExecutionResource, number>>) {
   const where = { scopeId: root.scopeId, taskId: { in: [...taskIds] } };
   const budgets = await tx.aiTaskExecutionBudget.findMany({ where });
   const initialized = new Set(budgets.map(row => row.taskId));

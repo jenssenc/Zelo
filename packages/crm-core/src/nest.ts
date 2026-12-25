@@ -74,7 +74,8 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
     prepare(request: IncomingMessage, principal: CorePrincipal, command: z.infer<typeof CRM_HTTP.renewalPrepare.body>): Promise<z.infer<typeof CRM_HTTP.renewalPrepare.response>>;
     assign(request: IncomingMessage, principal: CorePrincipal, command: z.infer<typeof CRM_HTTP.renewalAssign.body>): Promise<z.infer<typeof CRM_HTTP.renewalAssign.response>>;
     assignment(request: IncomingMessage, principal: CorePrincipal, operationId: string): Promise<z.infer<typeof CRM_HTTP.renewalAssignment.response>>;
-    stop(request: IncomingMessage, principal: CorePrincipal, taskId: string, expectedRevision: number): Promise<z.infer<typeof CRM_HTTP.renewalStop.response>>;
+    stop(request: IncomingMessage, principal: CorePrincipal, taskId: string, expectedRevision: number,
+      settle?: z.infer<typeof CRM_HTTP.renewalStop.body>["settle"]): Promise<z.infer<typeof CRM_HTTP.renewalStop.response>>;
     list(request: IncomingMessage, principal: CorePrincipal, query: z.infer<typeof CRM_HTTP.renewalTaskList.body>["filter"]): Promise<z.infer<typeof CRM_HTTP.renewalTaskList.response>>;
     read(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalTaskRecord.response>>;
     observe(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalObservation.response>>;
@@ -346,9 +347,10 @@ export class CrmController {
   @Post(CRM_HTTP.renewalStop.path) @HttpCode(200)
   renewalStop(@Req() request: IncomingMessage, @Param() params: unknown, @Body() body: unknown) {
     return this.invoke(async who => {
-      const route = CRM_HTTP.renewalStop, { taskId } = route.params.parse(params), { expectedRevision } = route.body.parse(body);
-      const result = route.response.safeParse(await this.renewalRuntime().stop(request, who, taskId, expectedRevision));
-      if (!result.success || result.data.taskId !== taskId) throw new ServiceUnavailableException("请从原任务核对停止结果");
+      const route = CRM_HTTP.renewalStop, { taskId } = route.params.parse(params), { expectedRevision, settle } = route.body.parse(body);
+      const result = route.response.safeParse(await this.renewalRuntime().stop(request, who, taskId, expectedRevision, settle));
+      if (!result.success || result.data.taskId !== taskId || settle && result.data.revision !== expectedRevision + 1)
+        throw new ServiceUnavailableException("请从原任务核对停止结果");
       return result.data;
     });
   }

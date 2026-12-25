@@ -138,6 +138,10 @@ export const CrmRenewalBasisSchema = z.object({ taskId: CrmIdSchema, customerNam
   goal: CrmRenewalPreparationSchema.shape.goal, selection: CrmRenewalSelectionSchema, orders: CrmRenewalReviewSchema,
   knowledge: knowledgeReferences.optional(),
   limits: CrmRenewalPreparationReviewSchema, visibleUntil: timestamp, needsReauthorization: z.boolean().optional() }).strict();
+// 单独核对已请求停止、还没开始下一步的原运行。空步骤也必须绑定成员看到的运行修订。
+const interruptedStop = z.object({ participantTaskId: CrmIdSchema, participantRevision: CrmRevisionSchema,
+  runId: CrmIdSchema, runRevision: CrmRevisionSchema, stepId: CrmIdSchema.nullable() }).strict();
+export const CrmRenewalStopSchema = z.object({ expectedRevision: CrmRevisionSchema, settle: interruptedStop.optional() }).strict();
 export const CrmRenewalStopReceiptSchema = z.object({ taskId: CrmIdSchema, revision: CrmRevisionSchema,
   cancellationRequested: z.literal(true) }).strict();
 const controlVersion = z.object({ expectedRevision: CrmRevisionSchema,
@@ -230,6 +234,7 @@ export const CrmRenewalTaskRecordSchema = z.object({
     generation: z.union([z.literal(1), z.literal(2)]),
     taskId: CrmIdSchema.optional(), runId: CrmIdSchema.optional(), stepId: CrmIdSchema.optional(),
     inProgress: z.boolean().optional(), needsReconciliation: z.boolean().optional(), reconcileRevision: CrmRevisionSchema.optional(),
+    interruptedStop: interruptedStop.optional(),
     required: z.boolean(), status: taskStatus.nullable() }).strict()).max(7),
   approval: z.object({ proposalId: CrmIdSchema, revision: CrmRevisionSchema, payloadHash, expiresAt: timestamp,
     state: z.enum(["pending", "approved", "rejected", "expired", "closed"]), decidedAt: timestamp.nullable() }).strict().nullable(),
