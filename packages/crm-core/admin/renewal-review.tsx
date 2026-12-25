@@ -463,7 +463,8 @@ function useRenewalAssignment({ assignment, configuration, isCurrent }: AgentPre
         return result;
       } catch (error) {
         const response = (error as { response?: { status: number; data?: { code?: string } } }).response;
-        if (response?.status === 400 && response.data?.code === "input_invalid" || response?.status === 409 && response.data?.code === "assignment_rejected")
+        // 通用输入异常也可能来自写入后的回读。只有明确的写前拒绝可解除本次交办号。
+        if (response?.status === 409 && response.data?.code === "assignment_rejected")
           clearSettingsReference(storage(), key, reference);
         throw error;
       }

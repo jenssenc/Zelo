@@ -36,6 +36,13 @@ const contractVersion = 'crm-renewal-assignment-v1';
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const rejected = () => new CrmError('assignment_rejected', '原交办依据已变化，请重新核对范围与预算');
+
+/** 只用于进入写事务之前的只读核对。授权拒绝、系统异常和写入后的不确定结果沿原错误返回。 */
+export function isRenewalPreflightConflict(error: unknown) {
+  return error instanceof AiTaskRepositoryError && error.code === 'AI_REVISION_CONFLICT'
+    || error instanceof CrmError && (error.code === 'state_conflict' || error.code === 'revision_conflict');
+}
+
 const reads = ['read_metadata', 'read_events', 'read_step_terminal', 'release_run', 'claim_recovery_run'];
 const work = ['claim_run', 'transition_task'];
 export async function registerRenewalActions(tx: Tx, scopeId: string, taskId: string, deadline: Date, readUntil: Date) {
@@ -218,7 +225,10 @@ export function createRenewalAssignments(input: {
     const { reviewedHash, operationId, ...command } = CrmRenewalAssignmentSchema.parse(raw);
     // 只在进入原 Task 写事务前回报明确拒绝。写事务及其后的异常必须核对原操作。
     const initial = await db.$transaction(tx => currentOn(tx, authority, command),
-      { isolationLevel: 'ReadCommitted', maxWait: 2500, timeout: 5000 });
+      { isolationLevel: 'ReadCommitted', maxWait: 2500, timeout: 5000 }).catch(error => {
+        if (isRenewalPreflightConflict(error)) throw rejected();
+        throw error;
+      });
     if (initial.inputHash !== reviewedHash) throw rejected();
     const { principal, inputHash, scopeId, policy, limits } = initial;
     const { tenantId, subjectId: ownerId } = principal;

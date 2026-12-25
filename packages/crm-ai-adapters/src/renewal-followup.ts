@@ -13,7 +13,8 @@ import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import type { TaskRegisteredExecutor } from '@rental-os/ai-native-server/task-measured-effects';
 import { bindAiBodyStorageTransaction } from '@rental-os/ai-native-server/task-persistence';
 import { withRequiredHeldAiTaskTransaction } from '@rental-os/ai-native-server/task-transactions';
-import { CreateCrmCustomerTaskSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDraftVersionSchema } from '@rental-os/crm-core/contracts';
+import { CreateCrmCustomerTaskSchema, CrmError, CrmRenewalApprovalReviewSchema, CrmRenewalDraftVersionSchema } from '@rental-os/crm-core/contracts';
+import { isRenewalPreflightConflict } from './renewal-assignment';
 import { readRenewalDraftsOn, verifyRenewalDraft } from './renewal-drafts';
 import { assertRenewalUsageOn } from './renewal-policy';
 import { createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
@@ -191,9 +192,14 @@ export function createCrmRenewalFollowup(input: Options) {
   }
   async function decide(request: Pick<AiApprovalDecisionInput, 'taskId' | 'proposalId' | 'proposalRevision' | 'reviewedPayloadHash' | 'decision'>) {
     const { taskId, proposalId, proposalRevision, reviewedPayloadHash, decision } = structuredClone(request);
-    const { context, record } = await inspect(taskId);
+    const stale = () => new CrmError('decision_not_submitted', '审批依据已变化，请重新核对原提案');
+    const { context, record } = await inspect(taskId).catch(error => {
+      if (isRenewalPreflightConflict(error)) throw stale();
+      throw error;
+    });
     if (record.payloadHash !== reviewedPayloadHash || record.payload.proposalId !== proposalId
-      || record.payload.revision !== proposalRevision) throw conflict();
+      || record.payload.revision !== proposalRevision) throw stale();
+    // 一旦进入决定事务，只能通过本人原提案核实最终状态。
     return persistence.decide(authority.transaction, { context, scopeId: record.scopeId, taskId, proposalId,
       proposalRevision, reviewedPayloadHash, decision, payload: record.payload });
   }

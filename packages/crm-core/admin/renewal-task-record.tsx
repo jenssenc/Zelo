@@ -167,8 +167,14 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
         const prior = read();
         if (!lock || prior.blocked || prior.pending || !canReview() || preview.until <= performance.now()) throw Error("AI_SCOPE_CHANGED");
         retainSettingsReference(storage(), key, original);
-        const response = CrmRenewalDecisionReceiptSchema.parse(await request(path + "/decision", {
-          method: "post", data: { ...original, decision }, retryAuthentication: false }));
+        const result = await request(path + "/decision", {
+          method: "post", data: { ...original, decision }, retryAuthentication: false }).catch(error => {
+          // 只有服务端明确尚未进入决定事务，才可在原锁内撤下这次定位。其余异常仍按原版本核对。
+          if (error?.response?.status === 409 && error.response.data?.code === "decision_not_submitted")
+            clearSettingsReference(storage(), key, original);
+          throw error;
+        });
+        const response = CrmRenewalDecisionReceiptSchema.parse(result);
         if (!sameProposal(response, approval) || response.taskId !== task.taskId || response.decision !== decision) throw Error("AI_RESULT_UNKNOWN");
       });
     } finally {
