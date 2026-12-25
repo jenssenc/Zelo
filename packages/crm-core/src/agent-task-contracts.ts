@@ -222,6 +222,7 @@ const resourceUsage = z.array(z.object({ resource: z.enum(["steps", "calls", "ac
   pending: z.number().int().nonnegative().safe(), remaining: z.number().int().nonnegative().safe() }).strict()).length(4);
 export const CrmRenewalTaskRecordSchema = z.object({
   taskId: CrmIdSchema, revision: CrmRevisionSchema, status: taskStatus, updatedAt: timestamp,
+  shareUntil: timestamp.optional(),
   planCursor: z.string().regex(/^(0|[1-9][0-9]{0,19})$/).optional(),
   role: z.enum(AI_COLLABORATION_ROLES), mode: z.enum(["single", "multi"]), planRevision: z.number().int().min(0).max(8),
   expiresAt: timestamp, collaborationRevision: CrmRevisionSchema, cancellationRequested: z.boolean(),
@@ -267,10 +268,12 @@ export function canPrepareCrmRenewalTakeover(task: CrmRenewalTaskRecord) {
 type UsageReview = Pick<CrmRenewalTaskRecord, "modelUsage" | "resourceUsage" | "roleUsage"> & {
   participants?: readonly Pick<CrmRenewalTaskRecord["participants"][number], "role" | "required" | "status">[];
 };
+type BudgetBlocker = "unverified" | "pending" | "reserved" | "exhausted";
+export type CrmRenewalProgressBlocker = BudgetBlocker | "expired" | "working" | "specialist" | "grantUnavailable" | "reauthorize";
 
 /** 两类用量各按原单位核对。跟进待办消耗任务资源，分析完成后无需再留一次模型调用。 */
 export function crmRenewalBudgetBlocker({ modelUsage, resourceUsage: total, roleUsage, participants }: UsageReview,
-  requiresModel: boolean) {
+  requiresModel: boolean): BudgetBlocker | null {
   if (!modelUsage || !total || new Set(total.map(row => row.resource)).size !== 4) return "unverified";
   const empty = (quantity: typeof modelUsage.remaining) => quantity.unit === "money" ? quantity.amount === "0.000000" : quantity.value === 0;
   if (!empty(modelUsage.pending) || total.some(row => row.pending > 0)) return "pending";
@@ -304,7 +307,7 @@ export function crmRenewalBudgetBlocker({ modelUsage, resourceUsage: total, role
 }
 
 /** 任务详情和工作台使用相同的原记录提示。推进时仍由服务端在原事务复核。 */
-export function crmRenewalProgressBlocker(task: CrmRenewalTaskRecord) {
+export function crmRenewalProgressBlocker(task: CrmRenewalTaskRecord): CrmRenewalProgressBlocker | null {
   if (task.business.state === "unknown" || task.settlement === "pending" || task.status === "waiting_external"
     || task.status === "cancel_requested" || task.participants.some(item => item.needsReconciliation)) return "pending";
   if (task.business.state === "recorded" || task.cancellationRequested || task.control.manualSaved) return null;

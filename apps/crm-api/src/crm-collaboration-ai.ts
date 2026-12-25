@@ -4,6 +4,7 @@ import { lockDelegatedOperatorRead } from "@rental-os/platform-server/principal"
 import { parseRegisteredCoreEvent } from "@rental-os/core-contracts/events";
 import type { PrepareCrmHost } from "./crm-host-selection";
 import { prepareCrmHost } from "./crm-collaboration-core";
+import { createCrmPlatformData } from "./crm-platform-data";
 
 export const prepareCrmAiHost: PrepareCrmHost = (lock, handoff) => prepareCrmHost(lock, handoff, (context, host, manifest) => {
   const agent: typeof import("@rental-os/crm-core/ai") = require("@rental-os/crm-core/ai");
@@ -17,9 +18,25 @@ export const prepareCrmAiHost: PrepareCrmHost = (lock, handoff) => prepareCrmHos
   const rental: typeof import("@rental-os/rental-core/collaboration") = require("@rental-os/rental-core/collaboration");
   const access = new PlatformCoreAccess(context.term, context.deployment, context.deploymentForTransaction);
   const watchConfiguration = history.readWatchConfiguration;
+  const platformData = createCrmPlatformData<Parameters<typeof authorize>[0]>();
   return { contribution, authorize, tasks(mapping, cipher, source, definition) {
     return createCrmRenewalHistory({ db: context.database, auth: history.auth, assertDataAvailable: history.assertDataAvailable,
       mapping, cipher, subscriptions: history.subscriptions, workspacePrincipal: history.workspacePrincipal,
+      taskMembers: {
+        async revision(tx, tenantId, userId) {
+          const rows = await platformData(tx).readCrmMemberAssignment3<{ revision: bigint | number }[]>([tenantId, "crm", userId]);
+          if (rows.length !== 1) throw Error("AI_ACCESS_DENIED");
+          return Number(rows[0].revision);
+        },
+        lock(tx, tenantId, userId) {
+          return platformData(tx).lockServiceMember({ tenantId, userId }, id => context.users.findUserByIdInPostgresTransaction(id, tx));
+        },
+        candidates(tx, tenantId, query) {
+          return platformData(tx).readAvailableCrmMembers2<{ id: string }[]>([
+            "crm", tenantId, query.after ?? "", query.search ?? "", query.limit + 1]);
+        },
+        user: (tx, id) => context.users.findUserByIdInPostgresTransaction(id, tx),
+      },
       configurationOn: tx => history.requireApproval(tx, agent.CRM_FOLLOWUP_PRESET,
         agent.CRM_FOLLOWUP_CREATE, agent.CRM_FOLLOWUP_RECEIPT, agent.CRM_RENEWAL_READ),
       watch: watchConfiguration && typeof source.memberReader === "function" ? {

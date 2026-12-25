@@ -1,6 +1,9 @@
 /** 本人目标草稿与续租原任务读取。原收据查询不发起运行、批准或创建待办。 */
 import { z } from "zod";
-import { isAiTaskMetadataQuery, isAiTaskMetadataPage, type AiTaskMetadataQueryDraft, type AiTaskMetadataPageDraft } from "@rental-os/platform-contracts";
+import { isAiTaskMetadataQuery, isAiTaskMetadataPage, isAiTaskParticipantValue, type AiTaskMetadataQueryDraft, type AiTaskMetadataPageDraft,
+  type AiTaskParticipantCommand, type AiTaskParticipantQuery, type AiTaskParticipantObservation,
+  type AiTaskParticipantOperation, type AiTaskParticipantOperationQuery } from "@rental-os/platform-contracts";
+import { CrmCustomerAccessCandidateQuerySchema, CrmCustomerAccessCandidatesSchema } from "./customer-access-contracts";
 import { CrmRenewalPreparationSchema, CrmRenewalPreparationReviewSchema, CrmRenewalAssignmentSchema,
   CrmRenewalAssignmentReceiptSchema, CrmRenewalAssignmentLookupSchema,
   CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema, CrmRenewalResultSchema, CrmRenewalObservationSchema,
@@ -23,6 +26,8 @@ const goal = z.object({ goalId: CrmIdSchema }).strict();
 const renewal = z.object({ taskId: CrmIdSchema }).strict();
 const mandateId = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 const mandate = z.object({ mandateId }).strict();
+const participant = { ...read, method: "POST", purpose: "original_receipt" } as const;
+const participantReceipt = z.custom<AiTaskParticipantOperation>(value => isAiTaskParticipantValue("AiTaskParticipantOperation", value));
 export const CRM_AGENT_GOAL_HTTP = {
   renewalPolicy: { ...read, resource: "settings", permission: "manage", method: "GET", path: "settings/renewal-policy",
     response: CrmRenewalPolicySchema, summary: "读取本企业续租协作模板、角色和已验证的文本模型" },
@@ -63,7 +68,19 @@ export const CRM_AGENT_GOAL_HTTP = {
     body: CrmRenewalControlSchema, response: CrmRenewalControlReceiptSchema, summary: "按当前版本暂停、人工接管或恢复原续租任务" },
   renewalManual: { ...read, resource: "task", permission: "create", method: "POST", path: "agent/renewals/:taskId/manual", params: renewal, startsNewBusiness: true,
     body: CrmRenewalManualSchema, response: CrmRenewalManualReceiptSchema, summary: "接管后沿同一业务键手动创建本人跟进待办" },
-  renewalTaskList: { ...read, method: "POST", path: "agent/renewals/query", purpose: "original_receipt", summary: "读取本人续租任务列表",
+  renewalShareCandidates: { ...participant, path: "agent/renewals/:taskId/sharing/candidates", params: renewal,
+    body: CrmCustomerAccessCandidateQuerySchema.extend({ sharedOnly: z.boolean().optional() }),
+    response: CrmCustomerAccessCandidatesSchema, summary: "查找本项任务的可选成员或查阅当前共享名单" },
+  renewalShareRead: { ...participant, path: "agent/renewals/sharing/read", summary: "核对本人任务的指定参与人",
+    body: z.object({ query: z.custom<AiTaskParticipantQuery>(value => isAiTaskParticipantValue("AiTaskParticipantQuery", value)) }).strict(),
+    response: z.custom<AiTaskParticipantObservation>(value => isAiTaskParticipantValue("AiTaskParticipantObservation", value)) },
+  renewalShareReplace: { ...participant, path: "agent/renewals/sharing/replace", summary: "限时共享本人任务摘要或撤回共享",
+    body: z.object({ command: z.custom<AiTaskParticipantCommand>(value => isAiTaskParticipantValue("AiTaskParticipantCommand", value)) }).strict(),
+    response: participantReceipt },
+  renewalShareOperation: { ...participant, path: "agent/renewals/sharing/operation", summary: "按原操作号核对参与人变更收据",
+    body: z.object({ query: z.custom<AiTaskParticipantOperationQuery>(value => isAiTaskParticipantValue("AiTaskParticipantOperationQuery", value)) }).strict(),
+    response: participantReceipt },
+  renewalTaskList: { ...read, method: "POST", path: "agent/renewals/query", purpose: "original_receipt", summary: "读取本人发起或获准参与的续租任务摘要",
     body: z.object({ filter: z.custom<AiTaskMetadataQueryDraft>(isAiTaskMetadataQuery) }).strict(),
     response: z.custom<AiTaskMetadataPageDraft>(value => isAiTaskMetadataPage(value, { limit: 50 })) },
   renewalTaskRecord: { ...read, method: "GET", path: "agent/renewals/:taskId", purpose: "original_receipt",

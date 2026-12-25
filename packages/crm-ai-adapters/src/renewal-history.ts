@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { GatewayCapacityService } from '@rental-os/platform-server/ai-gateway';
 import type { SecretBox } from '@rental-os/platform-server/secret-box';
 import { AI_CONTRACT_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
-import type { SystemDataScope } from '@rental-os/platform-contracts';
+import { AI_TASK_PARTICIPANT_MANAGE_PERMISSION, type SystemDataScope } from '@rental-os/platform-contracts';
 import { AI_TASK_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
 import type { AiProposalPayloadDraft } from '@rental-os/platform-contracts';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
@@ -33,6 +33,7 @@ import { advanceRenewal, childReference } from './renewal-progress';
 import { checkRenewalPlan, renewalGoalEvidence } from './renewal-goal';
 import { createRenewalPolicy, readRenewalPlanOn, readRenewalUsageOn, assertRenewalUsageOn } from './renewal-policy';
 import { createRenewalMandates } from './renewal-mandates';
+import { createRenewalSharing, type RenewalTaskMembers } from './renewal-sharing';
 import type { RenewalWatchHost } from './renewal-watch';
 
 type Tx = Prisma.TransactionClient;
@@ -44,6 +45,7 @@ type Options = Pick<Parameters<typeof createPublicTenantTaskAuthority>[0], 'auth
   configurationOn: NonNullable<Parameters<typeof createCrmRenewalInputParticipant>[0]['configurationOn']>;
   cipher: SecretBox;
   subscriptions: RenewalSubscriptions;
+  taskMembers?: RenewalTaskMembers;
   watch?: RenewalWatchHost;
   workspacePrincipal?: {
     resolveOn(tx: Tx, subject: { tenantId: string; actorId: string }, workspaceId: string): Promise<{
@@ -366,10 +368,12 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
   }
   const mandates = createRenewalMandates({ db, clock, crm, transactions, watch: input.watch, assertDataAvailable: input.assertDataAvailable,
     entitlementOn: assignments.entitlementOn, withMember });
+  const { sharedList, ...sharing } = createRenewalSharing({ db, crm, clock, members: input.taskMembers, withMember });
   const service: Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> = {
     ...createRenewalPolicy({ db, crm, clock, watch: mandates.watch, authority: taskAuthority(), assertDataAvailable: input.assertDataAvailable,
       entitlementOn: assignments.entitlementOn }),
     ...mandates,
+    ...sharing,
     knowledgeSources(request, principal, query) {
       return withMember(request, principal, async () => {
         if (!input.workspacePrincipal || !knowledgeReader) {
@@ -539,6 +543,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       }, { kind: 'review', taskId, rejection: command.decision === 'rejected' ? command : undefined });
     },
     list(request, principal, query) {
+      if (query.relation === 'participant') return sharedList(request, principal, query);
       return withMember(request, principal, async bound => {
         if (query.relation !== undefined || query.initiatorId && query.initiatorId !== principal.subjectId) throw denied();
         if (query.sceneCode && query.sceneCode !== scene.code) return { items: [], nextCursor: null,
@@ -782,13 +787,17 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           && effect.business.state === 'unconfirmed' && !control.manualSaved
           && ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)
           ? await observeAiCollaborationSessionOn(tx, root, bound, clock) : undefined;
-        await bound.readActionOn(tx, taskId, 'read_step_terminal');
+        const reader = await bound.readActionOn(tx, taskId, 'read_step_terminal');
+        const shareUntil = taskId === rootId && input.taskMembers && 'access' in reader
+          && reader.access.permissions.includes(AI_TASK_PARTICIPANT_MANAGE_PERMISSION)
+          ? task.actionPolicies.find(item => item.operation === 'read_metadata')?.expiresAt : undefined;
         const checkedAt = clock();
         if (grant?.state === 'current' && grant.expiresAt > checkedAt) deadlines.push(grant.expiresAt.getTime());
         const grantState = grant?.state === 'current' && grant.expiresAt <= checkedAt ? 'renewal_required' : grant?.state;
         const visibleUntil = new Date(Math.min(...deadlines));
         if (visibleUntil <= checkedAt) throw denied();
         return CrmRenewalTaskRecordSchema.parse({ taskId, role, revision: task.revision, status: task.status.toLowerCase(),
+          ...(shareUntil && { shareUntil: shareUntil.toISOString() }),
           ...(events && events.expiresAt >= visibleUntil && { planCursor: task.eventCursor.toString() }),
           updatedAt: task.updatedAt.toISOString(), expiresAt: root.expiresAt.toISOString(), mode: root.mode, planRevision: root.planRevision,
           collaborationRevision: root.revision, cancellationRequested: Boolean(task.cancelRequestedAt || root.cancelRequestedAt), participants, ...effect,

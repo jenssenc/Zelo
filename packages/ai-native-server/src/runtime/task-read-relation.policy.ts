@@ -30,7 +30,10 @@ function projection(subject: TaskRelationSubject, now: Date) {
   const owner = aiTaskAccessFromContext(subject.context, 'read-relation', now);
   // Permission and location sets have no positional meaning. Bind the current
   // projection independently of the storage/role reader's enumeration order.
-  const key = hash([subject.scopeId, owner.ownershipBindingKey, { ...access, permissions: [...access.permissions].sort(),
+  if (subject.memberBinding !== undefined && !/^[a-f0-9]{64}$/u.test(subject.memberBinding)) throw denied();
+  // Preserve the original projection for producers that have no separate Core assignment.
+  const key = hash([subject.scopeId, owner.ownershipBindingKey, { ...access,
+    ...(subject.memberBinding && { memberBinding: subject.memberBinding }), permissions: [...access.permissions].sort(),
     locationScope: { ...access.locationScope, locationIds: [...access.locationScope.locationIds].sort() } }]);
   return { owner, binding: key, tenantId: subject.context.scope.tenantId,
     subjectId: subject.context.actor.userId, audience: subject.context.audience as 'operator' | 'staff' };

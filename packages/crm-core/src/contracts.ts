@@ -75,7 +75,7 @@ export const CrmReceiptLookupSchema = z.discriminatedUnion("status", [
 export type CrmReceiptLookup = z.infer<typeof CrmReceiptLookupSchema>;
 export class CrmError extends Error {
   constructor(readonly code: "denied" | "not_initialized" | "revision_conflict" | "operation_conflict" | "already_initialized"
-    | "not_found" | "state_conflict" | "assignment_rejected" | "decision_not_submitted", message: string) {
+    | "not_found" | "state_conflict" | "assignment_rejected" | "decision_not_submitted" | "sharing_not_submitted", message: string) {
     super(message); this.name = "CrmError";
   }
 }

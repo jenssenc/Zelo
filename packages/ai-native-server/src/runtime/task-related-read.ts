@@ -14,7 +14,12 @@ import { TaskEventReader, type TaskEventDatabase } from './task-event-reader';
 import { isAiStepExecutionContext } from '../execution-context-validation';
 
 type ReadDb = Pick<PrismaClient, 'aiTask' | 'aiTaskActionPolicy'>;
-export interface TaskRelationSubject { context: AiExecutionContext; scopeId: string }
+export interface TaskRelationSubject {
+  context: AiExecutionContext;
+  scopeId: string;
+  /** Optional host-owned Core assignment lifetime. Reassignment must not revive a revoked member's old grants. */
+  memberBinding?: string;
+}
 interface RelatedCandidate { taskId: string; updatedAt: string; cursor: string }
 /** A real same-scope service owns these facts. Missing provider/storage must throw
  * unavailable; it must not return an empty success to simulate integration. */

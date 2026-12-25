@@ -1,4 +1,5 @@
 /** 公共权限目录沿原system编码；Core权限由受控注册贡献，不从客户端字段自注册。 */
+import { AI_TASK_PARTICIPANT_MANAGE_PERMISSION } from "@rental-os/platform-contracts";
 import { hasEffectivePermission } from "../../permission-match";
 
 export const TENANT_ROLE_READ_PERMISSIONS = ["system:user:manage", "system:role:manage"] as const;
@@ -8,6 +9,7 @@ export const PLATFORM_PERMISSIONS = [
   { code: "system:tenant:bootstrap", name: "租户初始化", module: "SaaS平台" },
   { code: "system:user:manage", name: "账号管理", module: "系统设置" },
   { code: "system:role:manage", name: "角色权限", module: "系统设置" },
+  { code: AI_TASK_PARTICIPANT_MANAGE_PERMISSION, name: "管理本人任务的只读参与人", module: "工作助手" },
   { code: "system:integration:manage", name: "公共外观与集成设置", module: "系统设置" },
   { code: "system:params:manage", name: "公共参数与安全基线", module: "系统设置" },
   { code: "system:dictionary:manage", name: "数据字典", module: "系统设置" },

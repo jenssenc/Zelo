@@ -1,7 +1,7 @@
 /** 根据实际HTTP合同生成OpenAPI贡献，不复制第三份请求字段或声明未实现的路由。 */
 import { CoreOpenApiContributionSchema, coreOpenApiSchema, type CoreOpenApiContribution } from "@rental-os/core-contracts";
 import { z } from "zod";
-import { AI_TASK_METADATA_SCHEMAS } from "@rental-os/platform-contracts";
+import { AI_TASK_METADATA_SCHEMAS, AI_TASK_PARTICIPANT_SCHEMAS } from "@rental-os/platform-contracts";
 import { AI_GATEWAY_MODEL_OBSERVATION_SCHEMA } from "@rental-os/platform-contracts/ai-gateway";
 import { AI_GOAL_VERIFICATION_SCHEMAS } from "@rental-os/platform-contracts/ai-goal-verification";
 import { CRM_HTTP, CRM_HTTP_BASE, CrmErrorBodySchema, crmHttpActionId } from "./http";
@@ -17,9 +17,14 @@ function crmOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   // 此处直接使用工作台同一份任务列表合同，避免分页、搜索与权限期限字段分叉。
   if (schema === CRM_HTTP.renewalTaskList.body.shape.filter) return {
     ...structuredClone(AI_TASK_METADATA_SCHEMAS.AiTaskMetadataQueryDraft),
-    "x-crm-runtime-validation": "仅本人任务，状态与多状态互斥，搜索场景须有查询词，开始时间须早于截止时间"
+    "x-crm-runtime-validation": "默认仅本人发起，participant 单独核对限时只读关系，状态与多状态互斥，搜索场景须有查询词，开始时间须早于截止时间"
   };
   if (schema === CRM_HTTP.renewalTaskList.response) return structuredClone(AI_TASK_METADATA_SCHEMAS.AiTaskMetadataPageDraft);
+  if (schema === CRM_HTTP.renewalShareRead.body.shape.query) return structuredClone(AI_TASK_PARTICIPANT_SCHEMAS.AiTaskParticipantQuery);
+  if (schema === CRM_HTTP.renewalShareRead.response) return structuredClone(AI_TASK_PARTICIPANT_SCHEMAS.AiTaskParticipantObservation);
+  if (schema === CRM_HTTP.renewalShareReplace.body.shape.command) return structuredClone(AI_TASK_PARTICIPANT_SCHEMAS.AiTaskParticipantCommand);
+  if (schema === CRM_HTTP.renewalShareOperation.body.shape.query) return structuredClone(AI_TASK_PARTICIPANT_SCHEMAS.AiTaskParticipantOperationQuery);
+  if (schema === CRM_HTTP.renewalShareOperation.response) return structuredClone(AI_TASK_PARTICIPANT_SCHEMAS.AiTaskParticipantOperation);
   if (schema === CRM_HTTP.renewalPlan.response) return { $ref: "#/components/schemas/crm.AiTaskPlanObservationDraft" };
   if (schema === CRM_HTTP.renewalVerification.response) return { $ref: "#/components/schemas/crm.AiTaskGoalVerificationDraft" };
   // 方案、审批和专业分析复用同一原网关投影。仅识别该字段的校验器，其他自定义校验仍须登记。

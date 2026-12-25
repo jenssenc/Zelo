@@ -2,18 +2,20 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER } from "@rental-os/platform-contracts/ai-task-plan";
 import { AI_TEXT_MODEL_STEP_CODE } from "@rental-os/platform-contracts/ai-task";
+import { bindAiTaskMetadataWindow, isAiTaskMetadataPage } from "@rental-os/platform-contracts";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { useQuery } from "@tanstack/react-query";
 import { CRM_CORE_ID, CrmIdSchema, CrmRenewalTaskRecordSchema, CrmRenewalApprovalReviewSchema, CrmRenewalBasisSchema,
   CRM_RENEWAL_SCENE, CRM_FOLLOWUP_TOOL, CrmRenewalPlanSchema, CrmRenewalVerificationSchema,
   CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema, CrmRenewalParticipantResultSchema, canPrepareCrmRenewalTakeover,
-  CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
+  CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema, type CrmRenewalProgressBlocker, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
 import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, ListSection, QueryState, RecordDetailStack, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
 import { useCrmTaskSchedule } from "./task-schedule-time";
+import { RenewalSharing } from "./renewal-sharing";
 import { RenewalExcerpts, RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
 import { DraftHistory, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, renewalScheduleTime,
   useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
@@ -28,7 +30,7 @@ const decisions = {
   pending: ["待审批", "Pending"], approved: ["已批准", "Approved"], rejected: ["已拒绝", "Rejected"],
   expired: ["已到期", "Expired"], closed: ["已关闭", "Closed"],
 };
-const progressMessages = {
+const progressMessages: Record<CrmRenewalProgressBlocker, [string, string]> = {
   working: ["岗位正在办理，请稍后核对原任务。", "Work is in progress. Check the original task again shortly."],
   pending: ["原运行或用量尚待核实，请查看分工进度和用量记录。", "Check the original run and usage records before continuing."],
   unverified: ["无法核实全部岗位的用量，请核对当前权限和原记录。", "Usage is incomplete. Check access and the original records."],
@@ -387,15 +389,52 @@ export function renewalTaskPages(): CoreAdminContribution<ComponentType>["pages"
       permissions, originalReadPage: "renewal-record", component: RenewalTaskRecord },
     { id: "renewal-record", path: "/agent/renewals/record", title: { default: "续租任务记录", translations: { "en-US": "Renewal record" } },
       permissions, purpose: "original_read", component: RenewalTaskRecord },
+    { id: "renewal-shared", path: "/agent/renewals/shared", title: { default: "共享的续租任务", translations: { "en-US": "Shared renewal" } },
+      permissions, purpose: "original_read", component: RenewalTaskRecord },
   ];
 }
 
 function RenewalTaskRecord() {
   const lifetime = useOriginalTaskReadLifetime(useAdminRuntime()), host = useCorePageHost(), { locale } = useLocale();
-  const route = useOriginalTaskRoute("renewals"), taskId = CrmIdSchema.safeParse(route.taskId).data;
+  const shared = host.page.definition.id === "renewal-shared";
+  const route = useOriginalTaskRoute(shared ? "renewals-shared" : "renewals"), taskId = CrmIdSchema.safeParse(route.taskId).data;
   if (!taskId) return <CorePage><Alert type="info" title={locale === "en-US" ? "Open a task from My tasks." : "请从「我的任务」打开原任务。"} /></CorePage>;
-  return lifetime.visible ? <Original key={JSON.stringify([taskId, host.lifetimeKey, lifetime.revision, route.search.toString()])}
-    taskId={taskId} route={route} current={lifetime.current} /> : null;
+  if (!lifetime.visible) return null;
+  const key = JSON.stringify([taskId, host.lifetimeKey, lifetime.revision, route.search.toString()]);
+  return shared ? <SharedSummary key={key} taskId={taskId} current={lifetime.current} />
+    : <Original key={key} taskId={taskId} route={route} current={lifetime.current} />;
+}
+
+/** 只读参与关系始终按原列表精确核对。原办理、工作成果和客户定位属于发起人。 */
+function SharedSummary({ taskId, current }: { taskId: string; current(): boolean }) {
+  const { request, queryKey } = useCoreRequest(), host = useCorePageHost(), { locale } = useLocale();
+  const en = locale === "en-US", record = useOriginalTaskReadRecorder(CRM_CORE_ID, host.page.definition.id);
+  const query = useQuery({ queryKey: [...queryKey, "renewal-shared", taskId], retry: false, gcTime: 0,
+    meta: { liveRefresh: false }, refetchOnWindowFocus: false, queryFn: async ({ signal }) => {
+      const started = performance.now(), filter = { taskIds: [taskId], relation: "participant" as const, limit: 1 };
+      const page = await request("/agent/renewals/query", { method: "post", data: { filter }, signal });
+      if (!current() || !isAiTaskMetadataPage(page, filter) || !page.readValidity || page.nextCursor || page.items.length !== 1
+        || page.items[0].taskId !== taskId || page.items[0].sceneCode !== CRM_RENEWAL_SCENE.code
+        || page.items[0].sceneVersion !== CRM_RENEWAL_SCENE.version) throw Error("AI_ACCESS_DENIED");
+      return bindAiTaskMetadataWindow(page, started, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS).records[0];
+    } });
+  const until = query.data?.until ?? Infinity;
+  const visible = () => current() && host.canAccess(CRM_CORE_ID, host.page.definition.permissions) && performance.now() < until;
+  const task = !query.error && !query.isFetching && visible() ? query.data?.task : undefined;
+  useLayoutEffect(() => { if (task) record(task.taskId, visible); }, [record, task, until]);
+  useOriginalTaskReadExpiry(until, () => { if (current() && !query.isFetching && !query.error && navigator.onLine) void query.refetch(); });
+  return <CorePage summary={en ? "Shared with me · View only" : "共享给我 · 仅查看"} actions={[
+    { id: "refresh", kind: "command", intent: "review", label: en ? "Refresh" : "重新核对", disabled: query.isFetching, execute: () => query.refetch() },
+  ]}>
+    <QueryState loading={query.isFetching} error={query.error} onRetry={() => query.refetch()}>
+      {task ? <RecordFacts items={[
+        { key: "id", label: en ? "Original task" : "原任务", value: task.taskId },
+        { key: "state", label: en ? "Progress" : "任务进度", value: statuses[task.status][en ? 1 : 0] },
+        { key: "revision", label: en ? "Revision" : "当前版本", value: task.revision },
+        { key: "updated", label: en ? "Updated" : "更新于", value: new Date(task.updatedAt).toLocaleString(locale) },
+      ]} /> : !query.isFetching && !query.error && <Alert type="info" title={en ? "Refresh this shared task." : "请重新核对共享任务。"} />}
+    </QueryState>
+  </CorePage>;
 }
 
 function Original({ taskId, route, current }: { taskId: string; route: ReturnType<typeof useOriginalTaskRoute>; current(): boolean }) {
@@ -430,6 +469,7 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
   const available = () => current() && host.canAccess(CRM_CORE_ID, host.page.definition.permissions) && performance.now() < until;
   const task = !query.isFetching && !query.error && available() ? query.data?.data : undefined;
   const [participant, selectParticipant] = useState<Participant>();
+  const [sharing, setSharing] = useState(false);
   useLayoutEffect(() => { if (!task) selectParticipant(undefined); }, [task]);
   useLayoutEffect(() => { if (task) record(task.taskId, available); }, [task, record, until]);
   useOriginalTaskReadExpiry(until, () => { if (current() && navigator.onLine && !query.isFetching && !query.error) void query.refetch(); });
@@ -476,8 +516,12 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
       throw Error("AI_SCOPE_CHANGED");
   };
   return <CorePage summary={text("客户续租跟进", "Renewal follow-up")} actions={[
+    ...(task?.shareUntil ? [{ id: "share", kind: "command" as const, intent: "review" as const,
+      label: readOnly ? text("管理共享", "Manage sharing") : text("共享任务", "Share task"), execute: async () => setSharing(true) }] : []),
     { id: "refresh", kind: "command", intent: "review", label: text("重新核对", "Refresh"), disabled: query.isFetching, execute: refresh },
   ]}>
+    {sharing && task?.shareUntil && <RenewalSharing taskId={taskId} shareUntil={task.shareUntil} readOnly={readOnly}
+      current={available} close={() => setSharing(false)} />}
     <QueryState loading={query.isFetching} error={query.error} onRetry={refresh}>
       {task ? <RecordDetailStack>
         {readOnly && route.openManagement && task.role === "coordinator" && <ActionButton

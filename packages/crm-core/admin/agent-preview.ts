@@ -11,27 +11,35 @@ import { createCrmRenewalMandatesSource } from "./renewal-mandates";
 
 export function createCrmAgentTaskSources(runtime: AdminRuntime): readonly PlatformAgentTaskSource[] {
   const scene = CRM_RENEWAL_SCENE;
-  const list: PlatformAgentTaskSource["list"] = async (query, request, current) => {
-    const signal = AbortSignal.any([request, runtime.currentSessionSignal()]);
-    if (!isAiTaskMetadataQuery(query) || signal.aborted || !current()) throw Error("AI_SCOPE_CHANGED");
-    const result = await runtime.request("/cores/crm/agent/renewals/query", { method: "post", data: { filter: query }, signal });
-    if (signal.aborted || !current()) throw Error("AI_SCOPE_CHANGED");
-    if (!isAiTaskMetadataPage(result, query) || !result.readValidity || result.items.some(task =>
-      task.sceneCode !== scene.code || task.sceneVersion !== scene.version)) throw Error("AI_RESOURCE_UNAVAILABLE");
-    return result;
-  };
-  return [{ id: "renewals", coreId, pageId: "renewal-task", registeredSceneSearch: true,
-    ...renewalWork(runtime, list),
-    mandates: createCrmRenewalMandatesSource(runtime),
-    taskBinding: { presetId: CRM_FOLLOWUP_PRESET.presetId, templateVersion: CRM_FOLLOWUP_PRESET.templateVersion, scene },
-    label: { default: "销售跟进", translations: { "en-US": "Sales follow-ups" } },
-    sceneLabels: { [scene.code]: { default: "客户续租跟进", translations: { "en-US": "Renewal follow-up" } } },
-    list, async workspace(taskId, signal, current) {
+  const reader = (shared: boolean): Pick<PlatformAgentTaskSource, "list" | "workspace"> => {
+    const list: PlatformAgentTaskSource["list"] = async (filter, request, current) => {
+      if (filter.relation !== undefined && (!shared || filter.relation !== "participant")) throw Error("AI_INVALID_INPUT");
+      const query = shared ? { ...filter, relation: "participant" as const } : filter;
+      const signal = AbortSignal.any([request, runtime.currentSessionSignal()]);
+      if (!isAiTaskMetadataQuery(query) || signal.aborted || !current()) throw Error("AI_SCOPE_CHANGED");
+      const result = await runtime.request("/cores/crm/agent/renewals/query", { method: "post", data: { filter: query }, signal });
+      if (signal.aborted || !current()) throw Error("AI_SCOPE_CHANGED");
+      if (!isAiTaskMetadataPage(result, query) || !result.readValidity || result.items.some(task =>
+        task.sceneCode !== scene.code || task.sceneVersion !== scene.version)) throw Error("AI_RESOURCE_UNAVAILABLE");
+      return result;
+    };
+    return { list, async workspace(taskId, signal, current) {
       const page = await list({ limit: 1, taskIds: [taskId] }, signal, current);
       if (page.items.length !== 1 || page.nextCursor || page.items[0].taskId !== taskId) throw Error("AI_ACCESS_DENIED");
       return { referenceVersion: CORE_AI_TASK_WORKSPACE_REFERENCE_VERSION, taskId, sceneCode: scene.code,
         sceneVersion: scene.version, conversation: null, execution: "read_only_no_start_no_dispatch" };
-    } }];
+    } };
+  };
+  const owner = reader(false);
+  const sceneLabels = { [scene.code]: { default: "客户续租跟进", translations: { "en-US": "Renewal follow-up" } } };
+  return [{ id: "renewals", coreId, pageId: "renewal-task", registeredSceneSearch: true, sceneLabels,
+    ...owner, ...renewalWork(runtime, owner.list),
+    mandates: createCrmRenewalMandatesSource(runtime),
+    taskBinding: { presetId: CRM_FOLLOWUP_PRESET.presetId, templateVersion: CRM_FOLLOWUP_PRESET.templateVersion, scene },
+    label: { default: "销售跟进", translations: { "en-US": "Sales follow-ups" } },
+  }, { id: "renewals-shared", coreId, pageId: "renewal-shared", relations: ["participant"], registeredSceneSearch: true,
+    label: { default: "共享给我的销售跟进", translations: { "en-US": "Sales follow-ups shared with me" } },
+    sceneLabels, ...reader(true) }];
 }
 
 const references: PlatformAgentContribution["references"] = [

@@ -51,6 +51,14 @@ import { CrmMaintenanceService } from "./maintenance-service";
 export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   renewalTasks?: {
+    shareCandidates(request: IncomingMessage, principal: CorePrincipal, taskId: string, query: z.infer<typeof CRM_HTTP.renewalShareCandidates.body>):
+      Promise<z.infer<typeof CRM_HTTP.renewalShareCandidates.response>>;
+    shareRead(request: IncomingMessage, principal: CorePrincipal, query: z.infer<typeof CRM_HTTP.renewalShareRead.body>["query"]):
+      Promise<z.infer<typeof CRM_HTTP.renewalShareRead.response>>;
+    shareReplace(request: IncomingMessage, principal: CorePrincipal, command: z.infer<typeof CRM_HTTP.renewalShareReplace.body>["command"]):
+      Promise<z.infer<typeof CRM_HTTP.renewalShareReplace.response>>;
+    shareOperation(request: IncomingMessage, principal: CorePrincipal, query: z.infer<typeof CRM_HTTP.renewalShareOperation.body>["query"]):
+      Promise<z.infer<typeof CRM_HTTP.renewalShareOperation.response>>;
     policy(request: IncomingMessage, principal: CorePrincipal): Promise<z.infer<typeof CRM_HTTP.renewalPolicy.response>>;
     operations(request: IncomingMessage, principal: CorePrincipal): Promise<z.infer<typeof CRM_HTTP.renewalOperations.response>>;
     changePolicy(request: IncomingMessage, principal: CorePrincipal, command: z.infer<typeof CRM_HTTP.renewalPolicyChange.body>):
@@ -352,6 +360,36 @@ export class CrmController {
       if (!result.success || result.data.taskId !== taskId || settle && result.data.revision !== expectedRevision + 1)
         throw new ServiceUnavailableException("请从原任务核对停止结果");
       return result.data;
+    });
+  }
+  @Post(CRM_HTTP.renewalShareCandidates.path) @HttpCode(200)
+  renewalShareCandidates(@Req() request: IncomingMessage, @Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalShareCandidates, { taskId } = route.params.parse(params);
+      return route.response.parse(await this.renewalRuntime().shareCandidates(request, who, taskId, route.body.parse(body)));
+    });
+  }
+  @Post(CRM_HTTP.renewalShareRead.path) @HttpCode(200)
+  renewalShareRead(@Req() request: IncomingMessage, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalShareRead;
+      return route.response.parse(await this.renewalRuntime().shareRead(request, who, route.body.parse(body).query));
+    });
+  }
+  @Post(CRM_HTTP.renewalShareReplace.path) @HttpCode(200)
+  renewalShareReplace(@Req() request: IncomingMessage, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalShareReplace;
+      const result = route.response.safeParse(await this.renewalRuntime().shareReplace(request, who, route.body.parse(body).command));
+      if (!result.success) throw new ServiceUnavailableException("请按原操作号核对共享收据");
+      return result.data;
+    });
+  }
+  @Post(CRM_HTTP.renewalShareOperation.path) @HttpCode(200)
+  renewalShareOperation(@Req() request: IncomingMessage, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalShareOperation;
+      return route.response.parse(await this.renewalRuntime().shareOperation(request, who, route.body.parse(body).query));
     });
   }
   @Post(CRM_HTTP.renewalTaskList.path) @HttpCode(200)
