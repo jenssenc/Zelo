@@ -1,5 +1,5 @@
 'use strict';
-/** 仅核对当前源码的 PG17 迁移、初始授权数据与独占新库恢复。没有生产输入、外发或原库覆盖入口。 */
+/** 仅核对当前源码的 PG17 迁移、初始化数据、合成在途样本与独占新库恢复。没有生产输入、外发或原库覆盖入口。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -48,7 +48,22 @@ async function verifyRecoveredHost(database, password, temp) {
   }
 }
 
-async function exercise(pg, profile, directory, migrations, upgrade) {
+// 用实库 catalog 复核所有已经应用的增量。旧迁移原件仍由 pg-v14-cross-boundary-ledger 独立核对。
+function crossReferences(pg, db, platformTables) {
+  const rows = pg.sql(db, `SELECT format('%I', a.relname),format('%I', b.relname)
+    FROM pg_constraint fk JOIN pg_class a ON a.oid = fk.conrelid JOIN pg_class b ON b.oid = fk.confrelid
+    WHERE fk.contype = 'f' AND a.relnamespace = 'public'::regnamespace ORDER BY fk.conname`);
+  const counts = { toPlatform: 0, fromPlatform: 0 };
+  for (const row of rows.split('\n').filter(Boolean)) {
+    const [source, target] = row.split('|');
+    if (platformTables.has(source) !== platformTables.has(target)) {
+      counts[platformTables.has(source) ? 'fromPlatform' : 'toPlatform']++;
+    }
+  }
+  return counts;
+}
+
+async function exercise(pg, profile, directory, migrations, platformTables, upgrade) {
   const db = 'rcp_' + profile, target = db + '_restore';
   const password = 'Rcp9-' + randomBytes(18).toString('hex');
   const env = database => ({ PATH: process.env.PATH, HOME: pg.dir, TMPDIR: pg.dir, DATABASE_URL: pg.url(database),
@@ -72,6 +87,7 @@ async function exercise(pg, profile, directory, migrations, upgrade) {
   node(db, [path.join(root, 'apps/platform-api/dist/initialize.js')]);
   const users = pg.sql(db, 'SELECT count(*) FROM "User"');
   assert.ok(Number(users) > 0);
+  if (platformTables) await require('./fixtures/rental-in-flight.cjs')(pg, db, true);
   if (upgrade) {
     // 只证明现有增量在基线数据上可前进，不把它当作旧发行版应用的升级。
     const before = ledger(pg, db);
@@ -82,6 +98,8 @@ async function exercise(pg, profile, directory, migrations, upgrade) {
     assert.equal(pg.sql(db, 'SELECT count(*) FROM "User"'), users);
   }
   const original = fingerprint(pg, db);
+  const links = platformTables && crossReferences(pg, db, platformTables);
+  if (links) assert.ok(links.toPlatform <= 107 && links.fromPlatform <= 3, '新增平台跨域外键');
   // 选用测试集群创建时的套接字，不读取外部连接串。只调用产品备份的数据库层。
   const config = database => ({ host: pg.dir, port: pg.port, user: pg.user, database, schema: 'public', sslmode: 'disable' });
   const source = config(db), destination = config(target);
@@ -97,15 +115,18 @@ async function exercise(pg, profile, directory, migrations, upgrade) {
   const restored = Date.now();
   assert.deepEqual(ledger(pg, target), expected());
   assert.deepEqual(fingerprint(pg, target), original);
+  if (links) assert.deepEqual(crossReferences(pg, target, platformTables), links);
   assert.equal(await postgres.migrationFingerprint(destination), backup.migrations);
   await assert.rejects(postgres.requireEmpty(destination), /restore_target_not_empty/);
   const isolated = await postgres.isolateRestoredAccess(destination, tables);
   assert.equal(isolated.sessions, 'revoked');
   migrate(target, 'status');
   if (profile === 'l1') await verifyRecoveredHost(pg.url(target), password, pg.dir);
+  if (platformTables) await require('./fixtures/rental-in-flight.cjs')(pg, target);
   assert.deepEqual(fingerprint(pg, db), original);
   console.log(JSON.stringify({ profile, tables: original.tables.length, migrations: migrations.size, dumpMs: dumped - start,
-    restoreMs: restored - dumped, bytes: backup.bytes.length, changedTables: 0 }));
+    restoreMs: restored - dumped, bytes: backup.bytes.length, changedTables: 0, links }));
+  return new Set(original.tables);
 }
 
 test('零 Core、Rental 及三 Core 的 PG17 新装、增量和独占恢复', async () => {
@@ -120,8 +141,8 @@ test('零 Core、Rental 及三 Core 的 PG17 新装、增量和独占恢复', as
   assert.equal(increment.size, 1);
   const pg = startTestPostgres();
   try {
-    await exercise(pg, 'platform', path.join(pg.dir, 'platform'), select(name => !name.startsWith('core.')));
-    await exercise(pg, 'rental', path.join(pg.dir, 'rental'), select(name => !name.startsWith('core.') || name.startsWith('core.rental.')));
-    await exercise(pg, 'l1', path.join(pg.dir, 'l1'), select(name => !increment.has(name)), increment);
+    const platformTables = await exercise(pg, 'platform', path.join(pg.dir, 'platform'), select(name => !name.startsWith('core.')));
+    await exercise(pg, 'rental', path.join(pg.dir, 'rental'), select(name => !name.startsWith('core.') || name.startsWith('core.rental.')), platformTables);
+    await exercise(pg, 'l1', path.join(pg.dir, 'l1'), select(name => !increment.has(name)), platformTables, increment);
   } finally { pg.close(); }
 });

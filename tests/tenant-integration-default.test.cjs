@@ -1,11 +1,7 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { module: "commonjs", moduleResolution: "node" }
-});
-
-const { TenantIntegrationService } = require("../apps/api/src/modules/integrations/tenant-integration.service");
+const { TenantIntegrationService } = require("@rental-os/platform-server/tenant-integration");
+const { RentalIntegrationBusinessParticipant } = require("@rental-os/rental-core/integration-business-participant");
 
 const tenantId = "tenant_integration_default";
 const rows = new Map();
@@ -27,7 +23,19 @@ const matches = (row, where) => Object.entries(where).every(([key, value]) => {
 const clone = (row) => row ? { ...row, settings: { ...row.settings }, secretFields: [...row.secretFields] } : null;
 const fakeClient = {
   $queryRaw: async (query) => {
+    // 公共文件端口用同一事务查依赖，不能把它们当成配置行而误判空结果。
+    const sql = query.sql ?? '';
     const [queryTenantId, capability, provider] = query.values ?? [];
+    if (sql.includes('FROM "FileAsset"') || sql.includes('FROM file_upload_sessions')) {
+      const asset = sql.includes('FROM "FileAsset"');
+      assert.match(sql, /"tenantId" = \? AND "(?:storageProvider|provider)" = \?/);
+      assert.deepEqual(query.values, [tenantId, 'aliyun_oss']);
+      const states = [...sql.matchAll(/'([a-z_]+)'/g)].map(match => match[1]);
+      const inUse = row => sql.includes("<> 'deleted'") ? row.status !== 'deleted' : states.includes(row.status)
+        || (sql.includes('"cleanupError" IS NOT NULL') && row.cleanupError != null);
+      return (asset ? fileAssets : fileUploadSessions).filter(row => row.tenantId === queryTenantId &&
+        row[asset ? 'storageProvider' : 'provider'] === capability && inUse(row));
+    }
     const row = [...rows.values()].find((item) => item.tenantId === queryTenantId && item.capability === capability && item.provider === provider);
     return row ? [clone(row)] : [];
   },
@@ -97,7 +105,7 @@ const secretBox = {
   decrypt: (value) => JSON.parse(value)
 };
 const operationLog = { record: async () => undefined };
-const service = new TenantIntegrationService(fakeClient, secretBox, operationLog);
+const service = new TenantIntegrationService(fakeClient, secretBox, operationLog, new RentalIntegrationBusinessParticipant(fakeClient));
 const user = { tenantId, account: "admin", displayName: "管理员", isSaasAdmin: false };
 
 const alipay = {

@@ -1,9 +1,17 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 // 复用正式公共出口；原时区、修订及授权断言不再依赖旧 Rental 后台或 API 宿主。
-require("ts-node").register({ transpileOnly: true, moduleTypes: { "packages/platform-admin/src/features/subscription/*.ts": "cjs" }, compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true } });
 const operations = require("@rental-os/platform-admin/subscription/subscriptionOperations");
-const reminders = require("@rental-os/platform-admin/subscription/subscriptionReminder");
+// Node 24 可直接读取公开的 TS 源文件。只补齐这个 ESM 模块内 Vite 解析的无后缀导入。
+const reminder = "@rental-os/platform-admin/subscription/subscriptionReminder";
+const { pathToFileURL } = require("node:url");
+const reminderURL = pathToFileURL(require.resolve(reminder)).href;
+const hook = require("node:module").registerHooks({ resolve(specifier, context, next) {
+  if (context.parentURL === reminderURL && specifier === "./subscriptionOperations") return next(specifier + ".ts", context);
+  return next(specifier, context);
+} });
+let reminders;
+try { reminders = require(reminder); } finally { hook.deregister(); }
 const { SubscriptionService } = require("@rental-os/platform-server/subscription");
 const { serviceDateField } = require("@rental-os/platform-admin/subscription/subscriptionDateField");
 const overview = { tenantId: "t1", tenantName: "租户", tenantCode: "one", plan: "standard", serviceStatus: "active", revision: 4, timeZone: "Asia/Shanghai", startAt: "2024-02-28T16:30:00.000Z", endAt: "2027-02-27T16:30:00.000Z", anniversaryAnchor: "2024-02-28T16:30:00.000Z" };

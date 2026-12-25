@@ -1,11 +1,6 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { target: "es2022", lib: ["es2022", "dom"], module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
-const { CapabilityHookRuntime } = require("../apps/api/src/modules/rental-core/capability-hook.runtime");
+const { CapabilityHookRuntime } = require("@rental-os/rental-core/capability-runtime");
 const { RENTAL_CAPABILITY_HOOK_POINTS } = require("@rental-os/shared");
 
 /**

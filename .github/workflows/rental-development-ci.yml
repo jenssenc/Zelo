@@ -51,6 +51,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: 固定 Node 工具链
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -62,15 +63,22 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
           npm run dev:check
+          node --test tests/rental-coupling.test.cjs
           npm run dev:prepare
       - name: 核 Rental 资金、锁序、原收据与授权
+        env:
+          ZELO_SUBSCRIPTION_READ_BASELINE: '1'
         run: |
           node --test --test-concurrency=1 packages/rental-core/test/*.test.cjs \
             tests/rental-return-charge-race.test.cjs tests/rental-cancel-lock-order.test.cjs \
             tests/rental-order-transaction-order.test.cjs tests/rental-extension-funding.test.cjs \
             tests/stripe-payment.test.cjs tests/payment-provider-currency.test.cjs tests/rental-fee-review-permission.test.cjs \
             tests/rental-discount-selection.test.cjs tests/rental-service-catalog.test.cjs tests/rental-rule-version-chain.test.cjs \
-            tests/rental-business-v1.test.cjs tests/rental-quote-recovery-review.test.cjs tests/rental-order-exchange-controller.test.cjs
+            tests/rental-business-v1.test.cjs tests/rental-quote-recovery-review.test.cjs tests/rental-order-exchange-controller.test.cjs \
+            tests/capability-hook-runtime.test.cjs tests/tenant-integration-default.test.cjs tests/tenant-integration-connectivity.test.cjs \
+            tests/tenant-admin-privilege-write.test.cjs tests/auth-login-lockout.test.cjs \
+            tests/saas-subscription-calendar.test.cjs tests/saas-subscription-service.test.cjs \
+            tests/saas-subscription-admin.test.cjs tests/saas-subscription-framework.test.cjs
       - name: 核 CRM、多式联运包与独占 PG17 并发读取
         env:
           MM_POSTGRES_PLATFORM_SOURCE: ${{ github.sha }}
