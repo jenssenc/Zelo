@@ -3,3 +3,5 @@ export { AiChat } from "./ai-chat/AiChat";
 export { AgentRun, type AgentRunState } from "./agent-run/AgentRun";
 export { fromMessages, visibleMessages, appendNode, updateNode, ROOT, type ChatModel, type ChatRespond, type ChatConversation, type AiChatMessage } from "./ai-chat/chat-state";
 import "./layout.css";
+import "./workspace.css";
+import "./confirmation.css";

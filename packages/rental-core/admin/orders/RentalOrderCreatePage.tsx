@@ -570,7 +570,7 @@ function RentalOrderCreateContent() {
                   <Divider style={{ margin: "16px 0 12px" }} />
                   <Row justify="space-between" align="middle">
                     <Typography.Text>{t("应付金额")}</Typography.Text>
-                    <Typography.Text strong className="order-quote-total">{money(quote.payableAmount)}</Typography.Text>
+                    <Typography.Text strong className={styles.quoteTotal}>{money(quote.payableAmount)}</Typography.Text>
                   </Row>
                 </>}
                 <CorePageActions slot="content:quote" />

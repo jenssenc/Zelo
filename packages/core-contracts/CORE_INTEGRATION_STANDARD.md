@@ -112,7 +112,7 @@ npm run core:gate -- --all --verify-exports
      - `@rental-os/core-contracts`（及其非 Node 公开子出口如 `/ai`）
      - `@rental-os/platform-contracts`
      - `@rental-os/platform-admin/core`、`/ui`、`/native-ui`、`/shell`、`/runtime`、`/files`、`/forms`、`/motion`、`/locale`、`/theme`、`/styles`、`/application`、`/record-detail.module.css`（及按需公开业务域出口如 `/access`、`/collaboration`、`/messaging`、`/notifications`、`/business-components`、`/automation` 等）
-  2. **样式作用域与语义 Token**：Core 自定义布局 CSS 必须限定在本 Core 命名空间或 CSS Module 内，消费底座语义变量（`--surface`、`--surface-raised`、`--foreground`、`--text-secondary`、`--border`、`--space-*`、`--rental-ui-radius-*`）。
+  2. **样式作用域与语义 Token**：普通 CSS 的每个选择器须以 `.<coreId>-` 开头（如 `.crm-sales-board`）；`*.module.css` 使用局部类。允许用 `:root[data-theme="dark"] .panel` 或 `:global([data-reduced-motion="true"]) .panel` 读取宿主状态，禁止用全局类、编译后的组件类名或 `[class*=…]` 覆写公共展示。展示差异在底座适配层处理（如[聚光网格](../platform-admin/src/components/presentations/spotlight/integration.css)）。布局消费底座语义变量（`--surface`、`--surface-raised`、`--foreground`、`--text-secondary`、`--border`、`--space-*`、`--rental-ui-radius-*`）。
   3. **中性色严格等值（`R = G = B`）**：浅色与深色模式下的背景、表头、卡片、边框、普通文字、次文、图标、阴影和选中态均必须保持等值灰阶（`R = G = B`），绝不允许蓝灰/暖灰偏色或主色混底。
 - **MUST NOT**：
   - **严禁**导入、重导出或动态加载 `@rental-os/platform-admin/source/*` 内部兼容路径，或通过相对路径穿透进入 `packages/platform-admin/src/*`。

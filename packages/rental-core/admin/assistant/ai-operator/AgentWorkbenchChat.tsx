@@ -31,7 +31,6 @@ import { useNavigate as useRentalNavigate, useOptionalRentalAssistantContext, us
 import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 import { useOriginalMaterialConfirmation } from '../ai-native/useOriginalExecutionConfirmation';
 import { taskCenterSnapshotKey } from '@rental-os/rental-legacy-ai-admin/task-center-reader';
-import "./archive-adapter.css";
 
 // 空模型数组会触发原组件的演示模型回退；显式不可用项只说明状态，不能作为可执行模型。
 const unavailableModels: ChatModel[] = [{ id: "unavailable", name: "暂无可用模型", note: "当前环境未接通模型服务" }];

@@ -238,7 +238,7 @@ test('actual Copilot controls capture the original page path and transfer the sa
     '@rental-os/rental-legacy-ai-admin/visible-observation': {},
     './CopilotProvider': { useCopilot: () => copilot, ORDER_QUESTIONS: [] }, './CopilotNavigation': {}, './destinations': {},
     './context': { readRecord: (_node, pathname) => { captures.push(pathname); return { ...record, path: pathname }; } },
-    '@rental-os/platform-admin/copilot-panel.css': {}, '@rental-os/platform-admin/copilot-layout.css': {}, './copilot.css': {},
+    '@rental-os/platform-admin/copilot-panel.css': {}, '@rental-os/platform-admin/copilot-layout.css': {},
   };
   const module = compileAssistant('packages/rental-core/admin/assistant/copilot/CopilotLayout.tsx', imports, {
     document, window: { location: { pathname: '/cores/rental/orders/original' } }, MutationObserver: class { observe() {} disconnect() {} },

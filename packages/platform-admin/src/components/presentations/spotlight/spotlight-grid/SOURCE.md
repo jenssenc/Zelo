@@ -8,6 +8,6 @@
   - 去掉营销标题区，改用 `label` / `closeLabel` 提供无障碍文案。
   - 详情起点在所有宽度下都取被点击卡片的 `offsetTop`。原版只有两行卡片；优惠方案可能有多行，从顶部展开会跑出视口。
   - 当前打开的卡片被筛选掉时自动关闭详情，避免网格停留在 `inert`。
-- `original.css` 是 `original-css/7374f9f63c98d453.css` 的原样拷贝，SHA-256 为 `60f3b407536df483bdf40adce4fe972be8a19807a016a851e1dfe8159d773ef2`。宽度与光效强度的调整放在 `../../discountPlanShowcase.module.css`。
+- `original.css` 是 `original-css/7374f9f63c98d453.css` 的原样拷贝，SHA-256 为 `60f3b407536df483bdf40adce4fe972be8a19807a016a851e1dfe8159d773ef2`。宽度与光效强度的调整放在 [公共网格适配层](../integration.css)。
 
 原归档的使用许可范围继续适用，不将此目录重新声明为 MIT 或官方开源组件。

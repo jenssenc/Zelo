@@ -2,11 +2,6 @@
 .filters { display: flex; flex: 1 1 0; min-width: min(100%, var(--rental-list-control-width-search-min)); }
 .demoNote { flex: none; font-size: var(--text-xs); }
 .host { min-width: 0; }
-.host :global(.spotlight-grid_root__zsjh6) { width: 100%; }
-.host :global(.spotlight-grid_light__RaI_A) { opacity: calc(var(--lit, 0) * .72); }
-.host :global(.spotlight-grid_card__xGiMM) { min-height: 272px; }
-.host :global(.spotlight-grid_blurb__8u8R7) { font-size: var(--text-xs); }
-.host :global(.spotlight-grid_detailBlurb__DxSAX) { max-width: none; font-size: var(--text-xs); }
 
 .mini { display: flex; flex: 1; flex-direction: column; justify-content: space-between; gap: 16px; }
 .mini[data-status="disabled"] .ruleValue, .mini[data-status="disabled"] .ruleName { color: var(--text-secondary); }

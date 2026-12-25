@@ -22,8 +22,6 @@ import { Card } from "@rental-os/platform-admin/native-ui";
 import { useOperator } from "./OperatorContext";
 import { resolveAdminBrandName, usePageDocumentTitle } from "@rental-os/platform-admin/shell";
 
-import "./ai-operator.css";
-import "./archive-adapter.css";
 
 /** Model selection belongs to the persisted server route, never a local menu. */
 function useConfiguredChatModels() { return { models: [NATIVE_GATEWAY_MODEL], defaultModel: NATIVE_GATEWAY_MODEL.id }; }

@@ -1,3 +1,5 @@
+@import "./content.css";
+
 /* The screen shell gives the siblings separate surfaces and its 340px panel width;
    archive easing and the mobile sheet stay intact. Chat resets never wrap the header. */
 .copilot-host { display:flex; width:100%; min-width:0; height:auto; min-height:0; flex:1 1 0; position:relative; overflow:hidden; isolation:isolate; container-type:inline-size; font:inherit; color:var(--foreground); --asp-ink:var(--foreground); --asp-muted:var(--text-secondary); --asp-faint:var(--text-meta); --asp-ground:var(--rental-shell-panel, var(--surface)); --asp-soft:var(--surface-muted); --asp-line:var(--rental-shell-border, var(--border)); --copilot-panel-gap:var(--rental-workspace-inset, 6px); }

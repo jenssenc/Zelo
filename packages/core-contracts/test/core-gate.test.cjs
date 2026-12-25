@@ -478,15 +478,24 @@ test("非约定目录、归档和后台间接依赖：源码与交付包同一�
   writeFile(path.join(dir, "admin/index.tsx"), 'export { Choice } from "../widgets/choice";');
   writeFile(path.join(dir, "widgets/SOURCE.md"), "material");
   writeFile(path.join(dir, material), 'import "./skin.css"; export const Choice = () => <span>标题</span>;');
-  writeFile(path.join(dir, css), '.area { display: grid; gap: var(--space-1); }');
+  writeFile(path.join(dir, css), '.warehouse-area { display: grid; gap: var(--space-1); }');
   const files = new Map(readCorePackageFiles(dir, 1024*1024, 8*1024*1024));
   const checkArchive = () => {
     const pack = createCoreArchive(files);
     return inspectCorePackageFiles(readCoreArchive(pack.bytes, pack.sha256).files);
   };
   assert.equal(checkArchive().ok, true);
+  for (const selector of ['.warehouse-area, .other-toolbar', '.warehouse-area :global(.sharedPanel)',
+    '.warehouse-area .spotlight-grid_card__xGiMM', '.warehouse-area [class*="sharedPanel"]']) {
+    const override = selector + ' { display: none; }';
+    writeFile(path.join(dir, css), override);
+    files.set(css, Buffer.from(override));
+    for (const issues of [gate.inspectCoreGate(dir).findings, checkArchive().issues]) {
+      assert.ok(issues.some(f => f.file === css && f.code === 'STD-05-CSS-SHELL-OR-TOKEN-OVERRIDE'), selector);
+    }
+  }
   files.set(material, Buffer.from('import "./skin.css"; export const Choice = () => <button>选择</button>'));
-  files.set(css, Buffer.from('.area { color: rgb(120, 121, 122); }'));
+  files.set(css, Buffer.from('.warehouse-area { color: rgb(120, 121, 122); }'));
   for (const file of [material, css]) writeFile(path.join(dir, file), files.get(file));
   const scan = gate.inspectWorkspaceGate(ws, { checkBase: false });
   assert.equal(scan.cores.length, 1);
@@ -511,7 +520,7 @@ test("非约定目录、归档和后台间接依赖：源码与交付包同一�
   files.set("admin/index.tsx", Buffer.from('export {Choice} from "@acme/warehouse-core/choice";'));
   assert.ok(checkArchive().issues.some(f => f.file === material && f.code === "STD-05-PRIVATE-CONTROL"));
   files.set(material, Buffer.from('import "./skin.css"; export const Choice = () => <span>选择</span>;'));
-  files.set(css, Buffer.from('.area { color: var(--foreground); }'));
+  files.set(css, Buffer.from('.warehouse-area { color: var(--foreground); }'));
   assert.equal(checkArchive().ok, true);
   files.set("package.json", Buffer.from(JSON.stringify({ ...metadata, exports: {} })));
   assert.ok(checkArchive().issues.some(f => f.code === "STD-05-UI-LIBRARY" && f.message.includes("./choice")));

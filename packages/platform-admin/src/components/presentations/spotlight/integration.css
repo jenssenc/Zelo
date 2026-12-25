@@ -1,0 +1,6 @@
+/* 公共展示适配层负责原版网格的尺寸与亮度，页面只提供卡片内容。 */
+.spotlight-grid_root__zsjh6 { width: 100%; }
+.spotlight-grid_root__zsjh6 .spotlight-grid_light__RaI_A { opacity: calc(var(--lit, 0) * .72); }
+.spotlight-grid_root__zsjh6 .spotlight-grid_card__xGiMM { min-height: 272px; }
+.spotlight-grid_root__zsjh6 .spotlight-grid_blurb__8u8R7 { font-size: var(--text-xs); }
+.spotlight-grid_root__zsjh6 .spotlight-grid_detailBlurb__DxSAX { max-width: none; font-size: var(--text-xs); }

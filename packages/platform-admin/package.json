@@ -14,6 +14,7 @@
     "./core": "./src/core/index.ts",
     "./ui": "./src/components/ui/index.ts",
     "./agent-presentations": "./src/components/agent-presentations/index.ts",
+    "./agent-layout.css": "./src/components/agent-presentations/workspace.css",
     "./inbox-triage": "./src/components/inbox-triage/inbox-triage/InboxTriage.tsx",
     "./split-bar": "./src/components/split-bar/SplitBar.tsx",
     "./holo-card": "./src/components/presentations/hologram.ts",

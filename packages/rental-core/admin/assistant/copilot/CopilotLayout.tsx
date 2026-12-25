@@ -24,7 +24,6 @@ import { CopilotNavigation } from './CopilotNavigation';
 import { navigationTarget } from './destinations';
 import '@rental-os/platform-admin/copilot-panel.css';
 import '@rental-os/platform-admin/copilot-layout.css';
-import './copilot.css';
 
 /** Sibling workspace and Copilot panels retain the original dock/sheet motion and session.
  * Archive resets stay inside the chat panel; the business trigger captures whole records. */

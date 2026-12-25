@@ -42,7 +42,7 @@ function checkIsTintedNeutralHex(hexInput: string): { tinted: boolean; r: number
 
 const sdk = "@rental-os/platform-admin";
 const publicAdmin = new Set([
-  "/collaboration", "", "/core", "/ui", "/agent-presentations",
+  "/collaboration", "", "/core", "/ui", "/agent-presentations", "/agent-layout.css",
   "/inbox-triage", "/split-bar", "/holo-card", "/spotlight-grid", "/product-listing.css",
   "/copilot-layout.css", "/copilot-panel.css", "/native-ui", "/shell", "/runtime",
   "/files", "/session-pages", "/application", "/messaging", "/access",
@@ -150,6 +150,15 @@ export function isAdminMaterial(file: string, entry?: string) {
   return file === entry || /^(?:admin|src\/admin)\/.*\.(?:[cm]?[tj]sx?|css|scss|sass|less|vue|svelte)$/i.test(file);
 }
 
+// 允许读取宿主明暗、动效状态，实际样式必须落在本 Core 的根类或模块局部类内。
+function scopedSelector(raw: string, module: boolean, coreId: string): boolean {
+  const selector = raw.trim().replace(/^(?::root\[data-theme=["']?(?:light|dark)["']?\]|:global\(\[data-reduced-motion=["']?(?:true|false)["']?\]\))\s+/i, "");
+  if (/:global\b|\\|\[\s*class\s*[*~^$|]?=|\.[\w-]+_[\w-]+__[\w-]{5,}\b/i.test(selector)) return false;
+  const local = (part: string) => module ? /^\.[a-z_][\w-]*/i.test(part) : part.startsWith("." + coreId + "-");
+  const group = /^:(?:is|where)\(([^()]+)\)/.exec(selector);
+  return group ? postcss.list.comma(group[1]).every(local) : local(selector);
+}
+
 /** 不以 archive、SOURCE.md 或文件名白名单豁免任何业务源文件。 */
 function inspectSource({ file, text, coreId, packageName }: AdminMaterial, imports: AdminImport[]): CoreGateFinding[] {
   const result: CoreGateFinding[] = [];
@@ -173,10 +182,11 @@ function inspectSource({ file, text, coreId, packageName }: AdminMaterial, impor
           violation(rule.source?.start?.line ?? 1, "禁止业务 CSS 引入外部样式系统或重新注册主题");
       });
       root.walkRules(rule => {
+        if (rule.parent?.type === "atrule" && /^(?:-webkit-)?keyframes$/i.test(rule.parent.name)) return;
         const selector = rule.selector.replace(/\/\*[^]*?\*\//g, "");
         const line = rule.source?.start?.line ?? 1;
-        if (protectedSelector.test(selector) || rule.selectors.some(s => /^(?:html|body|:root|\*)(?:\[[^\]]+\]|:[\w-]+)*$/i.test(s.trim())))
-          violation(line, "不能在 Core 覆盖外壳、公共组件内部节点或全局根元素：" + selector);
+        if (protectedSelector.test(selector) || postcss.list.comma(selector).some(s => !scopedSelector(s, /\.module\.css$/i.test(file), coreId)))
+          violation(line, "请从本 Core 前缀或模块局部类开始，不能覆盖外壳、公共组件内部节点或全局元素：" + selector);
         const targetsControl = /(?:^|[ >~+(,])(?:button|select|input|textarea|dialog|table)(?=$|[ :.#\[)>,])|\[role=["']?(?:button|checkbox|combobox)/i.test(selector);
         if (targetsControl && rule.nodes.some(n => n.type === "decl" && appearance.test(n.prop.replaceAll("-", ""))))
           violation(line, "公共控件外观和交互状态由底座管理：" + selector);

@@ -15,7 +15,7 @@ import { AiOperatorNavigation, OperatorModeSwitch } from "./assistant/ai-operato
 import { OperatorProvider } from "./assistant/ai-operator/OperatorContext";
 import { CopilotProvider, useCopilot } from "./assistant/copilot/CopilotProvider";
 import { CopilotLayout } from "./assistant/copilot/CopilotLayout";
-import "./assistant/ai-operator/ai-operator.css";
+import "@rental-os/platform-admin/agent-layout.css";
 
 export interface RentalAssistantShellOptions extends RentalShellOptions {
   assistant: ReturnType<typeof createRentalAssistant>;

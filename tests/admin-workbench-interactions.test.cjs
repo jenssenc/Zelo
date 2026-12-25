@@ -310,7 +310,8 @@ test("declared order actions retain their original quote, result and workflow lo
   assert.match(create, /block: true, size: "large", style: \{ marginTop: quote \? "var\(--space-4\)" : 0 \}/);
   assert.match(create, /extra=\{<CorePageActions slot="content:result" \/>\}/);
   const quoteSlot = create.indexOf('<CorePageActions slot="content:quote" />');
-  assert.ok(quoteSlot > create.indexOf('className="order-quote-total"'));
+  const quoteTotal = create.indexOf('className={styles.quoteTotal}>{money(quote.payableAmount)}');
+  assert.ok(quoteTotal >= 0 && quoteSlot > quoteTotal);
   assert.ok(quoteSlot < create.indexOf("</Card>", quoteSlot), "Quote actions stay inside the original amount card");
   const operations = detail.indexOf('id="rental-order-operations"');
   const confirmation = detail.indexOf('<CorePageActions slot="content:confirm" />');
