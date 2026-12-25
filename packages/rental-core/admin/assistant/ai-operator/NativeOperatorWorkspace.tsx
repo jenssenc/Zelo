@@ -5,10 +5,9 @@ import { useRentalAssistant } from "../host";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useNavigate } from "../host";
-import { ActionButton, Button, Input, Select, Tabs } from "@rental-os/platform-admin/ui";
+import { ActionButton, Button, ContentTransition, Input, Select, Tabs } from "@rental-os/platform-admin/ui";
 import type { AgentTaskPlanProps } from '@rental-os/platform-admin/core';
 import type { AiTaskHumanReviewDraft } from '@rental-os/shared';
-import { ContentTransition } from "@rental-os/platform-admin/source/components/workspace/ContentTransition";
 import { ConversationOrderPicker } from '../ai-native/ConversationOrderPicker';
 import { ConversationResult, type ConversationResultHandle, type ConversationResultNavigation, type ConversationReviewNavigation } from '../ai-native/ConversationResult';
 import { ConversationResultHistory } from '../ai-native/ConversationResultHistory';

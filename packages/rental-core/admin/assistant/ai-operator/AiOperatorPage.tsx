@@ -5,11 +5,7 @@ import { readConversationNavigation } from "../ai-native/conversation-navigation
 import { useLocation, useNavigate } from "../host";
 
 import { useLocale } from "@rental-os/platform-admin/locale";
-import { Button, Drawer, Input, Switch } from "@rental-os/platform-admin/ui";
-import { AnimatedIcon } from "@rental-os/platform-admin/source/components/ui/AnimatedIcon";
-import { ArcLocale } from "@rental-os/platform-admin/source/components/ui/ArcLocale";
-import { ContentTransition } from "@rental-os/platform-admin/source/components/workspace/ContentTransition";
-import { WorkspacePageTitle } from "@rental-os/platform-admin/source/components/workspace/WorkspaceHeader";
+import { AnimatedIcon, Button, ContentTransition, Drawer, Input, Switch } from "@rental-os/platform-admin/ui";
 import { VisibleObservationHost, useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
 import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary";
 import { AI_QUOTE_GOAL_LIMITS } from '@rental-os/shared';
@@ -20,7 +16,7 @@ import { QuoteDeliverableControl } from './QuoteDeliverableControl';
 import { ResizablePanels, ResizablePanel } from "@/registry/components/resizable-panels/resizable-panels";
 import { Card } from "@/registry/components/card/card";
 import { useOperator } from "./OperatorContext";
-import { resolveAdminBrandName, usePageDocumentTitle } from "@rental-os/platform-admin/shell";
+import { ArcLocale, resolveAdminBrandName, usePageDocumentTitle, WorkspacePageTitle } from "@rental-os/platform-admin/shell";
 
 import "./ai-operator.css";
 import "./archive-adapter.css";
