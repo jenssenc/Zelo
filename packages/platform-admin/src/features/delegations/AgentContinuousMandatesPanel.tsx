@@ -90,7 +90,7 @@ function formatBudgetSummary(item: AgentContinuousMandateItem, label: (zh: strin
 }
 
 type Pending = NonNullable<AgentContinuousMandateItem['pendingUnknownOperation']>;
-type Page = { filter: StatusFilter; cursors: readonly string[] };
+type Page = { filter: StatusFilter; cursors: readonly string[]; originalId?: string };
 
 // 只持久化本人原操作的定位。刷新、跨页及重新登录后仍须经服务端读权核对。
 function storage() {
@@ -139,7 +139,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
   const { locale } = useLocale();
   const label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
   const [page, setPage] = useState<Page>({ filter: 'all', cursors: [] });
-  const { filter, cursors } = page;
+  const { filter, cursors, originalId } = page;
+  const openAfterCreation = useRef<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [items, setItems] = useState<readonly AgentContinuousMandateItem[]>([]);
   const [visibleUntil, setVisibleUntil] = useState(Infinity);
@@ -159,7 +160,15 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
   const keyFor = (id: string) => scope + ':control:' + id;
   const creationKey = scope + ':create';
   const [creation, setCreation] = useState(() => operationReference(creationKey));
-  const reload = () => setPage({ filter, cursors: [] });
+  const reload = () => setPage({ filter, cursors: [], originalId });
+  const showOriginal = (mandateId: string, created = false) => {
+    if (!source.readMandate) {
+      setPage({ filter: created ? 'all' : filter, cursors: [] });
+      return;
+    }
+    openAfterCreation.current = created ? mandateId : null;
+    setPage({ filter: 'all', cursors: [], originalId: mandateId });
+  };
   useAgentTaskReadExpiry(visibleUntil, () => {
     live.current = [];
     setItems([]);
@@ -167,7 +176,17 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
   });
 
   useLayoutEffect(() => {
+    const withdraw = () => {
+      live.current = [];
+      setItems([]);
+      setSelectedId(null);
+      setCreateOpen(false);
+      setWatchEnabled(false);
+    };
     const refresh = () => {
+      // A control request may still commit while hidden. Remove the old object
+      // projection immediately and recover the operation by its original key.
+      if (document.hidden || sessionSignal.aborted) withdraw();
       if (sessionSignal.aborted || flight.current) return;
       setCreation(operationReference(creationKey));
       setPage(previous => ({ ...previous }));
@@ -176,9 +195,11 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
       if (!event.key || event.key.startsWith(scope + ':')) refresh();
     };
     window.addEventListener('storage', changed);
+    sessionSignal.addEventListener('abort', withdraw);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       window.removeEventListener('storage', changed);
+      sessionSignal.removeEventListener('abort', withdraw);
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [scope, creationKey, sessionSignal]);
@@ -203,7 +224,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
       try {
         const started = performance.now();
         let until = started + AGENT_TASK_METADATA_READ_WINDOW_MS;
-        const result = await source.list({ statusFilter: filter, cursor: cursors.at(-1), signal });
+        const result = originalId && source.readMandate ? await source.readMandate({ mandateId: originalId, signal })
+          : await source.list({ statusFilter: filter, cursor: cursors.at(-1), signal });
         if (!valid()) return;
         if (until <= performance.now()) throw Error('AI_SCOPE_CHANGED');
         if (result.hostReady !== true) { setHostReady(false); return; }
@@ -211,6 +233,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
         if (checked !== undefined && !Number.isFinite(checked)) throw Error('Invalid mandate read time');
         const seen = new Set<string>();
         if (!Array.isArray(result.items)) throw new Error('Invalid mandate page');
+        if (originalId && (result.items.length !== 1 || result.items[0].mandate.mandateId !== originalId
+          || result.nextCursor !== null)) throw Error('AI_RESULT_UNKNOWN');
         if (result.nextCursor !== null && (!result.nextCursor || typeof result.nextCursor !== 'string'
           || cursors.includes(result.nextCursor))) throw new Error('Invalid mandate cursor');
         const rows = result.items.map((item: AgentContinuousMandateItem) => {
@@ -222,6 +246,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
             || !Number.isSafeInteger(item.waitingCount + item.activeRunningCount)
             || !waitStateBadge(item.waitState, label) || !item.budgetUsage || !Array.isArray(item.recentWakeups)
             || mandate.presetRef.coreId !== coreId || seen.has(mandate.mandateId)
+            || item.targetLabel !== undefined && (!mandate.target || typeof item.targetLabel !== 'string' || !item.targetLabel.trim())
             || (filter !== 'all' && mandateStatusBucket(mandate.status) !== filter)
             || (mandate.scope.kind === 'tenant' ? !!container : mandate.scope.coreId !== coreId
               || mandate.scope.containerType !== container?.type || mandate.scope.containerId !== container?.id)) {
@@ -252,6 +277,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
         live.current = rows;
         setItems(rows);
         setNext(result.nextCursor);
+        if (originalId && openAfterCreation.current === originalId) setSelectedId(originalId);
+        openAfterCreation.current = null;
       } catch (cause) {
         if (valid()) setError(cause ?? new Error('Mandate list unavailable'));
       } finally {
@@ -319,13 +346,13 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
           throw Error('AI_RESULT_UNKNOWN');
         clearSettingsReference(storage(), key, operation);
         if (result.status === 'rejected') setNotice(label('操作被拒绝，请查看最新委托状态。', 'Request rejected. Check the current mandate.'));
-        reload();
+        showOriginal(mandateId);
         if (result.status === 'rejected') throw Error('AI_REQUEST_REJECTED');
       });
     } catch (cause) {
       if (!sessionSignal.aborted && current() && !flight.current && !(cause instanceof Error && cause.message === 'AI_REQUEST_REJECTED')) {
         setNotice(label('操作尚未核实，请检查原操作或浏览器存储权限。', 'Check the original operation and browser storage access.'));
-        reload();
+        showOriginal(mandateId);
       }
       throw cause;
     }
@@ -354,7 +381,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
           throw Error('AI_RESULT_UNKNOWN');
         clearSettingsReference(storage(), creationKey, reference);
         setCreateOpen(false);
-        setPage({ filter: 'all', cursors: [] });
+        showOriginal(result.mandateId, true);
       });
     } catch (cause) {
       if (!sessionSignal.aborted && current() && !flight.current && !(cause instanceof Error && cause.message === 'AI_REQUEST_REJECTED')) {
@@ -373,7 +400,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
     skill.coreId === presetRef.coreId && skill.id === presetRef.presetId
     && skill.configuration?.templateVersion === presetRef.templateVersion
     && skill.configuration.templateDigest === presetRef.templateDigest)) : items;
-  const selectedItem = visible.find(entry => entry.mandate.mandateId === selectedId) ?? null;
+  const selectedItem = expired ? null : visible.find(entry => entry.mandate.mandateId === selectedId) ?? null;
 
   return (
     <section className={styles.panel} aria-label={label('持续目标与长期委托', 'Continuous delegated goals')}>
@@ -401,7 +428,9 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
               {label('新建持续委托', 'New mandate')}
             </Button>
           )}
-          <Segmented
+          {originalId ? <Button disabled={busy} onClick={() => setPage({ filter: 'all', cursors: [] })}>
+            {label('返回全部委托', 'All mandates')}
+          </Button> : <Segmented
             aria-label={label('委托状态筛选', 'Filter mandates by status')}
             value={filter}
             disabled={busy}
@@ -412,7 +441,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
               { value: 'paused', label: label('已暂停', 'Paused') },
               { value: 'ended', label: label('已结束或撤销', 'Ended / revoked') }
             ]}
-          />
+          />}
           <ActionButton
             variant="secondary"
             disabled={busy || loading}
@@ -445,8 +474,9 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
           {expired ? <Alert type="info" title={label('委托状态已过期，请刷新核对。', 'Refresh to check the latest status.')} /> : visible.length === 0 ? (
             <EmptyScene
               scene="empty"
-              title={label('本页没有匹配的持续委托', 'No matching mandates on this page')}
-              description={label(
+              title={originalId ? label('当前岗位无法显示这条委托', 'Unavailable in this role')
+                : label('本页没有匹配的持续委托', 'No matching mandates on this page')}
+              description={originalId ? label('请到「我的工作」中核对本人委托。', 'Check your mandates in My work.') : label(
                 '可切换筛选条件，查看其他状态的委托。',
                 'Change the filter to see mandates in other states.'
               )}
@@ -463,6 +493,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                     <div className={styles.rowBetween}>
                       <div className={styles.cardTitleGroup}>
                         <strong className={styles.itemPrimary}>{item.mandate.title}</strong>
+                        {item.targetLabel && <span>{item.targetLabel} · {item.mandate.target?.objectId}</span>}
                         <span className={styles.meta}>
                           {item.mandate.presetRef.coreId}/{item.mandate.presetRef.presetId}@{item.mandate.presetRef.templateVersion}
                           {' · '}
@@ -550,7 +581,11 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                       <ActionButton
                         variant="secondary"
                         label={label('查看详情', 'Details')}
-                        onAction={async () => setSelectedId(item.mandate.mandateId)}
+                        onAction={async () => {
+                          if (document.hidden || !current() || !live.current.includes(item) || performance.now() >= visibleUntil)
+                            throw Error('AI_SCOPE_CHANGED');
+                          setSelectedId(item.mandate.mandateId);
+                        }}
                       />
                       {item.mandate.status === 'active' && (
                         <ActionButton
@@ -676,6 +711,7 @@ function CreateMandateDrawer({
   const flight = useRef<AbortController | null>(null);
   const reset = () => {
     flight.current?.abort();
+    flight.current = null;
     setValidUntil(Infinity);
     setSearching(false);
     setSearchError(false);
@@ -712,6 +748,7 @@ function CreateMandateDrawer({
   const numEvent = (event: ChangeEvent<HTMLInputElement>) => event.target.value === '' ? undefined : Number(event.target.value);
 
   const handleConfirm = async () => {
+    const lookup = flight.current;
     const values = await form.validateFields();
     const parsedExpiry = new Date(values.expiresLocal);
     if (!Number.isFinite(parsedExpiry.getTime()) || parsedExpiry.getTime() <= Date.now()) {
@@ -719,7 +756,8 @@ function CreateMandateDrawer({
     }
     const target = page?.items.find(item => item.objectId === values.objectId);
     const trigger = watch?.triggers[values.triggerIndex]?.value;
-    if (!target || !trigger || searching || validUntil <= performance.now() || sessionSignal.aborted || !open || document.hidden)
+    if (!lookup || lookup !== flight.current || lookup.signal.aborted || !target || !trigger || searching
+      || validUntil <= performance.now() || sessionSignal.aborted || !open || document.hidden)
       throw Error('AI_SCOPE_CHANGED');
     await onSubmit({
       operationId,

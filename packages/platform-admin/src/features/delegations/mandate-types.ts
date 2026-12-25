@@ -47,6 +47,8 @@ export interface AgentMandateWakeupLogItem {
 }
 
 export interface AgentContinuousMandateItem {
+  /** Current authorized name, independent of the stored title and target revision. */
+  targetLabel?: string;
   canResume?: boolean;
   /** Trigger checks within the visible source window. A dispatch still needs its own result receipt. */
   coverage?: { from: string; through: string; nextAt: string | null; awaiting: number; missed: number;
@@ -124,6 +126,7 @@ export interface AgentContinuousMandatesSource {
     hostReady: boolean;
     watchEnabled?: boolean;
   }>;
+  readMandate?(input: { mandateId: string; signal: AbortSignal }): ReturnType<AgentContinuousMandatesSource['list']>;
   create?(input: AgentMandateCreateInput & { signal: AbortSignal }): Promise<AgentMandateCreateOutcome>;
   readWakeup?(input: { mandateId: string; eventKey: string; signal: AbortSignal }): Promise<
     | { status: 'observed'; mandateId: string; eventKey: string; wakeupId: string; dispatchKey: string; round: AgentMandateRoundOutcomeView }

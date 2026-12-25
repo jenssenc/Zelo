@@ -392,6 +392,7 @@ export const CrmRenewalWakeupReceiptSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unknown"), retryable: z.literal(false) }).strict(),
 ]);
 export const CrmRenewalMandateItemSchema = z.object({
+  targetLabel: CrmCustomerNameSchema.optional(),
   canResume: z.boolean().optional(),
   coverage: z.object({ from: timestamp, through: timestamp, nextAt: timestamp.nullable(),
     awaiting: z.number().int().nonnegative(), missed: z.number().int().nonnegative(), unverified: z.number().int().nonnegative(),
@@ -419,10 +420,11 @@ export const CrmRenewalMandateItemSchema = z.object({
   pendingUnknownOperation: z.object({ operationId: mandateIdSchema, expectedRevision: CrmRevisionSchema,
     action: z.enum(["pause", "resume", "revoke"]), submittedAt: timestamp }).strict().nullable().optional(),
 }).strict();
-export const CrmRenewalMandateQuerySchema = z.object({
-  statusFilter: z.enum(["all", "active_waiting", "paused", "ended"]),
-  cursor: z.string().min(1).max(512).nullable().optional(),
-}).strict();
+export const CrmRenewalMandateQuerySchema = z.union([
+  z.object({ statusFilter: z.enum(["all", "active_waiting", "paused", "ended"]),
+    cursor: z.string().min(1).max(512).nullable().optional() }).strict(),
+  z.object({ statusFilter: z.literal("all"), mandateId: mandateIdSchema }).strict(),
+]);
 export const CrmRenewalMandatePageSchema = z.object({
   checkedAt: timestamp.optional(),
   items: z.array(CrmRenewalMandateItemSchema).max(20),

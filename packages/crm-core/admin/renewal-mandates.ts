@@ -16,6 +16,11 @@ import {
 
 export function createCrmRenewalMandatesSource(runtime: AdminRuntime): AgentContinuousMandatesSource {
   const base = "/cores/crm/agent/mandates";
+  const query = async (input: ReturnType<typeof CrmRenewalMandateQuerySchema.parse>, signal: AbortSignal) => {
+    const data = CrmRenewalMandateQuerySchema.parse(input);
+    const response = await runtime.request(base + "/query", { method: "post", data, signal });
+    return CrmRenewalMandatePageSchema.parse(response);
+  };
   return {
     readWatch: {
       preset: CRM_RENEWAL_PRESET,
@@ -40,10 +45,11 @@ export function createCrmRenewalMandatesSource(runtime: AdminRuntime): AgentCont
         return { items, nextOffset: offset + limit < page.total ? offset + limit : null };
       },
     },
-    async list({ statusFilter, cursor, signal }) {
-      const payload = CrmRenewalMandateQuerySchema.parse({ statusFilter, ...(cursor ? { cursor } : {}) });
-      const response = await runtime.request(base + "/query", { method: "post", data: payload, signal });
-      return CrmRenewalMandatePageSchema.parse(response);
+    list({ statusFilter, cursor, signal }) {
+      return query({ statusFilter, cursor }, signal);
+    },
+    readMandate({ mandateId, signal }) {
+      return query({ statusFilter: "all", mandateId }, signal);
     },
     async create({ signal, ...command }) {
       const checked = CrmCreateRenewalMandateSchema.safeParse(command);

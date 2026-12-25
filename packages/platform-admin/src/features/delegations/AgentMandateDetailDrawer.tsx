@@ -145,7 +145,7 @@ export function AgentMandateDetailDrawer({
               { key: 'run', label: label('原运行编号', 'Original run'), value: item.lastRound.runId }
             ] : []),
             ...(mandate.target ? [{ key: 'target', label: label('授权对象与初始版本', 'Target and initial revision'),
-              value: [mandate.target.objectType, mandate.target.objectId, mandate.target.revision].filter(Boolean).join(' · '), wide: true }] : []),
+              value: [item.targetLabel ?? mandate.target.objectType, mandate.target.objectId, mandate.target.revision].filter(Boolean).join(' · '), wide: true }] : []),
             { key: 'scope', label: label('工作范围', 'Scope'), value: mandate.scope.kind === 'tenant'
               ? label('当前企业内获权的业务', 'Authorized business in this organization')
               : [mandate.scope.coreId, mandate.scope.containerType, mandate.scope.containerId].join(' · '), wide: true },

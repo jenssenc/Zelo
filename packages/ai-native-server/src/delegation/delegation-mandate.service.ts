@@ -487,12 +487,13 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
    * original may remain readable. Listing cannot make a mandate dispatchable. */
   async function listOwnedMandates(actor: Readonly<DelegationManagementActor>, raw: unknown) {
     const input = z.object({
-      scope: createCommandSchema.shape.scope, coreId: coreIdSchema,
+      scope: createCommandSchema.shape.scope, coreId: coreIdSchema, mandateId: idSchema.optional(),
       statusFilter: z.enum(['all', 'active_waiting', 'paused', 'ended']).default('all'),
       limit: z.number().int().min(1).max(20).default(10), preset: createCommandSchema.shape.presetRef.optional(),
       cursor: z.object({ id: idSchema, revision: z.number().int().positive(), binding: hashSchema }).strict().optional()
     }).strict().parse(raw);
-    const { cursor, ...query } = input;
+    const { cursor, mandateId, ...query } = input;
+    if (mandateId && (cursor || query.statusFilter !== 'all')) throw Error('AI_INVALID_INPUT');
     const identity = z.object({ tenantId: idSchema, subjectId: idSchema, audience: z.enum(['operator','staff']) }).parse(actor);
     if (query.scope.tenantId !== identity.tenantId || query.scope.kind === 'container' && query.scope.coreId !== query.coreId
       || query.preset && query.preset.coreId !== query.coreId) throw Error('AI_ACCESS_DENIED');
@@ -505,7 +506,6 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
       : query.statusFilter === 'paused' ? ['paused'] : query.statusFilter === 'ended' ? ['revoked', 'expired']
       : ['active', 'paused', 'revoked', 'expired'];
     return ports.store.withTransaction(async tx => {
-      if (!ports.store.findOwnedIn) throw Error('AI_RESOURCE_UNAVAILABLE');
       const read = async (id: string) => {
         const access = await authorizeMandateReceiptReadIn(tx, { actor: identity, mandateId: id });
         if (!access.allowed) throw Error('AI_ACCESS_DENIED');
@@ -517,6 +517,10 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
         return m.status !== 'revoked' && Date.parse(m.expiresAt) <= Date.parse(effectiveAt)
           ? { ...m, status: 'expired' as const } : m;
       };
+      // A receipt identifies one original even after it has left the current page
+      // or changed status. It never replaces the live owner and scope checks above.
+      if (mandateId) return { items: [await read(mandateId)], next: null };
+      if (!ports.store.findOwnedIn) throw Error('AI_RESOURCE_UNAVAILABLE');
       if (cursor && (await read(cursor.id)).revision !== cursor.revision) throw Error('AI_REVISION_CONFLICT');
       const ids = await ports.store.findOwnedIn(tx, identity, { ...query, statuses, effectiveAt, after: cursor?.id, limit: query.limit + 1 });
       if (ids.length > query.limit + 1 || new Set(ids).size !== ids.length
