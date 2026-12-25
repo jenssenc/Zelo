@@ -65,6 +65,14 @@ const proposals = createAiProposalBinding({ admits(action) {
     && action.target.resourceType === target(action.actionId === CRM_RENEWAL_AI_ACTION_ID);
 } });
 
+// 本人任务与客户待办分别核权。只撤下不可读的 CRM 收据，不能把拒绝读取当作尚未执行。
+function omitRestrictedCrmData(error: unknown) {
+  if (error instanceof CrmError && (error.code === 'denied' || error.code === 'not_found')) return undefined;
+  throw error;
+}
+
+const receiptUnavailable = { state: 'unknown', reason: 'receipt_unavailable' } as const;
+
 /** 原审批的定位来自负责人 Step。只在决定、消费及 Core 原收据三方一致时展示业务完成。 */
 async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId: string,
   tasks: ReturnType<typeof createCrmRenewalTaskParticipant<Tx>>, now: Date, expected?: { runId: string; stepId: string }) {
@@ -110,8 +118,8 @@ async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId:
   if (approval.state !== 'approved' || consumption.approvalId !== decision.id || consumption.businessIdempotencyKey !== operationId
     || consumption.actionFingerprint !== step.requestFingerprint) throw conflict();
   if (consumption.status !== 'COMMITTED' || !consumption.resultRef) return { approval, business: unknown };
-  const original = await tasks.receiptOn(tx, principal, customerId, operationId);
-  if (original.status !== 'recorded') return { approval, business: unknown };
+  const original = await tasks.receiptOn(tx, principal, customerId, operationId).catch(omitRestrictedCrmData);
+  if (original?.status !== 'recorded') return { approval, business: receiptUnavailable };
   const { receipt } = original;
   if (receipt.taskId !== consumption.resultRef || receipt.operationId !== operationId || receipt.customerId !== customerId
     || receipt.revision !== 1 || receipt.action !== 'created') throw conflict();
@@ -446,10 +454,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
     result(request, principal, taskId) {
       return withMember(request, principal, authority => db.$transaction(async tx => {
         const { basis, result, readDrafts, validity } = await analysisOn(tx, authority, principal, taskId);
-        const saved = await readDrafts().catch(error => {
-          if (error instanceof CrmError && (error.code === 'denied' || error.code === 'not_found')) return undefined;
-          throw error;
-        });
+        const saved = await readDrafts().catch(omitRestrictedCrmData);
         return CrmRenewalResultSchema.parse({ taskId, resultId: result.resultId, contentHash: result.contentHash,
           recommendation: result.text, generatedAt: result.generatedAt, sources: basis.orders, goal: basis.goal, drafts: saved?.drafts,
           selection: basis.selection, analyses: result.analyses, actualModel: result.actualModel,
@@ -561,7 +566,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           deliveries.push('unresolved');
           attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
         }
-        if (!record.modelUsage || !record.resourceUsage) incomplete = true;
+        if (!record.modelUsage || !record.resourceUsage || business.state === 'unknown' && business.reason) incomplete = true;
         if (manual && control.revision > 0
           && approval?.state !== 'approved' && ['queued', 'waiting_input', 'waiting_confirmation'].includes(status)) {
           // 手动保存不依赖模型成果。打开事项前先核对本人接管版本、客户与当前待办资格。
@@ -589,8 +594,10 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
               savedDraftRevision = analysis.drafts[0].revision;
               deliveries.push('original_saved_output');
             }
-            if (available && !attention && status === 'waiting_input' && !approval)
-              attention = { kind: 'input', id: analysis.resultId, revision, expiresAt: record.expiresAt };
+            if (available && !attention && status === 'waiting_input' && !approval) {
+              if (!analysis.drafts) incomplete = true;
+              else attention = { kind: 'input', id: analysis.resultId, revision, expiresAt: record.expiresAt };
+            }
             if (available && !attention && approval && approval.expiresAt > record.checkedAt
               && (status === 'waiting_confirmation' && approval.state === 'pending'
                 || (status === 'waiting_confirmation' || status === 'running') && approval.state === 'approved')) {
@@ -604,6 +611,13 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
                 id: review.proposalId, revision: review.proposalRevision, expiresAt: review.expiresAt };
             }
           } catch { incomplete = true; }
+        }
+        // 核不清的原材料不能生成补充、审批或执行入口。保留任务定位供本人核对，避免待办静默消失。
+        if (!attention && (manual || available && (status === 'waiting_input' || status === 'waiting_confirmation'
+          || status === 'running' && approval?.state === 'approved'))) {
+          incomplete = true;
+          attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
+          deliveries.push('unresolved');
         }
       }
       const checkedAt = clock();
@@ -716,11 +730,11 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             || effect.business.state !== 'unconfirmed') throw conflict();
           const operationId = renewalOperationId({ tenantId: principal.tenantId, ownerId: principal.subjectId,
             collaborationId: rootId, customerId: saved.resourceId });
-          const original = await tasks.receiptOn(tx, principal, saved.resourceId, operationId);
-          effect.business = original.status === 'recorded' && original.receipt.action === 'created'
+          const original = await tasks.receiptOn(tx, principal, saved.resourceId, operationId).catch(omitRestrictedCrmData);
+          effect.business = original?.status === 'recorded' && original.receipt.action === 'created'
             && original.receipt.operationId === operationId && original.receipt.customerId === saved.resourceId
             && original.receipt.revision === 1 && hash(original.receipt) === saved.stateHash
-            ? { state: 'recorded', receipt: { ...original.receipt, action: original.receipt.action } } : { state: 'unknown' };
+            ? { state: 'recorded', receipt: { ...original.receipt, action: original.receipt.action } } : receiptUnavailable;
         }
         let settlement: CrmRenewalTaskRecord['settlement'] = 'unverified';
         if (taskId === rootId && ['SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'FAILED', 'CANCELLED'].includes(rootTask.status)) {

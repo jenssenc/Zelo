@@ -245,7 +245,7 @@ export const CrmRenewalTaskRecordSchema = z.object({
     state: z.enum(["pending", "approved", "rejected", "expired", "closed"]), decidedAt: timestamp.nullable() }).strict().nullable(),
   business: z.discriminatedUnion("state", [
     z.object({ state: z.literal("recorded"), receipt: CrmCustomerTaskReceiptSchema.extend({ action: z.literal("created") }) }).strict(),
-    z.object({ state: z.literal("unknown") }).strict(),
+    z.object({ state: z.literal("unknown"), reason: z.literal("receipt_unavailable").optional() }).strict(),
     z.object({ state: z.literal("unconfirmed") }).strict(),
   ]),
   checkedAt: timestamp, visibleUntil: timestamp,

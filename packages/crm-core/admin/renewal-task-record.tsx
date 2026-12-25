@@ -466,8 +466,10 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
               || latest.business.receipt.taskId !== receipt.taskId || latest.business.receipt.customerId !== receipt.customerId
               || !route.openReceipt("customer-tasks", { customerId: receipt.customerId }, receipt.operationId)) throw Error("AI_SCOPE_CHANGED");
           }} /> : undefined} />
-          : task.business.state === "unknown" ? <Alert type="warning" title={text("待办创建结果待核实，请核对原操作，避免重复创建。",
-            "The result is uncertain. Check the original operation before creating another task.")} />
+          : task.business.state === "unknown" ? <Alert type="warning" title={task.business.reason === "receipt_unavailable"
+            ? text("暂时无法读取 CRM 原收据，请核对客户和待办权限。", "Check customer and task access to read the original CRM receipt.")
+            : text("待办创建结果待核实，请核对原操作，避免重复创建。", "The result is uncertain. Check the original operation before creating another task.")}
+            action={<ActionButton label={text("核对原结果", "Check original result")} onAction={refresh} />} />
           : progress.blocker ? <Alert type={progress.blocker === "working" ? "info" : "warning"} title={progressMessages[progress.blocker][index]} />
           : approval?.state === "approved" && !task.cancellationRequested && <Alert type="info" title={progress.allowed
             && (task.status === "waiting_confirmation" || task.status === "running")
