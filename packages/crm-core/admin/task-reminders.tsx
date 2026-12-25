@@ -3,6 +3,7 @@ import { useRef, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { resolveCorePageLocation, type CoreAdminContribution, type CorePageLocation } from "@rental-os/core-contracts";
 import { CorePage, useCorePageHost, useCoreRequest, useLocale } from "@rental-os/platform-admin/core";
+import { OriginalTaskAttentionInbox } from "@rental-os/platform-admin/notifications";
 import { Alert, Button, DataTableText, ListSection, QueryState, Table } from "@rental-os/platform-admin/ui";
 import { CRM_CORE_ID, CRM_DATA_READABLE, CrmTaskReminderPageSchema, CrmTaskReminderSchema, CrmPendingTaskPageSchema,
   type CrmPendingTask, type CrmTaskReminder } from "@rental-os/crm-core/contracts";
@@ -112,7 +113,9 @@ function ReminderList() {
 
 function CrmTaskRemindersPage() {
   const host = useCorePageHost();
-  return <ReminderList key={host.lifetimeKey} />;
+  const reminders = <ReminderList key={host.lifetimeKey} />;
+  if (host.page.definition.id !== "task-reminders") return reminders;
+  return <OriginalTaskAttentionInbox coreId={CRM_CORE_ID}>{reminders}</OriginalTaskAttentionInbox>;
 }
 
 export function crmTaskReminderPages(): CoreAdminContribution<ComponentType>["pages"] {
