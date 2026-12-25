@@ -27,7 +27,7 @@ import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 import { CRM_RENEWAL_AI_TOOL as tool, CRM_RENEWAL_AI_ACTION_ID, renewalActionId, renewalOperationId } from './renewal-task';
 import { createCrmRenewalInputParticipant } from './renewal-inputs';
 import { createCrmRenewalFollowup } from './renewal-followup';
-import { readRenewalDraftsOn } from './renewal-drafts';
+import { readRenewalDraftChangesOn, readRenewalDraftsOn } from './renewal-drafts';
 import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } from './renewal-assignment';
 import { advanceRenewal, childReference } from './renewal-progress';
 import { checkRenewalPlan, renewalGoalEvidence } from './renewal-goal';
@@ -371,8 +371,9 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       || hash(result.knowledge) !== hash(original.documents.selection)) throw denied();
     const draftBasis = { scopeId: root.scopeId, taskId, ownerId: root.ownerId, runId: result.runId,
       resultId: result.resultId, contentHash: result.contentHash };
-    const readDrafts = (revision?: number) => tasks.readDraftOn(tx, principal, basis.orders.customerId, async () => {
-      const native = bindAiBodyStorageTransaction(bodyDatabase, tx);
+    const withDraftAccess = <T>(read: (native: Tx) => Promise<T>) => tasks.readDraftOn(tx, principal, basis.orders.customerId,
+      () => read(bindAiBodyStorageTransaction(bodyDatabase, tx)));
+    const readDrafts = (revision?: number) => withDraftAccess(async native => {
       const latest = await readRenewalDraftsOn(native, draftBasis);
       if (revision === undefined) return { drafts: latest };
       if (!latest.length || revision > latest[0].revision) throw conflict();
@@ -386,7 +387,8 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       if (visibleUntil <= checkedAt) throw denied();
       return { checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() };
     };
-    return { basis, result, readDrafts, validity };
+    const readChanges = () => withDraftAccess(native => readRenewalDraftChangesOn(native, draftBasis));
+    return { basis, result, readDrafts, readChanges, validity };
   }
   const mandates = createRenewalMandates({ db, clock, crm, transactions, watch: input.watch, assertDataAvailable: input.assertDataAvailable,
     entitlementOn: assignments.entitlementOn, withMember });
@@ -506,17 +508,14 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           deadlines.push(Date.parse(record.visibleUntil), Date.parse(basis.visibleUntil));
           let analysis: CrmRenewalComparison['original']['analysis'] = null;
           if (record.hasAnalysis) {
-            const { result, readDrafts, validity } = await analysisOn(tx, bound, principal, root.id, checked);
+            const { result, readChanges, validity } = await analysisOn(tx, bound, principal, root.id, checked);
             const observed = [result.actualModel, ...result.analyses.map(item => item.actualModel)];
             if (observed.some(model => model?.state !== 'observed' || model.serviceMode !== 'tenant_managed'
               || model.model !== basis.limits.organizationModel?.model || model.configRevision !== basis.limits.organizationModel.routeRevision))
               throw conflict();
-            const saved = await readDrafts().catch(omitRestrictedCrmData);
-            const [latest, previous] = saved?.drafts ?? [];
-            const keys = ['title', 'dueAt', 'remindAt'] as const;
+            const changes = await readChanges().catch(omitRestrictedCrmData);
             analysis = { actualModel: result.actualModel, resultId: result.resultId, recommendation: result.text,
-              savedVersions: saved ? latest?.revision ?? 0 : null,
-              changedFields: previous ? keys.filter(key => latest.fields[key] !== previous.fields[key]) : null };
+              ...(changes ?? { savedVersions: null, changedFields: null, editHistory: null }) };
             deadlines.push(Date.parse((await validity()).visibleUntil));
           }
           const timing = await comparisonTiming(tx, root, record);
@@ -531,7 +530,9 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         await bound.readActionOn(tx, query.otherTaskId, 'read_step_terminal');
         const checkedAt = clock(), visibleUntil = new Date(Math.min(...deadlines));
         if (visibleUntil <= checkedAt) throw denied();
-        return { original, other, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() };
+        const { orders, knowledge } = first.basis;
+        return { original, other, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString(),
+          sources: { orderCount: orders.orders.length, mappingCoverage: orders.mappingCoverage, knowledgeCount: knowledge?.length ?? 0 } };
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },
     draftHistory(request, principal, taskId, revision) {

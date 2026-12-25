@@ -95,11 +95,20 @@ function Comparison({ data, status, decision }: Labels & { data: CrmRenewalCompa
   const fields = { title: text("内容", "Title"), dueAt: text("截止", "Deadline"), remindAt: text("提醒", "Reminder") };
   const samples = data.original.mode === "single" ? [data.original, data.other] : [data.other, data.original];
   const mode = (sample: Sample) => sample.mode === "single" ? text("单助手", "Single assistant") : text("多助手", "Multiple assistants");
+  const delivery = (sample: Sample) => {
+    if (sample.manualSaved) return text("人工接管", "Human takeover");
+    if (sample.outcome === "unknown") return unknown;
+    if (sample.analysis && sample.outcome === "recorded" && sample.approval === "approved")
+      return text("方案与获批待办均已核实", "Proposal and approved follow-up verified");
+    if (sample.outcome === "recorded") return text("仅核实待办", "Follow-up verified only");
+    return sample.analysis ? text("仅核实方案", "Proposal verified only") : text("尚无已核实交付", "No verified delivery yet");
+  };
   type Metric = { name: string; value(sample: Sample): string };
   const metrics: Metric[] = [
     { name: text("原任务", "Task"), value: item => item.taskId },
     { name: text("登记时间", "Registered"), value: item => new Date(item.createdAt).toLocaleString(locale) },
     { name: text("运行状态", "Run"), value: item => status(item.status) },
+    { name: text("交付核验", "Verified delivery"), value: delivery },
     { name: text("岗位进度", "Roles"), value: item => item.roles.map(row => renewalRoleNames[row.role][en ? 1 : 0]
       + " · " + (row.status ? status(row.status) : text("未派发", "Not dispatched"))).join(" / ") },
     { name: text("审批", "Approval"), value: item => item.approval ? decision(item.approval) : "—" },
@@ -111,21 +120,40 @@ function Comparison({ data, status, decision }: Labels & { data: CrmRenewalCompa
     { name: text("登记至主运行结束", "Time to end of lead run"), value: item => duration(item.elapsedMs) },
     { name: text("累计执行时间", "Active time"), value: item => duration(item.activeMs) },
     { name: text("模型消耗", "Model usage"), value: item => item.modelUsage ? renewalQuantity(item.modelUsage.consumed, locale) : unknown },
+    { name: text("模型结算金额", "Settled model charge"), value: item => {
+      const paid = item.modelUsage?.consumed;
+      if (!paid || item.settlement !== "settled") return unknown;
+      return paid.unit === "money" ? renewalQuantity(paid, locale) : text("原账未记录金额", "No amount recorded");
+    } },
     { name: text("已结算输入 / 输出", "Settled input / output"), value: item => {
       const usage = item.modelUsage?.reportedUsage;
       return usage ? usage.inputTokens.toLocaleString(locale) + " / " + usage.outputTokens.toLocaleString(locale) + " tokens" : "—";
     } },
     { name: text("用量结算", "Accounting"), value: item => item.settlement === "settled" ? text("已核清", "Settled") : unknown },
     { name: text("保存草稿次数", "Draft saves"), value: item => item.analysis?.savedVersions?.toLocaleString(locale) ?? "—" },
-    { name: text("最近两版变更", "Latest draft changes"), value: item => item.analysis?.changedFields?.map(key => fields[key]).join(" / ") || "—" },
+    { name: text("人工修改量", "Manual edits"), value: item => {
+      const edits = item.analysis?.editHistory, latest = item.analysis?.savedVersions;
+      if (!edits || !latest) return "—";
+      if (latest === 1) return text("仅保存首版", "First draft only");
+      const range = "v" + edits.fromRevision + "–v" + latest;
+      return en ? range + " · " + edits.editedVersions + " revisions, " + edits.fieldChanges + " field changes"
+        : range + " · " + edits.editedVersions + " 版有改动，累计 " + edits.fieldChanges + " 处";
+    } },
+    { name: text("最近两版变更", "Latest draft changes"), value: item => {
+      const changed = item.analysis?.changedFields;
+      return changed ? changed.map(key => fields[key]).join(" / ") || text("无变更", "No changes") : "—";
+    } },
   ];
   return <>
+    {data.sources && <p>{text("共同依据", "Shared sources")} · {data.sources.orderCount}{text(" 条已选订单", " selected orders")}
+      {data.sources.mappingCoverage === "partial" && text("（仅部分关联可见）", " (partial coverage)")} · {data.sources.knowledgeCount
+        ? data.sources.knowledgeCount + text(" 个知识片段", " knowledge excerpts") : text("未选知识", "No knowledge selected")}</p>}
     <Table<Metric> rowKey="name" pagination={false} dataSource={metrics} scroll={{ x: "max-content" }} columns={[
       { title: text("核对项", "Measure"), dataIndex: "name" },
       ...samples.map(item => ({ key: item.taskId, title: mode(item), render: (_: unknown, metric: Metric) => metric.value(item) })),
     ]} />
-    <p>{text("仅展示这两次交办。横线表示缺少记录或该阶段尚未完成。费用以企业供应商账单为准。",
-      "Only these two assignments are shown. A dash indicates missing evidence or an unfinished stage. Check the provider invoice for charges.")}</p>
+    <p>{text("仅对照这两次交办。人工修改量按相邻草稿逐字段统计，最多核对最近 100 对草稿。横线表示资料不足或阶段未完成。实际费用请核对供应商账单。",
+      "Only these two assignments are shown. Edits count field changes across up to 100 consecutive draft pairs. A dash means missing evidence or an unfinished stage. Check the provider invoice for actual charges.")}</p>
     {samples.map(item => item.analysis && <RecordDisclosure key={item.taskId} title={mode(item) + text("方案", " proposal")}
       description={item.analysis.resultId}>
       <RenewalModel observation={item.analysis.actualModel} />

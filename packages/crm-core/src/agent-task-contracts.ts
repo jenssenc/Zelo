@@ -267,11 +267,15 @@ const comparisonItem = CrmRenewalTaskRecordSchema.pick({ taskId: true, revision:
   analysis: CrmRenewalResultSchema.pick({ resultId: true, recommendation: true, actualModel: true }).extend({
     savedVersions: z.number().int().safe().nonnegative().nullable(),
     changedFields: z.array(z.enum(["title", "dueAt", "remindAt"])).max(3).nullable(),
+    editHistory: z.object({ fromRevision: CrmRevisionSchema, editedVersions: z.number().int().min(0).max(100),
+      fieldChanges: z.number().int().min(0).max(300) }).strict().nullable().optional(),
   }).nullable(),
 });
 export const CrmRenewalComparisonQuerySchema = z.object({ revision: CrmRevisionSchema,
   otherTaskId: CrmIdSchema, otherRevision: CrmRevisionSchema }).strict();
 export const CrmRenewalComparisonSchema = z.object({ original: comparisonItem, other: comparisonItem,
+  sources: z.object({ orderCount: z.number().int().min(1).max(10), mappingCoverage: CrmRenewalReviewSchema.shape.mappingCoverage,
+    knowledgeCount: z.number().int().min(0).max(6) }).strict().optional(),
   checkedAt: timestamp, visibleUntil: timestamp }).strict();
 export type CrmRenewalComparison = z.infer<typeof CrmRenewalComparisonSchema>;
 export function matchesCrmRenewalComparison(taskId: string, query: z.infer<typeof CrmRenewalComparisonQuerySchema>,

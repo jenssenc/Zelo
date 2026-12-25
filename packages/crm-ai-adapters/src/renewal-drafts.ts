@@ -16,13 +16,13 @@ const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const stored = CrmRenewalFollowupDraftSchema.omit({ fingerprint: true });
 const version = (draft?: CrmRenewalFollowupDraft) => draft ? { revision: draft.revision, fingerprint: draft.fingerprint } : null;
 
-export async function readRenewalDraftsOn(tx: Tx, basis: Basis, revision?: number) {
+async function readWindow(tx: Tx, basis: Basis, take: number, revision?: number) {
   const { scopeId, taskId, runId } = basis;
   // 历史最多取指定版与相邻上一版，缺号时不能用更早的记录代替。
   const registrationRef = revision === undefined ? { startsWith: prefix }
     : { in: revision === 1 ? [reference(1)] : [reference(revision), reference(revision - 1)] };
   const rows = await tx.aiTaskActionInput.findMany({ where: { scopeId, taskId, runId, registrationRef },
-    orderBy: { registrationRef: 'desc' }, take: 2 });
+    orderBy: { registrationRef: 'desc' }, take });
   const drafts = rows.map(row => {
     const draft = stored.parse(row.payload);
     if (row.scopeId !== scopeId || row.taskId !== taskId || row.runId !== runId
@@ -30,9 +30,26 @@ export async function readRenewalDraftsOn(tx: Tx, basis: Basis, revision?: numbe
       || row.fingerprint !== hash({ basis, draft }) || row.createdAt.toISOString() !== draft.savedAt) throw conflict();
     return { ...draft, fingerprint: row.fingerprint };
   });
-  if (drafts.length && drafts[0].revision !== (drafts[1]?.revision ?? 0) + 1) throw conflict();
+  if (drafts.some((draft, index) => draft.revision !== drafts[0].revision - index)
+    || drafts.length && drafts.length < take && drafts.at(-1)?.revision !== 1) throw conflict();
   if (revision !== undefined && drafts[0]?.revision !== revision) throw conflict();
   return drafts;
+}
+
+export function readRenewalDraftsOn(tx: Tx, basis: Basis, revision?: number) {
+  return readWindow(tx, basis, 2, revision);
+}
+
+/** 对照只返回相邻保存版本的变更量。首版是人工录入基准，超出读取窗口时标出起始版。 */
+export async function readRenewalDraftChangesOn(tx: Tx, basis: Basis) {
+  const drafts = await readWindow(tx, basis, 101);
+  const keys = ['title', 'dueAt', 'remindAt'] as const;
+  const changes = drafts.slice(1).map((previous, index) =>
+    keys.filter(key => drafts[index].fields[key] !== previous.fields[key]));
+  const first = drafts.at(-1);
+  return { savedVersions: drafts[0]?.revision ?? 0, changedFields: changes[0] ?? null,
+    editHistory: first ? { fromRevision: first.revision, editedVersions: changes.filter(fields => fields.length).length,
+      fieldChanges: changes.reduce((sum, fields) => sum + fields.length, 0) } : null };
 }
 
 export async function appendRenewalDraftOn(tx: Tx, basis: Basis, input: Save, policyRevision: number, expiresAt: Date, now: Date) {
