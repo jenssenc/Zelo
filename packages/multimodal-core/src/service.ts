@@ -14,6 +14,8 @@ import { createDeliveredUnpackingServices, type DeliveredUnpackingPort } from ".
 import { createCustomerProjectUsageSource, CustomerContainerUsageService } from "./handovers/container-usage/customer";
 import { createCostPeriodServices, type CostPeriodModuleServices } from "./settlements/cost-periods/services";
 import { createCostPeriodReportingSource } from "./settlements/cost-periods/reporting";
+import { createChargeHistoryReportingSources, type ChargeHistorySourceOptions } from "./settlements/charge-history";
+import { createFinancialReferenceReader } from "./reporting/financial-references";
 import { createCustomerEvaluationServices, type CustomerEvaluationHost } from "./communications/customer/evaluation-services";
 import type { CustomerEvaluationService } from "./communications/customer/evaluation-service";
 import type { PlanEtaRepository, StoredPlanEtaReceipt } from "./optimization/eta-ports";
@@ -731,14 +733,15 @@ export class MultimodalService {
         return { store, native: multimodalNative(store), tenantId: access.tenantId, ...store.costPeriods };
       }
     }).costPeriods;
-    const reportingSources = createMultimodalReportingSources(() => this);
-    this.reporting = new MultimodalReportingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), {
-      ...reportingSources, costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.costPeriodReference,
-        nativeIn: (store, access) => multimodalNative(financeContext(store, access).store) })
+    const reportingSources = createMultimodalReportingSources(() => this, createFinancialReferenceReader(settlementAuthority, invoiceAuthority));
+    const reportingNative: ChargeHistorySourceOptions["nativeIn"] = (store, access) => multimodalNative(financeContext(store, access).store);
+    const history = createChargeHistoryReportingSources({ nativeIn: reportingNative, referenceIn: reportingSources.reference,
+      assertReceiptIn: (store, access, receipt) => this.settlements.assertReceipt(store, access, receipt) });
+    this.reporting = new MultimodalReportingService(execution, visible, {
+      ...reportingSources, ...history,
+      costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.costPeriodReference, nativeIn: reportingNative })
     }, clock);
-    this.supervisionSubmissions = new SupervisionSubmissionService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), {
-      reference: reportingSources.reference!, attachment: reportingSources.attachment!
-    }, clock);
+    this.supervisionSubmissions = new SupervisionSubmissionService(execution, visible, { reference: history.reference }, clock);
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);
     const governance = createGovernanceSources({ operations: operationsSources, services: () => this, subject: publishingHost.governanceSubject,

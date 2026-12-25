@@ -120,6 +120,10 @@ T43 原提交收据必须是 `support/create_assign/operator` 且 targets 为空
 
 ## 原费用版本与抵扣覆盖来源
 
+[财务明细](financial-references.ts)在原报表事务内复用账务与票据读取权威。费用、收入、核销、成本分摊及票据逐项核对企业、原业务及修订。票面取本企业的登记和更正来源，附件单独复权。监管预览、说明事项、历史报告及待办沿同一入口回查。无法核实抵扣收据时显示含税暂估。
+
+待收余额可回查原费用及参与计算的正反核销。票税行按原匹配与本企业票面共同生效的时间和来源指纹回读，旧数字修订仅在账簿版本仍一致时可用。监管说明岗位可针对已确认的期间提出问题，缺少财务读权时仅校验该期间身份与修订，期间明细仍单独核权。
+
 [原费用历史来源](../settlements/charge-history.ts)的唯一工厂`createChargeHistoryReportingSources(options)`返回`reference`与`costTaxBasis`，只读取原multimodal_operations费用收据。原号元数据与领域结果继续由同Native的store.receipt解码；原actor不作为收件人或查询人的授权，当前与所用历史结果分别经过原读取权威。缺收据、冲突修订、漏页或当前失权不能当作完整来源。
 
 中心在原ReportingSources构造后，将工厂返回的两项合入同一sources：`nativeIn`取[原仓储登记的Native](../postgres.ts)，`referenceIn`交尚未包装的原当前下钻函数，`assertReceiptIn`交[原财务服务](../settlements/service.ts)的同Native`assertReceipt`，保持调用者当前身份。不能将新reference回传给自身或另开统一原号execution。新文件的源码／JS／声明须进入原标准包，Root构造与资产仍由中心固定；没有新表或迁移。

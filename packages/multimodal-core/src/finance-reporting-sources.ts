@@ -9,7 +9,7 @@ import { ReportingDataset, type ReportingBusinessFact } from "./reporting/source
 import type { ReportingSources } from "./reporting/ports";
 import { knownBy, reportReference, reportingConflict } from "./reporting/rules";
 import type { Waybill } from "./waybills/contracts";
-import { assertOperationsObject, requirePlatformOperations } from "./operations-sources";
+import { assertOperationsObject } from "./operations-sources";
 import { assertStatisticalObject, usesStatisticalScope } from "./reporting/statistics-scope";
 
 async function atCutoff<T extends { revision: number; createdAt: string; updatedAt: string }>(current: T, cutoff: string,
@@ -41,10 +41,8 @@ async function* pages<T>(read: (offset: number, limit: number) => Promise<{ rows
   }
 }
 
-export function createMultimodalReportingSources(services: () => ReportServices): Partial<ReportingSources> & {
-  costPeriodReference: ReportingSources["reference"];
-} {
-  const sources: Partial<ReportingSources> & { costPeriodReference: ReportingSources["reference"] } = {
+export function createMultimodalReportingSources(services: () => ReportServices, financialReference: ReportingSources["reference"]) {
+  const sources: Pick<ReportingSources, "reference" | "dataset" | "supervisionEnterprises"> & { costPeriodReference: ReportingSources["reference"] } = {
     async supervisionEnterprises(store, access) {
       if (!access.supervisionRead || access.dataScope !== "all" || !access.reportingPermissions?.includes("reporting:read"))
         throw new MultimodalError("denied", "政府汇总须有当前全平台监管与报表权限");
@@ -207,7 +205,7 @@ export function createMultimodalReportingSources(services: () => ReportServices)
         missing: ["实测里程、能耗和完整成本依据待核", "优化采用、场站、资源和绩效尚待原领域参加者"] });
     },
     async costPeriodReference(store, access, reference) {
-      if (!access.supervisionRead || access.operationsRead) return sources.reference!(store, access, reference);
+      if (!access.supervisionRead || access.operationsRead) return financialReference(store, access, reference);
       if (reference.kind !== "charge") return undefined;
       const context = financeContext(store, access);
       const charge = await store.settlements.charge(reference.enterpriseId, reference.id);
@@ -222,9 +220,12 @@ export function createMultimodalReportingSources(services: () => ReportServices)
           { label: "修订", value: reference.version }, { label: "原含税金额", value: charge.amounts.gross }], attachments: [] };
     },
     async reference(store, access, reference) {
+      if (["charge", "revenue", "allocation", "cost", "invoice"].includes(reference.kind)) {
+        return financialReference(store, access, reference);
+      }
       const context = financeContext(store, access), revision = Number(reference.version);
       if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== reference.version) return undefined;
-      let value: { id: string; revision: number; tenantId: string } | undefined;
+      let value: { id: string; revision: number; tenantId: string; enterpriseId: string; operatorEnterpriseId?: string } | undefined;
       if (reference.kind === "freight") {
         if (reference.id.startsWith(publicationPrefix)) return publicationReferenceIn(context, services(), reference);
         return receiptReferenceIn(context, services(), reference.enterpriseId, reference.id, revision);
@@ -239,20 +240,9 @@ export function createMultimodalReportingSources(services: () => ReportServices)
         if (context.access.operationsRead) assertOperationsObject(context.access, reference.enterpriseId, current);
         else await services().waybills.assertReadIn(context, reference.enterpriseId, kind === "waybill" ? { kind, value: current as Waybill } : { kind, value: current as import("./waybills/contracts").Trip });
         value = await context.store.waybills.version(kind, reference.id, revision);
-      } else if (["charge", "revenue", "allocation"].includes(reference.kind)) {
-        if (context.access.operationsRead) requirePlatformOperations(context.access);
-        else if (!context.access.settlementPermissions.includes("settlements:read")) return undefined;
-        const item = reference.kind === "charge" ? await store.settlements.charge(reference.enterpriseId, reference.id)
-          : reference.kind === "revenue" ? await store.settlements.revenue(reference.enterpriseId, reference.id) : await store.settlements.allocation(reference.enterpriseId, reference.id);
-        if (!item || item.revision !== revision) return undefined;
-        const charge = "chargeId" in item ? await store.settlements.charge(reference.enterpriseId, item.chargeId) : item;
-        if (!charge || !("business" in charge)) return undefined;
-        const order = await context.store.orders.get("order", charge.business.id); if (!order || order.kind !== charge.business.kind) return undefined;
-        if (context.access.operationsRead) { assertOperationsObject(context.access, reference.enterpriseId, order); assertOperationsObject(context.access, reference.enterpriseId, item); }
-        else await services().orders.assertReadIn(context, { kind: "order", value: order }, "enterprise", reference.enterpriseId);
-        value = item;
       }
-      if (!value || value.tenantId !== access.tenantId || value.revision !== revision) return undefined;
+      if (!value || value.id !== reference.id || value.tenantId !== access.tenantId || value.revision !== revision
+        || value.enterpriseId !== reference.enterpriseId && value.operatorEnterpriseId !== reference.enterpriseId) return undefined;
       const fields: Array<{ label: string; value: string | null }> = [{ label: "原对象", value: value.id }, { label: "修订", value: String(value.revision) }];
       for (const key of ["internalNumber", "number", "state", "createdAt", "updatedAt", "acceptedAt", "departedAt", "arrivedAt", "evidence"] as const) {
         const datum = key in value ? (value as unknown as Record<string, unknown>)[key] : undefined;
