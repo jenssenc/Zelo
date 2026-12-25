@@ -1,5 +1,5 @@
 'use strict';
-/** 只构建同仓五个真实入口。没有外部渠道、浏览器、生产配置或上传资格。 */
+/** 同仓五个实际入口和显式选用的本地镜像验证。没有外部业务渠道、生产配置或上传资格。 */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { execFileSync } = require('node:child_process');
@@ -14,7 +14,8 @@ test('同次 Rental 归档可装配独立后台，官网、企业门户和两个
   assert.equal(fs.realpathSync(temporary), temporary);
   const task = fs.mkdtempSync(path.join(temporary, 'rental-clients-'));
   try {
-    const { files, lock } = require('./helpers/rental-workspace-deployment.cjs')();
+    const material = require('./helpers/rental-workspace-deployment.cjs')();
+    const { files, lock } = material;
     const lockBytes = files.get('core.deployment.lock.json');
     const lockPath = path.join(task, 'core.deployment.lock.json');
     fs.writeFileSync(lockPath, lockBytes, { flag: 'wx' });
@@ -49,6 +50,7 @@ test('同次 Rental 归档可装配独立后台，官网、企业门户和两个
     }
     assert.equal(fs.existsSync(audit), false);
     assert.ok(lockBytes.equals(fs.readFileSync(lockPath)));
+    require('./helpers/rental-workspace-images.cjs')(task, material, process.env.RENTAL_WORKSPACE_VERIFY_IMAGES === '1');
     console.log(JSON.stringify({ baseCommit: lock.platform.source.commit, rental: lock.cores[0].sha256,
       deployment: createHash('sha256').update(lockBytes).digest('hex'), release: false }));
   } finally {

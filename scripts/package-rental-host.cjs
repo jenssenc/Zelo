@@ -1549,5 +1549,6 @@ if (require.main === module) {
 }
 module.exports = { parseArguments, createRentalHostContext, collectInputs, checkRuntimeClosure,
   readOrdinary, readTree, ordinaryDirectories, selectPreviousCoreArchives, readFixedCorePackage, readFixedCorePackages,
-  workspaceExport, createRuntimeVerifier, createRentalActivationRuntimeContext, describeRentalDeployment,
+  workspaceExport, createRuntimeVerifier, rentalWorkspaceDockerfile: () => dockerfile('disabled', 'apps/rental-api/dist/main.js'),
+  createRentalActivationRuntimeContext, describeRentalDeployment,
   requireHostSourceProvenance, writeArchive, writeExclusiveMaterial, prepareRentalDevelopmentHost, prepareRentalReleaseWorkspace, packageRentalReleaseWorkspace, main };

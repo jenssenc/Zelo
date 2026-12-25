@@ -65,8 +65,6 @@ jobs:
           npm run dev:check
           node --test tests/rental-coupling.test.cjs
           npm run dev:prepare
-      - name: 核独立 Rental 后台、官网、企业门户及两个小程序实际构建
-        run: node --test tests/rental-workspace-clients.test.cjs
       - name: 核 Rental 资金、锁序、原收据与授权
         env:
           ZELO_SUBSCRIPTION_READ_BASELINE: '1'
@@ -89,6 +87,16 @@ jobs:
           set -euo pipefail
           # 与本作业同仓组合服务分开。只有明确的 PG17 工具可在本树创建一次性套接字集群。
           if [[ ! -x /usr/lib/postgresql/17/bin/initdb ]]; then
+            # Ubuntu 24.04 默认源只有 16。仅在临时 runner 添加限定签名的 PGDG 源，禁止安装时自动建库。
+            test "$(. /etc/os-release && echo "$VERSION_CODENAME")" = noble
+            key=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+            if [[ ! -s "$key" ]]; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends postgresql-common
+            fi
+            test "$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1=="fpr" && !seen++ {print $10}')" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+            echo "deb [signed-by=$key] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/rcp-pgdg.list
+            echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-client-17
           fi
@@ -158,6 +166,10 @@ jobs:
             password: process.env.SEED_PLATFORM_PASSWORD, database: process.env.DATABASE_URL
           }).catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
           SMOKE
+      - name: 核五端构建和同一部署锁的 API 与 Web 镜像
+        env:
+          RENTAL_WORKSPACE_VERIFY_IMAGES: '1'
+        run: node --test tests/rental-workspace-clients.test.cjs
   development-evidence:
     name: 独立 Rental 固定来源复建
     if: ${{ github.repository == 'jenssenc/skylark-saas' && github.event_name == 'workflow_dispatch' && inputs.independent_sources }}
