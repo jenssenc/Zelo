@@ -5,7 +5,7 @@ import { requestFingerprint as hash } from '@rental-os/platform-contracts/reques
 import { AI_DELEGATION_MANDATE_VERSION, validateAiDelegationMandateDraft,
   type AiDelegationMandateDraft as Mandate, type AiWakeupTriggerEnvelopeDraft as Envelope } from '@rental-os/platform-contracts/ai-delegation-mandate';
 import type { PlatformPrincipalAuthority, PlatformPrincipalLease } from '@rental-os/platform-server/principal';
-import { dueAutomationSchedule } from '@rental-os/platform-server/automation';
+import { dueAutomationSchedule, previewAutomationSchedule } from '@rental-os/platform-server/automation';
 import { createAiEventWakeupBridge, createPrismaDelegationMandateStore, createPrismaDelegationWakeupStore,
   runDelegatedReadOn, readDelegationWakeupRecord, type DelegationMandateService } from '@rental-os/ai-native-server/delegation';
 import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
@@ -49,14 +49,17 @@ function periodStart(window: Mandate['budget']['periodWindow'], now: Date) {
   return new Date(local.getTime() - offset);
 }
 
+const activeSince = (m: Mandate) => Math.max(Date.parse(m.updatedAt), Date.parse(m.validFrom));
+function calendar(m: Mandate) {
+  return { kind: 'daily', timeZone: 'Asia/Shanghai', weekdays: [1, 2, 3, 4, 5], localTime: '09:00',
+    startsAt: new Date(activeSince(m)).toISOString(), endsAt: new Date(m.expiresAt).toISOString(),
+    catchUp: 'latest', catchUpHours: 15, catchUpLimit: 1, missingTime: 'skip', repeatedTime: 'earlier', overlap: 'queue_one' };
+}
+
 function schedule(m: Mandate, now: Date): Envelope | undefined {
   const trigger = m.triggerAllowlist[0];
   if (trigger.kind !== 'schedule' || trigger.scheduleId !== 'weekday-09-00') return;
-  const startsAt = new Date(Math.max(Date.parse(m.updatedAt), Date.parse(m.validFrom))).toISOString();
-  const [due] = dueAutomationSchedule({ kind: 'daily', timeZone: 'Asia/Shanghai', weekdays: [1, 2, 3, 4, 5],
-    localTime: '09:00', startsAt, endsAt: new Date(m.expiresAt).toISOString(), catchUp: 'latest', catchUpHours: 15,
-    catchUpLimit: 1, missingTime: 'skip', repeatedTime: 'earlier', overlap: 'queue_one' },
-  new Date(Date.parse(startsAt) - 1).toISOString(), now.toISOString()).occurrences;
+  const [due] = dueAutomationSchedule(calendar(m), new Date(activeSince(m) - 1).toISOString(), now.toISOString()).occurrences;
   if (!due) return;
   const eventKey = trigger.scheduleId + ':' + due.localDate;
   return { contractVersion: AI_DELEGATION_MANDATE_VERSION, tenantId: m.tenantId, trigger,
@@ -134,33 +137,102 @@ export async function watchOccupancy(tx: Tx, mandate: Mandate) {
   return { activeRunningCount, waitingHumanOrExternalCount };
 }
 
-// 只在原受权对象窗口内确认具体事件。键、时间、因果链和结算收据全部取自原事件。
-async function settlements(tx: Tx, host: RenewalWatchHost, m: Mandate, observation: Observation, now: Date) {
+// 按原订单的完成时刻限定事件范围，历史结算或其他版本不会挤占本次窗口。
+async function settlementWindow(tx: Tx, m: Mandate, observation: Observation, now: Date, host: RenewalWatchHost) {
   const trigger = m.triggerAllowlist[0];
-  if (trigger.kind !== 'domain_event') return [];
-  const completed = observation.sources.filter(item => item.source.fields.status === 'completed');
-  if (!completed.length) return [];
-  const start = new Date(Math.max(Date.parse(m.validFrom), Date.parse(m.updatedAt)));
+  if (trigger.kind !== 'domain_event') throw denied();
+  const completed = observation.sources.filter(({ source }) => {
+    const at = source.fields.completedAt;
+    return source.fields.status === 'completed' && typeof at === 'string'
+      && Date.parse(at) >= activeSince(m) && Date.parse(at) <= now.getTime();
+  });
+  const matches: { row: Event & { replayUntil: Date }; source: Observation['sources'][number]['source'] }[] = [];
+  if (!completed.length) return { matches, unverified: 0 };
   const rows = await tx.automationEvent.findMany({ where: { tenantId: m.tenantId, coreId: trigger.coreId,
     eventType: trigger.eventType, eventVersion: trigger.eventVersion, state: 'recorded', handoff: 'original_receipt',
-    occurredAt: { gte: start, lte: now }, replayUntil: { gt: now },
     OR: completed.map(({ source }) => ({ AND: [
+      { occurredAt: new Date(String(source.fields.completedAt)) },
       { envelope: { path: ['object', 'objectId'], equals: source.reference.objectId } },
       { envelope: { path: ['object', 'container', 'id'], equals: source.reference.container!.id } }
-    ] })) }, take: 11, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] });
-  if (rows.length > 10) throw denied();
-  const result: Envelope[] = [];
+    ] })) }, take: 11, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }], select: {
+      id: true, tenantId: true, envelope: true, occurredAt: true, receiptReference: true, fingerprint: true, replayUntil: true } });
+  if (rows.length > completed.length) throw denied();
+  // 触发和覆盖检查共用原收据验证。重复事件不能替另一张订单抵消一次缺检。
+  const seen = new Set<string>();
   for (const row of rows) {
-    if (!row.receiptReference || hash(row.envelope) !== row.fingerprint) throw denied();
+    if (!row.receiptReference || hash(row.envelope) !== row.fingerprint) continue;
     const ref = await host.verifyEvent(tx, row);
     const source = completed.find(item => item.source.reference.objectId === ref.orderId
       && item.source.reference.container?.id === ref.workspaceId && item.source.fields.completedAt === row.occurredAt.toISOString());
-    if (!source) throw denied();
+    const key = JSON.stringify([ref.workspaceId, ref.orderId]);
+    if (!source || seen.has(key)) throw denied();
+    seen.add(key);
+    matches.push({ row, source: source.source });
+  }
+  return { matches, unverified: completed.length - matches.length };
+}
+
+// 只在原受权对象窗口内确认具体事件。键、时间、因果链和结算收据全部取自原事件。
+async function settlements(tx: Tx, host: RenewalWatchHost, m: Mandate, observation: Observation, now: Date) {
+  const trigger = m.triggerAllowlist[0];
+  const { matches } = await settlementWindow(tx, m, observation, now, host);
+  const result: Envelope[] = [];
+  for (const { row, source } of matches) {
+    if (row.replayUntil <= now) continue;
     result.push({ contractVersion: AI_DELEGATION_MANDATE_VERSION, tenantId: m.tenantId, eventKey: row.id,
-      occurredAt: row.occurredAt.toISOString(), trigger, sourceRef: source.source.reference,
+      occurredAt: row.occurredAt.toISOString(), trigger, sourceRef: source.reference,
       causalityChain: [{ origin: 'external_event', eventId: row.id }] });
   }
   return result;
+}
+
+/** 只比对触发与原派发，不补跑。时刻表只看本次生效以来最近七天，
+ * 订单事件只看当前获权的显式关系。缺事件、缺回执和错过窗口分别展示。 */
+export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observation?: Observation, host?: RenewalWatchHost) {
+  const trigger = m.triggerAllowlist[0];
+  if (m.status !== 'active' || !watchable(m) || now.getTime() < activeSince(m) || now.getTime() >= Date.parse(m.expiresAt)) return;
+  const since = trigger.kind === 'schedule' ? Math.max(activeSince(m), now.getTime() - 7 * day) : activeSince(m);
+  const from = new Date(since).toISOString();
+  const coverage = { from, through: now.toISOString(), nextAt: null as string | null,
+    awaiting: 0, missed: 0, unverified: 0, firstGapAt: null as string | null, partial: observation?.mappingCoverage !== 'complete' };
+  const expected = new Map<string, { at: string; open: boolean }>();
+  if (trigger.kind === 'schedule') {
+    const timetable = calendar(m);
+    const next = previewAutomationSchedule(timetable, coverage.through, new Date(now.getTime() + 7 * day).toISOString(), 1);
+    coverage.nextAt = next.occurrences[0]?.at ?? null;
+    const due = schedule(m, now);
+    const recent = previewAutomationSchedule(timetable, new Date(since - 1).toISOString(), coverage.through);
+    for (const slot of recent.occurrences) {
+      const key = trigger.scheduleId + ':' + slot.localDate;
+      expected.set(key, { at: slot.at, open: key === due?.eventKey });
+    }
+  } else {
+    if (!observation?.sources.length || !host) return;
+    const { matches, unverified } = await settlementWindow(tx, m, observation, now, host);
+    coverage.unverified = unverified;
+    for (const { row } of matches) {
+      expected.set(row.id, { at: row.occurredAt.toISOString(), open: row.replayUntil > now });
+    }
+  }
+  if (!expected.size) return coverage;
+  const records = await tx.systemParameterSet.findMany({ where: { ...watchWakeups(m),
+    OR: [...expected.keys()].map(key => ({ content: { path: ['eventKey'], equals: key } })) },
+    take: expected.size + 1, select: watchRecordSelect });
+  for (const row of records) {
+    const record = readDelegationWakeupRecord(row, m.tenantId, m.mandateId);
+    if (!record || !expected.has(record.eventKey)) throw denied();
+    const slot = expected.get(record.eventKey)!;
+    if (record.occurredAt !== slot.at || record.status !== 'dispatched' && record.status !== 'coalesced') coverage.unverified++;
+    expected.delete(record.eventKey);
+  }
+  for (const slot of expected.values()) {
+    if (slot.open) coverage.awaiting++;
+    else {
+      coverage.missed++;
+      coverage.firstGapAt ??= slot.at;
+    }
+  }
+  return coverage;
 }
 
 function summary(observation: Observation, at: Date) {

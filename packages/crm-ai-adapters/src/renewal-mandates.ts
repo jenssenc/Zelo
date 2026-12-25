@@ -11,7 +11,7 @@ import { CRM_CORE_ID, CRM_FOLLOWUP_PRESET, CRM_RENEWAL_PRESET, CRM_RENEWAL_READ,
   type CrmCreateRenewalMandate } from '@rental-os/crm-core/contracts';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 
-import { createRenewalWatch, readWatchUsage, watchable, watchOccupancy, watchResult, watchRoleDigest, watchWakeups, watchRecordSelect,
+import { createRenewalWatch, readWatchCoverage, readWatchUsage, watchable, watchOccupancy, watchResult, watchRoleDigest, watchWakeups, watchRecordSelect,
   type RenewalWatchHost } from './renewal-watch';
 import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 
@@ -79,10 +79,11 @@ async function readableObservation(tx: Tx, principal: Principal, mandate: AiDele
 
 /** 收据只证明一次巡检。当前成员失去客户或订单读权后，仍可停止委托，但隐藏对象和派生摘要。 */
 async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDelegationMandateDraft, now: Date,
-  reader: ReturnType<RenewalWatchHost['mapping']> | undefined, enabled: boolean,
+  reader: ReturnType<RenewalWatchHost['mapping']> | undefined, host: RenewalWatchHost | undefined,
   current?: { templateDigest: string; rolePolicyDigest: string }): Promise<MandateItem> {
   if (principal.audience !== 'operator') throw conflict();
   const original = CrmRenewalMandateDraftSchema.parse(mandate);
+  const enabled = host?.enabled === true;
   const supported = watchable(mandate);
   const observation = await readableObservation(tx, principal, mandate, reader);
   if (!observation) delete original.target;
@@ -92,13 +93,15 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
     .filter((entry): entry is ProjectedWakeup => entry !== null);
   const usage = await readWatchUsage(tx, mandate, now);
   const slots = await watchOccupancy(tx, mandate);
+  const coverage = await readWatchCoverage(tx, mandate, now, observation, host).catch(() => null);
   // 合并事件和首事件可以同毫秒入账。最近十条可能全是合并记录，单独按派发筛选最近一轮。
   const head = await tx.systemParameterSet.findFirst({ where: { ...watchWakeups(mandate),
     content: { path: ['status'], equals: 'dispatched' } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: watchRecordSelect });
   const latest = head && readDelegationWakeupRecord(head, mandate.tenantId, mandate.mandateId);
   const lastRound = latest?.dispatchKey ? await watchResult(tx, mandate, latest.dispatchKey, latest.wakeupId, observation) : null;
-  const pending = rows.length !== recentWakeups.length || recentWakeups.some(item => item.disposition === 'reconcile_required') || !!head && !lastRound;
+  const pending = coverage === null || rows.length !== recentWakeups.length
+    || recentWakeups.some(item => item.disposition === 'reconcile_required') || !!head && !lastRound;
   const authorized = current?.templateDigest === mandate.presetRef.templateDigest
     && current.rolePolicyDigest === mandate.principal.rolePolicyDigest;
   const canResume = enabled && authorized && supported && !!observation?.sources.length && usage.available && !pending;
@@ -127,10 +130,10 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
       nextWakeupSummary = '关联租赁订单结算后核对';
     } else {
       waitState = 'waiting_schedule';
-      nextWakeupSummary = '周一至周五 09:00（北京时间）核对';
+      nextWakeupSummary = coverage && !coverage.nextAt ? '有效期内没有后续计划时刻' : '周一至周五 09:00（北京时间）核对';
     }
   }
-  return { mandate: original, waitState, nextWakeupSummary, canResume,
+  return { mandate: original, waitState, nextWakeupSummary, canResume, ...(coverage && { coverage }),
     activeRunningCount: slots.activeRunningCount, waitingCount: slots.waitingHumanOrExternalCount,
     lastRound, recentWakeups, pendingUnknownOperation: null,
     budgetUsage: { observed: usage.available, periodCallsUsed: usage.available ? usage.periodCallsUsed : null,
@@ -275,7 +278,7 @@ export function createRenewalMandates(input: {
         }
         const now = clock();
         const items: MandateItem[] = [];
-        for (const item of page.items) items.push(await projectMandateItem(tx, principal, item, now, reader, enabled, current));
+        for (const item of page.items) items.push(await projectMandateItem(tx, principal, item, now, reader, watch, current));
         await lease.revalidate();
         return { items, nextCursor: encodeCursor(page.next), hostReady: true, watchEnabled: !!current };
       }, transactionOptions));

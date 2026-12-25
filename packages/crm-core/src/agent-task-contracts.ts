@@ -282,6 +282,9 @@ export const CrmRenewalWakeupReceiptSchema = z.discriminatedUnion("status", [
 ]);
 export const CrmRenewalMandateItemSchema = z.object({
   canResume: z.boolean().optional(),
+  coverage: z.object({ from: timestamp, through: timestamp, nextAt: timestamp.nullable(),
+    awaiting: z.number().int().nonnegative(), missed: z.number().int().nonnegative(), unverified: z.number().int().nonnegative(),
+    firstGapAt: timestamp.nullable(), partial: z.boolean() }).strict().optional(),
   mandate: CrmRenewalMandateDraftSchema,
   waitState: z.enum(["waiting_event", "waiting_schedule", "waiting_budget", "waiting_human_approval", "waiting_external_receipt",
     "running_round", "unknown_reconcile_required", "stopped"]),

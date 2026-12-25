@@ -46,6 +46,9 @@ export interface AgentMandateWakeupLogItem {
 
 export interface AgentContinuousMandateItem {
   canResume?: boolean;
+  /** Trigger checks within the visible source window. A dispatch still needs its own result receipt. */
+  coverage?: { from: string; through: string; nextAt: string | null; awaiting: number; missed: number;
+    unverified: number; firstGapAt: string | null; partial: boolean };
   mandate: AiDelegationMandateDraft;
   waitState: AgentMandateWaitState;
   nextWakeupSummary: string;

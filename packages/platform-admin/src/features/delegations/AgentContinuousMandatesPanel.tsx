@@ -441,6 +441,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
               {visible.map(item => {
                 const status = mandateStatusBadge(item.mandate.status, label);
                 const wait = waitStateBadge(item.waitState, label);
+                const { coverage } = item;
                 const controlLocked = Boolean(item.pendingUnknownOperation) || busy;
                 return (
                   <article key={item.mandate.mandateId} className={styles.mandateCard}>
@@ -474,6 +475,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                         <div>
                           <dt>{label('下次触发条件', 'Next trigger')}</dt>
                           <dd>{item.nextWakeupSummary}</dd>
+                          {coverage?.nextAt && item.waitState === 'waiting_schedule' && <dd>
+                            {new Date(coverage.nextAt).toLocaleString(locale)}</dd>}
                         </div>
                         <div>
                           <dt>{label('执行中 / 并发上限', 'Running / concurrency')}</dt>
@@ -482,6 +485,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                         <div>
                           <dt>{label('等待处理', 'Waiting')}</dt>
                           <dd>{`${item.waitingCount} ${label('项', 'items')}`}</dd>
+                          {!!coverage?.awaiting && <dd>{label('待派发触发记录', 'Triggers awaiting dispatch')} · {coverage.awaiting}</dd>}
                         </div>
                       </dl>
 
@@ -517,6 +521,14 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                       </div>
                     </div>
 
+                    {coverage && (coverage.missed > 0 || coverage.unverified > 0 || coverage.partial) && (
+                      <Alert type="warning" title={label('巡检覆盖有缺口', 'Incomplete watch coverage')}
+                        description={[
+                          coverage.missed > 0 && label('已过窗口未见派发 ' + coverage.missed + ' 次', coverage.missed + ' missed dispatches'),
+                          coverage.unverified > 0 && label('待核对 ' + coverage.unverified + ' 项', coverage.unverified + ' unverified triggers'),
+                          coverage.partial && label('仅覆盖当前可见范围', 'Limited to visible sources'),
+                        ].filter(Boolean).join(' · ')} />
+                    )}
                     <div className={styles.actions}>
                       <ActionButton
                         variant="secondary"

@@ -128,6 +128,17 @@ export function AgentMandateDetailDrawer({
             { key: 'mandate', label: label('委托编号 / 修订', 'Mandate / revision'), value: `${mandate.mandateId} · v${mandate.revision}` },
             { key: 'purpose', label: label('委托目标', 'Goal'), value: mandate.purpose, wide: true },
             { key: 'next', label: label('下一步', 'Next step'), value: item.nextWakeupSummary, wide: true },
+            ...(item.coverage ? [
+              { key: 'interval', label: label('触发核对区间', 'Trigger review period'),
+                value: [item.coverage.from, item.coverage.through].map(at => new Date(at).toLocaleString(locale)).join(' – '), wide: true },
+              { key: 'awaiting', label: label('待派发', 'Awaiting dispatch'), value: item.coverage.awaiting },
+              { key: 'missing', label: label('已过窗口未见派发', 'Missed dispatches'), value: item.coverage.missed },
+              { key: 'unverified', label: label('触发依据待核对', 'Unverified triggers'), value: item.coverage.unverified },
+              ...(item.coverage.firstGapAt ? [{ key: 'gap', label: label('区间内首次漏检', 'First missed trigger'),
+                value: new Date(item.coverage.firstGapAt).toLocaleString(locale) }] : []),
+              ...(item.coverage.partial ? [{ key: 'partial', label: label('覆盖限制', 'Coverage limit'),
+                value: label('仅核对当前可见的关联记录', 'Only currently visible linked records are checked'), wide: true }] : []),
+            ] : []),
             ...(item.lastRound ? [
               { key: 'summary', label: label('上次结果', 'Last result'), value: item.lastRound.receiptSummary, wide: true },
               { key: 'task', label: label('原任务编号', 'Original task'), value: item.lastRound.taskId },
