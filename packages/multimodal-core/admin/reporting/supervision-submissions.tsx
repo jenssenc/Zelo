@@ -10,7 +10,7 @@ import { ReportReference, type SupervisionIssuance } from "../../src/reporting/c
 import { PreparedSupervisionSubmission, PrepareSupervisionSubmission, SupervisionSubmissionDetail,
   supervisionSelectionFromCommand } from "../../src/reporting/supervision-submissions/contracts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
-import { at, destination, issuanceFacts, permit, reportPath, sourceNames, supervisionStateLabels, useReportingNavigation } from "./shared";
+import { at, destination, issuanceFacts, metricFacts, permit, reportPath, sourceNames, supervisionStateLabels, useMetricOrigin, useReportingNavigation } from "./shared";
 import { ReportingReceiptSchema } from "../../src/reporting/receipt-contracts";
 type Values = { reference: z.infer<typeof ReportReference>; question: string; requirements: SupervisionIssuance["requirements"];
   dueAt: string; evidence: string; decision: "supplement" | "close"; text: string };
@@ -19,6 +19,8 @@ function Submission() {
   const source = params.kind && params.version ? ReportReference.parse({ enterpriseId, kind: params.kind, id: recordId, version: params.version }) : undefined;
   const [form] = Form.useForm<Values>(), [prepared, setPrepared] = useState<z.infer<typeof PreparedSupervisionSubmission>>(), operation = useEnterpriseOperation(enterpriseId);
   const [previewed, setPreviewed] = useState(false);
+  const metric = useMetricOrigin();
+  const missingMetric = Boolean(params.selectionId && !metric?.basis);
   const query = useQuery({ queryKey: [...queryKey, "supervision-submission", enterpriseId, recordId], enabled: review, gcTime: 0, refetchOnMount: "always", meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const value = SupervisionSubmissionDetail.parse(await request(reportPath(enterpriseId, `supervision-submissions/${recordId}`), { signal }));
     if (value.record.enterpriseId !== enterpriseId || value.record.id !== recordId) throw new Error("监管事项与当前企业原记录不一致"); return value;
@@ -26,12 +28,13 @@ function Submission() {
   const current = query.isSuccess && query.isFetchedAfterMount && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined;
   const reply = current?.events.find(row => row.kind === "replied" && row.caseRevision === current.record.revision);
   const stale = prepared?.command.kind === "review" && (prepared.command.expectedRevision !== current?.record.revision || prepared.command.replyEventId !== reply?.id);
-  const blocked = !can("reporting:supervision-note") || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || review && (!current || current.record.state !== "awaiting_review");
+  const blocked = missingMetric || !can("reporting:supervision-note") || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || review && (!current || current.record.state !== "awaiting_review");
   const editor = useCoreForm({ form, permissions: permit("reporting:supervision-note"), disabled: blocked || Boolean(prepared), onSave: async values => {
     const input = PrepareSupervisionSubmission.parse(review ? { kind: "review", enterpriseId, caseId: recordId, expectedRevision: current!.record.revision,
       operationId: crypto.randomUUID(), decision: values.decision, text: values.text, evidence: values.evidence } : {
       kind: "request", enterpriseId, operationId: crypto.randomUUID(), reference: source ?? { ...values.reference, enterpriseId },
-      question: values.question, requirements: values.requirements, dueAt: values.dueAt, evidence: values.evidence });
+      question: values.question, requirements: values.requirements, dueAt: values.dueAt, evidence: values.evidence,
+      ...(metric && { metric: metric.selection }) });
     const value = PreparedSupervisionSubmission.parse(await request(reportPath(enterpriseId, "supervision-submissions/preview"), { method: "post", data: input, retryAuthentication: false }));
     const selection = supervisionSelectionFromCommand(value.command);
     if (JSON.stringify(PrepareSupervisionSubmission.parse(selection)) !== JSON.stringify(input) || value.preview.enterpriseId !== enterpriseId
@@ -39,6 +42,7 @@ function Submission() {
       || (input.kind === "request" ? value.preview.question !== input.question || value.preview.dueAt !== input.dueAt
         || value.command.kind !== "request" || !value.command.issuanceHash || !input.requirements
         || JSON.stringify(value.preview.issuance?.requirements) !== JSON.stringify(input.requirements)
+        || JSON.stringify(value.preview.issuance?.metric) !== JSON.stringify(metric?.basis)
         || JSON.stringify(value.preview.reference) !== JSON.stringify(input.reference)
         : value.preview.replyEventId !== reply?.id || value.preview.caseRevision !== input.expectedRevision || value.preview.text !== input.text
           || JSON.stringify(value.preview.issuance) !== JSON.stringify(current?.terms?.issuance)
@@ -47,7 +51,9 @@ function Submission() {
     setPrepared(value); setPreviewed(true);
   } });
   const detail = (id: string) => destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: id });
-  const back = review ? detail(recordId) : source ? destination("reporting-reference", { enterpriseId, kind: source.kind, recordId, version: source.version })
+  const back = review ? detail(recordId) : params.selectionId && source
+    ? destination("reporting-metric-source", { enterpriseId, kind: source.kind, recordId, version: source.version, selectionId: params.selectionId })
+    : source ? destination("reporting-reference", { enterpriseId, kind: source.kind, recordId, version: source.version })
     : destination("reporting-records", { enterpriseId, kind: "supervision-cases" });
   const result = operation.receipt && ReportingReceiptSchema.parse(operation.receipt).reporting;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: source ? "返回原明细" : "返回说明事项", slot: "navigation", to: back }];
@@ -83,6 +89,8 @@ function Submission() {
     <UnsavedChangesGuard dirty={editor.dirty || previewed && !operation.receipt || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={review ? "复核企业说明" : "提交监管说明要求"} onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={actions}>{null}</CorePage>}>
       {review && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
+      {missingMetric && <Alert type="warning" title="原指标依据已失效，请返回统计重新选择" />}
+      {metric?.basis && !preview && <RecordFacts items={metricFacts(metric.basis)} />}
       {stale && !operation.receipt && !query.isFetching && <Alert type="warning" title="原企业回复已变化，请返回事项重新核对" />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`保留原操作号 ${operation.operationId}，只核对原提交。`} />}
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="尚未确认办理成功" description={enterpriseOperationFailure(editor.error || operation.failure)} />}
@@ -121,6 +129,8 @@ export function SupervisionSubmissionPage() { const { params } = useReportingNav
 export function supervisionSubmissionPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [{ id: "reporting-supervision-submission", path: "/enterprises/:enterpriseId/reporting/supervision-submissions/:mode/:recordId", title: "监管说明与复核", parent: "reporting-workspace",
     permissions: permit("reporting:supervision-note"), component: SupervisionSubmissionPage },
+    { id: "reporting-metric-request", path: "/enterprises/:enterpriseId/reporting/metric-requests/:selectionId/:kind/:recordId/:version", title: "按指标要求企业说明", parent: "reporting-workspace",
+      permissions: [...permit("reporting:supervision-note"), ...permit("supervision:read"), ...permit("reporting:read")], component: SupervisionSubmissionPage },
     { id: "reporting-supervision-source", path: "/enterprises/:enterpriseId/reporting/supervision-requests/:kind/:recordId/:version", title: "要求企业说明", parent: "reporting-workspace",
       permissions: permit("reporting:supervision-note"), component: SupervisionSubmissionPage }];
 }

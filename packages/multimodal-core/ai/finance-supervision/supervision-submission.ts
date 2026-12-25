@@ -37,6 +37,7 @@ function checkOriginal(original: OriginalSupervisionSubmission) {
   if (c.enterpriseId !== p.enterpriseId || c.evidence !== p.evidence || (c.kind === "request"
     ? p.decision !== "request" || p.dueAt !== c.dueAt || p.text !== c.question || p.question !== c.question || p.sourceVersion !== c.sourceVersion
       || requestFingerprint(p.reference) !== requestFingerprint(c.reference) || !!c.issuanceHash !== !!c.requirements
+      || p.issuance?.metric?.metricId !== c.metric?.metricId || p.issuance?.metric?.origin !== c.metric?.origin
       || requestFingerprint(p.issuance?.requirements ?? null) !== requestFingerprint(c.requirements ?? null)
     : p.decision !== c.decision || p.text !== c.text || p.caseId !== c.caseId || p.caseRevision !== c.expectedRevision || p.replyEventId !== c.replyEventId))
     throw new MultimodalError("state_conflict", "原监管预览与命令不一致");

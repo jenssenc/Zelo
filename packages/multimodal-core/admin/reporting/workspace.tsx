@@ -9,7 +9,7 @@ import { ReportingReceiptSchema } from "../../src/reporting/receipts";
 import { businessWeekWindow } from "../../src/reporting/time-window";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { ReportingOutput } from "./view";
-import { destination, permit, reportPath, useReportingNavigation, ReportQueryFields, type ReportingAdminContext } from "./shared";
+import { destination, permit, reportPath, ReportOrigin, useReportingNavigation, ReportQueryFields, type ReportingAdminContext } from "./shared";
 type Values = { from: string; until: string; timeZone: string; cutoff: string; scope: "enterprise" | "supervision"; customerId?: string; routeId?: string; mode?: string; region?: string; comparisonFrom?: string; comparisonUntil?: string };
 export function ReportingWorkspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
   const { params } = useReportingNavigation(), { queryKey } = useCoreRequest(); return <Workspace key={JSON.stringify([queryKey, params, direct])} context={context} direct={direct} />;
@@ -62,7 +62,12 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
         <ReportQueryFields allowCustomer={!can("supervision:read") || can("orders:read")} />
         <Form.Item name="mode" label="运输方式"><Select allowClear options={[{ value: "road", label: "公路" }, { value: "rail", label: "铁路" }, { value: "water", label: "水运" }, { value: "air", label: "航空" }, { value: "transfer", label: "中转" }]} /></Form.Item>
       </FormSection>
-      {target && (query.error as {response?: {status?: number}} | null)?.response?.status === 403 ? <Alert type="info" title="当前授权不包含本次指标所需的原业务数据" description="已授权的企业统计范围仍可查阅。" /> : target && <QueryState transitionKey={JSON.stringify([target, query.fetchStatus])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{ready && query.data && <ReportingOutput value={query.data} />}</QueryState>}
+      {target && (query.error as {response?: {status?: number}} | null)?.response?.status === 403 ? <Alert type="info" title="当前授权不包含本次指标所需的原业务数据" description="已授权的企业统计范围仍可查阅。" /> : target &&
+        <QueryState transitionKey={JSON.stringify([target, query.fetchStatus])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+          {ready && query.data && <ReportOrigin.Provider value={{ enterpriseId, scope: target.scope, output: query.data }}>
+            <ReportingOutput value={query.data} />
+          </ReportOrigin.Provider>}
+        </QueryState>}
       {target && query.fetchStatus === "paused" && <Alert type="info" title="报表查询已暂停" description="恢复连接后请重新核对，当前结果尚不能保存。" />}
     </CorePage>
   </Form>;

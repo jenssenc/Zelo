@@ -1,7 +1,7 @@
 /** 登录企业范围只返回本人的在岗关系和必要的导航信息，不携带企业档案或其他人员资料。 */
 import { z } from "zod";
 import { EnterpriseSchema, Id, PlatformId, Revision } from "../enterprise-contracts";
-import { ReportReference, SupervisionCaseSchema, SupervisionFilters, SupervisionSchedule } from "../reporting/contracts";
+import { ReportReference, SupervisionCaseSchema, SupervisionFilters, SupervisionMetricSummary, SupervisionSchedule } from "../reporting/contracts";
 
 /** 运营资料明细不返回开户原始证据、审批备注、人员标识或账号信息。 */
 export const OperationsEnterpriseProfile = EnterpriseSchema.pick({
@@ -34,6 +34,6 @@ export const SupervisionInbox = z.object({
     closed:z.number().int().nonnegative()}).strict(),
   rows:z.array(z.object({enterpriseId:Id,legalName:EnterpriseSchema.shape.legalName,id:Id,revision:Revision,
     state:SupervisionCaseSchema.shape.state,question:SupervisionCaseSchema.shape.question,updatedAt:z.string().datetime(),
-    schedule:SupervisionSchedule.optional(),progress:CaseProgress.optional()}).strict()).max(100)
+    schedule:SupervisionSchedule.optional(),progress:CaseProgress.optional(),metric:SupervisionMetricSummary.optional()}).strict()).max(100)
 }).strict();
 export type SupervisionInbox=z.infer<typeof SupervisionInbox>;

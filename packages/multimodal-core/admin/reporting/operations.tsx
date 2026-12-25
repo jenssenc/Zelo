@@ -8,17 +8,13 @@ import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, 
 import { OperationsDataset, OperationsQuery, OperationsStatisticsQuery, OperationsStatisticsResult, type OperationsRow, type OperationsStatisticRow } from "../../src/reporting/operations/contracts";
 import { fieldValue, labels, OperationsRecordFields, recordFacts, recordFilter, recordTitle, stateLabel, useRecords, type ResultRow } from "./operations-records";
 import { MetricId, ReportMode } from "../../src/reporting/contracts";
-import { at, permit, useReportingNavigation, ReportQueryFields } from "./shared";
+import { at, metricLabels, permit, useReportingNavigation, ReportQueryFields } from "./shared";
 import { OperationsEnterpriseProfile } from "../../src/enterprise-workspace/contracts";
 import { OperationsRoster } from "../../src/employee-applications/contracts";
 function amountText(row: OperationsRow) {
   const amount = row.fields.find(field => field.code === "amount")?.value;
   return amount == null ? "—" : [amount, row.fields.find(field => field.code === "currency")?.value].filter(Boolean).join(" ");
 }
-const metricLabels: Record<string, string> = { orders_created: "新增订单", orders_completed: "完成订单", orders_in_transit: "在途订单", orders_waiting: "待运订单", duration_trend: "运输时长趋势",
-  region_ranking: "区域排行", order_map: "订单区域", orders_trend: "订单趋势", latest_orders: "最新订单", first_received_weight: "首接货量", freight_publications: "货源发布",
-  route_adoptions: "线路采用", online_deals: "线上成交", regional_weight: "区域货量", revenue: "已确认收入", receivables: "待收余额", gross_margin: "业务毛利率",
-  net_profit: "完整期间净利润", revenue_share: "收入占比", year_over_year: "收入同比", taxes: "实际税费", revenue_trend: "收入趋势", regional_revenue: "区域收入" };
 type Values = { mode: "records" | "statistics"; dataset: OperationsDataset; enterpriseId?: string; recordId?: string; metric: OperationsStatisticsQuery["metric"];
   section: OperationsStatisticsQuery["section"]; from: string; until: string; cutoff: string; timeZone: string; customerId?: string; routeId?: string; transportMode?: string;
   region?: string; comparisonFrom?: string; comparisonUntil?: string; filter?: Record<string, string | null> };

@@ -3,7 +3,7 @@ import { Alert, Button, ListSection, Select, Table, useCoreRequest } from "@rent
 import { useMultimodalListState } from "../transport-resources/shared";
 import { DataTableStatus, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import type { ReportOutput } from "../../src/reporting/contracts";
-import { reportTime, sourceNames, useReportingNavigation } from "./shared";
+import { reportTime, sourceNames, useOpenMetricSource, useReportingNavigation } from "./shared";
 import { ReportingChart } from "./charts";
 import { StationActivity } from "./station-activity";
 import styles from "../list-ui.module.css";
@@ -12,6 +12,7 @@ const displayTerms = new Map(Object.entries({ road: "公路", rail: "铁路", ai
 function term(value: string | null) { return !value ? "待核" : displayTerms.get(value) ?? value; }
 export function ReportingOutput({ value }: { value: ReportOutput }) {
   const { navigate, params } = useReportingNavigation(), { queryKey } = useCoreRequest();
+  const openSource = useOpenMetricSource();
   const [display, change] = useMultimodalListState(queryKey, "report-view:" + params.enterpriseId + ":" + (params.recordId ?? "preview"), { group: "metrics", metric: "" });
   const selected = value.metrics.find(item => item.id === display.metric) ?? value.metrics[0];
   const time = (stamp: string) => reportTime(stamp, value.query.timeZone);
@@ -74,14 +75,13 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
         { title: "按业务时区或地区归集", dataIndex: "label" }, { title: "已列组成汇总", key: "value", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` },
         { title: "组成条数", dataIndex: "samples" }, { title: "缺项", dataIndex: "missing", render: missing => missing.join("；") },
         { title: "原记录", key: "source", render: (_, row) => row.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`}
-          onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</Button>) }
+          onClick={() => openSource(metric.id, reference)}>查看原记录</Button>) }
       ]} />}
       {value.scope.supervision && metric.rows.length === 0 ? <Alert type="info" title="当前范围没有可查阅的原始明细" /> :
       <Table rowKey="key" scroll={{ x: "max-content" }} dataSource={metric.rows} pagination={{ pageSize: 10 }} columns={[{ title: "组成记录", dataIndex: "label" },
         { title: "原值", key: "amount", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` }, { title: "时间", dataIndex: "at", render: stamp => stamp ? time(stamp) : "—" }, { title: "区域", dataIndex: "region" },
         { title: "依据", key: "facts", render: (_, row) => row.facts.map(item => `${item.label}：${/方式|状态|类型/.test(item.label) ? term(item.value) : item.value ?? "待核"}`).join("；") },
-        { title: "原记录", key: "source", render: (_, row) => row.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}),
-          enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看{sourceNames[reference.kind] ?? "记录"}</Button>) }
+        { title: "原记录", key: "source", render: (_, row) => row.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`} onClick={() => openSource(metric.id, reference)}>查看{sourceNames[reference.kind] ?? "记录"}</Button>) }
       ]} />}</ListSection>)}
     {display.group === "capacity" && <ListSection title="四方式与中转能力"><Table rowKey={row => `${row.mode}:${row.resourceId}:${row.unit}:${row.window.from}`} scroll={{ x: "max-content" }} dataSource={value.capacities} pagination={{ pageSize: 10 }} columns={[
       { title: "方式", dataIndex: "mode", render: value => term(value) }, { title: "资源", dataIndex: "resourceId" }, { title: "单位", dataIndex: "unit" }, { title: "扣停用后额定能力", dataIndex: "supply", render: value => value ?? "待核" },

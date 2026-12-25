@@ -1,10 +1,12 @@
 /** 报表页面沿原后台导航、HTTP与主题；宿主提供业务时区、公共文件及监管待办插槽。 */
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 export { at } from "../billing/shared";
 import dayjs, { type Dayjs } from "dayjs";
-import { Button, Form, Input, Select } from "@rental-os/platform-admin/core";
+import { Button, Form, Input, Select, useCoreSession } from "@rental-os/platform-admin/core";
 import { DatePicker, ListFilterItem } from "@rental-os/platform-admin/ui";
-import { ReportingId, type SupervisionFilters, type SupervisionIssuance, type SupervisionSchedule } from "../../src/reporting/contracts";
+import { MetricId, ReportingId, type ReportMetric, type ReportOutput, type ReportReference, type SupervisionFilters, type SupervisionIssuance, type SupervisionSchedule } from "../../src/reporting/contracts";
+import { supervisionMetricDescription, supervisionMetricSource, type SupervisionMetricSelection } from "../../src/reporting/supervision-submissions/contracts";
 import { options, useDirectoryNavigation, useFinanceObserver } from "../directory-shared";
 import { AppliedListSearch } from "../transport-resources/shared";
 import { shortAt } from "../list-ui";
@@ -30,14 +32,74 @@ export interface ReportingAdminContext {
 export const reportPath = (enterpriseId: string, suffix: string) => `/enterprises/${encodeURIComponent(enterpriseId)}/reporting/${suffix}`;
 export const periodCategoryLabels = { external_revenue: "Core之外收入", external_cost: "Core之外业务成本", period_expense: "期间费用", tax_paid: "实际已缴税费", other_gain: "其他收益", other_loss: "其他损失" };
 export const supervisionStateLabels = { awaiting_reply: "待企业说明", awaiting_review: "待监管复核", closed: "已办结" };
+export const metricLabels: Record<ReportMetric["id"], string> = { orders_created: "新增订单", orders_completed: "完成订单", orders_in_transit: "在途订单", orders_waiting: "待运订单", duration_trend: "运输时长趋势",
+  region_ranking: "区域排行", order_map: "订单区域", orders_trend: "订单趋势", latest_orders: "最新订单", first_received_weight: "首接货量", freight_publications: "货源发布",
+  route_adoptions: "线路采用", online_deals: "线上成交", regional_weight: "区域货量", revenue: "已确认收入", receivables: "待收余额", gross_margin: "业务毛利率",
+  net_profit: "完整期间净利润", revenue_share: "收入占比", year_over_year: "收入同比", taxes: "实际税费", revenue_trend: "收入趋势", regional_revenue: "区域收入" };
+
+type MetricOrigin = { enterpriseId: string; selection: SupervisionMetricSelection; basis?: SupervisionIssuance["metric"] };
+export const ReportOrigin = createContext<{ enterpriseId: string; output: ReportOutput;
+  scope: "enterprise" | "supervision" | { id: string; revision: number } } | undefined>(undefined);
+
+// 页面只传一次性定位号。会话内保留查询条件，原指标、原件与授权均在服务端重读。
+function useMetricNavigation() {
+  const cache = useQueryClient(), session = useCoreSession();
+  const grant = session.data?.cores.find(item => item.core.id === "multimodal");
+  const key = ["multimodal", "metric-selection", session.data?.tenantId, session.data?.subjectId, grant];
+  return { cache, key, active: Boolean(grant && session.isCurrent("multimodal")) };
+}
+export function useOpenMetricSource() {
+  const origin = useContext(ReportOrigin), { cache, key, active } = useMetricNavigation();
+  const { navigate, params, can } = useDirectoryNavigation();
+  return (metricId: ReportMetric["id"], reference: ReportReference) => {
+    const target = { enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version };
+    if (origin && can("supervision:read")) {
+      if (!active) return;
+      const { scope, output, enterpriseId } = origin;
+      const selection: SupervisionMetricSelection = typeof scope === "string" ? { origin: scope, query: output.query, metricId }
+        : { origin: "report", reportId: scope.id, revision: scope.revision, metricId };
+      const selectionId = crypto.randomUUID();
+      const basis = supervisionMetricSource(output, selection, reference)?.basis;
+      cache.setQueryData<MetricOrigin>([...key, selectionId, target], { enterpriseId, selection, basis });
+      return navigate("reporting-metric-source", { ...target, selectionId });
+    }
+    if (params.recordId) return navigate("reporting-report-source", { ...target, reportId: params.recordId, reportEnterpriseId: params.enterpriseId });
+    navigate("reporting-reference", target);
+  };
+}
+export function useMetricOrigin() {
+  const { key, active } = useMetricNavigation();
+  const { params: { enterpriseId, kind, recordId, version, selectionId }, can } = useDirectoryNavigation();
+  // 阅读明细和填写材料时保留本次定位。刷新或失去原授权后必须从统计重新选择。
+  const source = useQuery<MetricOrigin>({ queryKey: [...key, selectionId, { enterpriseId, kind, recordId, version }],
+    queryFn: skipToken, meta: { liveRefresh: false } });
+  if (active && selectionId && can("supervision:read") && !source.isPlaceholderData) return source.data;
+}
+
 export function issuanceFacts(issuance?: SupervisionIssuance) {
   if (!issuance) return [];
-  const { signer, requirements } = issuance;
+  const { signer, requirements, metric } = issuance;
   return [
+    ...(metric ? metricFacts(metric) : []),
     { key: "organization", label: "签发人所属单位", value: signer.organizationName ?? "签发时未登记单位" },
     { key: "signer", label: "签发人", value: signer.name },
     { key: "purpose", label: "核查用途", value: requirements.purpose, wide: true },
     { key: "materials", label: "所需最少材料", value: requirements.materials, wide: true }
+  ];
+}
+export function metricFacts(metric: NonNullable<SupervisionIssuance["metric"]>) {
+  const { label, scope } = supervisionMetricDescription(metric);
+  const window = (value: { from: string; until: string; timeZone: string }) =>
+    reportTime(value.from, value.timeZone) + " 至 " + reportTime(value.until, value.timeZone) + "（不含） · " + value.timeZone;
+  return [
+    { key: "metric", label: "核查指标", value: label },
+    { key: "scope", label: "统计范围", value: scope },
+    { key: "period", label: "数据期间", value: window(metric), wide: true },
+    ...(metric.comparison ? [{ key: "comparison", label: "对比期间", value: window(metric.comparison), wide: true }] : []),
+    { key: "cutoff", label: "数据截止", value: reportTime(metric.cutoff, metric.timeZone) },
+    { key: "definition", label: "口径版本", value: metric.definitionVersion },
+    { key: "basis-time", label: "统计口径", value: metric.timeBasis, wide: true },
+    ...(metric.report ? [{ key: "origin-report", label: "原报告", value: metric.report.id + " · 第 " + metric.report.revision + " 版" }] : [])
   ];
 }
 export const performanceWeightLabels = { onTime: "准时率", completion: "任务完成", safety: "已核安全事件", damage: "已核货损", rating: "客户评价" };
@@ -69,8 +131,8 @@ function supervisionDates(label: string, from: string | undefined, until: string
   </ListFilterItem>;
 }
 export function supervisionFilters(current: SupervisionFilters & { assignment?: string }, apply: (value: SupervisionFilters) => void,
-  counts?: Record<keyof typeof supervisionStateLabels, number>) {
-  const { search, sourceKind, state, from, until, dueFrom, dueUntil, timing = "all" } = current;
+  counts?: Record<keyof typeof supervisionStateLabels, number>, allowMetric = true) {
+  const { search, sourceKind, metricId, state, from, until, dueFrom, dueUntil, timing = "all" } = current;
   const states = options(supervisionStateLabels).map(item => ({ ...item, label: counts
     ? item.label + " · " + counts[item.value as keyof typeof counts] : item.label }));
   return <>
@@ -84,9 +146,13 @@ export function supervisionFilters(current: SupervisionFilters & { assignment?: 
         onChange={timing => apply({ ...current, timing: timing ?? "all" })} />
     </ListFilterItem>
     <Select aria-label="原业务类型" allowClear placeholder="全部业务类型" value={sourceKind} options={options(sourceNames)} onChange={sourceKind => apply({ ...current, sourceKind })} />
+    {allowMetric && <ListFilterItem label="核查指标" width="select" active={!!metricId}>
+      <Select aria-label="核查指标" allowClear showSearch={{ optionFilterProp: "label" }} placeholder="全部指标" value={metricId}
+        options={MetricId.options.map(value => ({ value, label: metricLabels[value] }))} onChange={metricId => apply({ ...current, metricId })} />
+    </ListFilterItem>}
     {supervisionDates("首次签发", from, until, (from, until) => apply({ ...current, from, until }))}
     {supervisionDates("回复期限", dueFrom, dueUntil, (dueFrom, dueUntil) => apply({ ...current, dueFrom, dueUntil }))}
-    {(search || sourceKind || state || timing !== "all" || from || until || dueFrom || dueUntil || current.assignment) &&
+    {(search || sourceKind || metricId || state || timing !== "all" || from || until || dueFrom || dueUntil || current.assignment) &&
       <Button type="text" data-list-filter-reset onClick={() => apply({ timing: "all" })}>重置</Button>}
   </>;
 }

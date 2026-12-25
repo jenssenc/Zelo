@@ -4,7 +4,7 @@ import { Alert, Button } from "@rental-os/platform-admin/core";
 import { DonutChart, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { BarChart } from "@rental-os/platform-admin/native-ui";
 import type { ReportOutput, ReportMetric } from "../../src/reporting/contracts";
-import { useReportingNavigation } from "./shared";
+import { useOpenMetricSource } from "./shared";
 
 type Aggregate = ReportOutput["aggregates"][number];
 const scaleFor = (unit: string) => unit === "吨" ? 6 : unit === "单" ? 0 : 2;
@@ -21,7 +21,7 @@ const formatValue = (scale: number) => (value: number) => {
   return scale ? `${integer / base}.${(integer % base).toString().padStart(scale, "0")}` : integer.toString();
 };
 function Distribution({ metric, rows, scale }: { metric: ReportMetric; rows: Aggregate[]; scale: number }) {
-  const { navigate, params } = useReportingNavigation(), [active, setActive] = useState<string | null>(null);
+  const openSource = useOpenMetricSource(), [active, setActive] = useState<string | null>(null);
   const selected = rows.find(row => row.key === active);
   return <RecordDetailStack>
     <DonutChart label={metric.status === "ready" ? metric.label : `${metric.label}（已列组成）`} data={rows.map(row => ({ key: row.key, label: row.label, value: chartValue(row.value, scale)! }))}
@@ -30,7 +30,7 @@ function Distribution({ metric, rows, scale }: { metric: ReportMetric; rows: Agg
     {selected && <RecordDetailStack><RecordFacts items={[{ key: "selected", label: "选中组成", value: selected.label },
       { key: "amount", label: "已列组成汇总", value: `${selected.value} ${selected.unit}` }]} />
       {selected.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`}
-        onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</Button>)}
+        onClick={() => openSource(metric.id, reference)}>查看原记录</Button>)}
     </RecordDetailStack>}
     {active === "__other" && <Alert type="info" title="其他组成" description="完整分组和每项原记录见下方汇总表。" />}
   </RecordDetailStack>;

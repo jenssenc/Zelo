@@ -162,11 +162,12 @@ function GovernmentOverview() {
   const query=useQuery({queryKey:[...queryKey,"supervision-inbox","progress",filters],gcTime:0,retry:false,
     refetchOnMount:"always",meta:{liveRefresh:false},queryFn:async({signal})=>{
       const result=SupervisionInbox.parse(await request("/enterprise-workspaces/supervision",{
-        params:{ ...filters, limit, include: "progress" },signal}));
+        params:{ ...filters, limit, include: "progress", includeMetric: "true" },signal}));
       if(!session.isCurrent("multimodal") || result.tenantId!==session.data?.tenantId || result.userId!==session.data.subjectId
         || result.total!==(state?result.counts[state]:Object.values(result.counts).reduce((n,v)=>n+v,0))
         || result.rows.some(row => !row.progress || state && row.state !== state
           || filters.sourceKind && row.progress.sourceKind !== filters.sourceKind
+          || filters.metricId && row.metric?.metricId !== filters.metricId
           || filters.from && Date.parse(row.progress.issuedAt) < Date.parse(filters.from)
           || filters.until && Date.parse(row.progress.issuedAt) >= Date.parse(filters.until))
         || result.rows.length!==Math.max(0,Math.min(limit,result.total-offset)))throw mismatch();
@@ -183,6 +184,7 @@ function GovernmentOverview() {
             {title:"责任企业",...columnRole.primary(186),render:(_,r)=><DataTableText primary={r.legalName}
               secondary={r.progress && sourceNames[r.progress.sourceKind]} />},
             {title:"说明要求",...columnRole.text(260),render:(_,r)=><DataTableText primary={r.question} secondary={<ShortCode value={r.id} />} />},
+            {title:"核查指标",...columnRole.text(152),render:(_,r)=>r.metric?.label ?? "原事项未关联"},
             {title:"当前状态",...columnRole.compact(118),render:(_,r)=><DataTableText primary={supervisionStateLabels[r.state]}
               secondary={r.progress && "第 " + r.progress.round + " 轮"} />},
             {title:"首次签发",...columnRole.dateTime(148),render:(_,r)=>shortAt(r.progress?.issuedAt)},

@@ -8,6 +8,7 @@ import { ReportingSupervisionService, type ReportingWorkflow } from "../governan
 import type { ReportingAccess, ReportingContext, ReportingEnterpriseReader, ReportingSources } from "../ports";
 import { decodeReportingResult, ReportingReceiptSchema } from "../receipts";
 import { readReportingReferenceIn } from "../references";
+import type { MultimodalReportingService } from "../service";
 import { PreparedSupervisionSubmission, PrepareSupervisionSubmission, SubmitSupervision, SupervisionSubmissionDetail, SupervisionSubmissionResult,
   SupervisionTerms, supervisionSelectionFromCommand } from "./contracts";
 import type { SupervisionSubmissionExecution, SupervisionSubmissionStore } from "./ports";
@@ -16,7 +17,8 @@ const denied = (): never => { throw new MultimodalError("denied", "当前政府�
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 export class SupervisionSubmissionService {
   constructor(readonly execution: SupervisionSubmissionExecution, private readonly visible: ReportingEnterpriseReader,
-    private readonly sources: Pick<ReportingSources, "reference"> & Partial<Pick<ReportingSources, "attachment" | "supervisionEvent">>, private readonly clock: () => Date = () => new Date()) {}
+    private readonly sources: Pick<ReportingSources, "reference"> & Partial<Pick<ReportingSources, "attachment" | "supervisionEvent">>,
+    private readonly clock: () => Date = () => new Date(), private readonly reporting?: Pick<MultimodalReportingService, "supervisionMetricIn">) {}
   private async context(principal: CorePrincipal, store: SupervisionSubmissionStore, access: ReportingAccess, enterpriseId: string, government = true): Promise<Context> {
     ReportingId.parse(enterpriseId);
     if (principal.audience !== "operator" || access.userId !== principal.subjectId || access.tenantId !== principal.tenantId || !access.reportingPermissions?.includes("reporting:read")) return denied();
@@ -73,9 +75,14 @@ export class SupervisionSubmissionService {
       const fact = await this.reference(context, selection.reference), sourceHash = requestFingerprint(fact);
       // 兼容原无材料清单的命令。新签发同时绑定人、单位、用途、材料、期限及预览的原件。
       if (selection.requirements && !access.supervisionSigner) return conflict("当前宿主未提供监管签发人，请核对原账号");
-      const issuance = selection.requirements ? SupervisionIssuance.parse({ requirements: selection.requirements, signer: access.supervisionSigner }) : undefined;
+      if (selection.metric && !selection.requirements) return conflict("按指标签发须说明用途和所需最少材料");
+      const source = selection.metric && await this.reporting?.supervisionMetricIn(context, principal, selection.reference, selection.metric);
+      if (selection.metric && !source) return conflict("尚未接入原监管指标来源");
+      const issuance = selection.requirements ? SupervisionIssuance.parse({ requirements: selection.requirements, signer: access.supervisionSigner,
+        ...(source && { metric: source.basis }) }) : undefined;
       const command = SubmitSupervision.parse({ ...selection, sourceVersion: fact.sourceVersion, sourceHash,
-        ...(issuance && { issuanceHash: requestFingerprint({ tenantId: access.tenantId, userId: access.userId, selection, sourceHash, signer: issuance.signer }) }) });
+        ...(issuance && { issuanceHash: requestFingerprint({ tenantId: access.tenantId, userId: access.userId, selection, sourceHash,
+          signer: issuance.signer, ...(source && { metric: source.fingerprint }) }) }) });
       return PreparedSupervisionSubmission.parse({ command, preview: { enterpriseId: context.enterprise.id, responsibleEnterprise: context.enterprise.legalName,
         ...(issuance && { issuance }),
         reference: selection.reference, sourceVersion: fact.sourceVersion, dueAt: selection.dueAt, caseId: null, caseRevision: null, question: selection.question,

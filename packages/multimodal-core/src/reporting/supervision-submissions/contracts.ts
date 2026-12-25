@@ -1,11 +1,39 @@
 /** 监管确认只提交说明事项或复核原回复；企业业务更正、资金与处罚均不在此合同。 */
 import { z } from "zod";
 import { BillingEvidence } from "../../billing/contracts";
-import { OpenSupervisionCase, ReportingId, ReviewSupervisionCase, SupervisionCaseDetail, SupervisionCaseSchema,
-  SupervisionIssuance, SupervisionRequirements } from "../contracts";
+import { MetricId, OpenSupervisionCase, ReportingId, ReportQuery, ReportSnapshotSchema, ReviewSupervisionCase, SupervisionCaseDetail, SupervisionCaseSchema,
+  SupervisionIssuance, SupervisionMetricBasis, SupervisionRequirements, type ReportOutput, type ReportReference } from "../contracts";
 const Hash = z.string().regex(/^[0-9a-f]{64}$/), Time = z.string().datetime(), Version = z.string().min(1).max(191);
+const QueryMetric = z.object({ query: ReportQuery, metricId: MetricId }).strict();
+export const SupervisionMetricSelection = z.discriminatedUnion("origin", [
+  z.object({ origin: z.literal("report"), reportId: ReportingId, revision: ReportSnapshotSchema.shape.revision, metricId: MetricId }).strict(),
+  QueryMetric.extend({ origin: z.literal("supervision") }),
+  QueryMetric.extend({ origin: z.literal("enterprise") })
+]);
+export type SupervisionMetricSelection = z.infer<typeof SupervisionMetricSelection>;
+// 审批卡与后台按同一脱敏口径显示范围，保留筛选维度，不展示筛选对象标识。
+export function supervisionMetricDescription(metric: z.infer<typeof SupervisionMetricBasis>) {
+  const origin = { report: "原周期报告", enterprise: "企业统计", supervision: "全市监管统计" }[metric.origin];
+  const fields = { mode: "运输方式", customerId: "客户", routeId: "线路", region: "区域" };
+  const status = { ready: "口径齐全", incomplete: "存在缺项", unavailable: "来源未接通" }[metric.status];
+  return { label: [metric.label, metric.unit, status].filter(Boolean).join(" · "),
+    scope: [origin, ...metric.filteredBy.map(field => fields[field])].join(" · ") };
+}
+
+// 明细和签发共同核对四元组，不能从另一指标或其他修订借用同号记录。
+export function supervisionMetricSource(output: ReportOutput, selection: SupervisionMetricSelection, reference: ReportReference) {
+  const matches = output.metrics.filter(item => item.id === selection.metricId);
+  const metric = matches[0];
+  if (matches.length !== 1 || !metric.rows.some(row => row.references.some(item => item.enterpriseId === reference.enterpriseId
+    && item.kind === reference.kind && item.id === reference.id && item.version === reference.version))) return;
+  const { filter, ...window } = output.query;
+  const basis = SupervisionMetricBasis.parse({ ...window, definitionVersion: output.definitionVersion, metricId: metric.id,
+    label: metric.label, unit: metric.unit, timeBasis: metric.timeBasis, status: metric.status, filteredBy: Object.keys(filter).sort(),
+    origin: selection.origin, ...(selection.origin === "report" && { report: { id: selection.reportId, revision: selection.revision } }) });
+  return { basis, metric };
+}
 export const PrepareSupervisionRequest = OpenSupervisionCase.extend({ kind: z.literal("request"), enterpriseId: ReportingId, dueAt: Time,
-  requirements: SupervisionRequirements.optional() }).strict();
+  requirements: SupervisionRequirements.optional(), metric: SupervisionMetricSelection.optional() }).strict();
 export const PrepareSupervisionReview = ReviewSupervisionCase.extend({ kind: z.literal("review"), enterpriseId: ReportingId, caseId: ReportingId }).strict();
 export const PrepareSupervisionSubmission = z.discriminatedUnion("kind", [PrepareSupervisionRequest, PrepareSupervisionReview]);
 export const SubmitSupervisionRequest = PrepareSupervisionRequest.extend({ sourceVersion: Version, sourceHash: Hash, issuanceHash: Hash.optional() }).strict();

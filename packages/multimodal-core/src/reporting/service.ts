@@ -1,6 +1,7 @@
 /** 企业报表沿原事务读取；期间资料有真实确认与版本，监管跨企业只读并可追加监管意见。 */
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id, MultimodalError } from "../contracts";
 import { ConfirmPeriodData, PeriodDataSchema, PeriodCategory, ReportExportSchema, ReportOutputSchema, ReportQuery, ReportReference, ReportSnapshotSchema, ReportingQuery,
   SavePeriodData, SaveReport, SaveSupervisionNote, SupervisionNoteSchema, type ReportMetric, type ReportSnapshot, type ReportingPermission,
@@ -22,6 +23,7 @@ import { canReadPeriod, readReportingReferenceIn, requirePeriodAccess } from "./
 import { supervisionOutput } from "./statistics-scope";
 import { requireInternalPerformance } from "./trip-performance";
 import { assertReplyHandler, checkReplyMaterial } from "./reply-work";
+import { supervisionMetricSource, type SupervisionMetricSelection } from "./supervision-submissions/contracts";
 export class MultimodalReportingService {
   readonly supervisionCases: ReportingSupervisionService;
   readonly performance: ReportingPerformanceService;
@@ -251,7 +253,7 @@ export class MultimodalReportingService {
       for (let offset = 0; ids.length; offset += 100) {
         const batch = await store.reporting.supervisionBatch(ids, offset, { from: query.from, until: query.until });
         if (batch.length > 100) reportingConflict("监管事项分批返回异常");
-        for (const { record: value, schedule } of await selection.batch(batch)) {
+        for (const { record: value, schedule, issuance, metric } of await selection.batch(batch)) {
           const { enterpriseId, id, revision, state, question, updatedAt } = value;
           const key = JSON.stringify([enterpriseId, id]);
           if (!allowed.has(enterpriseId) || seen.has(key)) reportingConflict("监管事项重复或超出原范围");
@@ -264,7 +266,7 @@ export class MultimodalReportingService {
             await this.authorize(context, "reporting:read");
             contexts.set(enterpriseId, context);
           }
-          if (!selection.matches(value, schedule, context.enterprise.legalName)) continue;
+          if (!selection.matches(value, schedule, context.enterprise.legalName, issuance?.metric?.metricId)) continue;
           try { await readReportingReferenceIn(context, this.sources, value.reference, "supervision_case"); }
           catch (error) {
             if (error instanceof MultimodalError && (error.code === "denied" || error.code === "not_found")) continue;
@@ -273,7 +275,8 @@ export class MultimodalReportingService {
           counts[state]++;
           if (query.state && query.state !== state) continue;
           if (total++ >= query.offset && rows.length < query.limit) {
-            const row = { enterpriseId, legalName: context.enterprise.legalName, id, revision, state, question, updatedAt, ...(schedule && { schedule }) };
+            const row = { enterpriseId, legalName: context.enterprise.legalName, id, revision, state, question, updatedAt,
+              ...(schedule && { schedule }), ...(metric && { metric }) };
             rows.push(row);
             if (query.include === "progress") page.set(key, { record: value, row, steps: [] });
           }
@@ -296,23 +299,48 @@ export class MultimodalReportingService {
     });
   }
   supervision(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = ReportQuery.parse(input); return this.read(principal, enterpriseId, async context => {
-      if (!context.access.supervisionRead || context.access.dataScope !== "all") throw new MultimodalError("denied", "缺少当前政府全局读取权限");
-      if (!this.sources.supervisionEnterprises) reportingConflict("原政府企业数据范围尚未接入");
-      const enterpriseIds = await this.sources.supervisionEnterprises!(context.store, context.access);
-      if (!enterpriseIds.length) reportingConflict("当前没有可读企业范围");
-      if (new Set(enterpriseIds).size !== enterpriseIds.length) reportingConflict("监管统计企业范围重复");
-      if (!enterpriseIds.includes(enterpriseId)) throw new MultimodalError("denied", "所选企业不在当前监管统计范围");
-      for (const id of enterpriseIds) await this.context(context.store, context.access, id);
-      const result = await this.output(context, enterpriseIds, query);
-      // 发起企业的结束复权不能代替汇总中每个企业及完整监管范围的当前权威。
-      const current = await this.sources.supervisionEnterprises!(context.store, context.access);
-      const currentEnterpriseIds = new Set(current);
-      if (current.length !== enterpriseIds.length || enterpriseIds.some(id => !currentEnterpriseIds.has(id)))
-        throw new MultimodalError("denied", "政府报表企业读取范围已变化，请重新查询");
-      for (const id of enterpriseIds) await this.authorize(await this.context(context.store, context.access, id), "reporting:read");
-      return result;
-    });
+    const query = ReportQuery.parse(input);
+    return this.read(principal, enterpriseId, context => this.supervisionIn(context, query));
+  }
+  private async supervisionIn(context: Context, query: ReportQuery) {
+    if (!context.access.supervisionRead || context.access.dataScope !== "all") throw new MultimodalError("denied", "缺少当前政府全局读取权限");
+    const scope = this.sources.supervisionEnterprises;
+    if (!scope) throw new MultimodalError("state_conflict", "原政府企业数据范围尚未接入");
+    const enterpriseIds = await scope(context.store, context.access);
+    if (!enterpriseIds.length) reportingConflict("当前没有可读企业范围");
+    if (new Set(enterpriseIds).size !== enterpriseIds.length) reportingConflict("监管统计企业范围重复");
+    if (!enterpriseIds.includes(context.enterprise.id)) throw new MultimodalError("denied", "所选企业不在当前监管统计范围");
+    for (const id of enterpriseIds) await this.context(context.store, context.access, id);
+    const result = await this.output(context, enterpriseIds, query);
+    // 发起企业的结束复权不能代替汇总中每个企业及完整监管范围的当前权威。
+    const current = await scope(context.store, context.access);
+    const currentEnterpriseIds = new Set(current);
+    if (current.length !== enterpriseIds.length || enterpriseIds.some(id => !currentEnterpriseIds.has(id)))
+      throw new MultimodalError("denied", "政府报表企业读取范围已变化，请重新查询");
+    for (const id of enterpriseIds) await this.authorize(await this.context(context.store, context.access, id), "reporting:read");
+    return result;
+  }
+  /** 预览和确认共用签发事务。历史报告只回读原版，实时统计按原截止、范围及当前明细权重新取数。 */
+  async supervisionMetricIn(context: Context, principal: CorePrincipal, reference: ReportReference, selection: SupervisionMetricSelection) {
+    const { store, access, enterprise } = context;
+    await this.authorize(context, "reporting:supervision-note");
+    if (principal.audience !== "operator" || principal.tenantId !== access.tenantId || principal.subjectId !== access.userId
+      || reference.enterpriseId !== enterprise.id || access.operationsRead) throw new MultimodalError("denied", "监管指标与当前签发范围不符");
+    let output;
+    if (selection.origin === "report") {
+      const report = await this.readReportIn(store, access, principal, enterprise.id, selection.reportId);
+      if (report.id !== selection.reportId || report.revision !== selection.revision)
+        throw new MultimodalError("revision_conflict", "原报告版本已变化，请重新选择");
+      output = report.output;
+    } else {
+      output = selection.origin === "supervision" ? await this.supervisionIn(context, selection.query)
+        : await this.output(context, [enterprise.id], selection.query);
+    }
+    const source = supervisionMetricSource(output, selection, reference);
+    if (!source) throw new MultimodalError("denied", "原记录不在当前获权的指标组成中");
+    // 仅绑定本指标和授权集合。实时生成时间每次不同，签发后也无需向责任企业披露其他企业的组成。
+    return { basis: source.basis, fingerprint: requestFingerprint({ metric: source.metric, query: output.query,
+      definitionVersion: output.definitionVersion, enterprises: [...output.scope.enterpriseIds].sort() }) };
   }
   periods(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = ReportingQuery.parse(input);

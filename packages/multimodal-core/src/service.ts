@@ -748,7 +748,7 @@ export class MultimodalService {
       ...reportingSources, ...history, replyOperator: businessHost?.replyOperator, supervisionEvent: notify,
       costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.costPeriodReference, nativeIn: reportingNative })
     }, clock);
-    this.supervisionSubmissions = new SupervisionSubmissionService(execution, visible, { reference: history.reference, supervisionEvent: notify }, clock);
+    this.supervisionSubmissions = new SupervisionSubmissionService(execution, visible, { reference: history.reference, supervisionEvent: notify }, clock, this.reporting);
     const operationsSources = createOperationsSources(platformOperationsAuthority, coreOperationsPage, this.reporting);
     this.operations = new MultimodalOperationsReadService(execution, operationsSources, clock);
     const governance = createGovernanceSources({ operations: operationsSources, services: () => this, subject: publishingHost.governanceSubject,

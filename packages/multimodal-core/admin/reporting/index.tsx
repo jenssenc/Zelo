@@ -16,7 +16,7 @@ import type { z } from "zod";
 import type { ReplyAssignmentFilter } from "../../src/reporting/contracts";
 import { PeriodPage } from "./period";
 import { ReportingWorkspace } from "./workspace";
-import { replyDeadline, reportTime, sourceNames, supervisionFilters } from "./shared";
+import { replyDeadline, reportTime, ReportOrigin, sourceNames, supervisionFilters } from "./shared";
 import { ReportingOutput } from "./view";
 import { ReportingReferencePage } from "./reference";
 import { ReportingGovernancePage } from "./governance";
@@ -78,10 +78,11 @@ function RecordList() {
   const [range, setRange] = useMultimodalListState<{ from?: string; until?: string }>(queryKey, "report-window:" + enterpriseId + ":" + kind, {});
   const session = useCoreSession();
   const canHandle = kind === "supervision-cases" && can("reporting:supervision-reply");
+  const showMetric = kind === "supervision-cases" && (can("supervision:read") || !can("platform-operations:read"));
   type CaseFilters = SupervisionFilters & { assignment?: z.infer<typeof ReplyAssignmentFilter> };
   const [cases, setCases] = useMultimodalListState<CaseFilters>([...queryKey, canHandle], "supervision-cases:" + enterpriseId, { timing: "all" });
   const filters = kind === "supervision-cases" ? cases : undefined;
-  const selection = filters ?? range;
+  const selection = filters && showMetric ? { ...filters, includeMetric: "true" } : filters ?? range;
   const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, selection];
   type Row = PeriodData | ReportSnapshot | SupervisionListItem | PerformancePolicy | PerformanceReview;
   const definitions = { periods: { title: "期间损益资料", schema: PeriodDataPage }, reports: { title: "周期报告", schema: ReportPage },
@@ -91,7 +92,8 @@ function RecordList() {
   const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, meta: { liveRefresh: false }, gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
     if (!definition) throw new Error("报表记录类型无效");
     const result = definition.schema.parse(await request(reportPath(enterpriseId, kind), { params: { offset, limit, ...selection }, signal }));
-    if (!session.isCurrent("multimodal") || result.rows.some(row => row.tenantId !== session.data?.tenantId || row.enterpriseId !== enterpriseId))
+    if (!session.isCurrent("multimodal") || result.rows.some(row => row.tenantId !== session.data?.tenantId || row.enterpriseId !== enterpriseId
+      || filters?.metricId && (!("metric" in row) || row.metric?.metricId !== filters.metricId)))
       throw new Error("报表归属已变化，请重新查询");
     return result;
   } });
@@ -121,6 +123,7 @@ function RecordList() {
         </CardMetaList>
         <CardDividerRow label={"question" in row ? "首次签发" : "创建时间"} value={shortAt(row.createdAt)} />
         {"question" in row && <CardDividerRow label="回复期限" value={replyDeadline(row.schedule)} />}
+        {showMetric && "question" in row && <CardDividerRow label="核查指标" value={row.metric?.label ?? "原事项未关联"} />}
         {canHandle && "question" in row && <CardDividerRow label="本轮经办" value={replyAssignee(row)} />}
       </CardStack>
     ),
@@ -149,7 +152,7 @@ function RecordList() {
       : kind.startsWith("performance-") && can(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") ? [{ id: "create", kind: "navigate" as const, label: kind === "performance-policies" ? "新增绩效权重" : "新增奖励或改进记录", to: destination("reporting-governance", { enterpriseId, kind, recordId: "new" }),
         permissions: permit(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") }] : [])]}>
     <MultimodalList<Row> query={query} queryKey={key} rowKey="id" caption={definition?.title ?? "报表记录"} cardView={cardView} controls={<>
-      {filters && supervisionFilters(filters, value => { setOffset(0); setCases(value); })}
+      {filters && supervisionFilters(filters, value => { setOffset(0); setCases(value); }, undefined, showMetric)}
       {canHandle && <ListFilterItem label="本轮经办" width="select" active={!!cases.assignment}>
         <Select aria-label="本轮经办" allowClear placeholder="全部经办" value={cases.assignment}
           options={[{ value: "mine", label: "我负责的" }, { value: "unclaimed", label: "待认领" }, { value: "assigned", label: "已认领" }]}
@@ -171,6 +174,7 @@ function RecordList() {
         { title:"来源截止", key:"cutoff", ...columnRole.dateTime(148), render:(_:unknown,row:Row) => "output" in row && reportTime(row.query.cutoff,row.query.timeZone) },
         { title:"统计范围", key:"scope", ...columnRole.text(150), render:(_:unknown,row:Row) => "output" in row && [row.query.filter.region, row.query.filter.mode && reportTypes[row.query.filter.mode], row.query.filter.routeId && "指定线路", row.query.filter.customerId && "指定客户"].filter(Boolean).join(" · ") || "企业全部授权范围" },
       ] : kind === "supervision-cases" ? [
+        ...(showMetric ? [{ title: "核查指标", key: "metric", ...columnRole.text(152), render: (_: unknown, row: Row) => "question" in row && (row.metric?.label ?? "原事项未关联") }] : []),
         { title: "回复期限", key: "due", ...columnRole.dateTime(164), render: (_: unknown, row: Row) => "question" in row && replyDeadline(row.schedule) },
         ...(canHandle ? [{ title: "本轮经办", key: "assignment", ...columnRole.text(128), render: (_: unknown, row: Row) => "question" in row && replyAssignee(row) }] : []),
         { title:"核查依据", key:"evidence", ...columnRole.text(196), render:(_:unknown,row:Row) => row.evidence },
@@ -198,16 +202,28 @@ function ReportDetail() {
 function ReportRecord() {
   const { params, navigate, observer } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const lifetime = useRef(new AbortController()); useEffect(() => () => lifetime.current.abort(), []);
-  const query = useQuery({ queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], queryFn: async ({ signal }) => ReportSnapshotSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}`), { signal })) });
+  const session = useCoreSession();
+  const query = useQuery({ queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
+    const saved = ReportSnapshotSchema.parse(await request(reportPath(enterpriseId, "reports/" + encodeURIComponent(recordId)), { signal }));
+    if (!session.isCurrent("multimodal") || saved.tenantId !== session.data?.tenantId || saved.enterpriseId !== enterpriseId || saved.id !== recordId)
+      throw new Error("原报告与当前企业或登录范围不一致");
+    return saved;
+  } });
+  const report = query.isSuccess && query.isFetchedAfterMount && !query.isPlaceholderData && query.fetchStatus === "idle" ? query.data : undefined;
   return <RecordDetailLayout title="原周期报告" onBack={() => navigate("reporting-records", { enterpriseId, kind: "reports" })} header={<CorePage actions={[
     { id: "back", kind: "navigate", label: "返回周期报告", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "reports" }) },
-    ...(observer ? [] : [{ id: "export", kind: "command" as const, label: "导出原报告", intent: "review" as const, disabled: !query.data || query.isFetching || Boolean(query.error), execute: async () => {
+    ...(observer ? [] : [{ id: "export", kind: "command" as const, label: "导出原报告", intent: "review" as const, disabled: !report, execute: async () => {
+      if (!report) throw new Error("请重新读取原报告");
       const value = ReportExportSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}/export`), { signal: lifetime.current.signal }));
       lifetime.current.signal.throwIfAborted(); const url = URL.createObjectURL(new Blob([value.content], { type: value.mediaType }));
-      try { const link = document.createElement("a"); link.href = url; link.download = `multimodal-report-${query.data!.id}.json`; link.click(); } finally { URL.revokeObjectURL(url); }
+      try { const link = document.createElement("a"); link.href = url; link.download = `multimodal-report-${report.id}.json`; link.click(); } finally { URL.revokeObjectURL(url); }
     } }])
-  ]}>{null}</CorePage>}><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
-    {query.data && !query.error && <ReportingOutput value={query.data.output} />}</QueryState></RecordDetailLayout>;
+  ]}>{null}</CorePage>}><QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+    {report && <ReportOrigin.Provider value={{ enterpriseId, scope: { id: report.id, revision: report.revision }, output: report.output }}>
+      <ReportingOutput value={report.output} />
+    </ReportOrigin.Provider>}
+    {query.fetchStatus === "paused" && <Alert type="info" title="原报告读取已暂停，恢复连接后请重新核对" />}
+  </QueryState></RecordDetailLayout>;
 }
 export function reportingPages(context?: ReportingAdminContext): CoreAdminContribution<ComponentType>["pages"] {
   return [
@@ -220,6 +236,7 @@ export function reportingPages(context?: ReportingAdminContext): CoreAdminContri
     { id: "reporting-case-source", path: "/enterprises/:enterpriseId/reporting/cases/:caseId/source/:kind/:recordId/:version", title: "监管业务明细", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <ReportingReferencePage context={context} /> },
     { id: "reporting-report-source", path: "/enterprises/:reportEnterpriseId/reporting/reports/:reportId/source/:enterpriseId/:kind/:recordId/:version", title: "报告明细", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <ReportingReferencePage context={context} /> },
     { id: "reporting-reference", path: "/enterprises/:enterpriseId/reporting/references/:kind/:recordId/:version", title: "原组成记录", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <ReportingReferencePage context={context} /> },
+    { id: "reporting-metric-source", path: "/enterprises/:enterpriseId/reporting/metric-sources/:selectionId/:kind/:recordId/:version", title: "指标来源明细", parent: "reporting-workspace", permissions: [...permit("reporting:read"), ...permit("supervision:read")], component: () => <ReportingReferencePage context={context} /> },
     { id: "reporting-governance", path: "/enterprises/:enterpriseId/reporting/governance/:kind/:recordId", title: "监管与绩效办理", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <ReportingGovernancePage context={context} /> }
   ];
 }

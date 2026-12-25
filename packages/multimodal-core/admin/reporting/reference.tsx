@@ -7,7 +7,7 @@ import { ReportReference, ReportingReferenceDetail, SaveSupervisionNote } from "
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
 import { columnRole, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
-import { destination, periodCategoryLabels, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
+import { destination, metricFacts, periodCategoryLabels, permit, reportPath, useMetricOrigin, useReportingNavigation, type ReportingAdminContext } from "./shared";
 export function ReportingReferencePage({ context }: { context?: ReportingAdminContext }) {
   const { params } = useReportingNavigation(), { queryKey } = useCoreRequest();
   return <Reference key={JSON.stringify([queryKey, params])} context={context} />;
@@ -42,6 +42,8 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind, recordId, version } = params, { request, queryKey } = useCoreRequest();
   type Values = { text: string; evidence: string; previousId?: string };
   const session = useCoreSession();
+  const metric = useMetricOrigin();
+  const missingMetric = Boolean(params.selectionId && !metric?.basis);
   const [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), lifetime = useRef(new AbortController());
   const [downloadError, setDownloadError] = useState<unknown>(), [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -63,13 +65,16 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
     void query.refetch();
     return result;
   } });
+  const reportId = metric?.selection.origin === "report" ? metric.selection.reportId : params.reportId;
+  const originId = metric?.enterpriseId ?? params.reportEnterpriseId ?? enterpriseId;
   const back = params.caseId ? destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: params.caseId })
-    : params.reportId && params.reportEnterpriseId
-    ? destination("reporting-report", { enterpriseId: params.reportEnterpriseId, recordId: params.reportId })
-    : destination("reporting-workspace", { enterpriseId });
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: params.caseId ? "返回监管事项" : params.reportId ? "返回原报告" : "返回统计", slot: "navigation", to: back }];
-  if (can("reporting:supervision-note") && !unavailable && !operation.busy && !operation.unknown) actions.push({ id: "request", kind: "navigate",
-    label: "要求企业说明", permissions: permit("reporting:supervision-note"), to: destination("reporting-supervision-source", { enterpriseId, kind, recordId, version }) });
+    : reportId ? destination("reporting-report", { enterpriseId: originId, recordId: reportId })
+    : destination("reporting-workspace", { enterpriseId: originId });
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: params.caseId ? "返回监管事项" : reportId ? "返回原报告" : "返回统计", slot: "navigation", to: back }];
+  if (can("reporting:supervision-note") && !unavailable && !missingMetric && !operation.busy && !operation.unknown) actions.push({ id: "request", kind: "navigate",
+    label: "要求企业说明", permissions: permit("reporting:supervision-note"), to: params.selectionId
+      ? destination("reporting-metric-request", { enterpriseId, kind, recordId, version, selectionId: params.selectionId })
+      : destination("reporting-supervision-source", { enterpriseId, kind, recordId, version }) });
   if (!operation.receipt && can("reporting:supervision-note")) actions.push({ id: "note", kind: "save", label: "追加监管意见", form, onSave: editor.submit,
     permissions: permit("reporting:supervision-note"), disabled: unavailable || operation.busy || operation.unknown || !operation.ready });
   if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原意见提交", intent: "review", execute: async () => {
@@ -90,6 +95,8 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
       {operation.unknown && <Alert type="warning" title="监管意见提交结果待核对" description={`原操作号 ${operation.operationId}`} />}
       {Boolean(editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(editor.error || operation.failure || downloadError)} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
+        {missingMetric && <Alert type="info" title="当前明细缺少原指标依据" description="如需签发，请返回统计，从可查的指标组成记录重新进入。" />}
+        {metric?.basis && <ListSection title="原统计指标"><RecordFacts items={metricFacts(metric.basis)} /></ListSection>}
         <ListSection title="业务明细"><RecordFacts items={value.fields.map((field, index) => ({ key: String(index), label: displayLabel(field.label, period), value: displayField(field.label, field.value, timeZone) }))} /></ListSection>
         <ListSection title="相关业务附件"><Table rowKey="attachmentId" dataSource={value.attachments} pagination={false} columns={[
           { title: "原文件", dataIndex: "fileName", ...columnRole.primary(240) },

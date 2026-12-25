@@ -37,7 +37,7 @@ export function supervisionSelection(store: ReportingStore, query: SupervisionFi
 
   async function batch(records: SupervisionCase[]) {
     const byCase = new Map<string, SupervisionTerms>();
-    if (includeSchedule) {
+    if (includeSchedule || query.metricId || query.includeMetric) {
       const repo = store.supervisionTerms;
       if (!repo) throw new MultimodalError("state_conflict", "监管事项的原期限读取尚未接入");
       const terms = repo.forCases ? await repo.forCases(records) : await Promise.all(records.map(row => repo.get(row.enterpriseId, row.id)));
@@ -56,12 +56,15 @@ export function supervisionSelection(store: ReportingStore, query: SupervisionFi
       const dueAt = terms?.dueAt ?? null;
       const overdue = record.state === "awaiting_reply" && dueAt !== null && Date.parse(dueAt) < now.getTime();
       const schedule = includeSchedule ? { dueAt, overdue } : undefined;
-      return { id: record.id, record, schedule, issuance: terms?.issuance };
+      const basis = terms?.issuance?.metric;
+      const metric = query.includeMetric && basis ? { metricId: basis.metricId, label: basis.label } : undefined;
+      return { id: record.id, record, schedule, issuance: terms?.issuance, metric };
     });
   }
 
-  function matches(record: SupervisionCase, schedule: SupervisionSchedule | undefined, enterprise: string) {
+  function matches(record: SupervisionCase, schedule: SupervisionSchedule | undefined, enterprise: string, metricId?: SupervisionFilters["metricId"]) {
     if (query.sourceKind && record.reference.kind !== query.sourceKind) return false;
+    if (query.metricId && metricId !== query.metricId) return false;
     if (search && ![record.id, record.question, record.reference.id, record.enterpriseId, enterprise].some(value => value.toLowerCase().includes(search))) return false;
     if (!schedule) return true;
     if (from !== undefined && (!schedule.dueAt || Date.parse(schedule.dueAt) < from)) return false;
@@ -103,6 +106,8 @@ export class ReportingSupervisionService {
     const { offset, limit, from, until, assignment, ...filters } = SupervisionCaseQuery.parse(input);
     return this.workflow.read(principal, enterpriseId, async context => {
       const selection = supervisionSelection(context.store, { ...filters, from, until }, this.clock());
+      if ((filters.metricId || filters.includeMetric) && context.access.operationsRead)
+        throw new MultimodalError("denied", "运营联查不能读取监管签发指标");
       const handles = mayHandleReply(context);
       if (assignment && !handles) throw new MultimodalError("denied", "仅本企业答复岗位可按经办人查询");
       const visible = await visibleReportingPage({ offset, limit, from, until }, async page => {
@@ -113,12 +118,12 @@ export class ReportingSupervisionService {
         return { rows: selected, total };
       }, ({ record }) => { decodeReportingResult({ kind: "supervision_case", value: record }, context.access.tenantId, enterpriseId); },
       async ({ record }) => { await this.workflow.reference(context, record.reference, "supervision_case"); },
-      ({ record, schedule, assignment: owner }) => {
+      ({ record, schedule, issuance, assignment: owner }) => {
         if (assignment === "mine" && !owner?.mine || assignment === "unclaimed" && owner !== null || assignment === "assigned" && !owner) return false;
-        return (!filters.state || record.state === filters.state) && selection.matches(record, schedule, context.enterprise.legalName);
+        return (!filters.state || record.state === filters.state) && selection.matches(record, schedule, context.enterprise.legalName, issuance?.metric?.metricId);
       });
-      const rows: SupervisionListItem[] = visible.rows.map(({ record, schedule, assignment }) => ({ ...record,
-        ...(schedule && { schedule }), ...(assignment !== undefined && { assignment }) }));
+      const rows: SupervisionListItem[] = visible.rows.map(({ record, schedule, assignment, metric }) => ({ ...record,
+        ...(schedule && { schedule }), ...(assignment !== undefined && { assignment }), ...(metric && { metric }) }));
       return { rows, total: visible.total };
     });
   }

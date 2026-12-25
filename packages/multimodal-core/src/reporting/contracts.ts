@@ -103,7 +103,8 @@ export type SupervisionSchedule = z.infer<typeof SupervisionSchedule>;
 // from / until 沿用报表记录的创建区间，即首次签发时间。退补或催办不改变该区间。
 export const SupervisionFilters = ReportingQuery.pick({ from: true, until: true }).extend({
   state: SupervisionCaseSchema.shape.state.optional(), search: z.string().trim().max(191).optional(),
-  sourceKind: ReportReference.shape.kind.optional(), timing: z.enum(["all", "overdue", "pending", "unspecified"]).optional(),
+  sourceKind: ReportReference.shape.kind.optional(), metricId: MetricId.optional(), includeMetric: z.literal("true").optional(),
+  timing: z.enum(["all", "overdue", "pending", "unspecified"]).optional(),
   dueFrom: z.string().datetime().optional(), dueUntil: z.string().datetime().optional()
 }).strict();
 export type SupervisionFilters = z.infer<typeof SupervisionFilters>;
@@ -118,13 +119,21 @@ export const SupervisionReminder = z.object({ ...stamp, caseId: ReportingId, cas
 export type SupervisionReminder = z.infer<typeof SupervisionReminder>;
 const ReminderSummary = SupervisionReminder.pick({ caseRevision: true, revision: true, updatedAt: true });
 export const ReplyAssignment = z.object({ mine: z.boolean(), name: PlatformId.nullable(), revision: Revision }).strict();
-export const SupervisionListItem = SupervisionCaseSchema.extend({ schedule: SupervisionSchedule.optional(), assignment: ReplyAssignment.nullable().optional() });
+export const SupervisionMetricSummary = z.object({ metricId: MetricId, label: ReportMetric.shape.label }).strict();
+export const SupervisionListItem = SupervisionCaseSchema.extend({ schedule: SupervisionSchedule.optional(), assignment: ReplyAssignment.nullable().optional(),
+  metric: SupervisionMetricSummary.optional() });
 export type SupervisionListItem = z.infer<typeof SupervisionListItem>;
 export const SupervisionCasePage = z.object({ rows: z.array(SupervisionListItem), total: z.number().int().min(0) }).strict();
 // 签发材料说明用途与最少披露内容。签发人及所属组织只从宿主本次核权取得。
 export const SupervisionRequirements = z.object({ purpose: z.string().trim().min(1).max(500),
   materials: z.string().trim().min(1).max(2000) }).strict();
-export const SupervisionIssuance = z.object({ requirements: SupervisionRequirements,
+// 责任企业只收到核查口径。其他企业、筛选原值、汇总金额与逐单组成不随签发材料外发。
+export const SupervisionMetricBasis = ReportWindow.extend({ cutoff: ReportQuery.shape.cutoff, comparison: ReportQuery.shape.comparison,
+  definitionVersion: ReportOutputSchema.shape.definitionVersion, ...SupervisionMetricSummary.shape,
+  unit: ReportMetric.shape.unit, timeBasis: ReportMetric.shape.timeBasis, status: ReportMetric.shape.status,
+  filteredBy: z.array(ReportFilter.keyof()), origin: z.enum(["supervision", "enterprise", "report"]),
+  report: z.object({ id: ReportingId, revision: Revision }).strict().optional() }).strict();
+export const SupervisionIssuance = z.object({ requirements: SupervisionRequirements, metric: SupervisionMetricBasis.optional(),
   signer: z.object({ name: PlatformId, organizationName: PlatformId.nullable() }).strict() }).strict();
 export type SupervisionIssuance = z.infer<typeof SupervisionIssuance>;
 const SupervisionStep = SupervisionCaseEventSchema.extend({ inboxAt: z.string().datetime().nullable().optional() });

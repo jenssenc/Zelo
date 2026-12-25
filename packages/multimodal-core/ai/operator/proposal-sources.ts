@@ -2,7 +2,7 @@
 import type { AiProposalPayloadDraft, AiProposalSnapshotRefDraft } from "@rental-os/platform-contracts";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { supervisionSelectionFromCommand } from "../../src/reporting/supervision-submissions/contracts";
+import { supervisionMetricDescription, supervisionSelectionFromCommand } from "../../src/reporting/supervision-submissions/contracts";
 import { OriginalNotificationInput, createFinanceNotificationProposal } from "../finance-supervision/proposal";
 import type { createFinanceNotificationParticipant } from "../finance-supervision/notifications";
 import { OriginalSupervisionSubmission, createSupervisionSubmissionProposal, type createSupervisionSubmissionParticipant } from "../finance-supervision/supervision-submission";
@@ -85,6 +85,15 @@ export function createOperatorProposalSources(snapshots: OperatorProposalSnapsho
           ["签发人所属单位", p.issuance.signer.organizationName], ["签发人", p.issuance.signer.name],
           ["核查用途", p.issuance.requirements.purpose], ["所需最少材料", p.issuance.requirements.materials]
         ] : [];
+        const metric = p.issuance?.metric;
+        if (metric) {
+          const description = supervisionMetricDescription(metric);
+          issuance.push(["核查指标", description.label], ["统计范围", description.scope],
+            ["统计期间", metric.from + " 至 " + metric.until + "（不含） · " + metric.timeZone], ["数据截止", metric.cutoff],
+            ["统计口径", metric.timeBasis], ["口径版本", metric.definitionVersion]);
+          if (metric.comparison) issuance.push(["对比期间", metric.comparison.from + " 至 " + metric.comparison.until + "（不含） · " + metric.comparison.timeZone]);
+          if (metric.report) issuance.push(["原报告", metric.report.id + " · 第 " + metric.report.revision + " 版"]);
+        }
         return { operationId: command.operationId, card: card(command.kind === "request" ? "确认发出监管说明要求" : "确认复核原企业回复", p.evidence,
           "只提交说明事项或复核原回复；不代企业更正业务、不执行资金或行政处罚。",
           [["责任企业", p.responsibleEnterprise], ...issuance, ["来源", p.reference], ["来源版本", p.sourceVersion], ["期限", p.dueAt], ["原问题", p.question],
