@@ -183,4 +183,8 @@ node scripts/check-selected-prisma-types.cjs --deps '<已有 node_modules 绝对
 
 ### 续租来源
 
+在[显式 AI 组合](src/crm-collaboration-ai.ts)中，可通过服务端环境变量 `CRM_RENEWAL_WATCH_ENABLED=1` 启用销售助手的[持续委托](../../packages/crm-ai-adapters/src/renewal-watch.ts)。后台默认关闭。成员可在「我的工作 → 持续委托」选择本人负责的客户，设置截止时间和周期次数，选择周一至周五北京时间 09:00 或关联订单结算后核对。每次核对使用一个调用额度，只统计已获权关联订单中未来七天约定到期的数量。生成方案、审批和创建待办沿原任务分别办理。
+
+后台每分钟有界读取原委托和有效事件，按北京时间计算预算周期，按原事件键去重。同窗口合并的结算事件共享一轮 Task、Run 和只读 Step。每条事件均可核对原派发。客户、订单或可见范围变化后只展示能复核的结果。关闭巡检后仍可按本人当前权限核对原操作、暂停和撤销委托。
+
 同锁选中 CRM 与 Rental 且两端提供成员读取接口时，[组合宿主](src/rental-collaboration-host.ts)通过 [CRM 适配](src/crm-collaboration-core.ts)提供内部 `renewalReads`。在当前成员的原事务内读取明确关联的客户与订单，交付前必须用 `revalidateOn` 复读。关系覆盖只限于本次可核窗口。此读口不产生业务事件，不创建客户待办，不持有后台持续授权。原服务完成自动化独立运行。

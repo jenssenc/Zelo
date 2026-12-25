@@ -3,8 +3,8 @@ import { useRentalAssistant } from "../host";
 /** Business Copilot using the original current-order conversation and Task chain.
  * Context fields remain local locators. Explicit confirmation owns model starts. */
 import { createContext, useContext, useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from 'react';
-import { BusinessUiScopeProvider, useBusinessUiScope } from "@rental-os/platform-admin/source/components/ui/BusinessUiScope";
-import { App } from "@rental-os/platform-admin/source/components/ui/App";
+import { BusinessUiScopeProvider, useBusinessUiScope } from "@rental-os/platform-admin/shell";
+import { App } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { readSelection } from './context';
 import { matchPath } from "react-router-dom";

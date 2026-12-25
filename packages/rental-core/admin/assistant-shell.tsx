@@ -4,7 +4,7 @@ import { Breadcrumb } from "antd";
 import { useEffect, useRef } from "react";
 import { matchPath, useLocation } from "react-router-dom";
 import type { PlatformShellProps } from "@rental-os/platform-admin";
-import { WorkspaceBreadcrumbCurrent } from "@rental-os/platform-admin/source/components/workspace/WorkspaceHeader";
+import { WorkspaceBreadcrumbCurrent } from "@rental-os/platform-admin/shell";
 import { AnimatedIcon, RightOutlined, Tooltip } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { createRentalShell, type RentalShellOptions } from "./browser-shell";

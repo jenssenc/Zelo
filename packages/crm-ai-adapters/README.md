@@ -1,6 +1,6 @@
 # CRM AI 参加者
 
-本包是同宿主公共 AI 与 CRM 的选装连接。普通 CRM Core 不依赖 AI。本包不认证成员、不启动 worker、不开事务、不调用模型，业务写入仅由原客户待办服务执行。
+本包是同宿主公共 AI 与 CRM 的选装连接。[显式 AI 宿主](../../apps/crm-api/src/crm-collaboration-ai.ts)提供当前成员、权限、数据和密钥服务。[续租任务](src/renewal-history.ts)沿原 Task、Run 和 Step 推进，模型调用经公共 Gateway，客户待办由 CRM 原服务写入。
 
 入口 [renewal-task](src/renewal-task.ts) → 公共 [批准消费](../ai-native-server/src/approval-persistence.ts) → CRM [同事务参加者](../crm-core/src/renewal-task.ts) → 原 [待办服务](../crm-core/src/customer-task-service.ts) 与 [PostgreSQL 仓储](../crm-core/src/customer-task-postgres.ts)。公开出口为 `@rental-os/crm-ai-adapters`，读取 CRM 合同走其正式 `/contracts`、参加者走 `/collaboration`。
 
@@ -10,6 +10,10 @@
 
 `recoverOn` 只核原 actor 当前读权、原批准消费和匹配输入的 CRM 收据。外层和嵌套观察采用原 `task_control`，宿主必须核具体原结果读取资格；首次业务执行再进入原 `task` 执行检查，不能以读权写入。关闭新业务、取消或计划已更新不自动抹去历史结果；缺消费、不同指纹、RESERVED/unknown 均阻断重复创建。`unavailable` 不证明未提交，不能换键重发。已存在结果走只读收据，不再调用 create 或 prepare。请求或 Native 绑定对象不能持久化给 worker。
 
-宿主装配尚未启用。本片离线验证沿仓库 `scripts/check-rental-package-build.cjs` 与公共 AI 原装包函数在内存编译，以 `tests/fixtures/ai-native/prisma-offline-preload.cjs` 保护 stdin 原方法检查。合成事务运输不证明真实数据库原子性、并发、Auth、模型、HTTP 或批准页面通过；真实验收须固定同源宿主、原批准及数据库版本。无新增迁移，不修改历史 SQL。
+[交办](src/renewal-assignment.ts)保存成员确认的组织模型与预算上限。[成果读取](src/renewal-inputs.ts)在原事务内核对各岗位的输入、成功步骤、原 Gateway 调用和产物，返回实际模型、配置版本和计费来源。预算用量单独核对原账。旧交办缺失的模型选择保留为空。
+
+[暂停与恢复](src/renewal-progress.ts)沿用原委托、剩余额度、审批版本和待办操作键。换会话先续签，暂停或接管后仍须显式恢复。批准后中断时，只有原待办步骤未启动、已释放执行权、原账核清才可恢复到等待执行。已提交或结果未知时核对原收据。
+
+[持续委托](src/renewal-mandates.ts)由成员单独创建。[巡检](src/renewal-watch.ts)按宿主开关参加启动和关闭，按北京时间的日程或原结算事件触发，每轮消耗一次只读核对额度。后续分析及创建待办须由成员交办，创建前还须取得原批准。见[组合宿主的启用条件](../../apps/crm-api/README.md)。
 
 `createCrmRenewalSources` 使用[原映射读口](../crm-core/src/renewal-reads.ts)和公共知识同Native读口合成服务器来源快照。客户/映射订单与选定知识均在同一原短事务读取，输出保留各原版本、字段/片段、完整摘要及覆盖状态；当前最多10条显式订单、6份知识片段，整体64KiB，超限拒绝。空知识选择只表示`no_selection`；不会推断无相关知识。`revalidateOn`重读完整快照，不能仅重算调用方摘要。它还不是成果库；持久输入/依赖、模型交接、批准与成果门禁的实际快照定位必须由宿主接入。

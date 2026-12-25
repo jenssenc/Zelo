@@ -18,7 +18,10 @@ import {
   Select,
   type DataTableStatusTone
 } from '../../components/ui';
+import { clearSettingsReference, readSettingsReference, retainSettingsReference } from '../../operation-reference';
 import { useLocale } from '../../app/locale';
+import { AGENT_TASK_METADATA_READ_WINDOW_MS } from '../workbench/agent-task-sources';
+import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useAgentTaskReadExpiry } from '../workbench/useAgentTaskReadExpiry';
 import type {
   AgentContinuousMandateItem,
   AgentContinuousMandatesSource,
@@ -44,6 +47,7 @@ function waitStateBadge(waitState: AgentMandateWaitState, label: (zh: string, en
     case 'running_round': return { text: label('本轮执行中', 'Round running'), tone: 'active' };
     case 'waiting_event': return { text: label('等待业务事件', 'Waiting for event'), tone: 'info' };
     case 'waiting_schedule': return { text: label('等待定时窗口', 'Waiting for schedule'), tone: 'info' };
+    case 'waiting_budget': return { text: label('等待下一预算周期', 'Waiting for the next budget period'), tone: 'warning' };
     case 'waiting_human_approval': return { text: label('等待人工审批介入', 'Awaiting human approval'), tone: 'warning' };
     case 'waiting_external_receipt': return { text: label('等待外部回执', 'Awaiting external receipt'), tone: 'warning' };
     case 'unknown_reconcile_required': return { text: label('存在未知操作待核对', 'Unknown · reconcile required'), tone: 'warning' };
@@ -88,17 +92,26 @@ function formatBudgetSummary(item: AgentContinuousMandateItem, label: (zh: strin
 type Pending = NonNullable<AgentContinuousMandateItem['pendingUnknownOperation']>;
 type Page = { filter: StatusFilter; cursors: readonly string[] };
 
-// Only locators survive navigation. Never cache the mandate, its authority, or the list.
-const sessions = new WeakMap<AbortSignal, Map<string, Pending>>();
-function operations(signal: AbortSignal) {
-  const existing = sessions.get(signal);
-  if (existing) return existing;
-  const entries = new Map<string, Pending>();
-  if (!signal.aborted) {
-    sessions.set(signal, entries);
-    signal.addEventListener('abort', () => { entries.clear(); sessions.delete(signal); }, { once: true });
-  }
-  return entries;
+// 只持久化本人原操作的定位。刷新、跨页及重新登录后仍须经服务端读权核对。
+function storage() {
+  try { return window.localStorage; } catch { return undefined; }
+}
+function operationReference(key: string) {
+  return readSettingsReference(storage(), key, value => {
+    if (!value || typeof value !== 'object' || !('operationId' in value) || typeof value.operationId !== 'string'
+      || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/.test(value.operationId)) return null;
+    if (Object.keys(value).length === 1) return { operationId: value.operationId };
+    if (Object.keys(value).length !== 4 || !('expectedRevision' in value) || typeof value.expectedRevision !== 'number'
+      || !Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 1
+      || !('submittedAt' in value) || typeof value.submittedAt !== 'string' || !Number.isFinite(Date.parse(value.submittedAt))
+      || !('action' in value) || !['pause', 'resume', 'revoke'].includes(String(value.action))) return null;
+    return value as Pending;
+  });
+}
+function pendingControl(key: string) {
+  const { pending, blocked } = operationReference(key);
+  if (blocked || pending && !('action' in pending)) throw Error('AI_SETTINGS_REFERENCE_UNAVAILABLE');
+  return pending as Pending | null;
 }
 
 export interface AgentContinuousMandatesPanelProps {
@@ -129,7 +142,9 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
   const { filter, cursors } = page;
   const [next, setNext] = useState<string | null>(null);
   const [items, setItems] = useState<readonly AgentContinuousMandateItem[]>([]);
+  const [visibleUntil, setVisibleUntil] = useState(Infinity);
   const [hostReady, setHostReady] = useState(true);
+  const [watchEnabled, setWatchEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -140,27 +155,56 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
   const [createError, setCreateError] = useState<string | null>(null);
   const flight = useRef<AbortController | null>(null);
   const live = useRef<readonly AgentContinuousMandateItem[]>([]);
-  const pending = operations(sessionSignal);
-  const keyFor = (id: string) => JSON.stringify([tenantId, subjectId, coreId, container?.type, container?.id, id]);
+  const scope = JSON.stringify(['agent-mandate', tenantId, subjectId, coreId, container?.type, container?.id]);
+  const keyFor = (id: string) => scope + ':control:' + id;
+  const creationKey = scope + ':create';
+  const [creation, setCreation] = useState(() => operationReference(creationKey));
   const reload = () => setPage({ filter, cursors: [] });
+  useAgentTaskReadExpiry(visibleUntil, () => {
+    live.current = [];
+    setItems([]);
+    setSelectedId(null);
+  });
+
+  useLayoutEffect(() => {
+    const refresh = () => {
+      if (sessionSignal.aborted || flight.current) return;
+      setCreation(operationReference(creationKey));
+      setPage(previous => ({ ...previous }));
+    };
+    const changed = (event: StorageEvent) => {
+      if (!event.key || event.key.startsWith(scope + ':')) refresh();
+    };
+    window.addEventListener('storage', changed);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('storage', changed);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [scope, creationKey, sessionSignal]);
 
   useLayoutEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([sessionSignal, controller.signal]);
-    const valid = () => !signal.aborted && current();
+    const valid = () => !signal.aborted && !document.hidden && current();
     setBusy(false);
     setLoading(true);
     setError(null);
     setHostReady(true);
+    setWatchEnabled(false);
+    setCreateOpen(false);
     setSelectedId(null);
     setNext(null);
+    setVisibleUntil(Infinity);
     setItems([]);
     live.current = [];
     async function load() {
       if (!valid()) return;
       try {
+        const until = performance.now() + AGENT_TASK_METADATA_READ_WINDOW_MS;
         const result = await source.list({ statusFilter: filter, cursor: cursors.at(-1), signal });
         if (!valid()) return;
+        if (until <= performance.now()) throw Error('AI_SCOPE_CHANGED');
         if (result.hostReady !== true) { setHostReady(false); return; }
         const seen = new Set<string>();
         if (!Array.isArray(result.items)) throw new Error('Invalid mandate page');
@@ -181,13 +225,15 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
             throw new Error('Invalid mandate scope');
           }
           seen.add(mandate.mandateId);
-          const original = pending.get(keyFor(mandate.mandateId)) ?? item.pendingUnknownOperation;
+          const original = pendingControl(keyFor(mandate.mandateId)) ?? item.pendingUnknownOperation;
           if (!original) return item;
           if (!original.operationId || !Number.isSafeInteger(original.expectedRevision) || original.expectedRevision < 1
             || !['pause', 'resume', 'revoke'].includes(original.action)) throw new Error('Invalid mandate operation');
           return { ...item, waitState: 'unknown_reconcile_required' as const, pendingUnknownOperation: original };
         });
         if (!valid()) return;
+        setWatchEnabled(result.watchEnabled === true);
+        setVisibleUntil(until);
         live.current = rows;
         setItems(rows);
         setNext(result.nextCursor);
@@ -207,60 +253,107 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
     };
   }, [page, source, sessionSignal, tenantId, subjectId, coreId, container, current]);
 
-  async function control(item: AgentContinuousMandateItem, action?: Pending['action']) {
-    if (flight.current || sessionSignal.aborted || !current() || !live.current.includes(item)) return;
-    const { mandateId, status, revision } = item.mandate;
-    const key = keyFor(mandateId);
-    const previous = pending.get(key) ?? item.pendingUnknownOperation;
-    if (action && (previous || item.waitState === 'unknown_reconcile_required'
-      || (status !== 'active' && status !== 'paused') || (action === 'pause' && status !== 'active')
-      || (action === 'resume' && status !== 'paused'))) return;
-    const operation = action ? { operationId: createOperationId(action, mandateId), expectedRevision: revision,
-      action, submittedAt: new Date().toISOString() } : previous;
-    if (!operation) return;
-    const { operationId, expectedRevision } = operation;
+  async function operate(key: string, work: (signal: AbortSignal) => Promise<void>) {
+    if (flight.current || sessionSignal.aborted || !current() || document.hidden) throw Error('AI_SCOPE_CHANGED');
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, sessionSignal]);
-    const valid = () => !signal.aborted && flight.current === controller && current();
     flight.current = controller;
-    pending.set(key, operation);
     setBusy(true);
     setNotice(null);
     try {
-      const result = action
-        ? await source.transition({ mandateId, operationId, expectedRevision, action, signal,
-          reason: action === 'pause' ? 'Paused by operator in workbench'
-            : action === 'resume' ? 'Resumed by operator in workbench' : 'Revoked by operator in workbench' })
-        : await source.reconcileOperation({ mandateId, operationId, signal });
-      if (!valid()) return;
-      if ((result.status === 'observed' || result.status === 'rejected') && result.operationId === operationId
-        && result.mandateId === mandateId && result.tenantId === tenantId && result.action === operation.action
-        && (result.status === 'rejected' ? result.expectedRevision === expectedRevision
-          : result.revision === expectedRevision + 1 && result.outcome === (
-            operation.action === 'pause' ? 'paused' : operation.action === 'resume' ? 'active' : 'revoked'))) {
-        pending.delete(key);
-        live.current = [];
-        setNotice(result.status === 'rejected' ? label('操作被拒绝，请查看最新委托状态。', 'Request rejected. Check the current mandate.') : null);
-        reload();
-        return;
-      }
-    } catch {
-      // A disconnected mutation or a failed receipt read cannot establish rejection.
+      if (!navigator.locks) throw Error('AI_SETTINGS_REFERENCE_UNAVAILABLE');
+      await navigator.locks.request(key, { ifAvailable: true }, async lock => {
+        if (!lock || signal.aborted || !current() || document.hidden) throw Error('AI_SCOPE_CHANGED');
+        await work(signal);
+      });
     } finally {
-      if (valid()) {
+      if (flight.current === controller) {
         flight.current = null;
         setBusy(false);
-        if (pending.get(key) === operation) {
-          const rows = live.current.map(row => row === item
-            ? { ...row, pendingUnknownOperation: operation, waitState: 'unknown_reconcile_required' as const } : row);
-          live.current = rows;
-          setItems(rows);
-          setNotice(label('结果尚未确认，请核对原操作。', 'Outcome unconfirmed. Check the original operation.'));
-        }
+        setCreation(operationReference(creationKey));
       }
     }
   }
 
+  async function control(item: AgentContinuousMandateItem, action?: Pending['action']) {
+    const { mandateId, status, revision } = item.mandate;
+    const key = keyFor(mandateId);
+    try {
+      await operate(key, async signal => {
+        if (!live.current.includes(item) || performance.now() >= visibleUntil) throw Error('AI_SCOPE_CHANGED');
+        const previous = pendingControl(key) ?? item.pendingUnknownOperation;
+        if (action && (previous || action === 'resume' && (item.canResume === false || item.waitState === 'unknown_reconcile_required')
+          || (status !== 'active' && status !== 'paused') || action === 'pause' && status !== 'active'
+          || action === 'resume' && status !== 'paused')) throw Error('AI_REVISION_CONFLICT');
+        const operation = action ? { operationId: createOperationId(action, mandateId), expectedRevision: revision,
+          action, submittedAt: new Date().toISOString() } : previous;
+        if (!operation || !action && operation.operationId !== item.pendingUnknownOperation?.operationId) throw Error('AI_SCOPE_CHANGED');
+        const { operationId, expectedRevision } = operation;
+        if (action) retainSettingsReference(storage(), key, operation);
+        const result = action
+          ? await source.transition({ mandateId, operationId, expectedRevision, action, signal,
+            reason: action === 'pause' ? 'Paused by operator in workbench'
+              : action === 'resume' ? 'Resumed by operator in workbench' : 'Revoked by operator in workbench' })
+          : await source.reconcileOperation({ mandateId, operationId, signal });
+        if (signal.aborted || !current()) throw Error('AI_SCOPE_CHANGED');
+        if ((result.status !== 'observed' && result.status !== 'rejected') || result.operationId !== operationId
+          || result.mandateId !== mandateId || result.tenantId !== tenantId || result.action !== operation.action
+          || (result.status === 'rejected' ? result.expectedRevision !== expectedRevision
+            : result.revision !== expectedRevision + 1 || result.outcome !== (
+              operation.action === 'pause' ? 'paused' : operation.action === 'resume' ? 'active' : 'revoked')))
+          throw Error('AI_RESULT_UNKNOWN');
+        clearSettingsReference(storage(), key, operation);
+        if (result.status === 'rejected') setNotice(label('操作被拒绝，请查看最新委托状态。', 'Request rejected. Check the current mandate.'));
+        reload();
+        if (result.status === 'rejected') throw Error('AI_REQUEST_REJECTED');
+      });
+    } catch (cause) {
+      if (!sessionSignal.aborted && current() && !flight.current && !(cause instanceof Error && cause.message === 'AI_REQUEST_REJECTED')) {
+        setNotice(label('操作尚未核实，请检查原操作或浏览器存储权限。', 'Check the original operation and browser storage access.'));
+        reload();
+      }
+      throw cause;
+    }
+  }
+
+  async function createOrCheck(input?: AgentMandateCreateInput) {
+    setCreateError(null);
+    try {
+      await operate(creationKey, async signal => {
+        const { pending, blocked } = operationReference(creationKey);
+        const operationId = input?.operationId ?? pending?.operationId;
+        if (blocked || input && source.readWatch && !watchEnabled || !source.create || !source.reconcileCreation || !operationId
+          || (input ? !!pending || input.operationId !== createOpId : operationId !== creation.pending?.operationId))
+          throw Error('AI_SETTINGS_REFERENCE_UNAVAILABLE');
+        const reference = { operationId };
+        if (input) retainSettingsReference(storage(), creationKey, reference);
+        const result = input ? await source.create({ ...input, signal }) : await source.reconcileCreation({ operationId, signal });
+        if (signal.aborted || !current()) throw Error('AI_SCOPE_CHANGED');
+        if (result.status === 'rejected') {
+          if (result.reason === 'idempotency_conflict' || result.reason === 'already_exists') throw Error('AI_RESULT_UNKNOWN');
+          clearSettingsReference(storage(), creationKey, reference);
+          setCreateError(label('创建被拒绝，请核对范围、权限、期限和预算。', 'Check scope, permissions, expiry and limits.'));
+          throw Error('AI_REQUEST_REJECTED');
+        }
+        if (result.status !== 'ok' || result.operationId !== operationId || result.revision !== 1 || !result.mandateId)
+          throw Error('AI_RESULT_UNKNOWN');
+        clearSettingsReference(storage(), creationKey, reference);
+        setCreateOpen(false);
+        setPage({ filter: 'all', cursors: [] });
+      });
+    } catch (cause) {
+      if (!sessionSignal.aborted && current() && !flight.current && !(cause instanceof Error && cause.message === 'AI_REQUEST_REJECTED')) {
+        if (operationReference(creationKey).pending) setCreateOpen(false);
+        else setCreateError(label('浏览器未能锁定本次操作，请检查存储权限。', 'Check browser storage and lock availability.'));
+      }
+      throw cause;
+    }
+  }
+
+  const expired = performance.now() >= visibleUntil;
+  const preset = source.readWatch?.preset;
+  const canCreateHere = !role || !!preset && role.skills.some(skill => skill.coreId === preset.coreId
+    && skill.id === preset.presetId && skill.configuration?.templateVersion === preset.templateVersion);
   const visible = role ? items.filter(({ mandate: { presetRef } }) => role.skills.some(skill =>
     skill.coreId === presetRef.coreId && skill.id === presetRef.presetId
     && skill.configuration?.templateVersion === presetRef.templateVersion
@@ -280,10 +373,10 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
           </p>
         </div>
         <div className={styles.toolbarControls}>
-          {source.create && (
+          {source.create && source.readWatch && canCreateHere && (
             <Button
               type="primary"
-              disabled={busy || !hostReady}
+              disabled={busy || loading || expired || !!error || !hostReady || !watchEnabled || !!creation.pending || creation.blocked}
               onClick={() => {
                 setCreateError(null);
                 setCreateOpId(createOperationId('create', coreId));
@@ -314,6 +407,13 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
         </div>
       </div>
 
+      {source.readWatch && !watchEnabled && !loading && !error && hostReady && (
+        <Alert type="info" title={label('当前无法新建巡检，请核对后台开关、岗位授权和企业权益。已有委托仍可查看、暂停或撤销。', 'Check the background service, role and subscription. You can still review, pause or revoke existing mandates.')} />
+      )}
+      {source.create && creation.blocked && <Alert type="warning" title={label('无法读取原操作，请检查浏览器存储。', 'Check browser storage to recover the original operation.')} />}
+      {source.create && creation.pending && <Alert type="warning" title={label('创建结果待核对', 'Creation unconfirmed')}
+        description={creation.pending.operationId} action={<ActionButton disabled={busy} variant="secondary"
+          label={label('核对原创建结果', 'Check original creation')} onAction={() => createOrCheck()} />} />}
       {notice && <Alert type="warning" title={notice} />}
 
       {!hostReady ? (
@@ -327,7 +427,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
         />
       ) : (
         <QueryState loading={loading} error={error} onRetry={reload} transitionKey={`${identityKey}:${filter}`}>
-          {visible.length === 0 ? (
+          {expired ? <Alert type="info" title={label('委托状态已过期，请刷新核对。', 'Refresh to check the latest status.')} /> : visible.length === 0 ? (
             <EmptyScene
               scene="empty"
               title={label('本页没有匹配的持续委托', 'No matching mandates on this page')}
@@ -341,7 +441,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
               {visible.map(item => {
                 const status = mandateStatusBadge(item.mandate.status, label);
                 const wait = waitStateBadge(item.waitState, label);
-                const lockedByUnknown = Boolean(item.pendingUnknownOperation) || busy || item.waitState === 'unknown_reconcile_required';
+                const controlLocked = Boolean(item.pendingUnknownOperation) || busy;
                 return (
                   <article key={item.mandate.mandateId} className={styles.mandateCard}>
                     <div className={styles.rowBetween}>
@@ -367,7 +467,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                           <dt>{label('上次执行结果', 'Last round')}</dt>
                           <dd>
                             {item.lastRound
-                              ? `${item.lastRound.roundStatus} · ${item.lastRound.receiptSummary}`
+                              ? [item.lastRound.finishedAt && new Date(item.lastRound.finishedAt).toLocaleString(locale), item.lastRound.receiptSummary].filter(Boolean).join(' · ')
                               : label('暂无可核对的执行结果', 'No verified round result available')}
                           </dd>
                         </div>
@@ -398,7 +498,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                               ...(item.mandate.budget.period.maxMoneyMinorUnits !== undefined && item.mandate.budget.period.currencyCode && item.budgetUsage.currencyCode === item.mandate.budget.period.currencyCode
                                 ? [{ key: 'money', label: label('费用', 'Money'), used: item.budgetUsage.periodMoneyMinorUnitsUsed, max: item.mandate.budget.period.maxMoneyMinorUnits, unit: item.mandate.budget.period.currencyCode, tone: 'warning' as const }]
                                 : []),
-                            ].map(meter => {
+                            ].filter(meter => meter.max > 0 || meter.used !== 0).map(meter => {
                               const pct = budgetBar(meter.used, meter.max);
                               return (
                                 <div key={meter.key} className={styles.meterRow}>
@@ -426,7 +526,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                       {item.mandate.status === 'active' && (
                         <ActionButton
                           variant="secondary"
-                          disabled={lockedByUnknown}
+                          disabled={controlLocked}
                           label={label('暂停', 'Pause')}
                           onAction={() => control(item, 'pause')}
                         />
@@ -434,7 +534,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                       {item.mandate.status === 'paused' && (
                         <ActionButton
                           variant="primary"
-                          disabled={lockedByUnknown}
+                          disabled={controlLocked || item.canResume === false || item.waitState === 'unknown_reconcile_required'}
                           label={label('恢复', 'Resume')}
                           onAction={() => control(item, 'resume')}
                         />
@@ -444,7 +544,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                           label={label('撤销', 'Revoke')}
                           confirmLabel={label('确认撤销', 'Confirm revoke')}
                           tone="danger"
-                          disabled={lockedByUnknown}
+                          disabled={controlLocked}
                           onConfirm={() => control(item, 'revoke')}
                         />
                       )}
@@ -473,6 +573,9 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
 
       <AgentMandateDetailDrawer
         busy={busy}
+        readWakeup={source.readWakeup}
+        sessionSignal={sessionSignal}
+        current={current}
         item={selectedItem}
         open={Boolean(selectedItem)}
         onClose={() => setSelectedId(null)}
@@ -481,40 +584,17 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
         }}
         onReconcile={async () => { if (selectedItem) await control(selectedItem); }}
       />
-      {source.create && (
+      {source.create && source.readWatch && canCreateHere && (
         <CreateMandateDrawer
-          open={createOpen}
+          key={createOpId}
+          open={createOpen && !creation.pending && !creation.blocked}
           operationId={createOpId}
           busy={busy}
           error={createError}
-          coreId={coreId}
+          watch={source.readWatch}
+          sessionSignal={sessionSignal}
           onClose={() => { if (!busy) setCreateOpen(false); }}
-          onSubmit={async input => {
-            if (!source.create || flight.current || sessionSignal.aborted || !current()) return;
-            const controller = new AbortController();
-            const signal = AbortSignal.any([controller.signal, sessionSignal]);
-            flight.current = controller;
-            setBusy(true);
-            setCreateError(null);
-            try {
-              const outcome = await source.create({ ...input, signal });
-              if (signal.aborted || !current()) return;
-              if (outcome.status === 'ok') {
-                setCreateOpen(false);
-                setNotice(null);
-                reload();
-              } else {
-                setCreateError(label(`创建被拒绝：${outcome.reason}`, `Rejected: ${outcome.reason}`));
-              }
-            } catch {
-              if (!signal.aborted && current()) {
-                setCreateError(label('创建结果尚未确认，请先刷新核对已有委托，避免换键重复提交。', 'Outcome unconfirmed. Refresh to verify before submitting a new key.'));
-              }
-            } finally {
-              if (flight.current === controller) flight.current = null;
-              if (!signal.aborted && current()) setBusy(false);
-            }
-          }}
+          onSubmit={createOrCheck}
         />
       )}
     </section>
@@ -524,22 +604,10 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
 type CreateDraft = {
   title: string;
   purpose: string;
-  triggerKind: 'schedule' | 'domain_event';
-  scheduleId: string;
-  eventCoreId: 'crm' | 'rental';
-  eventType: string;
-  eventVersion: number;
+  triggerIndex: number;
+  objectId: string;
   periodWindow: AgentMandateCreateInput['periodWindow'];
-  perWakeupCalls: number;
   periodCalls: number;
-  perWakeupInputTokens: number;
-  periodInputTokens: number;
-  perWakeupOutputTokens: number;
-  periodOutputTokens: number;
-  maxActiveRuns: number;
-  maxTotalPendingTasks: number;
-  coalesceWindowMs: number;
-  maxCoalescedEventsPerBatch: number;
   expiresLocal: string;
 };
 
@@ -554,7 +622,8 @@ function CreateMandateDrawer({
   operationId,
   busy,
   error,
-  coreId,
+  watch,
+  sessionSignal,
   onClose,
   onSubmit
 }: {
@@ -562,14 +631,55 @@ function CreateMandateDrawer({
   operationId: string;
   busy: boolean;
   error: string | null;
-  coreId: string;
+  watch: AgentContinuousMandatesSource['readWatch'];
+  sessionSignal: AbortSignal;
   onClose(): void;
   onSubmit(input: AgentMandateCreateInput): Promise<void>;
 }) {
   const { locale } = useLocale();
   const label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
   const [form] = Form.useForm<CreateDraft>();
-  const triggerKind = Form.useWatch('triggerKind', form) ?? 'schedule';
+  const [term, setTerm] = useState('');
+  const [validUntil, setValidUntil] = useState(Infinity);
+  const [page, setPage] = useState<Awaited<ReturnType<NonNullable<typeof watch>['targets']>>>();
+  const [searchError, setSearchError] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const flight = useRef<AbortController | null>(null);
+  const reset = () => {
+    flight.current?.abort();
+    setValidUntil(Infinity);
+    setSearching(false);
+    setSearchError(false);
+    setPage(undefined);
+    form.resetFields(['objectId']);
+  };
+  useAgentTaskReadExpiry(validUntil, reset);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const hide = () => { if (document.hidden) reset(); };
+    document.addEventListener('visibilitychange', hide);
+    return () => { flight.current?.abort(); document.removeEventListener('visibilitychange', hide); };
+  }, [open, sessionSignal, watch]);
+  async function search(offset = 0) {
+    if (!watch || !open || sessionSignal.aborted || document.hidden) return;
+    reset();
+    const controller = new AbortController();
+    flight.current = controller;
+    const signal = AbortSignal.any([sessionSignal, controller.signal]);
+    setSearching(true);
+    try {
+      const until = performance.now() + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS;
+      const result = await watch.targets({ search: term, offset, signal });
+      if (signal.aborted || document.hidden) return;
+      if (until <= performance.now()) throw Error('AI_SCOPE_CHANGED');
+      setValidUntil(until);
+      setPage(result);
+    } catch (cause) {
+      if (!signal.aborted) { setSearchError(true); throw cause; }
+    } finally {
+      if (controller === flight.current) setSearching(false);
+    }
+  }
   const numEvent = (event: ChangeEvent<HTMLInputElement>) => event.target.value === '' ? undefined : Number(event.target.value);
 
   const handleConfirm = async () => {
@@ -578,25 +688,27 @@ function CreateMandateDrawer({
     if (!Number.isFinite(parsedExpiry.getTime()) || parsedExpiry.getTime() <= Date.now()) {
       throw new Error(label('请选择有效的未来到期时间', 'Choose a valid future expiry time'));
     }
-    const trigger: AgentMandateCreateInput['trigger'] = values.triggerKind === 'domain_event'
-      ? { kind: 'domain_event', coreId: values.eventCoreId, eventType: values.eventType.trim(), eventVersion: values.eventVersion }
-      : { kind: 'schedule', scheduleId: values.scheduleId.trim() };
+    const target = page?.items.find(item => item.objectId === values.objectId);
+    const trigger = watch?.triggers[values.triggerIndex]?.value;
+    if (!target || !trigger || searching || validUntil <= performance.now() || sessionSignal.aborted || !open || document.hidden)
+      throw Error('AI_SCOPE_CHANGED');
     await onSubmit({
       operationId,
+      target: { objectId: target.objectId, revision: target.revision },
       title: values.title.trim(),
       purpose: values.purpose.trim(),
       trigger,
       periodWindow: values.periodWindow,
-      perWakeupCalls: values.perWakeupCalls,
+      perWakeupCalls: 1,
       periodCalls: values.periodCalls,
-      perWakeupInputTokens: values.perWakeupInputTokens,
-      periodInputTokens: values.periodInputTokens,
-      perWakeupOutputTokens: values.perWakeupOutputTokens,
-      periodOutputTokens: values.periodOutputTokens,
-      maxActiveRuns: values.maxActiveRuns,
-      maxTotalPendingTasks: values.maxTotalPendingTasks,
-      coalesceWindowMs: values.coalesceWindowMs,
-      maxCoalescedEventsPerBatch: values.maxCoalescedEventsPerBatch,
+      perWakeupInputTokens: 0,
+      periodInputTokens: 0,
+      perWakeupOutputTokens: 0,
+      periodOutputTokens: 0,
+      maxActiveRuns: 1,
+      maxTotalPendingTasks: 1,
+      coalesceWindowMs: trigger.kind === 'domain_event' ? 60000 : 0,
+      maxCoalescedEventsPerBatch: trigger.kind === 'domain_event' ? 10 : 1,
       expiresAt: parsedExpiry.toISOString(),
     });
   };
@@ -610,71 +722,43 @@ function CreateMandateDrawer({
       title={label('新建持续委托', 'New continuous mandate')}
     >
       <div className={styles.drawerBody}>
-        <Alert
-          type="info"
-          title={label(
-            '持续委托仅授予方案草稿准备上限；每次执行前重新核对权限与预算，创建真实 CRM 待办仍须逐条人工审批。',
-            'Mandates only prepare drafts within strict limits. Permissions and budgets are checked before each run; creating CRM tasks still requires approval.'
-          )}
-        />
+        <Alert type="info" title={label('每轮只读核对一次，每次最多一轮。分析与业务操作需另行交办。',
+          'One read-only check per round, one round at a time. Analysis and business actions need a separate request.')} />
         {error && <Alert type="warning" title={error} />}
         <Form
           form={form}
           layout="vertical"
           initialValues={{
-            title: label('到期客户续租巡检', 'Renewal follow-up watch'),
-            purpose: label('按触发条件核对本人负责客户的到期租赁订单并准备跟进建议，待办创建须本人审批。', 'Review upcoming linked rental orders for my customers and prepare renewal drafts for approval.'),
-            triggerKind: 'schedule',
-            scheduleId: 'weekday-09-00',
-            eventCoreId: coreId === 'rental' ? 'rental' : 'crm',
-            eventType: 'rental.order.expiring',
-            eventVersion: 1,
+            title: watch && label(...watch.title),
+            purpose: watch && label(...watch.purpose),
+            triggerIndex: 0,
             periodWindow: 'daily',
-            perWakeupCalls: 2,
-            periodCalls: 20,
-            perWakeupInputTokens: 16000,
-            periodInputTokens: 160000,
-            perWakeupOutputTokens: 4096,
-            periodOutputTokens: 40960,
-            maxActiveRuns: 1,
-            maxTotalPendingTasks: 5,
-            coalesceWindowMs: 60000,
-            maxCoalescedEventsPerBatch: 5,
+            periodCalls: 10,
             expiresLocal: defaultExpiryLocal(),
           }}
         >
           <Form.Item name="title" label={label('委托名称', 'Title')} rules={[{ required: true, whitespace: true, max: 160 }]}>
             <Input maxLength={160} disabled={busy} />
           </Form.Item>
-          <Form.Item name="purpose" label={label('持续目标与边界说明', 'Goal & boundary')} rules={[{ required: true, whitespace: true, max: 500 }]}>
-            <Input.TextArea rows={3} maxLength={500} disabled={busy} />
+          <Form.Item name="purpose" label={label('核对内容', 'Goal & boundary')} rules={[{ required: true, whitespace: true, max: 500 }]}>
+            <Input.TextArea rows={3} maxLength={500} readOnly />
           </Form.Item>
-          <Form.Item name="triggerKind" label={label('触发方式', 'Trigger type')} rules={[{ required: true }]}>
-            <Select<'schedule' | 'domain_event'>
-              disabled={busy}
-              options={[
-                { value: 'schedule', label: label('定时计划', 'Schedule') },
-                { value: 'domain_event', label: label('业务事件', 'Domain event') },
-              ]}
-            />
+          <div className={styles.actions}>
+            <Input value={term} maxLength={160} disabled={busy} aria-label={label('搜索授权对象', 'Find a target')}
+              placeholder={watch && label(...watch.targetLabel)} onChange={event => { reset(); setTerm(event.target.value); }} />
+            <ActionButton variant="secondary" label={label('查找', 'Search')} disabled={busy || searching} onAction={() => search()} />
+            {page?.nextOffset != null && <ActionButton variant="secondary" label={label('下一页', 'Next')}
+              disabled={busy || searching} onAction={() => search(page.nextOffset ?? 0)} />}
+          </div>
+          {searchError && <Alert type="warning" title={label('无法读取对象，请重新查找。', 'Target lookup failed. Search again.')} />}
+          {page && !page.items.length && <p role="status">{label('本页没有可选对象', 'No eligible targets on this page')}</p>}
+          <Form.Item name="objectId" label={watch && label(...watch.targetLabel)} rules={[{ required: true }]}>
+            <Select<string> disabled={busy || searching || !page?.items.length}
+              options={page?.items.map(item => ({ value: item.objectId, label: item.label })) ?? []} />
           </Form.Item>
-          {triggerKind === 'schedule' ? (
-            <Form.Item name="scheduleId" label={label('定时标识', 'Schedule ID')} rules={[{ required: true, pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/ }]}>
-              <Input maxLength={128} disabled={busy} />
-            </Form.Item>
-          ) : (
-            <>
-              <Form.Item name="eventCoreId" label={label('事件来源 Core', 'Event core')} rules={[{ required: true }]}>
-                <Select<'crm' | 'rental'> disabled={busy} options={[{ value: 'crm', label: 'crm' }, { value: 'rental', label: 'rental' }]} />
-              </Form.Item>
-              <Form.Item name="eventType" label={label('事件类型', 'Event type')} rules={[{ required: true, pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/ }]}>
-                <Input maxLength={128} disabled={busy} />
-              </Form.Item>
-              <Form.Item name="eventVersion" label={label('事件版本', 'Event version')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 100 }]}>
-                <Input type="number" min={1} max={100} step={1} disabled={busy} />
-              </Form.Item>
-            </>
-          )}
+          <Form.Item name="triggerIndex" label={label('触发条件', 'Trigger')} rules={[{ required: true }]}>
+            <Select<number> disabled={busy} options={watch?.triggers.map((item, value) => ({ value, label: label(...item.label) })) ?? []} />
+          </Form.Item>
           <Form.Item name="expiresLocal" label={label('委托到期时间', 'Expires at')} rules={[{ required: true }]}>
             <Input type="datetime-local" disabled={busy} />
           </Form.Item>
@@ -689,42 +773,16 @@ function CreateMandateDrawer({
               ]}
             />
           </Form.Item>
-          <Form.Item name="perWakeupCalls" label={label('单次唤醒调用上限', 'Per-wakeup calls')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 10 }]}>
-            <Input type="number" min={1} max={10} step={1} disabled={busy} />
-          </Form.Item>
           <Form.Item name="periodCalls" label={label('周期调用上限', 'Period calls')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 200 }]}>
             <Input type="number" min={1} max={200} step={1} disabled={busy} />
           </Form.Item>
-          <Form.Item name="perWakeupInputTokens" label={label('单次输入 token 上限', 'Per-wakeup input tokens')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 100, max: 200000 }]}>
-            <Input type="number" min={100} max={200000} step={100} disabled={busy} />
-          </Form.Item>
-          <Form.Item name="periodInputTokens" label={label('周期输入 token 上限', 'Period input tokens')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 100, max: 5000000 }]}>
-            <Input type="number" min={100} max={5000000} step={1000} disabled={busy} />
-          </Form.Item>
-          <Form.Item name="perWakeupOutputTokens" label={label('单次输出 token 上限', 'Per-wakeup output tokens')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 100, max: 32768 }]}>
-            <Input type="number" min={100} max={32768} step={100} disabled={busy} />
-          </Form.Item>
-          <Form.Item name="periodOutputTokens" label={label('周期输出 token 上限', 'Period output tokens')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 100, max: 1000000 }]}>
-            <Input type="number" min={100} max={1000000} step={1000} disabled={busy} />
-          </Form.Item>
-          <Form.Item name="maxActiveRuns" label={label('最大同时运行数', 'Max active runs')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 4 }]}>
-            <Input type="number" min={1} max={4} step={1} disabled={busy} />
-          </Form.Item>
-          <Form.Item name="maxTotalPendingTasks" label={label('最大未结束任务数', 'Max open tasks')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 20 }]}>
-            <Input type="number" min={1} max={20} step={1} disabled={busy} />
-          </Form.Item>
-          <Form.Item name="coalesceWindowMs" label={label('事件合并窗口（毫秒）', 'Coalesce window (ms)')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 0, max: 3600000 }]}>
-            <Input type="number" min={0} max={3600000} step={1000} disabled={busy} />
-          </Form.Item>
-          <Form.Item name="maxCoalescedEventsPerBatch" label={label('单批合并事件上限', 'Max coalesced events')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 20 }]}>
-            <Input type="number" min={1} max={20} step={1} disabled={busy} />
-          </Form.Item>
+          <p className={styles.meta}>{label('按北京时间统计次数。同一批次最多合并 10 条业务事件。', 'Limits use China time. Up to 10 events per batch.')}</p>
           <div className={styles.actions}>
             <Button disabled={busy} onClick={onClose}>{label('取消', 'Cancel')}</Button>
             <ConfirmAction
               label={label('确认创建委托', 'Create mandate')}
               prompt={label('按以上触发条件、有效期限和独立预算上限创建持续委托？', 'Create this mandate with the specified trigger, expiry and separate limits?')}
-              disabled={busy}
+              disabled={busy || searching || !page?.items.length}
               onConfirm={handleConfirm}
             />
           </div>

@@ -10,6 +10,7 @@ import type {
 export type AgentMandateWaitState =
   | 'waiting_event'
   | 'waiting_schedule'
+  | 'waiting_budget'
   | 'waiting_human_approval'
   | 'waiting_external_receipt'
   | 'running_round'
@@ -44,6 +45,7 @@ export interface AgentMandateWakeupLogItem {
 }
 
 export interface AgentContinuousMandateItem {
+  canResume?: boolean;
   mandate: AiDelegationMandateDraft;
   waitState: AgentMandateWaitState;
   nextWakeupSummary: string;
@@ -71,6 +73,7 @@ export type AgentMandateMutationOutcome =
 
 export interface AgentMandateCreateInput {
   operationId: string;
+  target?: { objectId: string; revision: string };
   title: string;
   purpose: string;
   trigger: AiDelegationMandateDraft['triggerAllowlist'][number];
@@ -93,6 +96,18 @@ export type AgentMandateCreateOutcome =
   | { status: 'rejected'; reason: string };
 
 export interface AgentContinuousMandatesSource {
+  /** The Core supplies bounded lookups and registered triggers. Choices carry no execution rights. */
+  readWatch?: {
+    preset: { coreId: string; presetId: string; templateVersion: string };
+    title: readonly [string, string];
+    purpose: readonly [string, string];
+    targetLabel: readonly [string, string];
+    triggers: readonly { label: readonly [string, string]; value: AgentMandateCreateInput['trigger'] }[];
+    targets(input: { search: string; offset: number; signal: AbortSignal }): Promise<{
+      items: readonly { objectId: string; revision: string; label: string }[];
+      nextOffset: number | null;
+    }>;
+  };
   list(input: {
     statusFilter: 'all' | 'active_waiting' | 'paused' | 'ended';
     cursor?: string | null;
@@ -101,8 +116,16 @@ export interface AgentContinuousMandatesSource {
     items: readonly AgentContinuousMandateItem[];
     nextCursor: string | null;
     hostReady: boolean;
+    watchEnabled?: boolean;
   }>;
   create?(input: AgentMandateCreateInput & { signal: AbortSignal }): Promise<AgentMandateCreateOutcome>;
+  readWakeup?(input: { mandateId: string; eventKey: string; signal: AbortSignal }): Promise<
+    | { status: 'observed'; mandateId: string; eventKey: string; wakeupId: string; dispatchKey: string; round: AgentMandateRoundOutcomeView }
+    | { status: 'unknown'; retryable: false }
+  >;
+  reconcileCreation?(input: { operationId: string; signal: AbortSignal }): Promise<
+    Extract<AgentMandateCreateOutcome, { status: 'ok' }> | { status: 'unknown'; operationId: string; retryable: false }
+  >;
   transition(input: {
     mandateId: string;
     expectedRevision: number;

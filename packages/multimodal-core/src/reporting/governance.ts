@@ -11,6 +11,7 @@ import type { ReportingReceiptSchema } from "./receipts";
 import { reportingConflict } from "./rules";
 import { assertReportSnapshotScope, decodeReportingResult } from "./receipts";
 import { visibleReportingPage } from "./list-scope";
+import { requireInternalPerformance } from "./trip-performance";
 export interface ReportingWorkflow {
   read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: ReportingContext) => Promise<Result>): Promise<Result>;
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: ReportingPermission, action: string, input: Input,
@@ -95,6 +96,7 @@ export class ReportingPerformanceService {
   constructor(private readonly workflow: ReportingWorkflow) {}
   policies(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = ReportingQuery.parse(input); return this.workflow.read(principal, enterpriseId, async context => {
+      requireInternalPerformance(context.access);
       const records = (await context.store.reporting.performancePolicies(enterpriseId)).filter(value => (!query.from || Date.parse(value.createdAt) >= Date.parse(query.from))
         && (!query.until || Date.parse(value.createdAt) < Date.parse(query.until)))
         .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
@@ -103,6 +105,7 @@ export class ReportingPerformanceService {
   }
   policy(principal: CorePrincipal, enterpriseId: string, id: string) {
     Id.parse(id); return this.workflow.read(principal, enterpriseId, async context => {
+      requireInternalPerformance(context.access);
       const value = (await context.store.reporting.performancePolicies(enterpriseId)).find(policy => policy.id === id);
       if (!value) throw new MultimodalError("not_found", "原绩效权重版本不存在"); return value;
     });
@@ -110,6 +113,7 @@ export class ReportingPerformanceService {
   savePolicy(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = SavePerformancePolicy.parse(input);
     return this.workflow.change(principal, enterpriseId, "reporting:performance-configure", "performance-policy", parsed, async context => {
+      requireInternalPerformance(context.access);
       if (compare(Object.values(parsed.weights).map(decimal).reduce(add, exact(0n)), exact(1n)) !== 0) reportingConflict("五项绩效权重合计须为1，未提供的权重不能自动补齐");
       const policies = await context.store.reporting.performancePolicies(enterpriseId), replaced = new Set(policies.map(value => value.replacesId)), latest = policies.filter(value => !replaced.has(value.id));
       if (latest.length > 1 || (latest[0]?.id ?? null) !== parsed.replacesId) throw new MultimodalError("revision_conflict", "企业绩效配置已有新版本，请读取当前版本后追加");
@@ -119,13 +123,18 @@ export class ReportingPerformanceService {
     });
   }
   reviews(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = ReportingQuery.parse(input); return this.workflow.read(principal, enterpriseId, context => visibleReportingPage(query,
-      page => context.store.reporting.performanceReviews(enterpriseId, page),
-      value => { decodeReportingResult({ kind: "performance_review", value }, context.access.tenantId, enterpriseId); },
-      async value => { for (const reference of value.snapshot.references) await this.workflow.reference(context, reference); }));
+    const query = ReportingQuery.parse(input);
+    return this.workflow.read(principal, enterpriseId, context => {
+      requireInternalPerformance(context.access);
+      return visibleReportingPage(query,
+        page => context.store.reporting.performanceReviews(enterpriseId, page),
+        value => { decodeReportingResult({ kind: "performance_review", value }, context.access.tenantId, enterpriseId); },
+        async value => { for (const reference of value.snapshot.references) await this.workflow.reference(context, reference); });
+    });
   }
   review(principal: CorePrincipal, enterpriseId: string, id: string) {
     Id.parse(id); return this.workflow.read(principal, enterpriseId, async context => {
+      requireInternalPerformance(context.access);
       const value = await context.store.reporting.performanceReview(enterpriseId, id);
       if (!value) throw new MultimodalError("not_found", "原企业绩效确认记录不存在");
       decodeReportingResult({ kind: "performance_review", value }, context.access.tenantId, enterpriseId);
@@ -135,6 +144,7 @@ export class ReportingPerformanceService {
   confirm(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = ConfirmPerformanceReview.parse(input);
     return this.workflow.change(principal, enterpriseId, "reporting:performance-confirm", "performance-confirm", parsed, async context => {
+      requireInternalPerformance(context.access);
       const report = await context.store.reporting.report(enterpriseId, parsed.reportId), snapshot = report?.output.performance.find(value => value.enterpriseId === enterpriseId
         && value.subjectId === parsed.subjectId && value.subjectKind === parsed.subjectKind);
       if (!report || !snapshot || report.output.scope.supervision || report.output.scope.enterpriseIds.length !== 1 || report.output.scope.enterpriseIds[0] !== enterpriseId)
@@ -145,6 +155,7 @@ export class ReportingPerformanceService {
         const previous = await context.store.reporting.performanceReview(enterpriseId, parsed.replacesId);
         if (!previous || previous.subjectId !== parsed.subjectId || previous.subjectKind !== parsed.subjectKind || previous.action !== parsed.action)
           reportingConflict("更正确认须关联同一原对象与奖励或改进类型");
+        for (const reference of previous!.snapshot.references) await this.workflow.reference(context, reference);
       }
       const { operationId: _operationId, ...fields } = parsed, stamp = this.workflow.stamp(context);
       const value = PerformanceReviewSchema.parse({ ...fields, ...stamp, snapshot, confirmedBy: context.access.userId, confirmedAt: stamp.createdAt });

@@ -16,10 +16,13 @@ import type { createCrmServiceCollaboration } from "@rental-os/crm-core/collabor
 import type { CrmBinding, CrmHostConnection, CrmHostSelection, CrmHttpFactory, PrepareCrmHost } from "./crm-host-selection";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
+type RenewalTasks = NonNullable<CrmHttpApplication["renewalTasks"]> & {
+  watch?: { onApplicationBootstrap(): void; onModuleDestroy(): Promise<void> };
+};
 class BoundCrmHost implements CrmBinding {
   readonly coreId = "crm";
   renewalReview?: CrmHttpApplication["renewalReview"];
-  renewalTasks?: CrmHttpApplication["renewalTasks"];
+  renewalTasks?: RenewalTasks;
   constructor(readonly host: CrmPlatformHost<Tx>) {}
 }
 
@@ -27,7 +30,10 @@ type AgentBinding = {
   contribution: CoreAiContribution;
   authorize(tx: Tx, principal: CorePrincipal): Promise<{ revalidate(): Promise<void> }>;
   tasks?(mapping: NonNullable<CrmHostConnection["renewalReads"]>,
-    cipher: NonNullable<Parameters<CrmHostSelection["connect"]>[2]>): CrmHttpApplication["renewalTasks"];
+    cipher: NonNullable<Parameters<CrmHostSelection["connect"]>[2]>,
+    source: ReturnType<typeof rentalCollaboration.createRentalServiceCompletion>,
+    definition: Parameters<typeof import("@rental-os/crm-core/collaboration").createCrmRenewalMappingReader<Tx>>[0]["definition"]
+  ): RenewalTasks;
 };
 export function prepareCrmHost(lock: Parameters<PrepareCrmHost>[0], handoff: Parameters<PrepareCrmHost>[1],
   bindAgent?: (context: RentalHostCoreContext, host: CrmPlatformHost<Tx>, manifest: CoreManifest) => AgentBinding
@@ -108,7 +114,7 @@ export function prepareCrmHost(lock: Parameters<PrepareCrmHost>[0], handoff: Par
       };
       if (renewalReads && typeof collaboration.projectCrmRenewalReview === "function") {
         const requireRead = memberContext?.requireAgentRead, selectedAgent = agent;
-        if (aiCipher && selectedAgent?.tasks) bound.renewalTasks = selectedAgent.tasks(renewalReads, aiCipher);
+        if (aiCipher && selectedAgent?.tasks) bound.renewalTasks = selectedAgent.tasks(renewalReads, aiCipher, input.source, connection.definition);
         const review: NonNullable<typeof reviewOn> = async (tx, principal, customerId, query) => {
           if (principal.audience !== "operator") throw new ForbiddenException("当前主体无法读取续租依据");
           const member = { ...principal, audience: principal.audience };
@@ -135,7 +141,7 @@ export function prepareCrmHost(lock: Parameters<PrepareCrmHost>[0], handoff: Par
         events: [automation.eventRetention],
         executions: [automation.executionRetention, outreachAutomation.executionRetention, segmentAutomation.executionRetention]
       } : undefined;
-      return { ...connection, services: connection.services, renewalReads, automation: jobs };
+      return { ...connection, services: connection.services, renewalReads, automation: jobs, renewalWatch: bound.renewalTasks?.watch };
     },
     openapi: { manifest: fixed.manifest, contribution: core.createCrmOpenApi() },
     serviceOpenapi: { coreId: "crm", operation: "service.recorded", schema: coreOpenApiSchema(collaboration.CrmServiceRecordedReadSchema) },

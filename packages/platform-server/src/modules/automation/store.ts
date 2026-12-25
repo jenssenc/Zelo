@@ -60,12 +60,19 @@ export class AutomationTenantUnavailableError extends Error {
 }
 export async function lockAutomationTenant(transaction: AutomationTransaction, tenantId: string, requireActive = true): Promise<void> {
   assertAutomationTransaction(transaction);
-  const rows = await transaction.$queryRaw<Array<{ id: string; status: string }>>`
-    SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE`;
-  if (rows.length !== 1 || requireActive && rows[0].status.toLowerCase() !== "active") throw new AutomationTenantUnavailableError();
-  await transaction.$executeRaw`INSERT INTO automation_tenants ("tenantId", "lastClaimedAt", "paused")
-    VALUES (${tenantId}, TIMESTAMP '1970-01-01 00:00:01.000', FALSE)
-    ON CONFLICT ("tenantId") DO NOTHING`;
+  // 先锁原 Tenant，再按锁内状态初始化控制行。已有暂停/公平位置不更新。
+  const rows = await transaction.$queryRaw<Array<{ id: string }>>`
+    WITH locked AS (
+      SELECT "id", "status" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE
+    ), eligible AS (
+      SELECT "id" FROM locked WHERE NOT ${requireActive} OR "status" = 'active'
+    ), initialized AS (
+      INSERT INTO automation_tenants ("tenantId", "lastClaimedAt", "paused")
+      SELECT "id", TIMESTAMP '1970-01-01 00:00:01.000', FALSE FROM eligible
+      ON CONFLICT ("tenantId") DO NOTHING
+    )
+    SELECT "id" FROM eligible`;
+  if (rows.length !== 1) throw new AutomationTenantUnavailableError();
 }
 export async function readAutomationExecution(transaction: AutomationTransaction, tenantId: string, id: string,
   lock = false): Promise<StoredAutomationExecution | null> {

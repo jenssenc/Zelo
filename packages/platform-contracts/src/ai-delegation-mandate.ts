@@ -11,7 +11,7 @@ import {
   leafTime as time,
   type AiLeafSchemaDraft
 } from './ai-leaf-schema';
-import type { AiCrossCoreObjectRefDraft } from './ai-candidate-link';
+import { isValidCrossCoreObjectRefDraft, type AiCrossCoreObjectRefDraft } from './ai-candidate-link';
 
 export const AI_DELEGATION_MANDATE_VERSION = 'ai-delegation-mandate-1' as const;
 export const AI_DELEGATION_MANDATE_LIMITS = Object.freeze({
@@ -87,6 +87,8 @@ export interface AiDelegationMandateDraft {
   mandateId: string;
   tenantId: string;
   scope: AiDelegationScopeDraft;
+  /** Fixed business target, reauthorized on every wakeup. Historical unbound mandates grant no object access. */
+  target?: AiCrossCoreObjectRefDraft;
   revision: number;
   title: string;
   purpose: string;
@@ -112,6 +114,7 @@ export interface CreateAiDelegationMandateCommandDraft {
   operationId: string;
   mandateId: string;
   scope: AiDelegationScopeDraft;
+  target?: AiCrossCoreObjectRefDraft;
   title: string;
   purpose: string;
   principal: AiDelegationPrincipalRefDraft;
@@ -285,6 +288,10 @@ export function validateAiDelegationMandateDraft(value: unknown): value is AiDel
     'budget', 'concurrency', 'validFrom', 'expiresAt', 'status', 'pauseReason', 'revokedAt',
     'createdAt', 'updatedAt'
   ]);
+  if (Object.hasOwn(r, 'target')) {
+    if (!isValidCrossCoreObjectRefDraft(r.target) || r.target.tenantId !== r.tenantId) return false;
+    required.add('target');
+  }
   if (Object.keys(r).length !== required.size || Object.keys(r).some(k => !required.has(k))) return false;
   if (r.contractVersion !== AI_DELEGATION_MANDATE_VERSION) return false;
   if (typeof r.mandateId !== 'string' || !ID_PATTERN.test(r.mandateId)) return false;
@@ -343,6 +350,8 @@ export function validateAiWakeupTriggerEnvelopeDraft(value: unknown): value is A
   if (typeof r.tenantId !== 'string' || !ID_PATTERN.test(r.tenantId)) return false;
   if (typeof r.eventKey !== 'string' || !ID_PATTERN.test(r.eventKey)) return false;
   if (!isValidTriggerRuleDraft(r.trigger)) return false;
+  if (Object.hasOwn(r, 'sourceRef') && (!isValidCrossCoreObjectRefDraft(r.sourceRef)
+    || r.sourceRef.tenantId !== r.tenantId || r.trigger.kind === 'domain_event' && r.sourceRef.coreId !== r.trigger.coreId)) return false;
   if (!isIsoTime(r.occurredAt)) return false;
   if (!Array.isArray(r.causalityChain) || r.causalityChain.length > AI_DELEGATION_MANDATE_LIMITS.maxCausalityDepth) return false;
   for (const item of r.causalityChain) {
@@ -395,6 +404,8 @@ export function createAiDelegationMandateLeafSchemas(): Record<string, AiLeafSch
       ]
     },
     AiDelegationMandateDraft: obj({
+      target: obj({ tenantId: id(), coreId, objectType: id(), objectId: id(), revision: id(),
+        container: obj({ type: id(), id: id() }) }, ['tenantId', 'coreId', 'objectType', 'objectId']),
       contractVersion: choice(AI_DELEGATION_MANDATE_VERSION),
       mandateId: id(),
       tenantId: id(),
@@ -425,6 +436,8 @@ export function createAiDelegationMandateLeafSchemas(): Record<string, AiLeafSch
       revokedAt: { oneOf: [time, { type: 'null' }] },
       createdAt: time,
       updatedAt: time
-    })
+    }, ['contractVersion', 'mandateId', 'tenantId', 'scope', 'revision', 'title', 'purpose', 'principal', 'presetRef',
+      'autonomyBoundary', 'allowedCapabilities', 'triggerAllowlist', 'budget', 'concurrency', 'validFrom', 'expiresAt',
+      'status', 'pauseReason', 'revokedAt', 'createdAt', 'updatedAt'])
   };
 }

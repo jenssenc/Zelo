@@ -1,4 +1,4 @@
-import type { AiTaskTransactionBoundary } from '../task-transactions';
+import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from '../task-transactions';
 import { randomUUID } from "node:crypto";
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -163,13 +163,15 @@ export class TaskCreationPersistenceRepository {
       nextAction: "read_original_task" as const, task: this.result(row, input.creationKey, initial.fingerprint, true) };
   }
 
-  async create(value: unknown) {
+  async create(value: unknown, native?: Prisma.TransactionClient) {
+    if (native && (!this.verifyInTransaction || !isStrictAiTaskTransactionBoundary(this.transactions) || '$transaction' in native))
+      throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
     if (this.receiptAuthority) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
     const parsed = commandSchema.safeParse(value);
     if (!parsed.success) throw new AiTaskRepositoryError("AI_INVALID_INPUT");
     const input = parsed.data, candidateId = this.newId();
     if (!z.string().uuid().safeParse(candidateId).success) throw new AiTaskRepositoryError("AI_STORAGE_UNAVAILABLE");
-    const initial = await this.grant(input.sceneCode, input.inputRef, candidateId);
+    const initial = await this.grant(input.sceneCode, input.inputRef, candidateId, native);
     const where: Prisma.AiTaskWhereInput = {
       scope: { is: initial.access.scope }, scopeKind: initial.access.scope.kind,
       audience: initial.access.audience, ownerKind: initial.access.actorKind, ownerId: initial.access.actorId, creationKey: input.creationKey
@@ -180,8 +182,8 @@ export class TaskCreationPersistenceRepository {
       if (current.fingerprint !== initial.fingerprint) throw new AiTaskRepositoryError("AI_REVISION_CONFLICT");
     };
     try {
-      return await this.db.$transaction(async tx => {
-return this.transactions.withAiTaskTransaction(tx, { kind: 'creation', inputRef: input.inputRef, sceneCode: input.sceneCode }, async () => {
+      const createOn = (tx: Prisma.TransactionClient) => this.transactions.withAiTaskTransaction(tx,
+        { kind: 'creation', inputRef: input.inputRef, sceneCode: input.sceneCode }, async () => {
         const scope = await tx.aiScope.upsert({
           where: { scopeKey: initial.access.scope.scopeKey }, create: initial.access.scope, update: {},
           select: { id: true, kind: true, scopeKey: true, tenantId: true, workspaceId: true }
@@ -219,9 +221,12 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'creation', inputRef:
         await verifyCurrent(this.verifyInTransaction ? tx : undefined);
         return { taskId: candidateId, runId, status: "queued", revision: 1, replayed: false };
 
-});
-}, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
+      });
+      return native ? await createOn(native) : await this.db.$transaction(createOn,
+        { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
     } catch (error) {
+      // A failed statement on a held Native must abort the entire wakeup, including its event marker.
+      if (native) throw error;
       if (error instanceof AiTaskRepositoryError) throw error;
       if (error instanceof prismaRuntime.PrismaClientKnownRequestError && error.code === "P2002") {
         // A concurrent winner may have committed. Reauthorize and only read it; never retry a write.

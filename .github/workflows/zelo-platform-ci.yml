@@ -224,8 +224,7 @@ jobs:
               packages/platform-core-host/test/platform-bridge.test.cjs \
               apps/crm-api/test/platform-data-bridge.test.cjs \
               apps/multimodal-api/test/platform-facts-bridge.test.cjs \
-              tests/core-split-db-boundary.test.cjs \
-              tests/core-split-db-fault-isolation.test.cjs
+              tests/core-split-db-boundary.test.cjs
           fi
           tar -tzf "$task/platform.tgz" > "$task/archive.list"
           if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|crm-api|crm-admin|multimodal-api|multimodal-admin|multimodal-web|example-multi-core-api|example-multi-core-admin|tenant-website|enterprise-portal|miniprogram|staff-miniprogram|website|website-next)|packages/(rental-core|rental-mcp-host|rental-ai-adapters|rental-legacy-ai-admin|rental-legacy-ai-data|rental-legacy-ai-server|crm-core|multimodal-core|shared|web-client))(/|$)' "$task/archive.list"; then
@@ -234,6 +233,18 @@ jobs:
           fi
           mkdir "$task/platform"
           tar -xzf "$task/platform.tgz" -C "$task/platform"
+      - name: PG17 三库故障隔离、恢复与撤权复核
+        if: matrix.profile == 'public-ai'
+        working-directory: ${{ env.CI_DIR }}/source
+        env:
+          ZELO_PG_SPLIT_DRILL: '1'
+          ZELO_PG_SPLIT_CONTAINER: ${{ job.services.postgres.id }}
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: zelo_ci
+          PGPASSWORD: zelo_ci_database_only
+          TMPDIR: ${{ github.workspace }}/${{ env.CI_DIR }}
+        run: node --test tests/core-split-db-fault-isolation.test.cjs
       - name: 独立安装、构建和登录
         working-directory: ${{ env.CI_DIR }}/platform
         shell: bash

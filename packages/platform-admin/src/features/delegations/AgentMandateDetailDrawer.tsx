@@ -1,9 +1,11 @@
 /** Detail drawer for an individual DelegationMandate (AGW-07.3).
  * Displays live principal re-verification rules, trigger allowlist, coalescing /
  * non-blocking slot policy, recent wakeup/loop-guard records, and guarded controls. */
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ActionButton, Alert, ConfirmAction, DataTableStatus, Drawer, RecordFacts, type DataTableStatusTone } from '../../components/ui';
 import { useLocale } from '../../app/locale';
-import type { AgentContinuousMandateItem, AgentMandateWakeupLogItem } from './mandate-types';
+import { ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useAgentTaskReadExpiry } from '../workbench/useAgentTaskReadExpiry';
+import type { AgentContinuousMandateItem, AgentContinuousMandatesSource, AgentMandateRoundOutcomeView, AgentMandateWakeupLogItem } from './mandate-types';
 import styles from './AgentContinuousMandates.module.css';
 
 function wakeupBadge(disposition: AgentMandateWakeupLogItem['disposition'], label: (zh: string, en: string) => string): { text: string; tone: DataTableStatusTone } {
@@ -20,6 +22,9 @@ function wakeupBadge(disposition: AgentMandateWakeupLogItem['disposition'], labe
 export function AgentMandateDetailDrawer({
   item,
   open,
+  readWakeup,
+  current,
+  sessionSignal,
   onClose,
   busy = false,
   onTransition,
@@ -27,6 +32,9 @@ export function AgentMandateDetailDrawer({
 }: {
   item: AgentContinuousMandateItem | null;
   open: boolean;
+  readWakeup?: AgentContinuousMandatesSource['readWakeup'];
+  sessionSignal?: AbortSignal;
+  current?(): boolean;
   busy?: boolean;
   onClose(): void;
   onTransition(action: 'pause' | 'resume' | 'revoke'): Promise<void>;
@@ -35,6 +43,40 @@ export function AgentMandateDetailDrawer({
   const { locale } = useLocale();
   const label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
   const mandate = item?.mandate;
+  const [receipt, setReceipt] = useState<{ wakeupId: string; until: number; round?: AgentMandateRoundOutcomeView }>();
+  const flight = useRef<AbortController | null>(null);
+  useAgentTaskReadExpiry(receipt?.until ?? Infinity, () => setReceipt(undefined));
+  useLayoutEffect(() => {
+    const clear = () => { flight.current?.abort(); setReceipt(undefined); };
+    clear();
+    sessionSignal?.addEventListener('abort', clear);
+    document.addEventListener('visibilitychange', clear);
+    return () => {
+      flight.current?.abort();
+      sessionSignal?.removeEventListener('abort', clear);
+      document.removeEventListener('visibilitychange', clear);
+    };
+  }, [item, open, sessionSignal, readWakeup]);
+
+  async function check(entry: AgentMandateWakeupLogItem) {
+    if (!open || !mandate || !readWakeup || !sessionSignal || sessionSignal.aborted || document.hidden || !current?.()) return;
+    flight.current?.abort();
+    const controller = new AbortController();
+    flight.current = controller;
+    const signal = AbortSignal.any([controller.signal, sessionSignal]);
+    const { wakeupId, eventKey, dispatchKey } = entry;
+    const until = performance.now() + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS;
+    setReceipt(undefined);
+    try {
+      const result = await readWakeup({ mandateId: mandate.mandateId, eventKey, signal });
+      if (signal.aborted || !current() || document.hidden) return;
+      if (result.status !== 'observed' || result.mandateId !== mandate.mandateId || result.eventKey !== eventKey
+        || result.wakeupId !== wakeupId || result.dispatchKey !== dispatchKey || until <= performance.now()) throw Error('AI_RESULT_UNKNOWN');
+      setReceipt({ wakeupId, until, round: result.round });
+    } catch {
+      if (!signal.aborted && current() && !document.hidden) setReceipt({ wakeupId, until: Infinity });
+    }
+  }
   const effect = { read: label('只读', 'Read only'), simulate: label('模拟', 'Simulate'),
     draft: label('准备草稿', 'Draft'), commit: label('按授权办理', 'Perform authorized actions') };
   const period = { hourly: label('每小时', 'Hourly'), daily: label('每天', 'Daily'),
@@ -85,6 +127,14 @@ export function AgentMandateDetailDrawer({
           <RecordFacts items={[
             { key: 'mandate', label: label('委托编号 / 修订', 'Mandate / revision'), value: `${mandate.mandateId} · v${mandate.revision}` },
             { key: 'purpose', label: label('委托目标', 'Goal'), value: mandate.purpose, wide: true },
+            { key: 'next', label: label('下一步', 'Next step'), value: item.nextWakeupSummary, wide: true },
+            ...(item.lastRound ? [
+              { key: 'summary', label: label('上次结果', 'Last result'), value: item.lastRound.receiptSummary, wide: true },
+              { key: 'task', label: label('原任务编号', 'Original task'), value: item.lastRound.taskId },
+              { key: 'run', label: label('原运行编号', 'Original run'), value: item.lastRound.runId }
+            ] : []),
+            ...(mandate.target ? [{ key: 'target', label: label('授权对象与初始版本', 'Target and initial revision'),
+              value: [mandate.target.objectType, mandate.target.objectId, mandate.target.revision].filter(Boolean).join(' · '), wide: true }] : []),
             { key: 'scope', label: label('工作范围', 'Scope'), value: mandate.scope.kind === 'tenant'
               ? label('当前企业内获权的业务', 'Authorized business in this organization')
               : [mandate.scope.coreId, mandate.scope.containerType, mandate.scope.containerId].join(' · '), wide: true },
@@ -124,14 +174,24 @@ export function AgentMandateDetailDrawer({
               <ul className={styles.list}>
                 {item.recentWakeups.map(entry => {
                   const badge = wakeupBadge(entry.disposition, label);
+                  const checked = receipt?.wakeupId === entry.wakeupId && receipt.until > performance.now() ? receipt : undefined;
                   return (
                     <li key={entry.wakeupId} className={styles.listItem}>
                       <div className={styles.rowBetween}>
                         <span className={styles.itemPrimary}>{entry.eventKey}</span>
                         <DataTableStatus variant="soft" tone={badge.tone}>{badge.text}</DataTableStatus>
                       </div>
-                      <span className={styles.meta}>{entry.occurredAt} · {entry.summary}</span>
+                      <span className={styles.meta}>{new Date(entry.occurredAt).toLocaleString(locale)} · {entry.summary}</span>
                       {entry.dispatchKey && <span className={styles.meta}>{label('派发键：', 'Dispatch key: ')}{entry.dispatchKey}</span>}
+                      {readWakeup && current && sessionSignal && entry.dispatchKey && entry.disposition !== 'blocked_self_trigger' && (
+                        <ActionButton variant="secondary" disabled={busy} label={label('核对本轮结果', 'Check round result')}
+                          onAction={() => check(entry)} />
+                      )}
+                      {checked && <div role="status">{checked.round ? <RecordFacts items={[
+                        { key: 'summary', label: label('本轮结果', 'Round result'), value: checked.round.receiptSummary, wide: true },
+                        { key: 'task', label: label('原任务编号', 'Task'), value: checked.round.taskId },
+                        { key: 'run', label: label('原运行编号', 'Run'), value: checked.round.runId }
+                      ]} /> : label('暂无法核实本轮结果，请稍后按原事件核对。', 'Check this event again later.')}</div>}
                     </li>
                   );
                 })}
@@ -143,7 +203,7 @@ export function AgentMandateDetailDrawer({
             {mandate.status === 'active' && (
               <ActionButton
                 variant="secondary"
-                disabled={busy || Boolean(item.pendingUnknownOperation) || item.waitState === 'unknown_reconcile_required'}
+                disabled={busy || Boolean(item.pendingUnknownOperation)}
                 label={label('暂停后续唤醒', 'Pause wakeups')}
                 onAction={() => onTransition('pause')}
               />
@@ -151,7 +211,7 @@ export function AgentMandateDetailDrawer({
             {mandate.status === 'paused' && (
               <ActionButton
                 variant="primary"
-                disabled={busy || Boolean(item.pendingUnknownOperation) || item.waitState === 'unknown_reconcile_required'}
+                disabled={busy || item.canResume === false || Boolean(item.pendingUnknownOperation) || item.waitState === 'unknown_reconcile_required'}
                 label={label('恢复委托', 'Resume mandate')}
                 onAction={() => onTransition('resume')}
               />
@@ -161,7 +221,7 @@ export function AgentMandateDetailDrawer({
                 label={label('永久撤销委托', 'Revoke mandate')}
                 confirmLabel={label('确认撤销', 'Confirm revoke')}
                 tone="danger"
-                disabled={busy || Boolean(item.pendingUnknownOperation) || item.waitState === 'unknown_reconcile_required'}
+                disabled={busy || Boolean(item.pendingUnknownOperation)}
                 onConfirm={() => onTransition('revoke')}
               />
             )}

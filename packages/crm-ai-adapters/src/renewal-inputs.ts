@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
-import { AI_EXECUTION_CONTEXT_SCHEMAS, AI_GATEWAY_DRAFT_SCHEMAS, validateAiLeafSchemaValue,
+import { AI_EXECUTION_CONTEXT_SCHEMAS, AI_GATEWAY_DRAFT_SCHEMAS, AI_GATEWAY_MODEL_OBSERVATION_VERSION,
+  isAiGatewayModelObservation, validateAiLeafSchemaValue,
   type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { AiCollaborationPlan, AiCollaborationPlanNode } from '@rental-os/platform-contracts/ai-collaboration';
 import { AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
@@ -14,7 +15,7 @@ import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { createPrismaGuiFenceStore } from '@rental-os/ai-native-server/runtime/gui-takeover-fence';
 import { aiPersistenceScopeColumns, aiStepActionId } from '@rental-os/ai-native-server/task-steps';
 import { projectCrmRenewalReview } from '@rental-os/crm-core/collaboration';
-import { CrmRevisionSchema, CrmRenewalQuerySchema, CRM_FOLLOWUP_PRESET, type CrmRenewalResultSchema } from '@rental-os/crm-core/contracts';
+import { CrmRevisionSchema, CrmRenewalQuerySchema, CRM_FOLLOWUP_PRESET, CRM_RENEWAL_SCENE, type CrmRenewalResultSchema } from '@rental-os/crm-core/contracts';
 import { prepareCrmRenewalAiAction, CrmRenewalAiActionSchema, CRM_RENEWAL_AI_TOOL, type CrmRenewalAiAction } from './renewal-task';
 import { createCrmRenewalSources } from './renewal-sources';
 
@@ -142,7 +143,23 @@ export function createCrmRenewalInputParticipant(input: {
       || payload.status !== 'completed' || payload.evidence !== 'live' || !object(payload.usage) || payload.usage.kind !== 'reported'
       || !object(payload.actual) || payload.actual.tenantId !== action.manifest.tenantId
       || hash(payload.actual) !== hash(action.body.configuration) || typeof payload.text !== 'string' || !payload.text.trim()) throw denied();
-    return { manifest: action.manifest, contentHash: result.contentHash, text: payload.text, generatedAt: result.createdAt.toISOString() };
+    // 只从同一成功步骤和原网关调用投影模型。配置、凭证引用和路由参数留在服务端。
+    const invocation = await db.aiGatewayInvocation.findUnique({ where: { scopeId_stepId: { scopeId, stepId: step.id } } });
+    const intent = action.body.intent;
+    if (!invocation || invocation.taskId !== taskId || invocation.runId !== step.runId || invocation.actionId !== step.actionId
+      || invocation.actorId !== run.actorId || invocation.stepFingerprint !== step.requestFingerprint
+      || invocation.sceneCode !== CRM_RENEWAL_SCENE.code || invocation.mode !== action.body.mode
+      || !object(intent) || intent.requestId !== invocation.callId || payload.requestId !== invocation.callId
+      || invocation.priceVersion !== action.body.priceVersion || invocation.maxOutputTokens !== intent.maxOutputTokens
+      || invocation.configurationHash !== hash(payload.actual) || hash(invocation.configuration) !== invocation.configurationHash
+      || payload.actual.serviceMode !== 'tenant_managed') throw denied();
+    const actualModel = { observationVersion: AI_GATEWAY_MODEL_OBSERVATION_VERSION, source: 'original_gateway_result',
+      consumption: 'not_inferred_from_configuration', state: 'observed', selectedBy: 'organization',
+      invocationId: invocation.id, callId: invocation.callId, runId: step.runId, stepId: step.id,
+      serviceMode: payload.actual.serviceMode, billingSource: 'provider_direct', model: payload.actual.model,
+      configRevision: payload.actual.configRevision, resultStatus: payload.status, evidence: payload.evidence };
+    if (!isAiGatewayModelObservation(actualModel)) throw denied();
+    return { manifest: action.manifest, contentHash: result.contentHash, text: payload.text, generatedAt: result.createdAt.toISOString(), actualModel };
   }
   async function original(native: Tx, parent: z.infer<typeof parentSchema>, owner: CrmRenewalSourceManifest) {
     const db = reader(native), action = await modelResult(native, owner.scopeId, parent.taskId, parent.resultId);
@@ -177,7 +194,7 @@ export function createCrmRenewalInputParticipant(input: {
       const { role, roleVersion, generation } = verified.node;
       if (role === 'coordinator' || verified.node.nodeId !== parent.nodeId) throw denied();
       analyses.push({ role, roleVersion, generation, resultId: parent.resultId, planRevision: prior.manifest.planRevision,
-        generatedAt: prior.generatedAt, text: prior.text });
+        generatedAt: prior.generatedAt, text: prior.text, actualModel: prior.actualModel });
     }
     path.delete(key);
     await current(native, taskId, value, purpose);
@@ -191,7 +208,7 @@ export function createCrmRenewalInputParticipant(input: {
     const { scopeId, taskId, resultId, command } = structuredClone(request);
     if (![scopeId, taskId, resultId].every(key => id.max(36).safeParse(key).success)) throw denied();
     const context = await input.currentOn(native, taskId, 'work');
-    const { manifest: basis, contentHash, text: recommendation } = await modelResult(native, scopeId, taskId, resultId);
+    const { manifest: basis, contentHash, text: recommendation, actualModel } = await modelResult(native, scopeId, taskId, resultId);
     if (context.actor.kind !== 'user' || context.actor.userId !== basis.ownerId || context.audience !== 'operator'
       || context.scope.kind !== 'tenant' || context.scope.tenantId !== basis.tenantId
       || basis.collaborationId !== taskId || basis.nodeId !== 'coordinator:1') throw denied();
@@ -207,7 +224,7 @@ export function createCrmRenewalInputParticipant(input: {
       ownerId: basis.ownerId, collaborationId: taskId, planRevision: basis.planRevision, planHash: basis.planHash,
       goalHash: basis.goalHash, sourcesHash: hash({ resultId, contentHash, manifestHash: hash(basis), assignment }),
       resultId, customerId, customerRevision: revision, command });
-    return { ...prepared, review: { customerName: objects.target.fields.name, recommendation, analyses,
+    return { ...prepared, review: { customerName: objects.target.fields.name, recommendation, analyses, actualModel,
       visibleUntil: new Date(readUntil).toISOString(),
       orders: projectCrmRenewalReview(objects, customerId, { expectedRevision }), selection: orderSelection,
       knowledge: documents.selection.map(({ documentId, documentVersion, chunkId }) => ({ documentId, documentVersion, chunkId })) } };

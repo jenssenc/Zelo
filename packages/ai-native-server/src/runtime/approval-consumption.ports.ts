@@ -24,9 +24,14 @@ export interface AiApprovalConsumptionAuthority {
   authorize(input: Readonly<AiApprovalConsumptionInput>, operation: 'reserve' | 'commit' | 'unknown' | 'failed_no_effect'): Promise<void>;
 }
 
+/** Direct legacy callers have only the operation key. The service always
+ * supplies the exact approval binding it authorized, without the user context. */
+export type AiApprovalConsumptionTransition = Pick<AiApprovalConsumptionInput, 'scopeId' | 'taskId' | 'actionId' | 'businessIdempotencyKey'>
+  & { approval?: Pick<AiApprovalConsumptionInput, 'approvalId' | 'proposalId' | 'proposalRevision' | 'actionFingerprint'> };
+
 export interface AiApprovalConsumptionRepository {
   reserve(input: Omit<AiApprovalConsumptionInput, 'context'>): Promise<AiApprovalConsumptionRecord>;
-  commit(input: Pick<AiApprovalConsumptionInput, 'scopeId' | 'taskId' | 'actionId' | 'businessIdempotencyKey'> & { resultRef: string }): Promise<AiApprovalConsumptionRecord>;
-  markUnknown(input: Pick<AiApprovalConsumptionInput, 'scopeId' | 'taskId' | 'actionId' | 'businessIdempotencyKey'>): Promise<AiApprovalConsumptionRecord>;
-  markFailedNoEffect(input: Pick<AiApprovalConsumptionInput, 'scopeId' | 'taskId' | 'actionId' | 'businessIdempotencyKey'>): Promise<AiApprovalConsumptionRecord>;
+  commit(input: AiApprovalConsumptionTransition & { resultRef: string }): Promise<AiApprovalConsumptionRecord>;
+  markUnknown(input: AiApprovalConsumptionTransition): Promise<AiApprovalConsumptionRecord>;
+  markFailedNoEffect(input: AiApprovalConsumptionTransition): Promise<AiApprovalConsumptionRecord>;
 }

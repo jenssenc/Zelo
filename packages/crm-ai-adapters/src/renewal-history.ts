@@ -31,6 +31,7 @@ import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } 
 import { advanceRenewal, childReference } from './renewal-progress';
 import { createRenewalPolicy } from './renewal-policy';
 import { createRenewalMandates } from './renewal-mandates';
+import type { RenewalWatchHost } from './renewal-watch';
 
 type Tx = Prisma.TransactionClient;
 type Reader = NonNullable<CrmHttpApplication['renewalTasks']>;
@@ -41,6 +42,7 @@ type Options = Pick<Parameters<typeof createPublicTenantTaskAuthority>[0], 'auth
   configurationOn: NonNullable<Parameters<typeof createCrmRenewalInputParticipant>[0]['configurationOn']>;
   cipher: SecretBox;
   subscriptions: RenewalSubscriptions;
+  watch?: RenewalWatchHost;
   workspacePrincipal?: {
     resolveOn(tx: Tx, subject: { tenantId: string; actorId: string }, workspaceId: string): Promise<{
       userId: string; tenantId: string; workspaceId: string;
@@ -114,7 +116,7 @@ async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId:
   return { approval, business: { state: 'recorded' as const, receipt } };
 }
 
-export function createCrmRenewalHistory(input: Options): Reader {
+export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> {
   const { db, crm, clock = () => new Date() } = input;
   const tasks = createCrmRenewalTaskParticipant(crm), members = createCrmAgentGoalAuthority(crm);
   const bodyDatabase = createAiBodyStorageDatabase(db, input.cipher);
@@ -189,9 +191,10 @@ export function createCrmRenewalHistory(input: Options): Reader {
       } else if ((reference.kind !== 'task' && reference.kind !== 'task_control') || reference.taskId !== permission.taskId
         || reference.kind === 'task_control' && reference.operation || permission.kind !== 'review' && reference.kind !== 'task_control') throw denied();
       const member = { tenantId: context.scope.tenantId, subjectId: context.actor.userId, audience: 'operator' as const };
-      const lease = await members.human(tx, member, 'run');
-      // 停止新派发不要求重新开放付费能力或已撤下的模板。
-      if (permission.kind === 'review' || permission.kind === 'progress') {
+      const release = permission.kind === 'progress' && reference.kind === 'task_control' && reference.operation === 'release_run';
+      const lease = release ? await members.human(tx, member, 'read', 'original_receipt') : await members.human(tx, member, 'run');
+      // 停止和释放本人原 Run 均不依赖新工作所需的付费能力或已撤下的模板。
+      if (!release && (permission.kind === 'review' || permission.kind === 'progress')) {
         await input.configurationOn(tx);
         await assignments.entitlementOn(tx, member.tenantId);
       }
@@ -284,11 +287,11 @@ export function createCrmRenewalHistory(input: Options): Reader {
       },
     } });
   }
-  const service: Reader = {
+  const service: Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> = {
     ...createRenewalPolicy({ db, crm, clock, authority: taskAuthority(), assertDataAvailable: input.assertDataAvailable,
       entitlementOn: assignments.entitlementOn }),
-    ...createRenewalMandates({ db, clock, crm, assertDataAvailable: input.assertDataAvailable,
-      configurationOn: input.configurationOn, entitlementOn: assignments.entitlementOn, withMember }),
+    ...createRenewalMandates({ db, clock, crm, transactions, watch: input.watch, assertDataAvailable: input.assertDataAvailable,
+      entitlementOn: assignments.entitlementOn, withMember }),
     knowledgeSources(request, principal, query) {
       return withMember(request, principal, async () => {
         if (!input.workspacePrincipal || !knowledgeReader) {
@@ -337,7 +340,7 @@ export function createCrmRenewalHistory(input: Options): Reader {
         if (visibleUntil <= checkedAt) throw denied();
         return CrmRenewalResultSchema.parse({ taskId, resultId: result.resultId, contentHash: result.contentHash,
           recommendation: result.text, generatedAt: result.generatedAt, sources: basis.orders, goal: basis.goal,
-          selection: basis.selection, analyses: result.analyses,
+          selection: basis.selection, analyses: result.analyses, actualModel: result.actualModel,
           knowledge: result.knowledge.map(({ documentId, documentVersion, chunkId }) => ({ documentId, documentVersion, chunkId })),
           customerName: basis.customerName, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
@@ -429,6 +432,7 @@ export function createCrmRenewalHistory(input: Options): Reader {
           deliveries.push('unresolved');
           attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
         }
+        if (!record.modelUsage) incomplete = true;
         if (record.hasAnalysis) {
           // 一项来源失权时保留独立核实的 CRM 收据。工作台不会预取任何客户正文。
           try {
@@ -532,6 +536,7 @@ export function createCrmRenewalHistory(input: Options): Reader {
         }
         const modelUsage = taskId === rootId ? await readAiCollaborationModelUsage(tx, root, [...tasksToVerify],
           principal.tenantId, readAiCollaborationOriginalPolicy(root).model) : null;
+        if (!modelUsage && settlement === 'settled') settlement = 'pending';
         await bound.readActionOn(tx, taskId, 'read_step_terminal');
         const checkedAt = clock(), visibleUntil = new Date(Math.min(...deadlines));
         if (visibleUntil <= checkedAt) throw denied();

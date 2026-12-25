@@ -12,8 +12,7 @@ import { CATEGORY_DRAFT_SECTIONS, CATEGORY_GOVERNANCE_PERMISSIONS as P, RENTAL_F
   type PreviewRentalCategoryCreationRequest, type SaveCategoryOpeningRequest, type SaveCategoryVersionPolicyRequest,
   type CategoryPreparationOperation, type CategoryEntityPreparationPatch } from '@rental-os/shared';
 import type { AiCategoryProposalSource, AiCategoryProposalCandidate } from '@rental-os/shared';
-import { ActionButton, Alert, App, Button, ConfirmAction, Form, Input, Select, Switch, Tabs } from '@rental-os/platform-admin/ui';
-import { ContentTransition } from '@rental-os/platform-admin/source/components/workspace/ContentTransition';
+import { ActionButton, Alert, App, Button, ConfirmAction, ContentTransition, Form, Input, Select, Switch, Tabs } from '@rental-os/platform-admin/ui';
 import { UnsavedChangesGuard } from '@rental-os/platform-admin/forms';
 import { useLocale } from '@rental-os/platform-admin/locale';
 import { createAiCategoryDraftApi, type CategoryCatalog, type CategoryProposalPolicy } from '../api/aiCategoryDraft';

@@ -121,7 +121,13 @@ export function validateAgentTaskSources(sources: readonly PlatformAgentTaskSour
       || typeof source.list !== 'function' || typeof source.workspace !== 'function'
       || source.mandates !== undefined && (!source.mandates || !agentTaskSourceIsMine(source)
         || typeof source.mandates.list !== 'function' || typeof source.mandates.transition !== 'function'
-        || typeof source.mandates.reconcileOperation !== 'function')
+        || typeof source.mandates.reconcileOperation !== 'function'
+        || source.mandates.readWakeup !== undefined && typeof source.mandates.readWakeup !== 'function'
+        || source.mandates.readWatch !== undefined && (source.mandates.readWatch.preset?.coreId !== source.coreId
+          || !source.mandates.readWatch.preset.presetId || !source.mandates.readWatch.preset.templateVersion
+          || typeof source.mandates.readWatch.targets !== 'function' || !source.mandates.readWatch.triggers?.length)
+        || source.mandates.create !== undefined && (typeof source.mandates.create !== 'function'
+          || typeof source.mandates.reconcileCreation !== 'function'))
       || source.subscribeAttentionChanges !== undefined && typeof source.subscribeAttentionChanges !== 'function'
       || source.readFilteredAttention !== undefined && (typeof source.readFilteredAttention !== 'function'
         || typeof (source as { readAttention?: unknown }).readAttention !== 'function')

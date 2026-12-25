@@ -9,7 +9,7 @@ export function reportReferenceKey(reference: ReportReference) {
 }
 export function reportOutputReferences(output: ReportOutput) {
   const records = [...output.metrics.flatMap(metric => metric.rows), ...output.capacities, ...output.performance, ...output.modeRows,
-    ...output.transferRows, ...output.trips, ...output.aggregates, output.orderComposition, ...output.trips.flatMap(trip => trip.consumption)];
+    ...output.transferRows, ...(output.stationGroups ?? []), ...output.trips, ...output.aggregates, output.orderComposition, ...output.trips.flatMap(trip => trip.consumption)];
   return [...new Map(records.flatMap(row => row.references).map(reference => [reportReferenceKey(reference), reference])).values()];
 }
 export function reportSnapshotReferences(value: ReportSnapshot) {

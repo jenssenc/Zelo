@@ -18,6 +18,7 @@ import { SupervisionInbox, SupervisionInboxQuery } from "../enterprise-workspace
 import { visibleReportingPage } from "./list-scope";
 import { canReadPeriod, readReportingReferenceIn, requirePeriodAccess } from "./references";
 import { supervisionOutput } from "./statistics-scope";
+import { requireInternalPerformance } from "./trip-performance";
 export class MultimodalReportingService {
   readonly supervisionCases: ReportingSupervisionService;
   readonly performance: ReportingPerformanceService;
@@ -122,6 +123,14 @@ export class MultimodalReportingService {
     for (const item of value.freight) actualDates([item.at, item.firstReceiptSource?.sourceUpdatedAt ?? null]);
     for (const item of value.segments) actualDates([item.departedAt, item.arrivedAt]);
     for (const item of value.transfers) actualDates([item.enteredAt, item.exitedAt, item.processingStartedAt, item.processingEndedAt]);
+    const activities = value.stationActivities ?? [];
+    assertUnique(activities.map(item => item.row.key));
+    assertUnique(activities.map(({ row }) => JSON.stringify([row.references[0].enterpriseId, row.references[0].id])));
+    for (const { row } of activities) {
+      actualDates([row.at]);
+      if (row.references.some(ref => ref.kind !== "transfer" || !enterpriseIds.includes(ref.enterpriseId)
+        || ref.enterpriseId !== row.references[0].enterpriseId)) reportingConflict("场站作业引用越出当前经营企业");
+    }
     for (const item of value.performance) actualDates([item.at]);
     for (const item of value.trips) actualDates([item.completedAt]);
     for (const item of value.capacities) validateWindow(item.window);
@@ -146,7 +155,10 @@ export class MultimodalReportingService {
     validateQuery(query, this.clock()); const data = await this.dataset(context, enterpriseIds, query), financial = await collectFinancial(financialPagesIn(context, enterpriseIds), enterpriseIds, query, data,
       this.costTaxBasis(context, query), this.costPeriods(context, query));
     const policies = new Map<string, Awaited<ReturnType<ReportingStore["reporting"]["performancePolicies"]>>[number]>();
-    for (const enterpriseId of enterpriseIds) {
+    // 个人考核仅在原企业内部汇总，外部统计也不读取绩效权重及历史确认依据。
+    const internalPerformance = !supervision && !context.access.operationsRead && !context.access.globalRead;
+    if (!internalPerformance) data.performance = [];
+    for (const enterpriseId of new Set(data.performance.map(value => value.reference.enterpriseId))) {
       const eligible = (await context.store.reporting.performancePolicies(enterpriseId)).filter(value => knownBy(value.createdAt, query.cutoff) && knownBy(value.effectiveAt, query.cutoff));
       const replaced = new Set(eligible.map(value => value.replacesId)), current = eligible.filter(value => !replaced.has(value.id));
       if (current.length > 1) reportingConflict("企业绩效权重存在冲突版本，不能选择任意配置计算");
@@ -327,6 +339,7 @@ export class MultimodalReportingService {
   }
   private async assertReportReferences(context: Context, value: ReportSnapshot) {
     assertReportSnapshotScope(value, context.access.tenantId, context.enterprise.id);
+    if (value.output.performance.length) requireInternalPerformance(context.access);
     for (const reference of reportSnapshotReferences(value)) await this.referenceIn(context, reference);
   }
   reports(principal: CorePrincipal, enterpriseId: string, input: unknown) {
@@ -411,6 +424,7 @@ export class MultimodalReportingService {
       // 根原收据与普通报表读取选择同一当前身份，历史结果不借写入岗位恢复。
       const context = await this.context(store, this.readAccess(access), receipt.enterprise.id); await this.authorize(context, "reporting:read");
       if (result.kind === "period") requirePeriodAccess(context);
+      if (result.kind === "performance_policy" || result.kind === "performance_review") requireInternalPerformance(context.access);
       if (result.kind === "report") await this.assertReportReferences(context, result.value);
       if (result.kind === "supervision_case" || result.kind === "supervision_note") await this.referenceIn(context, result.value.reference);
       if (result.kind === "performance_review") for (const reference of result.value.snapshot.references) await this.referenceIn(context, reference);

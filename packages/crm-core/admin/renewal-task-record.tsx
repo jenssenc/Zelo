@@ -11,7 +11,7 @@ import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runt
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { ActionButton, Alert, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
-import { RenewalAnalyses, RenewalEvidence, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
+import { RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
 
 const statuses = {
   queued: ["已登记", "Registered"], running: ["运行中", "Running"], waiting_confirmation: ["等待确认", "Awaiting confirmation"],
@@ -129,6 +129,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
           ]} />
         </ListSection>
         <ListSection title={text("销售助手建议", "Sales assistant recommendation")}>
+          <RenewalModel observation={review.actualModel} />
           <div className="crm-renewal-recommendation">{review.recommendation}</div>
           <RenewalAnalyses analyses={review.analyses} />
         </ListSection>
@@ -191,9 +192,9 @@ function OriginalBasis({ task, current, progress }: { task: CrmRenewalTaskRecord
     ]} />
     {data.orders.mappingCoverage === "partial" && <Alert type="warning" title={en ? "Only part of the order history is covered." : "本次只覆盖部分订单关联。"} />}
     <RenewalLimits review={data.limits} />
-    {data.needsReauthorization && progress.allowed && ["queued", "waiting_input", "waiting_confirmation"].includes(task.status)
+    {data.needsReauthorization && progress.canRenew
       && <ConfirmAction disabled={progress.busy} label={en ? "Renew this assignment" : "重新授权本次交办"}
-        prompt={en ? "Resume with this account and the original remaining budget?" : "用当前会话续接原任务，沿用剩余额度和原期限？"}
+        prompt={en ? "Authorize this session for the original task and its remaining budget? Resume and execution require separate confirmation." : "用当前会话续签原任务，沿用剩余额度和期限？恢复与执行需另行确认。"}
         onConfirm={async () => {
           if (!basis || basis.until <= performance.now()) throw Error("AI_SCOPE_CHANGED");
           await progress.submit({ action: "reauthorize", reviewedHash: data.limits.reviewedHash });

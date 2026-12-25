@@ -29,7 +29,7 @@ export interface ReportingRepository {
   appendPerformanceReview(value: PerformanceReview): Promise<void>;
 }
 export type ReportingAccess = EnterpriseAccess & import("./operations/access").PlatformOperationsReadAccess & Partial<Pick<MultimodalAccess,
-  "reportingPermissions" | "settlementPermissions" | "invoicePermissions" | "orderPermissions" | "waybillPermissions" | "planPermissions" | "revalidate">>;
+  "reportingPermissions" | "settlementPermissions" | "invoicePermissions" | "orderPermissions" | "waybillPermissions" | "planPermissions" | "handoverPermissions" | "revalidate">>;
 export type ReportingStoredReceipt = StoredReceipt & { reporting?: ReportingResult };
 export interface ReportingStore extends EnterpriseRepository {
   settlements: SettlementRepository; invoices: InvoiceRepository; reporting: ReportingRepository;
