@@ -118,13 +118,30 @@ export async function readWatchUsage(tx: Tx, m: Mandate, now: Date) {
     || [m.budget.period, m.budget.perWakeup].some(limit => limit.maxMoneyMinorUnits !== undefined
       || limit.maxInputTokens !== 0 || limit.maxOutputTokens !== 0)) return unavailable;
   const start = periodStart(m.budget.periodWindow, now);
-  const unresolved = await tx.systemParameterSet.findFirst({ where: { ...watchWakeups(m), content: { path: ['status'], equals: 'unknown' } }, select: { id: true } });
-  if (unresolved) return unavailable;
+  // 失联记录保留原值。即使已经跨期，也必须能逐键核实同一笔只读执行，才允许继续使用额度。
+  const unknown = await tx.systemParameterSet.findMany({ where: { ...watchWakeups(m), content: { path: ['status'], equals: 'unknown' } },
+    select: watchRecordSelect, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 201 });
+  if (unknown.length > 200) return unavailable;
+  const recovered = new Set<string>();
+  let latestRecovered: WatchRow | undefined;
+  const originals = new Map<string, { wakeupId: string; createdAt: Date }>();
+  if (unknown.length) {
+    const verified = await originalRounds(tx, m, unknown).catch(() => undefined);
+    if (!verified) return unavailable;
+    for (const [index, { record, round }] of verified.entries()) {
+      if (record.status !== 'unknown' || !round) return unavailable;
+      recovered.add(record.wakeupId);
+      // 同窗口事件保留独立回执，只按第一条事件的派发键计一次。
+      if (record.batchId) continue;
+      const row = unknown[index];
+      latestRecovered ??= row;
+      if (row.createdAt >= start) originals.set(record.dispatchKey, { wakeupId: record.wakeupId, createdAt: row.createdAt });
+    }
+  }
   const tasks = await tx.aiTask.findMany({ where: { ...watchTasks(m), createdAt: { gte: start } }, take: 201, select: roundSelect });
   const dispatches = await tx.systemParameterSet.findMany({ where: { ...watchWakeups(m), createdAt: { gte: start },
     content: { path: ['status'], equals: 'dispatched' } }, select: watchRecordSelect, take: 201 });
-  if (tasks.length > 200 || dispatches.length !== tasks.length) return unavailable;
-  const originals = new Map<string, { wakeupId: string; createdAt: Date }>();
+  if (tasks.length > 200 || dispatches.length + originals.size !== tasks.length) return unavailable;
   for (const row of dispatches) {
     const record = readDelegationWakeupRecord(row, m.tenantId, m.mandateId);
     if (!record || record.status !== 'dispatched' || originals.has(record.dispatchKey)) return unavailable;
@@ -138,7 +155,8 @@ export async function readWatchUsage(tx: Tx, m: Mandate, now: Date) {
       || !verifiedRound(task, m, original.wakeupId)) return unavailable;
     originals.delete(task.creationKey);
   }
-  return { available: true, readWithoutModel: true, periodCallsUsed: tasks.length, periodInputTokensUsed: 0, periodOutputTokensUsed: 0,
+  return { available: true, readWithoutModel: true, recovered, latestRecovered,
+    periodCallsUsed: tasks.length, periodInputTokensUsed: 0, periodOutputTokensUsed: 0,
     period: { start: start.toISOString(), end: periodEnd(m.budget.periodWindow, start).toISOString() } } as const;
 }
 
@@ -192,12 +210,12 @@ async function settlementWindow(tx: Tx, m: Mandate, observation: Observation, no
 async function settlements(tx: Tx, host: RenewalWatchHost, m: Mandate, observation: Observation, now: Date) {
   const trigger = m.triggerAllowlist[0];
   const { matches } = await settlementWindow(tx, m, observation, now, host);
-  const result: Envelope[] = [];
+  const result: { envelope: Envelope; replayUntil: Date }[] = [];
   for (const { row, source } of matches) {
     if (row.replayUntil <= now) continue;
-    result.push({ contractVersion: AI_DELEGATION_MANDATE_VERSION, tenantId: m.tenantId, eventKey: row.id,
+    result.push({ replayUntil: row.replayUntil, envelope: { contractVersion: AI_DELEGATION_MANDATE_VERSION, tenantId: m.tenantId, eventKey: row.id,
       occurredAt: row.occurredAt.toISOString(), trigger, sourceRef: source.reference,
-      causalityChain: [{ origin: 'external_event', eventId: row.id }] });
+      causalityChain: [{ origin: 'external_event', eventId: row.id }] } });
   }
   return result;
 }
@@ -278,7 +296,7 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
   for (const { record, round } of await originalRounds(tx, m, records)) {
     const slot = expected.get(record.eventKey)!;
     if (!slot) throw denied();
-    if (!round || record.occurredAt !== slot.at || record.status === 'unknown') coverage.unverified++;
+    if (!round || record.occurredAt !== slot.at) coverage.unverified++;
     expected.delete(record.eventKey);
   }
   for (const slot of expected.values()) {
@@ -352,11 +370,16 @@ export function createRenewalWatch(input: {
       const mandates = input.service(tenantId, tx, verify);
       const mapping = host.mapping(principals);
       const confirmed = new Map<string, Envelope>();
+      const deadlines = new Map<string, Date>();
+      // 等待锁、核对用量或读取原订单期间可能跨过补检或事件重放截止时间。
+      const open = (event: Envelope, at: Date) => event.trigger.kind === 'schedule'
+        ? schedule(mandate, at)?.eventKey === event.eventKey
+        : (deadlines.get(event.eventKey)?.getTime() ?? 0) > at.getTime();
       const wakeups = createPrismaDelegationWakeupStore<Tx>({ tenantId, withTransaction: work => work(tx), sources: {
         async listCandidateMandatesIn() { return [mandate]; },
         async verifyTriggerIn(native, m, event) {
           const trusted = confirmed.get(event.eventKey);
-          if (native !== tx || !trusted || hash(event) !== hash(trusted) || m.revision !== mandate.revision) return 'unavailable';
+          if (native !== tx || !trusted || hash(event) !== hash(trusted) || m.revision !== mandate.revision || !open(trusted, clock())) return 'unavailable';
           return 'current';
         },
         readSlotOccupancyIn: native => watchOccupancy(native, mandate),
@@ -368,9 +391,11 @@ export function createRenewalWatch(input: {
       await verify(mandate);
       const original = await mapping.readOn(tx, principal, mandate.target!.objectId);
       if (!original.sources.length) return;
-      const events = scheduled ? [scheduled] : await settlements(tx, host, mandate, original, now);
-      for (const event of events) {
-        if (!await wakeups.findWakeupByEventKeyIn(tx, tenantId, mandateId, event.eventKey)) confirmed.set(event.eventKey, event);
+      if (scheduled) confirmed.set(scheduled.eventKey, scheduled);
+      else for (const { envelope, replayUntil } of await settlements(tx, host, mandate, original, now)) {
+        if (await wakeups.findWakeupByEventKeyIn(tx, tenantId, mandateId, envelope.eventKey)) continue;
+        confirmed.set(envelope.eventKey, envelope);
+        deadlines.set(envelope.eventKey, replayUntil);
       }
       const [first, ...rest] = confirmed.values();
       if (!first) return;
@@ -415,6 +440,7 @@ export function createRenewalWatch(input: {
         const finished = clock();
         if (!receipt || receipt.dispatchKey !== outcome.dispatchKey || receipt.wakeupId !== outcome.wakeupId
           || receipt.round.taskId !== outcome.taskId || receipt.round.runId !== outcome.runId
+          || !open(first, finished) || related.some(event => !open(event, finished))
           || now < periodStart(mandate.budget.periodWindow, finished)
           || finished.getTime() >= Date.parse(mandate.expiresAt) || stopped) throw denied();
       }

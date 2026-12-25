@@ -52,12 +52,14 @@ function encodeCursor(next: z.infer<typeof cursorSchema> | null): string | null 
   return next ? Buffer.from(JSON.stringify(next), 'utf8').toString('base64url') : null;
 }
 
-function projectWakeupRow(row: Prisma.SystemParameterSetGetPayload<{ select: typeof watchRecordSelect }>, tenantId: string, mandateId: string): ProjectedWakeup | null {
+function projectWakeupRow(row: Prisma.SystemParameterSetGetPayload<{ select: typeof watchRecordSelect }>, tenantId: string,
+  mandateId: string, recovered?: ReadonlySet<string>): ProjectedWakeup | null {
   const record = readDelegationWakeupRecord(row, tenantId, mandateId);
   if (!record) return null;
   const { wakeupId, eventKey, dispatchKey, status } = record;
-  const disposition = status === 'unknown' ? ('reconcile_required' as const) : status;
-  const summary = status === 'dispatched'
+  const confirmed = status === 'unknown' && recovered?.has(wakeupId);
+  const disposition = status !== 'unknown' ? status : !confirmed ? 'reconcile_required' : record.batchId ? 'coalesced' : 'dispatched';
+  const summary = confirmed ? '已按原派发键核实本轮只读检查' : status === 'dispatched'
     ? '已派发一轮委托检查'
     : status === 'coalesced'
       ? '已合并入同窗口批次'
@@ -94,15 +96,17 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
   const targetLabel = CrmCustomerNameSchema.safeParse(observation?.target.fields.name).data;
   const rows = await tx.systemParameterSet.findMany({ where: watchWakeups(mandate),
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 10, select: watchRecordSelect });
-  const recentWakeups = rows.map(row => projectWakeupRow(row, principal.tenantId, mandate.mandateId))
-    .filter((entry): entry is ProjectedWakeup => entry !== null);
   const usage = await readWatchUsage(tx, mandate, now);
+  const recentWakeups = rows.map(row => projectWakeupRow(row, principal.tenantId, mandate.mandateId, usage.available ? usage.recovered : undefined))
+    .filter((entry): entry is ProjectedWakeup => entry !== null);
   const slots = await watchOccupancy(tx, mandate);
   const coverage = await readWatchCoverage(tx, mandate, now, observation, host).catch(() => null);
   // 合并事件和首事件可以同毫秒入账。最近十条可能全是合并记录，单独按派发筛选最近一轮。
-  const head = await tx.systemParameterSet.findFirst({ where: { ...watchWakeups(mandate),
+  const dispatched = await tx.systemParameterSet.findFirst({ where: { ...watchWakeups(mandate),
     content: { path: ['status'], equals: 'dispatched' } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: watchRecordSelect });
+  const recovered = usage.available && usage.latestRecovered;
+  const head = recovered && (!dispatched || recovered.createdAt > dispatched.createdAt) ? recovered : dispatched;
   const latest = head && readDelegationWakeupRecord(head, mandate.tenantId, mandate.mandateId);
   const lastRound = head && latest ? (await watchReceipt(tx, mandate, latest.eventKey, observation, head))?.round ?? null : null;
   const pending = coverage === null || rows.length !== recentWakeups.length
