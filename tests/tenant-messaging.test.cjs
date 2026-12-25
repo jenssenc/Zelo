@@ -40,7 +40,6 @@ function load(file, dependencies = {}) {
   return evaluate(path.join(root, file));
 }
 const nest = require('@nestjs/common');
-const { Prisma } = apiRequire('@prisma/client');
 const codec = load('packages/platform-server/src/modules/integrations/inbound-mail-codec.ts');
 const templates = load('packages/platform-server/src/modules/messaging/tenant-mail-templates.ts');
 const identity = load('packages/platform-server/src/common/request-identity.ts');
