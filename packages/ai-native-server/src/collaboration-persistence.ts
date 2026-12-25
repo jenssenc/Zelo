@@ -369,19 +369,42 @@ export function createPublicAiCollaborationPersistence(input: {
     const { proposalId, proposalRevision, reviewedPayloadHash } = expected;
     const key = { scopeId: row.scopeId, taskId: row.rootTaskId };
     const [analysis, pending, extra] = await tx.aiStep.findMany({ where: key, orderBy: { sequence: 'asc' }, take: 3 });
-    if (!analysis || !pending || extra || analysis.status !== 'SUCCEEDED' || !analysis.resultRef || pending.id !== proposalId
-      || pending.status !== 'PENDING' || pending.effect !== 'NONE' || pending.resultRef || pending.runId !== analysis.runId
+    if (!analysis || !pending || extra || analysis.sequence !== 1 || analysis.status !== 'SUCCEEDED' || !analysis.resultRef || pending.id !== proposalId
+      || pending.sequence !== 2 || pending.status !== 'PENDING' || pending.effect !== 'NONE' || pending.resultRef || pending.runId !== analysis.runId
       || pending.toolCode !== 'crm.customer-task.create-self' || pending.toolVersion !== '1') throw conflict();
     const [approval, duplicate] = await tx.aiApproval.findMany({ where: { ...key, proposalId }, take: 2 });
     if (!approval || duplicate || approval.proposalRevision !== proposalRevision || approval.payloadHash !== reviewedPayloadHash
       || approval.decision !== 'APPROVED' || approval.actorKind !== 'USER' || approval.actorId !== row.ownerId
       || approval.audience !== 'OPERATOR' || approval.expiresAt <= clock() || approval.issuedAt > clock()
+      || !await tx.aiProposal.findFirst({ where: { ...key, id: proposalId, status: 'CONFIRMED', currentRevision: proposalRevision,
+        currentVersion: { payloadHash: reviewedPayloadHash, expiresAt: approval.expiresAt, actions: { some: {
+          sequence: 1, actionId: pending.actionId, requestFingerprint: pending.requestFingerprint } } } }, select: { id: true } })
       || !await tx.aiTask.findFirst({ where: { id: row.id, scopeId: row.scopeId, status: 'RUNNING', cancelRequestedAt: null } })
       || !await tx.aiRun.findFirst({ where: { ...key, id: pending.runId, status: 'RUNNING', sequence: 1,
         actorKind: 'USER', actorId: row.ownerId, leaseOwnerId: null, leaseExpiresAt: null, endedAt: null } })
       || await tx.aiApprovalConsumption.findFirst({ where: key })
       || await tx.aiTaskResultArtifact.findFirst({ where: { ...key, stepId: pending.id }, select: { id: true } })
       || await tx.aiTaskExecutionCharge.findFirst({ where: { ...key, OR: [{ stepId: pending.id }, { status: { in: ['RESERVED', 'UNKNOWN'] } }] } })) throw conflict();
+  }
+
+  // The resume transaction can commit before the approved Step is claimed. Only an
+  // idle, untouched original can return to that waiting point. Keep its decision,
+  // operation key and Run. The caller still checks every ledger before resuming.
+  async function restoreApprovalWait(tx: Tx, row: Collaboration) {
+    const { scopeId, rootTaskId: taskId } = row;
+    const task = await tx.aiTask.findFirst({ where: { scopeId, id: taskId, status: 'RUNNING' }, select: { revision: true } });
+    if (!task) return;
+    const dispatch = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_collaborationId_nodeId: {
+      scopeId, collaborationId: row.id, nodeId: 'coordinator:1' } } });
+    if (!dispatch || dispatch.taskId !== taskId || dispatch.leaseExpiresAt > clock()) throw conflict();
+    const decision = await tx.aiApproval.findFirst({ where: { scopeId, taskId, decision: 'APPROVED' },
+      select: { proposalId: true, proposalRevision: true, payloadHash: true } });
+    if (!decision) throw conflict();
+    await assertPendingApproval(tx, row, { proposalId: decision.proposalId, proposalRevision: decision.proposalRevision,
+      reviewedPayloadHash: decision.payloadHash });
+    const lease = await holdIdleRun(tx, row, row.expiresAt, 'RUNNING');
+    const waiting = await transitionOn(tx, lease, task.revision, 'waiting_confirmation');
+    await releaseIdleRun(tx, scopeId, lease, waiting.lease.revision);
   }
 
   async function assertDispatchOn(tx: Tx, value: unknown, reference: AiTaskTransactionReference) {
@@ -394,7 +417,16 @@ export function createPublicAiCollaborationPersistence(input: {
       scopeId: row.scopeId, collaborationId: row.id, nodeId: lease.nodeId
     } } });
     if (!original || original.taskId !== lease.taskId || original.dispatchKey !== lease.dispatchKey
-      || original.holderId !== lease.holderId || String(original.fence) !== lease.fence
+      || original.holderId !== lease.holderId) throw conflict();
+    // Pause and cancellation retire work custody immediately. Let only the
+    // original holder surrender its Run under the independent release policy.
+    // The Run repository still compares holder, revisions, fence and deadline.
+    if (reference.kind === 'task_control' && reference.operation === 'release_run') {
+      if (reference.taskId !== original.taskId || original.fence < BigInt(lease.fence)) throw denied();
+      await authority.actionOn(tx, original.taskId, 'release_run');
+      return;
+    }
+    if (String(original.fence) !== lease.fence
       || original.leaseExpiresAt.getTime() !== lease.leaseExpiresAt.getTime() || original.leaseExpiresAt <= clock()) throw conflict();
     const taskId = reference.kind === 'task' || reference.kind === 'task_control' ? reference.taskId
       : reference.kind === 'step' ? (await tx.aiStep.findUnique({ where: { id: reference.stepId }, select: { taskId: true } }))?.taskId
@@ -510,6 +542,7 @@ export function createPublicAiCollaborationPersistence(input: {
         if (command.action === 'resume') {
           await currentGrant(tx, row, 'resume');
           await verifyBasis(tx, row);
+          await restoreApprovalWait(tx, row);
         } else if (current?.controlState === 'taken_over_by_human' || command.action === 'pause' && current?.controlState === 'paused') throw conflict();
         const result = command.action === 'resume'
           ? await coordinator.resumeAfterControl({ ...args, acknowledgedBusinessObjects: [] })
@@ -779,7 +812,7 @@ export function createPublicAiCollaborationPersistence(input: {
 
     /** Explicitly invoked by the original member after signing in again.
      * Preserves total deadline, plans, original dispatches and budget custody. */
-    async renewGrant(value: unknown) {
+    async renewGrant(value: unknown, verifyBasis?: (tx: Tx) => Promise<void>) {
       const command = parse(renewCommand, value);
       return transact(command.collaborationId, async tx => {
         const row = await locked(tx, command.collaborationId, 'transition_task');
@@ -799,6 +832,10 @@ export function createPublicAiCollaborationPersistence(input: {
           return { collaborationId: row.id, revision: row.revision, expiresAt: original.expiresAt.toISOString(), replayed: true };
         }
         if (row.revision !== command.expectedRevision) throw conflict();
+        if (verifyBasis) {
+          await verifyBasis(tx);
+          await restoreApprovalWait(tx, row);
+        }
         // Renewal cannot restart work whose original Task or accounting is
         // unresolved. The recovery path settles those originals first.
         const dispatches = await tx.aiCollaborationDispatch.findMany({ where: { scopeId: row.scopeId, collaborationId: row.id },

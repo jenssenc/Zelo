@@ -2,7 +2,7 @@
  * These describe intent and dependencies, not a second execution ledger.
  * Current Core authority, original approvals, receipts and budgets remain mandatory. */
 import { AI_TASK_PLAN_LIMITS_SCHEMA, type AiTaskPlanLimitsDraft } from './ai-task-plan-limits';
-import type { AiStepStatusDraft } from './ai-task';
+import { AI_STEP_STATUSES_DRAFT, type AiStepStatusDraft } from './ai-task';
 import { leafClosed, leafEnum, leafId, leafInt, leafList, leafRef, leafText, leafTime, type AiLeafSchemaDraft } from './ai-leaf-schema';
 import { validateAiLeafSchemaValue } from './ai-leaf-schema-validation';
 
@@ -121,7 +121,7 @@ export function isAiGoalPlan(value: unknown): value is AiGoalPlanDraft {
   if (!validateAiLeafSchemaValue(AI_GOAL_PLAN_SCHEMAS.AiGoalPlanDraft, value, AI_GOAL_PLAN_SCHEMAS)) return false;
   const { goal, graph } = value as AiGoalPlanDraft;
   if (goal.rootTaskId !== graph.rootTaskId || goal.budgetCeiling.limits.maxStepMs > goal.budgetCeiling.limits.maxTotalMs
-    || graph.nodes.length > goal.budgetCeiling.limits.maxSteps || !aiPlanGraphOrder(graph)
+    || graph.nodes.filter(node => node.disposition !== 'superseded').length > goal.budgetCeiling.limits.maxSteps || !aiPlanGraphOrder(graph)
     || new Set(goal.completionCriteria.map(item => item.id)).size !== goal.completionCriteria.length
     || goal.criteriaState === 'defined' && !goal.completionCriteria.length
     || goal.criteriaState === 'requires_clarification' && goal.completionCriteria.length
@@ -133,10 +133,18 @@ export function isAiGoalPlan(value: unknown): value is AiGoalPlanDraft {
     : graph.parentPlanRevision !== graph.planRevision - 1 || !graph.parentRunId || graph.parentRunId === graph.runId || graph.reason.code === 'initial') return false;
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const effects = ['read', 'simulate', 'draft', 'commit'];
+  // Step action IDs are derived from the root task and registration, not the
+  // Run. Two live nodes cannot own the same action even across revisions.
+  const active = graph.nodes.filter(node => node.disposition !== 'superseded');
+  if (new Set(active.map(node => node.binding.registrationRef)).size !== active.length) return false;
   if (graph.nodes.some(node => !node.title.trim() || !goal.frozenScope.coreIds.includes(node.capability.coreId)
+    || graph.planRevision === 1 && node.disposition !== 'planned'
+    || node.disposition !== 'superseded' && node.dependsOn.some(id => nodes.get(id)?.disposition === 'superseded')
+    || node.disposition === 'retained' && node.dependsOn.some(id => nodes.get(id)?.disposition !== 'retained')
     || node.disposition === 'planned' && node.binding.runId !== graph.runId
     || node.disposition === 'retained' && node.binding.runId === graph.runId
-    || node.kind === 'core_commit' && (node.effectLevel !== 'commit' || node.approval !== 'original_proposal_required')
+    || (node.kind === 'core_commit') !== (node.effectLevel === 'commit')
+    || node.kind === 'core_commit' && (node.operation !== 'idempotent' || node.approval !== 'original_proposal_required')
     || node.kind === 'draft_prepare' && node.effectLevel !== 'draft'
     || effects.indexOf(node.effectLevel) > effects.indexOf(goal.autonomyBoundary.automaticEffectCeiling)
       && node.approval !== 'original_proposal_required')) return false;
@@ -176,7 +184,7 @@ export function isAiPlanGraphSuccessor(previous: AiGoalPlanDraft, next: AiGoalPl
     || new Set(observations.map(item => item.nodeId)).size !== observations.length) return false;
   const before = new Map(previous.graph.nodes.map(node => [node.id, node])), after = new Map(next.graph.nodes.map(node => [node.id, node]));
   const states = new Map(observations.map(item => [item.nodeId, item.status]));
-  if (observations.some(item => !before.has(item.nodeId))) return false;
+  if (observations.some(item => !before.has(item.nodeId) || !AI_STEP_STATUSES_DRAFT.includes(item.status))) return false;
   for (const node of previous.graph.nodes) {
     const successor = after.get(node.id), status = states.get(node.id);
     if (node.disposition === 'superseded') { if (!same(node, successor)) return false; continue; }

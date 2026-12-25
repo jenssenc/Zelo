@@ -1,6 +1,7 @@
 /** CRM 研究与续租任务合同。交办登记、人工决定和已核实的 CRM 业务收据分别投影。 */
 import { z } from "zod";
 import { AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
+import { isAiGatewayModelObservation, type AiGatewayModelObservationDraft } from "@rental-os/platform-contracts/ai-gateway";
 import { AI_COLLABORATION_ROLES } from "@rental-os/platform-contracts/ai-collaboration";
 import { CreateCrmCustomerTaskSchema, CrmCustomerTaskReceiptSchema } from "./customer-task-contracts";
 import { CrmCustomerNameSchema, CrmRenewalCheckSchema, CrmRenewalReviewSchema, CrmRenewalSelectionSchema } from "./customer-contracts";
@@ -97,6 +98,7 @@ const modelLimit = z.discriminatedUnion("unit", [
 ]);
 export const CrmRenewalPreparationReviewSchema = z.object({
   reviewedHash: payloadHash, mode: CrmRenewalPreparationSchema.shape.mode,
+  organizationModel: renewalRoute.omit({ routeRef: true }).optional(),
   roles: z.array(z.enum(AI_COLLABORATION_ROLES)).min(1).max(4),
   policyRevision: CrmRevisionSchema, policyExpiresAt: timestamp, checkedAt: timestamp,
   maxWallMs: CrmRevisionSchema, maxQueueMs: CrmRevisionSchema, modelLimit,
@@ -140,16 +142,20 @@ export const CrmRenewalProgressReceiptSchema = z.object({ taskId: CrmIdSchema,
   state: z.enum(["read_original", "awaiting_approval", "reauthorized"]) }).strict();
 const knowledgeReferences = z.array(z.object({ documentId: z.string().min(1).max(191), documentVersion: z.string().min(1).max(191),
   chunkId: z.string().min(1).max(191) }).strict()).max(6);
+const actualModel = z.custom<AiGatewayModelObservationDraft>(isAiGatewayModelObservation).optional();
 const renewalAnalyses = z.array(z.object({ role: z.enum(["customer_analysis", "rental_analysis", "policy_knowledge"]),
+  actualModel,
   roleVersion: CrmRevisionSchema, generation: z.union([z.literal(1), z.literal(2)]), resultId: CrmIdSchema,
   planRevision: CrmRevisionSchema, generatedAt: timestamp, text: z.string().min(1).max(128000) }).strict()).max(6);
 export const CrmRenewalResultSchema = z.object({ taskId: CrmIdSchema, resultId: CrmIdSchema, contentHash: payloadHash,
+  actualModel,
   recommendation: z.string().min(1).max(128000), generatedAt: timestamp, checkedAt: timestamp, visibleUntil: timestamp,
   selection: CrmRenewalSelectionSchema, knowledge: knowledgeReferences, analyses: renewalAnalyses,
   sources: CrmRenewalReviewSchema, customerName: CrmCustomerNameSchema, goal: CrmRenewalPreparationSchema.shape.goal }).strict();
 export const CrmRenewalDecisionSchema = proposal.extend({ decision: z.enum(["approved", "rejected"]) });
 export const CrmRenewalDecisionReceiptSchema = CrmRenewalDecisionSchema.extend({ taskId: CrmIdSchema, decidedAt: timestamp });
 export const CrmRenewalApprovalReviewSchema = proposal.extend({ taskId: CrmIdSchema, planRevision: CrmRevisionSchema,
+  actualModel,
   ownerId: CrmMemberIdSchema, customerName: CrmCustomerNameSchema, command: CreateCrmCustomerTaskSchema,
   orders: CrmRenewalReviewSchema, selection: CrmRenewalSelectionSchema, resultId: CrmIdSchema,
   recommendation: z.string().min(1).max(128000),

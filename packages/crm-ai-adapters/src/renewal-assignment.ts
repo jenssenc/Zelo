@@ -45,12 +45,14 @@ export async function registerRenewalActions(tx: Tx, scopeId: string, taskId: st
   if (saved.count !== operations.length) throw conflict();
 }
 const storedInput = z.object({ command: CrmRenewalPreparationSchema, sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
+  organizationModel: CrmRenewalPreparationReviewSchema.shape.organizationModel,
   entitlementRevision: z.number().int().positive(), roles: CrmRenewalPreparationReviewSchema.shape.roles,
   policyExpiresAt: CrmRenewalPreparationReviewSchema.shape.policyExpiresAt }).strict();
 
 function projectLimits(payload: z.infer<typeof storedInput>, limits: AiCollaborationPolicyConfiguration,
   policyRevision: number, reviewedHash: string, checkedAt: Date): CrmRenewalPreparationReview {
   return { reviewedHash, mode: payload.command.mode, roles: payload.roles, policyRevision,
+    ...(payload.organizationModel && { organizationModel: payload.organizationModel }),
     policyExpiresAt: payload.policyExpiresAt, checkedAt: checkedAt.toISOString(), maxWallMs: limits.maxWallMs,
     maxQueueMs: limits.maxQueueMs, modelLimit: limits.model.total, resources: limits.resources.total };
 }
@@ -111,7 +113,9 @@ export function createRenewalAssignments(input: {
     await tasks.verifyAssignmentOn(tx, principal, command.customerId);
     const original = await sources.readOn(tx, principal, command.customerId, knowledgeSelection, command.selection);
     if (original.objects.target.reference.revision !== String(command.expectedRevision)) throw conflict();
-    const payload = { command, sourceHash: original.hash, entitlementRevision, roles, policyExpiresAt: policy.expiresAt.toISOString() };
+    // 交办时展示并冻结租户指定模型。旧记录缺少该字段时只显示原策略版本。
+    const payload = { command, sourceHash: original.hash, entitlementRevision, roles, policyExpiresAt: policy.expiresAt.toISOString(),
+      organizationModel: { model: route.model, routeRevision: route.routeRevision } };
     const authorizationBindingHash = taskModelIdentity(context);
     const inputHash = hash({ contractVersion, payload, authorizationBindingHash, scopeId: scope.id,
       policyHash: policy.configurationHash, policyRevision: policy.revision });

@@ -132,8 +132,7 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
   // A single read can cover multiple confirmed root events from the same window. Check
   // every key before consuming the last available call, then commit the whole batch.
   async function handleTrigger(rawEnvelope: unknown, related: readonly AiWakeupTriggerEnvelopeDraft[] = []): Promise<readonly AiWakeupDispatchOutcomeDraft[]> {
-    if (!validateAiWakeupTriggerEnvelopeDraft(rawEnvelope) || (rawEnvelope.sourceRef !== undefined
-      && (!isValidCrossCoreObjectRefDraft(rawEnvelope.sourceRef) || rawEnvelope.sourceRef.tenantId !== rawEnvelope.tenantId))) {
+    if (!validateAiWakeupTriggerEnvelopeDraft(rawEnvelope)) {
       throw new Error('AI_INVALID_WAKEUP_TRIGGER_ENVELOPE');
     }
     const envelope: AiWakeupTriggerEnvelopeDraft = structuredClone(rawEnvelope);

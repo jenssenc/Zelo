@@ -65,9 +65,13 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     } });
   const followup = host.approvals(collaboration);
   if (command.action === 'reauthorize') {
-    if (command.reviewedHash !== basis.limits.reviewedHash || !['QUEUED', 'WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status)) throw conflict();
+    if (command.reviewedHash !== basis.limits.reviewedHash || !['QUEUED', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'RUNNING'].includes(task.status)) throw conflict();
     await collaboration.renewGrant({ collaborationId: taskId, expectedRevision: root.revision, creationOperationKey: initial.operationKey,
-      operationKey: hash([root.id, root.revision, command.reviewedHash]) });
+      operationKey: hash([root.id, root.revision, command.reviewedHash]) }, async tx => {
+      const live = await assignments.basisOn(tx, authority, taskId, true);
+      if (live.limits.reviewedHash !== command.reviewedHash || !await tx.aiTask.findFirst({ where: {
+        scopeId, id: taskId, revision: command.taskRevision, status: task.status, cancelRequestedAt: null }, select: { id: true } })) throw conflict();
+    });
     return { taskId, state: 'reauthorized' as const };
   }
   if (active.revokedAt || active.expiresAt <= clock() || command.action === 'analyze' && task.status !== 'QUEUED') throw conflict();

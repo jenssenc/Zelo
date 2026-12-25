@@ -139,8 +139,7 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
     else if (version.delegateUserId !== user.id) throw new ForbiddenException("站内通知执行仅当前原委托人可见");
   } };
   const queue = new AutomationQueue(options.database);
-  const handoff = new AutomationEventHandoff(events, authorities,
-    (transaction, event, version, state) => queue.materializeEvent(transaction, event, version, state), options.diagnostics, options.outbound,
+  const handoff = new AutomationEventHandoff(events, authorities, queue, options.diagnostics, options.outbound,
     new Map([...platformSources].map(([source, participant]) => [source, participant.authority])));
   const delegations = new Map<string, CoreAutomationDelegation<Tx>>();
   for (const delegation of cores?.delegations ?? []) {

@@ -43,12 +43,20 @@ export interface AutomationExecutionRetention<Tx extends AutomationTransaction> 
   retain(transaction: Tx, tenantId: string, executionId: string): Promise<boolean>;
 }
 
+export interface AutomationEventMatch {
+  version: StoredAutomationRuleVersion;
+  state: PlatformEventState;
+}
+
+type EventMaterializer<Tx> =
+  | ((transaction: Tx, event: AutomationEventEnvelope, version: StoredAutomationRuleVersion, state: PlatformEventState) => Promise<void>)
+  | { materializeEvents(transaction: Tx, event: AutomationEventEnvelope, matches: readonly AutomationEventMatch[]): Promise<void> };
+
 export class AutomationEventHandoff<Tx extends AutomationTransaction = AutomationTransaction> {
   constructor(private readonly registry: AutomationEventRegistry,
     private readonly authorities: ReadonlyMap<string, AutomationEventCommitAuthority<Tx>>,
-    /** 有界匹配并创建原AsyncJob的参加者，必须与事件处在同一原事务。 */
-    private readonly materialize: (transaction: Tx, event: AutomationEventEnvelope, version: StoredAutomationRuleVersion,
-      state: PlatformEventState) => Promise<void>, private readonly diagnostics?: PlatformDiagnosticRecorder,
+    /** 内置队列按同一事件批量入账。已有逐条参加者仍按规则顺序在原事务内调用。 */
+    private readonly materialize: EventMaterializer<Tx>, private readonly diagnostics?: PlatformDiagnosticRecorder,
     private readonly outbound: readonly AutomationOutboundHandoff<Tx>[] = [],
     private readonly platformAuthorities: ReadonlyMap<string, AutomationPlatformEventCommitAuthority<Tx>> = new Map()) {
     if (outbound.length > 8 || new Set(outbound.map(item => item.id)).size !== outbound.length
@@ -84,15 +92,20 @@ export class AutomationEventHandoff<Tx extends AutomationTransaction = Automatio
       await authority.confirm(transaction, event, receiptReference);
     }
     const fingerprint = requestFingerprint(event);
-    const existing = await transaction.$queryRaw<StoredAutomationEvent[]>`
-      SELECT * FROM automation_events WHERE "tenantId" = ${event.tenantId} AND "id" = ${event.id} FOR UPDATE`;
-    if (existing.length) {
-      if (existing[0].fingerprint !== fingerprint || existing[0].receiptReference !== receiptReference)
+    // 无原事件时也返回数据库时钟。重复交接只读指纹、原收据和状态，不加载完整信封。
+    const [existing] = await transaction.$queryRaw<Array<{
+      now: Date; fingerprint: string | null; receiptReference: string | null; state: PlatformEventState | null;
+    }>>`
+      SELECT clock."now", e."fingerprint", e."receiptReference", e."state"
+      FROM (SELECT (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') AS "now") clock
+      LEFT JOIN (SELECT "fingerprint", "receiptReference", "state" FROM automation_events
+        WHERE "tenantId" = ${event.tenantId} AND "id" = ${event.id} FOR UPDATE) e ON TRUE`;
+    if (existing.state !== null) {
+      if (existing.fingerprint !== fingerprint || existing.receiptReference !== receiptReference)
         throw new Error("automation_event_identity_conflict");
-      return { id: event.id, state: existing[0].state, duplicate: true };
+      return { id: event.id, state: existing.state, duplicate: true };
     }
-    const clocks = await transaction.$queryRaw<Array<{ now: Date }>>`SELECT (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') AS "now"`;
-    const now = clocks[0].now, occurred = new Date(event.occurredAt);
+    const now = existing.now, occurred = new Date(event.occurredAt);
     if (occurred.getTime() > now.getTime() + 60_000
       || occurred.getTime() < now.getTime() - AUTOMATION_POLICY.eventReplayDays * 86_400_000)
       throw new Error("automation_event_outside_handoff_window");
@@ -130,11 +143,16 @@ export class AutomationEventHandoff<Tx extends AutomationTransaction = Automatio
         ON v."tenantId" = r."tenantId" AND v."ruleId" = r."id" AND v."version" = r."publishedVersion"
       WHERE r."tenantId" = ${event.tenantId} AND r."enabled" = TRUE ORDER BY r."id" LIMIT 101`;
     if (versions.length > AUTOMATION_POLICY.tenantRules) throw new Error("automation_rule_capacity");
+    const matches: AutomationEventMatch[] = [];
     for (const version of versions) {
       const rule = parseAutomationJson<{ trigger: { kind: string; coreId?: string; source?: string; type?: string; version?: number } }>(version.definition);
-      if (automationTriggerSourceKey(rule.trigger) === sourceKey && rule.trigger.type === event.type)
-        await this.materialize(transaction, event, version, rule.trigger.version === event.version ? state : "unsupported_version");
+      if (automationTriggerSourceKey(rule.trigger) !== sourceKey || rule.trigger.type !== event.type) continue;
+      const matchedState = rule.trigger.version === event.version ? state : "unsupported_version";
+      if (typeof this.materialize === "function") await this.materialize(transaction, event, version, matchedState);
+      else matches.push({ version, state: matchedState });
     }
+    if (matches.length && typeof this.materialize !== "function")
+      await this.materialize.materializeEvents(transaction, event, matches);
     // 接收实际顺序状态；异常传播使业务、事件、规则实例和外部交接全部回滚。
     // 重复事件在前面返回，不因配置变化给历史事实补订阅。
     for (const participant of this.outbound) await participant.append(transaction, event, state);
