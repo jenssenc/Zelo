@@ -276,8 +276,9 @@ export function createPublicAiCollaborationPersistence(input: {
   }
 
   // 成员确认、拒绝和停止只在原事务内短暂持有空闲 Run。这个租约不能带出事务派发工作。
-  async function holdIdleRun(tx: Tx, root: Collaboration, deadline: Date, status: 'QUEUED' | 'RUNNING'): Promise<AiTaskRunnerLease> {
-    const { scopeId, rootTaskId: taskId } = root;
+  async function holdIdleRun(tx: Tx, root: Collaboration, deadline: Date, status: 'QUEUED' | 'RUNNING',
+    taskId = root.rootTaskId): Promise<AiTaskRunnerLease> {
+    const { scopeId } = root;
     const [run, extra] = await tx.aiRun.findMany({ where: { scopeId, taskId }, take: 2 });
     if (!run || extra || run.sequence !== 1 || run.actorKind !== 'USER' || run.actorId !== root.ownerId
       || run.status !== status || run.leaseOwnerId || run.leaseExpiresAt || run.endedAt
@@ -299,10 +300,7 @@ export function createPublicAiCollaborationPersistence(input: {
     if (released.count !== 1) throw conflict();
   }
 
-  // 人工已办、拒绝或本人停止时，原任务也要退出等待输入和审批的队列。
-  // 只撤下本任务尚待决定的提案，保留原决定、消费和在途结果。
-  async function stopCoordinatorOn(tx: Tx, row: Collaboration) {
-    const taskId = row.rootTaskId;
+  async function stopTaskOn(tx: Tx, row: Collaboration, taskId: string) {
     const access = async () => aiTaskAccessFromContext(await authority.actionOn(tx, taskId, 'transition_task'), taskId, clock());
     const caller = await access();
     const task = await tx.aiTask.findFirst({ where: { ...caller.where, scopeId: row.scopeId }, select: taskTransitionSelect });
@@ -319,7 +317,7 @@ export function createPublicAiCollaborationPersistence(input: {
         const requested = await tx.aiTask.findFirst({ where: { ...caller.where, scopeId: row.scopeId,
           status: 'CANCEL_REQUESTED', revision: task.revision + 1 }, select: taskTransitionSelect });
         if (!requested?.cancelRequestedAt) throw conflict();
-        const lease = await holdIdleRun(tx, row, row.expiresAt, task.status === 'QUEUED' ? 'QUEUED' : 'RUNNING');
+        const lease = await holdIdleRun(tx, row, row.expiresAt, task.status === 'QUEUED' ? 'QUEUED' : 'RUNNING', taskId);
         const { runId, holderId, revision, fencingToken } = lease;
         const settle: TaskTransitionCommand = { taskId, expectedRevision: requested.revision, to: 'cancelled',
           reason: 'cancel_settled', lease: { runId, holderId, revision, fencingToken } };
@@ -329,6 +327,30 @@ export function createPublicAiCollaborationPersistence(input: {
         await releaseIdleRun(tx, row.scopeId, lease, result.runRevision);
       }
     }
+  }
+
+  // 持有原根锁后，按固定顺序停止同一计划仍在队列或执行中的专业任务。
+  // 已完成的岗位保留原结论。已持有 Run 或未知效果只登记停止请求。
+  async function stopCoordinatorOn(tx: Tx, row: Collaboration) {
+    const taskId = row.rootTaskId;
+    await stopTaskOn(tx, row, taskId);
+    const children = await tx.aiCollaborationDispatch.findMany({ where: { scopeId: row.scopeId, collaborationId: row.id,
+      taskId: { not: taskId }, task: { status: { in: ['QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_CONFIRMATION', 'WAITING_EXTERNAL'] } } },
+      orderBy: { taskId: 'asc' }, take: template.limits.nodes,
+      select: { nodeId: true, taskId: true, dispatchKey: true, inputHash: true, inputRevision: true } });
+    if (children.length >= template.limits.nodes) throw conflict();
+    if (children.length) {
+      const plan = await planOn(tx, row);
+      for (const child of children) {
+        const node = plan?.nodes.find(item => item.nodeId === child.nodeId);
+        if (!node || node.role === 'coordinator' || node.dispatchKey !== child.dispatchKey) throw conflict();
+        const original = await locate(tx, child.taskId, 'transition_task');
+        if (original.task.ownerId !== row.ownerId) throw denied();
+        assertTaskInput(row, node, child, original.task);
+        await stopTaskOn(tx, row, child.taskId);
+      }
+    }
+    // 只撤下本任务尚待决定的提案，保留原决定、消费和在途结果。
     await tx.aiProposal.updateMany({ where: { scopeId: row.scopeId, taskId, status: 'PENDING_CONFIRMATION', currentRevision: null },
       data: { status: 'CANCELLED', stateRevision: { increment: 1 } } });
     const at = clock();

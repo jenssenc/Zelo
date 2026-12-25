@@ -26,6 +26,10 @@ const decisions = {
   pending: ["待审批", "Pending"], approved: ["已批准", "Approved"], rejected: ["已拒绝", "Rejected"],
   expired: ["已到期", "Expired"], closed: ["已关闭", "Closed"],
 };
+const resourceNames = {
+  steps: ["步骤", "Steps"], calls: ["任务调用", "Task calls"], active_ms: ["执行时长 (ms)", "Active time (ms)"],
+  output_bytes: ["输出 (B)", "Output (B)"],
+};
 
 type Approval = NonNullable<CrmRenewalTaskRecord["approval"]>;
 type Review = ReturnType<typeof CrmRenewalApprovalReviewSchema.parse>;
@@ -365,6 +369,17 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
             { key: "remaining", label: text("剩余", "Remaining"), value: renewalQuantity(task.modelUsage.remaining, locale) },
           ]} /> : <p>{text("原调用与预算记录尚未核清。", "The original model usage is still being reconciled.")}</p>}
         </ListSection>}
+        {task.role === "coordinator" && <ListSection title={text("任务资源用量", "Task resource usage")}>
+          {task.resourceUsage ? <Table<NonNullable<CrmRenewalTaskRecord["resourceUsage"]>[number]>
+            rowKey="resource" dataSource={task.resourceUsage} pagination={false} scroll={{ x: "max-content" }} columns={[
+              { title: text("资源", "Resource"), render: (_, row) => resourceNames[row.resource][index] },
+              { title: text("上限", "Limit"), render: (_, row) => row.limit.toLocaleString(locale) },
+              { title: text("已消耗", "Used"), render: (_, row) => row.consumed.toLocaleString(locale) },
+              { title: text("已预占", "Reserved"), render: (_, row) => row.reserved.toLocaleString(locale) },
+              { title: text("待核占用", "Pending"), render: (_, row) => row.pending.toLocaleString(locale) },
+              { title: text("剩余", "Remaining"), render: (_, row) => row.remaining.toLocaleString(locale) },
+            ]} /> : <p>{text("任务资源记录尚未核清。", "Task usage is unverified.")}</p>}
+        </ListSection>}
         {task.control.manualSaved && <Alert type="info" title={text("已由本人在 CRM 办理", "Handled manually in CRM")} />}
         {(human || paused) && !task.control.manualSaved && !task.cancellationRequested && <Alert type="info"
           title={human ? text("人工已接管，助手已停止新派发", "Human takeover in effect") : text("已暂停新派发", "New dispatches paused")}
@@ -401,7 +416,10 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
               { title: text("岗位", "Role"), render: (_, row) => roleNames[row.role][index] + " v" + row.roleVersion
                 + (row.generation === 2 ? text(" · 补充分析", " · Supplement") : "") },
               { title: text("要求", "Requirement"), render: (_, row) => row.required ? text("必需", "Required") : text("可选", "Optional") },
-              { title: text("状态", "Status"), render: (_, row) => row.status ? statuses[row.status][index] : text("尚未派发", "Not dispatched") },
+              { title: text("状态", "Status"), render: (_, row) => row.needsReconciliation
+                ? text("待核对原运行", "Check original run") : row.status ? statuses[row.status][index] : text("尚未派发", "Not dispatched") },
+              { title: text("原任务 / 运行 / 最近步骤", "Task / run / latest step"), render: (_, row) => row.taskId
+                ? <div>{[row.taskId, row.runId, row.stepId].map((id, position) => id && <div key={position}>{id}</div>)}</div> : "—" },
             ]} />
         </ListSection>}
       </RecordDetailStack> : !query.isFetching && !query.error && <Alert type="info" title={text("请重新核对原任务", "Refresh the original task")} />}

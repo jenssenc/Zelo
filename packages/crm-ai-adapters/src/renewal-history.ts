@@ -19,6 +19,7 @@ import { createPrismaGuiFenceStore } from '@rental-os/ai-native-server/runtime/g
 import { createPublicAiCollaborationPersistence } from '@rental-os/ai-native-server/collaboration-persistence';
 import { readAiCollaborationOriginalPolicy } from '@rental-os/ai-native-server/collaboration-policy';
 import { readAiCollaborationModelUsage } from '@rental-os/ai-native-server/collaboration-model-budget';
+import { readAiCollaborationResourceUsage } from '@rental-os/ai-native-server/collaboration-resource-budget';
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
   CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, type CrmRenewalTaskRecord, type CrmRenewalObservation } from '@rental-os/crm-core/contracts';
@@ -55,7 +56,7 @@ type Options = Pick<Parameters<typeof createPublicTenantTaskAuthority>[0], 'auth
   };
 };
 type Bound = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
-type Permission = { kind: 'assign'; inputRef: string } | { kind: 'stop' | 'control' | 'progress'; taskId: string }
+type Permission = { kind: 'assign'; inputRef: string } | { kind: 'stop' | 'manual' | 'control' | 'progress'; taskId: string }
   | { kind: 'review'; taskId: string; rejection?: Parameters<Reader['decide']>[3] };
 const denied = () => new CrmError('denied', '当前成员无法读取原续租任务');
 const conflict = () => new CrmError('state_conflict', '原任务依据不一致，请核对原记录');
@@ -204,9 +205,11 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
     },
     async assertTaskAction(reader, context, taskId, operation, tx) {
       const write = operation === 'transition_task' || operation === 'claim_run';
+      const stoppingChild = tx && operation === 'transition_task' && (permission?.kind === 'stop' || permission?.kind === 'manual')
+        && taskId !== permission.taskId ? permission.taskId : undefined;
       if (write) {
         if (!permission || !context.access.permissions.includes('crm:agent:run')
-          || permission.kind !== 'progress' && (!tx || permission.kind !== 'assign' && taskId !== permission.taskId)) throw denied();
+          || permission.kind !== 'progress' && !stoppingChild && (!tx || permission.kind !== 'assign' && taskId !== permission.taskId)) throw denied();
       } else if (!['read_metadata', 'read_events', 'read_step_terminal'].includes(operation)
         && !(permission?.kind === 'progress' && operation === 'release_run')) throw denied();
       const access = aiTaskAccessFromContext(context, taskId, clock());
@@ -218,6 +221,8 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           currentVersion: { payloadHash: rejection.reviewedPayloadHash, approvals: { some: {
             actorId: context.actor.userId, actorKind: 'USER', audience: 'OPERATOR', decision: 'REJECTED' } } } } } });
       const task = await reader.aiTask.findFirst({ where: { ...access.where, contractVersion: AI_TASK_DRAFT_VERSION,
+        ...(stoppingChild ? { inputRef: { in: childInputs(stoppingChild) },
+          collaborationDispatches: { some: { collaborationId: stoppingChild, taskId } } } : {}),
         ...(permission?.kind === 'progress' && taskId !== permission.taskId
           ? { inputRef: { in: childInputs(permission.taskId) } } : {}),
         ...(write && permission?.kind === 'assign' ? { inputRef: permission.inputRef, status: 'QUEUED', cancelRequestedAt: null } : {}),
@@ -433,7 +438,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             resourceId: customerId, revision: basis.orders.revision, stateHash: hash(receipt),
             updatedAt: clock().toISOString(), updatedBySubjectId: principal.subjectId } };
         });
-      }, { kind: 'control', taskId });
+      }, { kind: 'manual', taskId });
     },
     stop(request, principal, taskId, expectedRevision) {
       return withMember(request, principal, async bound => {
@@ -474,11 +479,17 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         const open = !record.cancellationRequested && business.state === 'unconfirmed' && !control.manualSaved
           && record.expiresAt > record.checkedAt;
         const available = open && control.state === 'active';
-        if (business.state === 'unknown' || status === 'waiting_external' || record.settlement === 'pending') {
+        const participantBlocked = record.participants.some(item => item.needsReconciliation ||
+          item.role !== 'coordinator' && item.required && !record.cancellationRequested && item.status
+            && ['failed', 'partially_succeeded', 'cancelled', 'waiting_input', 'waiting_confirmation'].includes(item.status));
+        const expired = business.state === 'unconfirmed' && !record.cancellationRequested
+          && (record.expiresAt <= record.checkedAt || approval?.state === 'expired');
+        if (business.state === 'unknown' || status === 'waiting_external' || status === 'cancel_requested'
+          || record.settlement === 'pending' || participantBlocked || expired || record.resourceUsage?.some(row => row.pending > 0)) {
           deliveries.push('unresolved');
           attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
         }
-        if (!record.modelUsage) incomplete = true;
+        if (!record.modelUsage || !record.resourceUsage) incomplete = true;
         if (open && !attention && control.state === 'taken_over_by_human' && control.revision > 0
           && approval?.state !== 'approved' && ['queued', 'waiting_input', 'waiting_confirmation'].includes(status)) {
           // 手动保存不依赖模型成果。打开事项前先核对本人接管版本、客户与当前待办资格。
@@ -550,6 +561,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           || root.templateId !== scene.code || String(root.templateVersion) !== scene.version || root.creationKey !== rootTask.creationKey
           || root.confirmedInputHash !== rootTask.inputHash) throw denied();
         const participants: CrmRenewalTaskRecord['participants'] = [];
+        let incomplete = false;
         const tasksToVerify = new Set([rootId]);
         let role: CrmRenewalTaskRecord['role'] | undefined = rootId === taskId ? 'coordinator' : undefined;
         if (root.planRevision) {
@@ -561,14 +573,41 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             || !Array.isArray(plan.nodes) || !plan.nodes.length || plan.nodes.length > 7) throw conflict();
           const dispatched = await tx.aiCollaborationDispatch.findMany({ where: { scopeId, collaborationId: root.id }, take: 8 });
           if (dispatched.length > plan.nodes.length || dispatched.some(item => !plan.nodes.some(node => node.nodeId === item.nodeId))) throw conflict();
+          // A coordinator can remain queued while a specialist has already lost its lease.
+          // Read the original execution, never create a replacement from the task view.
+          const now = clock();
           for (const node of plan.nodes) {
             const dispatch = dispatched.find(row => row.nodeId === node.nodeId);
-            const item = node.role === 'coordinator' ? rootTask : dispatch ? await metadata(dispatch.taskId) : undefined;
+            let item: typeof rootTask | undefined;
+            if (node.role === 'coordinator') item = rootTask;
+            else if (dispatch) {
+              try {
+                item = await metadata(dispatch.taskId, true);
+              } catch (error) {
+                // A withdrawn specialist read must not disclose its identifiers or
+                // reduce the aggregate to a partial total. Core receipts have their own read grant.
+                if (!(error instanceof CrmError && error.code === 'denied')
+                  && !(error instanceof AiTaskRepositoryError && error.code === 'AI_ACCESS_DENIED')) throw error;
+                incomplete = true;
+                continue;
+              }
+            }
             if (item && (item.scopeId !== scopeId || item.creationKey !== node.taskKey)
               || dispatch && (dispatch.taskId !== item?.id || dispatch.dispatchKey !== node.dispatchKey)) throw conflict();
             if (item?.id === taskId) role = node.role;
             if (item) tasksToVerify.add(item.id);
+            const runs = item ? await tx.aiRun.findMany({ where: { scopeId, taskId: item.id }, take: 2,
+              select: { id: true, actorKind: true, actorId: true, sequence: true, leaseOwnerId: true, leaseExpiresAt: true,
+                steps: { orderBy: { sequence: 'desc' }, take: 3, select: { id: true, status: true, effect: true } } } }) : [];
+            const [run] = runs;
+            const verified = runs.length === 1 && run.actorKind === 'USER' && run.actorId === root.ownerId && run.sequence === 1 && run.steps.length <= 2;
+            const held = run?.leaseOwnerId && run.leaseExpiresAt && run.leaseExpiresAt > now;
+            const needsReconciliation = !!item && (!verified || ['WAITING_EXTERNAL', 'CANCEL_REQUESTED'].includes(item.status)
+              || run.steps.some(step => step.status === 'UNKNOWN' || !held && (step.status === 'RUNNING' || step.effect === 'POSSIBLE'))
+              || !held && (item.status === 'RUNNING' && node.role !== 'coordinator' || !!run.leaseOwnerId || !!run.leaseExpiresAt));
             participants.push({ role: node.role, roleVersion: node.roleVersion, generation: node.generation, required: node.required,
+              ...(item && { taskId: item.id, needsReconciliation }),
+              ...(verified ? { runId: run.id, stepId: run.steps[0]?.id } : {}),
               status: item ? CrmRenewalTaskRecordSchema.shape.status.parse(item.status.toLowerCase()) : null });
           }
         }
@@ -606,9 +645,18 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             }
           }
         }
-        const modelUsage = taskId === rootId ? await readAiCollaborationModelUsage(tx, root, [...tasksToVerify],
-          principal.tenantId, readAiCollaborationOriginalPolicy(root).model) : null;
-        if (!modelUsage && settlement === 'settled') settlement = 'pending';
+        let limits;
+        if (taskId === rootId && !incomplete) {
+          try { limits = readAiCollaborationOriginalPolicy(root); }
+          catch (error) {
+            if (!(error instanceof AiTaskRepositoryError && error.code === 'AI_RESOURCE_UNAVAILABLE')) throw error;
+          }
+        }
+        const modelUsage = limits ? await readAiCollaborationModelUsage(tx, root, [...tasksToVerify], principal.tenantId, limits.model) : null;
+        const resourceUsage = limits ? await readAiCollaborationResourceUsage(tx, root, [...tasksToVerify], limits.resources.total) : null;
+        if (settlement === 'settled' && (!modelUsage || !resourceUsage || resourceUsage.some(row => row.reserved || row.pending))) {
+          settlement = 'pending';
+        }
         // 旧交办没有登记事件读取政策。保留原收据入口，禁止补造计划读权。
         const events = taskId === rootId && task.actionPolicies.find(item => item.operation === 'read_events');
         await bound.readActionOn(tx, taskId, 'read_step_terminal');
@@ -618,7 +666,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           ...(events && events.expiresAt >= visibleUntil && { planCursor: task.eventCursor.toString() }),
           updatedAt: task.updatedAt.toISOString(), expiresAt: root.expiresAt.toISOString(), mode: root.mode, planRevision: root.planRevision,
           collaborationRevision: root.revision, cancellationRequested: Boolean(task.cancelRequestedAt || root.cancelRequestedAt), participants, ...effect,
-          control, settlement, modelUsage, hasAnalysis, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
+          control, settlement, modelUsage, resourceUsage, hasAnalysis, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },
   };

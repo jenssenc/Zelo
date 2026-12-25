@@ -167,7 +167,8 @@ export function RenewalPlan({ task, progress, current, showResult, draft }: { ta
     return () => { active.current = false; controller.abort(); };
   }, [showResult, task.taskId, task.revision]);
   if (task.status === "queued" && progress.allowed && !task.approval) {
-    const blocked = task.participants.some(item => item.role !== "coordinator" && item.status
+    const blocked = !task.modelUsage || !task.resourceUsage || task.resourceUsage.some(row => row.pending > 0)
+      || task.participants.some(item => item.needsReconciliation || item.role !== "coordinator" && item.status
       && !["queued", "succeeded"].includes(item.status));
     if (blocked) return <Alert type="warning" title={text("专业任务尚未核清，请查看分工进度。", "Check the outstanding specialist tasks.")} />;
     return <ConfirmAction label={text("生成跟进方案", "Generate follow-up plan")} disabled={progress.busy}
