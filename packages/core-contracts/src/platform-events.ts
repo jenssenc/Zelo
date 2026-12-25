@@ -1,9 +1,10 @@
 /** 平台能力事件与Core事件显式区分。静态登记只描述合同，不构造Core清单或授予对象/字段权限。 */
 import { z } from "zod";
 import { CoreEventEnvelopeSchema, CoreEventFieldSchema, CoreEventIdSchema, CoreEventNameSchema,
-  assertCoreEventFields, parseCoreEventValues, parseRegisteredCoreEvent,
+  assertCoreEventFields, parseCoreEventValues,
   type CoreEventEnvelope, type CoreEventRegistry, type RegisteredCoreEvent } from "./events";
 import { CoreReleaseVersionSchema } from "./version";
+import { indexedDefinitions, registeredEventFields } from "./event-registry";
 
 export const PLATFORM_EVENT_FORMAT = "zelo-platform-event-1" as const;
 export const PlatformEventSourceSchema = z.string().min(1).max(48).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?![\s\S])/);
@@ -52,7 +53,7 @@ export function automationTriggerSourceKey(trigger: { kind: string; coreId?: str
 }
 export function registerPlatformEvents(inputs: readonly PlatformEventContribution[]): PlatformEventRegistry {
   if (inputs.length > 16) throw new Error("platform_event_source_limit");
-  const entries: RegisteredPlatformEvent[] = [], sources = new Set<string>(), keys = new Set<string>();
+  const definitions = new Map<string, RegisteredPlatformEvent>(), sources = new Set<string>();
   for (const input of inputs) {
     const contribution = PlatformEventContributionSchema.parse(input);
     if (sources.has(contribution.source)) throw new Error("platform_event_source_duplicate");
@@ -60,15 +61,12 @@ export function registerPlatformEvents(inputs: readonly PlatformEventContributio
     for (const event of contribution.events) {
       assertCoreEventFields(event.fields);
       const key = `${contribution.source}:${event.type}:${event.version}`;
-      if (keys.has(key) || new Set(event.readPermissions).size !== event.readPermissions.length) throw new Error("platform_event_registration_invalid");
-      keys.add(key); entries.push({ ...event, source: contribution.source,
+      if (definitions.has(key) || new Set(event.readPermissions).size !== event.readPermissions.length) throw new Error("platform_event_registration_invalid");
+      definitions.set(key, { ...event, source: contribution.source,
         implementationVersion: contribution.implementationVersion, permissionCodes: event.readPermissions });
     }
   }
-  return Object.freeze({ get entries() { return structuredClone(entries); }, resolve(source: string, type: string, version: number) {
-    const found = entries.find(event => event.source === source && event.type === type && event.version === version);
-    return found && structuredClone(found);
-  } });
+  return indexedDefinitions(definitions);
 }
 export function combineAutomationEvents(cores: CoreEventRegistry, platform: PlatformEventRegistry): AutomationEventRegistry {
   return Object.freeze({ get entries() { return [...cores.entries, ...platform.entries]; }, resolve(sourceKey: string, type: string, version: number) {
@@ -77,18 +75,7 @@ export function combineAutomationEvents(cores: CoreEventRegistry, platform: Plat
 }
 export function parseRegisteredAutomationEvent(registry: AutomationEventRegistry, input: unknown): AutomationEventEnvelope {
   const event = AutomationEventEnvelopeSchema.parse(input);
-  if (!isPlatformEvent(event)) {
-    // Core原解析/返回字段顺序不变，旧wire bytes与指纹保持。
-    return parseRegisteredCoreEvent({ entries: registry.entries.filter((entry): entry is RegisteredCoreEvent => "coreId" in entry),
-      resolve(id, type, version) { const entry = registry.resolve(id, type, version); return entry && "coreId" in entry ? entry : undefined; } }, input);
-  }
+  // 联合合同已按 format 解析过原信封。交接只读这一个版本，保留字段顺序和历史指纹。
   const definition = registry.resolve(automationEventSourceKey(event), event.type, event.version);
-  if (!definition || !("source" in definition) || definition.source !== event.source || definition.implementationVersion !== event.sourceVersion
-    || definition.objectType !== event.object.objectType || event.object.source !== event.source || event.object.tenantId !== event.tenantId)
-    throw new Error("platform_event_version_not_registered");
-  if (definition.ordering === "object_sequence" ? event.object.sequence === null : event.object.sequence !== null)
-    throw new Error("event_sequence_policy_invalid");
-  if (event.depth === 0 ? event.causeEventId !== null || event.rootEventId !== event.id
-    : event.causeEventId === null || event.causeEventId === event.id || event.rootEventId === event.id) throw new Error("event_causation_invalid");
-  return { ...event, payload: parseCoreEventValues(definition.fields, event.payload) };
+  return { ...event, payload: parseCoreEventValues(registeredEventFields(event, definition), event.payload) };
 }

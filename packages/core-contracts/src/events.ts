@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CoreIdSchema, corePermissionCode, type CoreManifest } from "./manifest";
 import { CoreReleaseVersionSchema } from "./version";
 import { CoreObjectReferenceSchema } from "./reference";
+import { indexedDefinitions, registeredEventFields } from "./event-registry";
 
 export const CORE_EVENT_FORMAT = "zelo-core-event-1" as const;
 /** 单个 Core 可聚合多个业务子域；总目录仍保持原 100 × 100 的资源上限。 */
@@ -107,11 +108,11 @@ export function parseCoreEventValues(fields: readonly CoreEventField[], input: u
 }
 
 export function registerCoreEvents(sources: readonly { manifest: CoreManifest; contribution: CoreEventContribution }[]): CoreEventRegistry {
-  const entries: RegisteredCoreEvent[] = [], definitions = new Map<string, RegisteredCoreEvent>(), cores = new Set<string>();
+  const definitions = new Map<string, RegisteredCoreEvent>(), cores = new Set<string>();
   if (sources.length > 100) throw new Error("event_core_limit");
   for (const source of sources) {
     const contribution = CoreEventContributionSchema.parse(source.contribution);
-    if (entries.length + contribution.events.length > CORE_EVENT_REGISTRY_LIMIT) throw new Error("event_definition_limit");
+    if (definitions.size + contribution.events.length > CORE_EVENT_REGISTRY_LIMIT) throw new Error("event_definition_limit");
     if (contribution.coreId !== source.manifest.id || contribution.implementationVersion !== source.manifest.version
       || cores.has(contribution.coreId)) throw new Error("event_contribution_source_invalid");
     cores.add(contribution.coreId);
@@ -121,28 +122,13 @@ export function registerCoreEvents(sources: readonly { manifest: CoreManifest; c
       const key = `${contribution.coreId}:${event.type}:${event.version}`;
       const permissionCodes = event.readPermissions.map(value => corePermissionCode(contribution.coreId, value));
       if (definitions.has(key) || permissionCodes.some(value => !permissions.has(value))) throw new Error("event_contribution_registration_invalid");
-      const registered = { ...event, coreId: contribution.coreId, implementationVersion: contribution.implementationVersion, permissionCodes };
-      definitions.set(key, registered);
-      entries.push(registered);
+      definitions.set(key, { ...event, coreId: contribution.coreId, implementationVersion: contribution.implementationVersion, permissionCodes });
     }
   }
-  return Object.freeze({ get entries() { return structuredClone(entries); },
-    resolve(coreId: string, type: string, version: number) {
-      if (typeof coreId !== "string" || typeof type !== "string" || typeof version !== "number") return undefined;
-      const found = definitions.get(`${coreId}:${type}:${version}`);
-      return found && structuredClone(found);
-    } });
+  return indexedDefinitions(definitions);
 }
 
 export function parseRegisteredCoreEvent(registry: CoreEventRegistry, input: unknown): CoreEventEnvelope {
   const event = CoreEventEnvelopeSchema.parse(input), definition = registry.resolve(event.coreId, event.type, event.version);
-  if (!definition || definition.implementationVersion !== event.coreVersion || definition.objectType !== event.object.objectType
-    || event.object.coreId !== event.coreId || event.object.tenantId !== event.tenantId)
-    throw new Error("event_version_not_registered");
-  if (definition.ordering === "object_sequence" ? event.object.sequence === null : event.object.sequence !== null)
-    throw new Error("event_sequence_policy_invalid");
-  if (event.depth === 0 ? event.causeEventId !== null || event.rootEventId !== event.id
-    : event.causeEventId === null || event.causeEventId === event.id || event.rootEventId === event.id)
-    throw new Error("event_causation_invalid");
-  return { ...event, payload: parseCoreEventValues(definition.fields, event.payload) };
+  return { ...event, payload: parseCoreEventValues(registeredEventFields(event, definition), event.payload) };
 }
