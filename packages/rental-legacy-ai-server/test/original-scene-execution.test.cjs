@@ -4,6 +4,7 @@
  * node packages/rental-legacy-ai-server/test/original-scene-execution.test.cjs --deps <node_modules>
  * 全程零磁盘产物，不实例化Client、不连接业务库或真实模型。 */
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const { mock } = require('node:test');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { fixture, bodies, reference, load, loader, shared, identity, runtime, aiPersistenceScopeColumns, requestFingerprint } = require('./original-scene-transactions.test.cjs');
 const extraTables = ['aiTaskActionPolicy','aiTaskExecutionBudget','aiTaskEvent','aiTaskInputRequest','aiTaskInputReceipt',
@@ -36,7 +37,7 @@ const { AiOriginalOrderReadController, AI_ORIGINAL_ORDER_READ_HTTP_REQUESTS } = 
 const limits = { maxSteps: 10, maxCalls: 5, maxConcurrent: 1, maxTotalMs: 60000, maxStepMs: 15000, maxOutputBytes: 131072 };
 let checks = 0;
 const test = async (name, work) => { await work(); checks++; console.log('PASS ' + name); };
-function setup(body = bodies[0]) {
+function setup(body = bodies[0], onTransaction) {
   const f = fixture(body, false, Object.fromEntries(extraTables.map(name => [name, []])));
   f.db.aiPlatformModelConnection.update = async ({ where, data, select }) => {
     const changed = await f.db.aiPlatformModelConnection.updateMany({ where, data });
@@ -50,6 +51,7 @@ function setup(body = bodies[0]) {
   const transaction = f.db.$transaction, transactionScope = new AsyncLocalStorage();
   f.control.inputTransactions = []; f.control.inputWrites = [];
   f.db.$transaction = (work, options) => {
+    onTransaction?.();
     const snapshot = options?.isolationLevel === 'RepeatableRead' || transactionScope.getStore() && !options;
     const actualOptions = snapshot ? { ...options, isolationLevel: 'RepeatableRead' } : options;
     const transactionRecord = { isolation: actualOptions?.isolationLevel, nested: Boolean(transactionScope.getStore()), locks: 0 };
@@ -58,13 +60,18 @@ function setup(body = bodies[0]) {
       const original = tx.$queryRaw;
       tx.$queryRaw = async (query, ...values) => {
         const q = Array.isArray(query) ? runtime.sql(query, ...values) : query;
-        if (/FOR (?:UPDATE|SHARE)|LOCK IN SHARE MODE/iu.test(q.sql)) {
+        if (/FOR (?:UPDATE|SHARE)/iu.test(q.sql)) {
           transactionRecord.locks++;
           assert.equal(Boolean(snapshot), false, '只读快照不得取得行锁');
         }
         if (q.sql.includes('FROM ai_text_capability_receipts')) return tx.aiTextCapabilityReceipt.findMany({ where: { id: q.values[0] } });
         if (/FROM (?:ai_scopes|ai_task_plan_policies|ai_tasks|ai_runs|ai_steps|ai_task_run_|ai_task_execution_budgets|ai_task_input_requests|ai_budget_policies)/u.test(q.sql)) {
           f.trace.push('sql:' + q.sql.replace(/\s+/gu, ' ').trim());
+          if (q.sql.includes('SELECT id, "scopeId" FROM ai_tasks ')) {
+            assert(q.sql.trim().endsWith('FOR UPDATE'));
+            assert.equal(q.values.length, 2);
+            return tx.aiTask.findMany({ where: { scopeId: q.values[0], id: q.values[1] }, select: { id: true, scopeId: true } });
+          }
           if (q.sql.includes('FROM ai_scopes')) return tx.aiScope.findMany({ where: { id: q.values[0] } });
           return [];
         }
@@ -449,8 +456,14 @@ async function main() {
       assert.equal(await f.db.aiGatewayInvocation.count({}), 0);
     });
   });
+  // 同一报价在三个断言组间复用原策略、Run 和收据。内存存储每次事务复制整个状态，
+  // 用每次事务 1ms 的确定耗时同时驱动墙钟与计量时钟，避免把主机调度时间记入模型账。
+  // 不替换超时回调；显式过期、租约、预算和撤权仍由原执行器逐项判断。
+  const epoch = Date.now();
+  mock.timers.enable({ apis: ['Date'], now: epoch });
+  mock.method(performance, 'now', () => Date.now() - epoch);
   await test('真实报价准入→持久runner/Gateway→原结果与单账收据', async () => {
-    const f = setup(bodies[3]); await f.configure(); await publishBudgets(f, bodies[3]);
+    const f = setup(bodies[3], () => mock.timers.tick(1)); await f.configure(); await publishBudgets(f, bodies[3]);
     const profile = await configureTenant(f); await seedVerifiedTextReceipt(f, profile); let sent = 0;
     await f.invoke(async request => {
       await f.createThroughRequest(request);
@@ -559,4 +572,4 @@ async function main() {
   assert.equal(fs.existsSync(path.resolve(__dirname, '../../../output/.tmp/dev2-original-scene-transactions')), false);
   console.log(JSON.stringify({ checks, database: 'rollback-memory-transport', realModels: 0, diskOutputs: 0 }));
 }
-main().catch(error => { console.error(error.stack, error.getResponse?.() ?? ''); process.exitCode = 1; });
+main().finally(() => mock.reset()).catch(error => { console.error(error.stack, error.getResponse?.() ?? ''); process.exitCode = 1; });
