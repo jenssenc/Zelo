@@ -95,6 +95,11 @@ jobs:
           trap cleanup_rental_ai EXIT
           node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
             tests/ai-native-ain07-approval-consumption.test.cjs \
+            tests/ai-native-authorization-baseline.test.cjs \
+            tests/ai-native-automation-policy-request-bound.test.cjs \
+            tests/ai-native-automation-request-bound.test.cjs \
+            tests/ai-native-gateway-routing.test.cjs \
+            tests/ai-native-retention-pages.test.cjs \
             tests/ai-native-b03-composition-factory.test.cjs \
             tests/ai-native-budget-gateway-adapter.test.cjs \
             tests/ai-native-c04-task-outcome-adapter.test.cjs \

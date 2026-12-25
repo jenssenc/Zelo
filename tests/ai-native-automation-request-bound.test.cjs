@@ -1,20 +1,21 @@
 'use strict';
-const test = require('node:test'), assert = require('node:assert/strict'), path = require('node:path');
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+const test = require('node:test'), assert = require('node:assert/strict');
 if (process.env.DATABASE_URL !== 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline' || !process.env.AI_OFFLINE_WRITE_ROOT) {
-  throw Error('Run only with the existing offline guard and lane-b-local-runtime preloads');
+  throw Error('Run only with the existing offline guard and workspace sources');
 }
-require('ts-node').register({ project: path.resolve(__dirname, '../apps/api/tsconfig.json'), transpileOnly: false,
-  compilerOptions: { module: 'commonjs', moduleResolution: 'node' } });
+
 const { randomUUID } = require('node:crypto');
-const { HumanAutomationRequestFactory } = require('../apps/api/src/modules/ai-native/automation/human-automation-request.composition');
-const { HumanAutomationRequestModule } = require('../apps/api/src/modules/ai-native/automation/human-automation-request.module');
-const { OperatorAutomationController, StaffAutomationController } = require('../apps/api/src/modules/ai-native/automation/human-automation-request.controller');
-const { BusinessFailureEventsModule } = require('../apps/api/src/modules/ai-native/business-events/business-failure.composition');
-const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-const { getRequestIdentity, runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
-const { aiPersistenceScopeColumns } = require('../apps/api/src/modules/ai-native/persistence-scope');
-const { AI_TOOL_DRAFT_VERSION } = require('../packages/shared/src/ai-native');
+const { HumanAutomationRequestFactory } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/human-automation-request.composition');
+const { HumanAutomationRequestModule } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/human-automation-request.module');
+const { OperatorAutomationController, StaffAutomationController } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/human-automation-request.controller');
+const { BusinessFailureEventsModule } = loadRental('@rental-os/rental-legacy-ai-server/runtime/business-events/business-failure.composition');
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { getRequestIdentity, runWithRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
+const { recordOriginalAutomationPolicyBoundary } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/automation-policy-boundary');
+const { AI_TOOL_DRAFT_VERSION } = loadRental('@rental-os/shared');
 const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
 
 // Synthetic persistence only; production authorization, consumers and task/review
@@ -22,10 +23,12 @@ const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
 function fixture(audience = 'operator', mode = 'shadow') {
   const now = new Date(), scope = { tenantId: 'tenant-a', workspaceId: 'workspace-a' };
   const actor = user(), eventId = randomUUID(), expiry = new Date(now.getTime() + 3600000);
-  const state = Object.fromEntries(['events', 'inspections', 'subjects', 'policies', 'inputs', 'scopes', 'budgets', 'plans', 'tasks', 'runs', 'grants', 'operations'].map(key => [key, new Map()]));
+  const state = Object.fromEntries(['events', 'inspections', 'subjects', 'policies', 'inputs', 'scopes', 'budgets', 'plans', 'tasks', 'runs', 'grants', 'operations', 'logs'].map(key => [key, new Map()]));
   state.tenantStatus = 'ACTIVE';
   let active = true, writes = 0, taskCreates = 0, loseTaskReply = false, loseReviewReply = false, afterEventRead;
   const match = (row, where) => !!row && Object.entries(where).every(([key, value]) => {
+    if (key === 'AND') return value.every(part => match(row, part));
+    if (key === 'detail') return value.path.reduce((current, field) => current?.[field], row.detail) === value.equals;
     if (key === 'OR') return value.some(part => match(row, part));
     if (key === 'event') return match(state.events.get(row.eventId), value.is ?? value);
     if (key === 'scope') return match(state.scopes.get(row.scopeId), value.is);
@@ -38,7 +41,7 @@ function fixture(audience = 'operator', mode = 'shadow') {
     const api = {
       async findFirst({ where, select }) {
         let row = [...state[name].values()].find(row => match(row, where));
-        if (row && name === 'tasks') row = { ...row, runs: [...state.runs.values()].filter(run => run.taskId === row.id && run.sequence === 1)
+        if (row && name === 'tasks') row = { ...row, scope: state.scopes.get(row.scopeId), runs: [...state.runs.values()].filter(run => run.taskId === row.id && run.sequence === 1)
           .slice(0, select?.runs?.take ?? 1).map(run => project(run, select?.runs?.select)) };
         const result = project(row, select);
         if (name === 'events' && afterEventRead && --afterEventRead.remaining === 0) {
@@ -70,7 +73,14 @@ function fixture(audience = 'operator', mode = 'shadow') {
     };
     return api;
   };
-  const db = { aiBusinessFailureOutbox: delegate('events'), rentalInspectionRecord: delegate('inspections'),
+  const db = { operationLog: { ...delegate('logs'),
+      findUnique: async ({ where, select }) => project(state.logs.get(where.id), select),
+      async create({ data }) {
+        assert.equal(state.logs.has(data.id), false);
+        state.logs.set(data.id, { ...structuredClone(data), createdAt: now });
+      }
+    },
+    aiBusinessFailureOutbox: delegate('events'), rentalInspectionRecord: delegate('inspections'),
     rentalNotificationLog: { findFirst: async () => null }, rentalPaymentRefund: { findFirst: async () => null },
     aiAutomationSubject: delegate('subjects'), aiAutomationPolicy: delegate('policies'), aiAutomationInput: delegate('inputs'),
     aiScope: delegate('scopes'), aiBudgetPolicy: delegate('budgets'), aiTaskPlanPolicy: delegate('plans'), aiTask: delegate('tasks'), aiRun: delegate('runs'),
@@ -79,7 +89,13 @@ function fixture(audience = 'operator', mode = 'shadow') {
     businessWorkspace: { findFirst: async () => ({ id: scope.workspaceId, tenantId: scope.tenantId, status: 'ACTIVE',
       tenant: { id: scope.tenantId, status: state.tenantStatus } }) },
     tenant: { findUnique: async () => ({ subscription: { startAt: new Date(now.getTime() - 1000), endAt: expiry }, subscriptionSegments: [] }) },
-    $queryRaw: async () => [],
+    async $queryRaw({ sql, values }) {
+      const table = /^SELECT id FROM (ai_business_failure_outbox|ai_automation_inputs|ai_automation_review_grants) WHERE id = /u.exec(sql)?.[1];
+      if (!table) return [];
+      const rows = { ai_business_failure_outbox: state.events, ai_automation_inputs: state.inputs, ai_automation_review_grants: state.grants };
+      const [id, tenantId, workspaceId] = values, row = rows[table].get(id);
+      return row && match(row, { id, tenantId, workspaceId }) ? [{ id }] : [];
+    },
     $transaction: async work => {
       const before = structuredClone(state); let result;
       try { result = await work(db); } catch (error) { Object.assign(state, before); throw error; }
@@ -101,7 +117,11 @@ function fixture(audience = 'operator', mode = 'shadow') {
     wid: scope.workspaceId, aud: audience, exp: Math.floor(Date.now() / 1000) + 600 })}` } };
   const subscriptions = { readCategoryCommercialContext: async () => ({ revision: 1, serviceStatus: 'active', newBusinessAllowed: true,
     entitlements: [{ code: 'ai.native.use', available: true, categories: [] }] }) };
-  const dependencies = { db, auth, guard, core, clock: () => now, automation: { policyId: 'policy-a', subscriptions } };
+  const reviewPolicy = { enabled: true, policyId: 'review-a', revision: 1, scope,
+    validFrom: now.toISOString(), expiresAt: expiry.toISOString(), maxGrantTtlMs: 60000,
+    actions: { close: { requiredPermissions: ['rental-os:order:view'] }, feedback: { requiredPermissions: ['rental-os:order:view'] } } };
+  const dependencies = { db, auth, guard, core, clock: () => now, automation: { policyId: 'policy-a', subscriptions },
+    reviewGrantPolicy: { read: async () => structuredClone(reviewPolicy), readCurrent: () => structuredClone(reviewPolicy) } };
   const factory = new HumanAutomationRequestFactory(dependencies);
   const controller = audience === 'staff' ? new StaffAutomationController(factory) : new OperatorAutomationController(factory);
   const call = (action, input) => controller[action](request, input);
@@ -125,20 +145,26 @@ function fixture(audience = 'operator', mode = 'shadow') {
         budget: { state: 'limited', quantity: { unit: 'calls', value: 5 } } } });
   }
   state.plans.set('plan-a', { id: 'plan-a', scopeId: 'scope-workspace', sceneCode: 'failure.review', sceneVersion: '1', revision: 1, enabled: true,
-    allowedTools: [{ code: 'rental.catalog.search', version: AI_TOOL_DRAFT_VERSION }], expiresAt: expiry,
+    allowedTools: [{ code: 'ai.model.text', version: AI_TOOL_DRAFT_VERSION }], expiresAt: expiry,
     limits: { maxSteps: 1, maxCalls: 1, maxConcurrent: 1, maxTotalMs: 1000, maxStepMs: 1000, maxOutputBytes: 4096 } });
   return { state, scope, actor, db, request, dependencies, controller, call, eventId,
+    recordPolicy: () => recordOriginalAutomationPolicyBoundary(db, { scopeId: 'scope-workspace', actorId: actor.id,
+      policy: state.policies.get('policy-a'), subject: state.subjects.get('subject-a'), constraints: {
+        allowedTools: [], allowedRecipientIds: [], limits: { maxActionsPerRun: 1, maxQuantity: 1, maxCausalDepth: 1 } } }),
     stats: () => ({ writes, taskCreates }), revoke: () => { active = false; }, loseTask: () => { loseTaskReply = true; }, loseReview: () => { loseReviewReply = true; },
-    onEventRead: (run, remaining = 1) => { afterEventRead = { run, remaining }; }, grant: (view, action) => {
-      const id = randomUUID(); state.grants.set(id, { id, ...scope, scopeId: 'scope-workspace', inputId: view.inputRef, eventId,
-        actorKind: 'user', actorId: actor.id, audience, action, expectedRevision: view.review.revision, resourceHash: view.resourceHash,
-        requiredPermissions: ['rental-os:order:view'], enabled: true, revision: 1, expiresAt: expiry });
+    onEventRead: (run, remaining = 1) => { afterEventRead = { run, remaining }; }, grant: async (view, action) => {
+      const prepared = await call('prepareGrant', { inputRef: view.inputRef, action });
+      assert.equal(prepared.key.expectedRevision, view.review.revision);
+      assert.equal(prepared.resourceHash, view.resourceHash);
+      const result = await call('enableGrant', prepared);
+      assert.equal(result.state, 'observed');
+      assert.equal(result.executionPermission, false);
     } };
 }
 const code = expected => error => error.getResponse?.().code === expected;
 
 test('current automation source rejects a frozen or disabled tenant even while its workspace, subject and policy stay enabled', async () => {
-  const { PrismaAutomationAuthority } = require('../apps/api/src/modules/ai-native/automation/prisma-automation.authority');
+  const { PrismaAutomationAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/prisma-automation.authority');
   const f = fixture();
   const source = new PrismaAutomationAuthority(f.db, 'policy-a', { check: async () => assert.fail('inspect does not grant a budget') }, f.dependencies.clock);
   const initial = await source.inspect(f.eventId);
@@ -180,6 +206,9 @@ test('CCB12 default-off routes require original read ports and bind current Bear
 test('CCB12 shadow/manual metadata tasks and explicit human outcomes recover only original receipts', async () => {
   for (const [audience, mode] of [['operator', 'shadow'], ['staff', 'manual_confirmation']]) {
     const f = fixture(audience, mode), selected = { eventId: f.eventId };
+    await assert.rejects(f.call('prepareInput', selected), code('AI_RESOURCE_UNAVAILABLE'));
+    assert.equal(f.state.inputs.size, 0);
+    await f.recordPolicy();
     const candidate = await f.call('prepareCandidate', selected); assert.equal(candidate.status, 'ready');
     f.state.policies.get('policy-a').mode = 'disabled';
     await assert.rejects(f.call('prepareInput', selected), code('AI_RESOURCE_UNAVAILABLE')); assert.equal(f.state.inputs.size, 0);
@@ -199,7 +228,7 @@ test('CCB12 shadow/manual metadata tasks and explicit human outcomes recover onl
       expectedTaskId: view.task.taskId, reason: 'resolved' };
     await assert.rejects(f.call('close', close), code('AI_RESOURCE_UNAVAILABLE')); assert.equal(f.state.operations.size, 0);
     const originalFacts = structuredClone({ inspections: f.state.inspections, tasks: f.state.tasks, runs: f.state.runs });
-    f.grant(view, 'close'); f.loseReview();
+    await f.grant(view, 'close'); f.loseReview();
     assert.equal((await f.call('close', close)).state, 'unknown');
     f.state.grants.clear(); f.state.policies.get('policy-a').mode = 'disabled';
     const afterCloseWrites = f.stats().writes;
@@ -208,7 +237,7 @@ test('CCB12 shadow/manual metadata tasks and explicit human outcomes recover onl
     assert.equal((await f.call('close', close)).operationId, receipt.operationId); assert.equal(f.stats().writes, afterCloseWrites);
     const closed = await f.call('read', input), feedback = { ...input, operationKey: 'human-feedback', expectedRevision: closed.review.revision,
       expectedEventFence: closed.event.fence, expectedTaskId: closed.task.taskId, code: 'helpful' };
-    f.grant(closed, 'feedback');
+    await f.grant(closed, 'feedback');
     assert.equal((await f.call('feedback', feedback)).status, 'closed');
     assert.equal((await f.call('forEvent', { ...selected, limit: 1 })).inputs.items[0].review.status, 'closed');
     assert.equal((await f.call('prepareCandidate', selected)).material, null);
@@ -224,7 +253,9 @@ test('CCB12 shadow/manual metadata tasks and explicit human outcomes recover onl
 });
 
 test('CCB14 bounded review discovery binds cursor identity/filters and fails the whole read on final revocation', async () => {
-  const f = fixture(), prepare = async eventId => {
+  const f = fixture();
+  await f.recordPolicy();
+  const prepare = async eventId => {
     await f.call('prepareCandidate', { eventId });
     return f.call('prepareInput', { eventId });
   };

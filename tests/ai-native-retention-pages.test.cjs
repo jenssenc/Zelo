@@ -1,14 +1,15 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { generateKeyPairSync, randomUUID } = require('node:crypto');
-require('ts-node').register({ skipProject: true, transpileOnly: true, compilerOptions: { module: 'commonjs', target: 'es2022' } });
-const { AiRetentionRestoreVerifier, signRetentionManifest } = require('../apps/api/src/modules/ai-native/privacy/retention-restore');
-const { AiPlatformRetentionRestoreVerifier, signPlatformRetentionManifest } = require('../apps/api/src/modules/ai-native/privacy/platform-retention-restore');
-const { AI_RETENTION_POLICY } = require('../apps/api/src/modules/ai-native/privacy/retention-policy');
+
+const { AiRetentionRestoreVerifier, signRetentionManifest } = loadRental('@rental-os/rental-legacy-ai-server/runtime/privacy/retention-restore');
+const { AiPlatformRetentionRestoreVerifier, signPlatformRetentionManifest } = loadRental('@rental-os/rental-legacy-ai-server/runtime/privacy/platform-retention-restore');
+const { AI_RETENTION_POLICY } = loadRental('@rental-os/rental-legacy-ai-server/runtime/privacy/retention-policy');
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 test('retention observations preserve partial coverage, holds, unknown deadlines and cursor continuity', () => {
-  const { retentionCandidate, retentionPageObservation } = require('../apps/api/src/modules/ai-native/privacy/retention-page-observation');
+  const { retentionCandidate, retentionPageObservation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/privacy/retention-page-observation');
   const now = new Date('2026-11-18T12:00:00Z'), old = new Date('2026-10-18T12:00:00Z');
   const scope = { scopeKind: 'workspace', scopeId: 'private-scope', kind: 'material' };
   const rows = ['erased','withdrawn','held','unknown','unavailable'].map((id, index) => retentionCandidate(id, index === 4 ? null : old));

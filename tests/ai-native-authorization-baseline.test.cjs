@@ -1,22 +1,21 @@
 "use strict";
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const net = require("node:net");
-require("ts-node").register({ transpileOnly: true, compilerOptions: {
-  module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true
-} });
-const { AuthService } = require("../apps/api/src/modules/auth/auth.service");
-const { ClientAuthService } = require("../apps/api/src/modules/client/client-auth.service");
-const { ApiAuthGuard } = require("../apps/api/src/common/api-auth.guard");
-const { runWithRequestIdentity, getRequestIdentity } = require("../apps/api/src/common/request-identity");
-const { resolveScopeWorkspaceId } = require("../apps/api/src/modules/rental-core/workspace-scope");
-const { MembershipService } = require("../apps/api/src/modules/platform/membership.service");
-const { RentalCoreController } = require("../apps/api/src/modules/rental-core/rental-core.controller");
-const { RentalCoreService } = require("../apps/api/src/modules/rental-core/rental-core.service");
-const { RentalDocumentService } = require("../apps/api/src/modules/rental-core/rental-document.service");
-const { RentalOrderConfirmationService } = require("../apps/api/src/modules/rental-core/rental-order-confirmation.service");
-const { requestFingerprint } = require("../apps/api/src/modules/rental-core/rental-idempotency.repository");
-const { RentalWorkspaceReportRepository } = require("../apps/api/src/modules/rental-core/rental-workspace-report.repository");
+
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { ClientAuthService } = loadRental('@rental-os/rental-core/postgres-client-auth');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { runWithRequestIdentity, getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
+const { resolveScopeWorkspaceId } = loadRental('@rental-os/rental-core/postgres-workspace-scope');
+const { MembershipService } = loadRental('@rental-os/rental-core/postgres-membership');
+const { RentalCoreController } = loadRental('@rental-os/rental-core/http-core');
+const { RentalCoreService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-core.service');
+const { RentalDocumentService } = loadRental('@rental-os/rental-core/postgres-documents');
+const { RentalOrderConfirmationService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-order-confirmation.service');
+const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
+const { RentalWorkspaceReportRepository } = loadRental('@rental-os/rental-core/postgres-reports');
 const f = require("./fixtures/ai-native/authorization-baseline.cjs");
 const attempts = [], originalConnect = net.Socket.prototype.connect, originalFetch = global.fetch;
 test.before(() => {
@@ -42,7 +41,7 @@ function authHarness(overrides = {}) {
   };
   const auth = new AuthService(platform, { get: key => key === "AUTH_TOKEN_SECRET" ? "S03-synthetic-test-only" : undefined });
   const token = (changes = {}) => auth.signAccessToken({ sub: state.user.id, tid: state.user.tenantId,
-    sid: "session-a", aud: state.audience, wid: "untrusted-token-workspace", exp: Math.floor(Date.now() / 1000) + 600, ...changes });
+    sid: "session-a", aud: state.audience, wid: state.workspaceId, exp: Math.floor(Date.now() / 1000) + 600, ...changes });
   return { state, auth, token, reads };
 }
 async function activate(h, req, prisma) {
@@ -131,7 +130,12 @@ test("token tenant mismatch and disabled account fail actual AuthService resolut
   h.state.user.isActive = false;
   await assert.rejects(() => activate(h, f.request()), /请先登录/u);
 });
-test("session workspace overrides forged token/body/query workspace and tenant", async () => {
+test("a stale signed workspace is rejected before serving business data", async () => {
+  const h = authHarness();
+  const headers = { authorization: `Bearer ${h.token({ wid: "untrusted-token-workspace" })}` };
+  await assert.rejects(() => activate(h, f.request(undefined, { headers })), error => error.status === 409);
+});
+test("session workspace overrides forged body/query workspace and tenant", async () => {
   const h = authHarness();
   const req = f.request(undefined, { body: { tenantId: "tenant-b", workspaceId: "workspace-b" }, query: { workspaceId: "workspace-b" } });
   const result = await activate(h, req);
@@ -218,7 +222,7 @@ test("tenant member candidate does not imply current workspace booking qualifica
   const candidates = await runWithRequestIdentity(f.identity({ workspaceId: undefined }), () => members.listPersonalOptions("tenant-a"));
   assert.equal(candidates[0].customerId, "customer-a");
   await assert.rejects(() => runWithRequestIdentity(f.identity(), () => members.assertBookingQualificationForAction(
-    "tenant-a", "workspace-a", { personalCustomerId: "customer-a", bookingIdentity: "personal" },
+    "tenant-a", "workspace-a", { personalCustomerId: "customer-a", bookingIdentity: "personal", enterpriseContractAndPayer: false },
     { required: true, documentTypes: ["driving_license"], minimumValidityDays: 0 }, "submit",
     { validThroughAt: "2026-01-02T00:00:00Z", minimumValidityFromAt: "2026-01-01T00:00:00Z" })), /资格校验未通过/u);
   assert.ok(queries.some(row => row.workspaceId === "workspace-a" && row.status === "enabled"));
@@ -226,7 +230,7 @@ test("tenant member candidate does not imply current workspace booking qualifica
 test("restricted membership options query visible orders; direct outside-customer booking is rejected", async () => {
   const queries = [];
   const members = new MembershipService({
-    businessWorkspace: { findFirst: async () => ({ id: "workspace-a" }) },
+    businessWorkspace: { findFirst: async () => ({ id: "workspace-a", categoryCode: "camera" }) },
     rentalOrder: { findMany: async ({ where }) => { queries.push(where); return []; }, findFirst: async ({ where }) => { queries.push(where); return null; } },
     customerProfile: { findMany: async ({ where }) => { queries.push(where); return []; }, findFirst: async () => null }
   }, {});
@@ -290,9 +294,10 @@ test("KNOWN BOUNDARY: normal order detail is not the document financial clipping
 
 function creationHarness() {
   const calls = [], events = [];
-  const core = { getProfile: () => ({}), getWorkspaceCategory: async () => ({}), getBusinessSettings: () => ({}),
+  const core = { readBusinessContext: async () => ({ profile: {}, category: {}, settings: {}, groups: [], pricingGroups: [],
+      couponTemplates: [], locations: [], operators: [] }), getProfile: () => ({}), getWorkspaceCategory: async () => ({}), getBusinessSettings: () => ({}),
     listItemGroups: () => [], listPricingGroups: () => [], listCouponTemplates: () => [], listLocations: () => [], listOperators: () => [], persist: async () => undefined };
-  const business = { persist: async () => undefined, emitNotificationEvent: async (...args) => { events.push(args); return []; } };
+  const business = { refreshWorkspaceContext: async () => undefined, persist: async () => undefined, emitNotificationEvent: async (...args) => { events.push(args); return []; } };
   const confirmation = { createOrder: async (...args) => { calls.push(args); return { order: f.order(), replayed: false }; } };
   return { controller: new RentalCoreController(core, undefined, business, confirmation), core, business, calls, events };
 }

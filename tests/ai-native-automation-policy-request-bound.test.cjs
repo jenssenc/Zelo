@@ -1,27 +1,27 @@
 'use strict';
-const test = require('node:test'), assert = require('node:assert/strict'), path = require('node:path');
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+const test = require('node:test'), assert = require('node:assert/strict');
 if (process.env.DATABASE_URL !== 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline' || !process.env.AI_OFFLINE_WRITE_ROOT) {
-  throw Error('Run only with the existing offline guard and lane-b-local-runtime preloads');
+  throw Error('Run only with the existing offline guard and workspace sources');
 }
-require('ts-node').register({ project: path.resolve(__dirname, '../apps/api/tsconfig.json'), transpileOnly: false,
-  compilerOptions: { module: 'commonjs', moduleResolution: 'node' } });
+
 const { randomUUID } = require('node:crypto');
-const { HumanAutomationPolicyRequestFactory } = require('../apps/api/src/modules/ai-native/automation/human-automation-policy-request.composition');
-const { HumanAutomationPolicyRequestController } = require('../apps/api/src/modules/ai-native/automation/human-automation-policy-request.controller');
-const { HumanAutomationPolicyRequestModule } = require('../apps/api/src/modules/ai-native/automation/human-automation-policy-request.module');
-const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-const { ApiAuthGuard, requiredPermissions } = require('../apps/api/src/common/api-auth.guard');
-const { isStaffBusinessRouteAllowed } = require('../apps/api/src/common/staff-api-policy');
-const { runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
-const { aiPersistenceScopeColumns } = require('../apps/api/src/modules/ai-native/persistence-scope');
-const { AI_TOOL_DRAFT_VERSION } = require('../packages/shared/src/ai-native');
+const { HumanAutomationPolicyRequestFactory } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/human-automation-policy-request.composition');
+const { HumanAutomationPolicyRequestController } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/human-automation-policy-request.controller');
+const { HumanAutomationPolicyRequestModule } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/human-automation-policy-request.module');
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { Guard: ApiAuthGuard, requiredPermissions } = loadRental('@rental-os/rental-core/http-auth').createRentalAuthorization(loadRental('@rental-os/shared'));
+const { isStaffBusinessRouteAllowed } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/staff-api-policy');
+const { runWithRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
+const { AI_TOOL_DRAFT_VERSION } = loadRental('@rental-os/shared');
 const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
 const errorCode = code => error => error.getResponse?.().code === code;
 
 test('CCB13 operator policy proposals require original grants, fresh revisions and original-key recovery', async () => {
   const now = new Date(), expiresAt = new Date(now.getTime() + 3600000), scope = { tenantId: 'tenant-a', workspaceId: 'workspace-a' };
   const actor = user({ permissions: ['system:params:manage', 'rental-os:order:view'] });
-  const state = Object.fromEntries(['subjects', 'policies', 'preparations', 'operations', 'grants'].map(name => [name, new Map()]));
+  const state = Object.fromEntries(['subjects', 'policies', 'preparations', 'operations', 'grants', 'logs'].map(name => [name, new Map()]));
   let active = true, writes = 0, lostCommitReply = false, afterPlanRead;
   const matches = (row, where) => Object.entries(where).every(([key, value]) => row[key] === value);
   const delegate = name => ({
@@ -48,6 +48,7 @@ test('CCB13 operator policy proposals require original grants, fresh revisions a
     } },
     aiAutomationSubject: delegate('subjects'), aiAutomationPolicy: delegate('policies'),
     aiAutomationPolicyPreparation: delegate('preparations'), aiAutomationPolicyManagementOperation: delegate('operations'),
+    operationLog: { ...delegate('logs'), findUnique: async ({ where }) => structuredClone(state.logs.get(where.id) ?? null) },
     aiAutomationManagementGrant: delegate('grants'), $queryRaw: async () => [],
     $transaction: async work => {
       const before = structuredClone(state); let result;
@@ -60,7 +61,7 @@ test('CCB13 operator policy proposals require original grants, fresh revisions a
     findUserById: async () => actor, findWorkspaceScopedUser: async () => actor, listUserWorkspaces: async () => [] },
   { get: key => key === 'AUTH_TOKEN_SECRET' ? 'synthetic-secret' : undefined });
   const request = audience => ({ headers: { authorization: `Bearer ${auth.signAccessToken({ sub: actor.id, tid: scope.tenantId,
-    sid: audience === 'staff' ? 'staff-session' : 'operator-session', aud: audience, exp: Math.floor(Date.now() / 1000) + 600 })}` } });
+    wid: scope.workspaceId, sid: audience === 'staff' ? 'staff-session' : 'operator-session', aud: audience, exp: Math.floor(Date.now() / 1000) + 600 })}` } });
   const dependencies = { db, auth, guard: new ApiAuthGuard(auth), clock: () => now };
   const enter = (audience, route) => runWithRequestIdentity({}, () => dependencies.guard.canActivate({
     switchToHttp: () => ({ getRequest: () => ({ ...request(audience), method: 'POST', url: `/api${route}` }) }) }));
