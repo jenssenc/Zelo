@@ -1,9 +1,10 @@
 /** CRM 设置中的受控模板。只有组合宿主能提供此入口，模型和模板版本均由原服务读取。 */
-import { useRef, useState, type ChangeEvent } from "react";
+import { useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CorePage, UnsavedChangesGuard, useCoreRequest, useLocale } from "@rental-os/platform-admin/core";
-import { Alert, Checkbox, ConfirmAction, Form, FormSection, Input, QueryState, RecordFacts } from "@rental-os/platform-admin/ui";
-import { CrmRenewalPolicyChangeSchema, CrmRenewalPolicyReceiptSchema, CrmRenewalPolicySchema,
+import { CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, UnsavedChangesGuard, useCoreRequest, useLocale,
+  useOriginalTaskReadExpiry } from "@rental-os/platform-admin/core";
+import { ActionButton, Alert, Checkbox, ConfirmAction, Form, FormSection, Input, QueryState, RecordFacts } from "@rental-os/platform-admin/ui";
+import { CrmRenewalOperationsSchema, CrmRenewalPolicyChangeSchema, CrmRenewalPolicyReceiptSchema, CrmRenewalPolicySchema,
   type CrmRenewalPolicy, type CrmRenewalPolicyChange } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone, taskWallTime } from "./task-schedule-time";
 
@@ -67,6 +68,72 @@ export function RenewalPolicySettings({ timeZone, close }: { timeZone: string; c
   </CorePage>;
 }
 
+/** 单独读取短时统计。编辑策略和停新时无需等待诊断成功。 */
+function RenewalOperations({ timeZone }: { timeZone: string }) {
+  const { request } = useCoreRequest(), { locale } = useLocale();
+  const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
+  const [view, setView] = useState<{ data: ReturnType<typeof CrmRenewalOperationsSchema.parse>; until: number }>();
+  const [failed, setFailed] = useState(false);
+  const active = useRef<AbortController | undefined>(undefined);
+  useOriginalTaskReadExpiry(view?.until ?? Infinity, () => setView(undefined));
+  useLayoutEffect(() => {
+    const hide = () => {
+      if (document.hidden) {
+        active.current?.abort();
+        setView(undefined);
+      }
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => { document.removeEventListener("visibilitychange", hide); active.current?.abort(); };
+  }, [request]);
+  const inspect = async () => {
+    active.current?.abort();
+    const controller = new AbortController(), until = performance.now() + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS;
+    active.current = controller;
+    setView(undefined);
+    setFailed(false);
+    try {
+      const data = CrmRenewalOperationsSchema.parse(await request(path + "/operations", { signal: controller.signal }));
+      if (controller.signal.aborted || until <= performance.now() || document.hidden) throw Error("AI_SCOPE_CHANGED");
+      setView({ data, until });
+    } catch (error) {
+      if (!controller.signal.aborted) setFailed(true);
+      throw error;
+    }
+  };
+  const data = view && view.until > performance.now() ? view.data : undefined;
+  const state = { not_installed: text("未装配巡检", "Not installed"), disabled: text("巡检开关已关闭", "Disabled"),
+    starting: text("尚未读到委托源", "Awaiting first scan"), observed: text("已读取委托源", "Source read"),
+    unavailable: text("委托源暂不可读", "Source unavailable"), stopped: text("已停止巡检", "Stopped") };
+  const at = (value: string) => new Date(value).toLocaleString(locale, { timeZone });
+  return <FormSection title={text("企业运行情况", "Tenant activity")}>
+    <ActionButton variant="secondary" onAction={inspect} label={text("核对原任务与巡检", "Check tasks and monitoring")} />
+    {failed && <Alert type="warning" title={text("暂时无法核对，请检查当前管理权限和数据服务。", "Check access and data availability.")} />}
+    {data && <>
+      <RecordFacts items={[
+        { key: "at", label: text("核对时间", "Checked"), value: at(data.checkedAt) + " · " + timeZone },
+        { key: "live", label: text("交办任务", "Assignments"), value: text(
+          `共 ${data.total} · 排队 ${data.queued} · 运行 ${data.running}`, `Total ${data.total} · Queued ${data.queued} · Running ${data.running}`) },
+        { key: "wait", label: text("等待处理", "Waiting"), value: text(
+          `待补充 ${data.awaitingInput} · 待确认 ${data.awaitingConfirmation} · 等待外部 ${data.awaitingExternal} · 停止中 ${data.stopping}`,
+          `Input ${data.awaitingInput} · Confirmation ${data.awaitingConfirmation} · External ${data.awaitingExternal} · Stopping ${data.stopping}`) },
+        { key: "end", label: text("任务终态", "Final status"), value: text(
+          `成功 ${data.succeeded} · 部分成功 ${data.partial} · 失败 ${data.failed} · 已取消 ${data.cancelled}`,
+          `Succeeded ${data.succeeded} · Partial ${data.partial} · Failed ${data.failed} · Cancelled ${data.cancelled}`) },
+        { key: "roles", label: text("失败的专业子任务", "Failed specialist tasks"), value: String(data.failedSpecialists) },
+        { key: "gateway", label: text("模型预算记录", "Model budget records"), value: text(
+          `预占 ${data.gatewayHeld} · 待核 ${data.gatewayPending}`, `Held ${data.gatewayHeld} · Unverified ${data.gatewayPending}`) },
+        { key: "resources", label: text("任务资源记录", "Resource entries"), value: text(
+          `预占 ${data.resourceHeld} · 待核 ${data.resourcePending}`, `Held ${data.resourceHeld} · Unverified ${data.resourcePending}`) },
+        { key: "watch", label: text("本机巡检", "Local monitor"), value: state[data.watch.state] },
+        ...(data.watch.lastScanAt ? [{ key: "scan", label: text("上次读取委托源", "Last source read"), value: at(data.watch.lastScanAt) }] : []),
+      ]} />
+      {(data.gatewayPending + data.resourcePending > 0) && <Alert type="warning"
+        title={text("有待核记录，请由原成员在任务内核对结果。", "Ask the original assignee to check outstanding records in their task.")} />}
+    </>}
+  </FormSection>;
+}
+
 function PolicyForm({ value, timeZone, disabled, change, markDirty }: { value: CrmRenewalPolicy; timeZone: string;
   disabled: boolean; change(command: CrmRenewalPolicyChange): Promise<void>; markDirty(): void }) {
   const { locale } = useLocale(), [form] = Form.useForm<Draft>();
@@ -95,6 +162,7 @@ function PolicyForm({ value, timeZone, disabled, change, markDirty }: { value: C
         prompt={text("停止新交办和后续派发？已有任务的原结果仍可核对。", "Stop assignments and dispatches while retaining original results?")}
         onConfirm={() => change({ action: "disable", expectedRevision: revision })} />}
     </FormSection>
+    <RenewalOperations timeZone={timeZone} />
     {revision > 0 && !limits ? <Alert type="info" title={text("当前策略使用独立岗位额度，请在原配置入口维护。", "Manage these individual role limits in their original editor.")} />
       : route && <Form form={form} layout="vertical" onValuesChange={markDirty} initialValues={{
         customerAnalysis: false, rentalAnalysis: false, policyKnowledge: false, ...limits, expiry: expiresAt ? taskWallTime(expiresAt, timeZone) : undefined }}>

@@ -89,6 +89,36 @@ export function createPublicAiCollaborationSettings(input: {
     scopeId, templateId: template.id, templateVersion: template.version
   } });
   return Object.freeze({
+    /** Management counts use the same current tenant lease as policy reads.
+     * A specialist is never counted as a second goal. No task bodies or identifiers leave this transaction. */
+    operations(context: TenantConfigurationContext) {
+      return transaction(context, false, async (tx, scopeId, selected) => {
+        const tasks = { scopeId, scopeKind: 'TENANT', sceneCode: template.id, sceneVersion: String(template.version),
+          audience: 'OPERATOR', ownerKind: 'USER' } as const;
+        const root = { scopeId, templateId: template.id, templateVersion: template.version };
+        const groups = await tx.aiTask.groupBy({ by: ['status'], where: {
+          ...tasks, rootCollaborations: { some: root } }, _count: true });
+        const statuses = new Map(groups.map(group => [group.status, group._count]));
+        const specialists = await tx.aiTask.count({ where: { ...tasks, status: 'FAILED',
+          collaborationDispatches: { some: { scopeId, collaboration: root, nodeId: { not: 'coordinator:1' } } } } });
+        // Count original reservations and resource entries separately. Neither count measures money, tokens or calls.
+        const reservations = { scopeId, scopeKind: 'TENANT', tenantId: selected.tenantId,
+          workspaceId: null, sceneCode: template.id } as const;
+        const gatewayHeld = await tx.aiBudgetReservation.count({ where: { ...reservations, status: 'reserved' } });
+        const gatewayPending = await tx.aiBudgetReservation.count({ where: { ...reservations,
+          status: { notIn: ['reserved', 'released', 'settled'] } } });
+        const charges = await tx.aiTaskExecutionCharge.groupBy({ by: ['status'], where: {
+          scopeId, status: { in: ['RESERVED', 'UNKNOWN'] }, run: { task: tasks } }, _count: true });
+        const count = (status: (typeof groups)[number]['status']) => statuses.get(status) ?? 0;
+        return { checkedAt: clock().toISOString(), total: groups.reduce((sum, group) => sum + group._count, 0),
+          queued: count('QUEUED'), running: count('RUNNING'), awaitingInput: count('WAITING_INPUT'),
+          awaitingConfirmation: count('WAITING_CONFIRMATION'), awaitingExternal: count('WAITING_EXTERNAL'),
+          stopping: count('CANCEL_REQUESTED'), cancelled: count('CANCELLED'), succeeded: count('SUCCEEDED'),
+          partial: count('PARTIALLY_SUCCEEDED'), failed: count('FAILED'), failedSpecialists: specialists,
+          gatewayHeld, gatewayPending, resourceHeld: charges.find(row => row.status === 'RESERVED')?._count ?? 0,
+          resourcePending: charges.find(row => row.status === 'UNKNOWN')?._count ?? 0 };
+      });
+    },
     read(context: TenantConfigurationContext, options?: { includeTextRoute: true }) {
       return transaction(context, false, async (tx, scopeId) => {
         const route = options?.includeTextRoute ? { route: await readCollaborationTextRouteOn(tx, context.tenantId) } : {};

@@ -12,9 +12,10 @@ import type { createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collab
 import { CrmRenewalPolicyChangeSchema, CrmRenewalPolicyLimitsSchema, CrmError,
   type CrmRenewalPolicyChange, type CrmRenewalPolicy } from '@rental-os/crm-core/contracts';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
+import type { createRenewalWatch } from './renewal-watch';
 
 type Tx = Prisma.TransactionClient;
-type Service = Pick<NonNullable<CrmHttpApplication['renewalTasks']>, 'policy' | 'changePolicy'>;
+type Service = Pick<NonNullable<CrmHttpApplication['renewalTasks']>, 'policy' | 'changePolicy' | 'operations'>;
 type Authority = ReturnType<typeof createPublicTenantTaskAuthority>;
 type Enable = Extract<CrmRenewalPolicyChange, { action: 'enable' }>;
 const denied = () => new CrmError('denied', '需要企业参数和 CRM 配置管理权限');
@@ -53,6 +54,7 @@ function editableLimits(policy: AiCollaborationPolicyConfiguration) {
 
 export function createRenewalPolicy(input: {
   db: PrismaClient; clock(): Date; authority: Authority;
+  watch?: ReturnType<typeof createRenewalWatch>;
   crm: Parameters<typeof createCrmRenewalTaskParticipant<Tx>>[0];
   assertDataAvailable(tx: Tx): Promise<void>;
   entitlementOn(tx: Tx, tenantId: string): Promise<number>;
@@ -97,6 +99,10 @@ export function createRenewalPolicy(input: {
     } finally { bound.close(); }
   }
   return {
+    operations(request, principal) {
+      return manage(request, principal, async (settings, context) => ({ ...await settings.operations(context),
+        watch: input.watch?.watchStatus() ?? { state: 'not_installed' as const, lastScanAt: null } }));
+    },
     policy(request, principal) {
       return manage(request, principal, async (settings, context): Promise<CrmRenewalPolicy> => {
         const value = await settings.read(context, { includeTextRoute: true });

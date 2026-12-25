@@ -5,7 +5,7 @@ import { CrmRenewalPreparationSchema, CrmRenewalPreparationReviewSchema, CrmRene
   CrmRenewalAssignmentReceiptSchema, CrmRenewalAssignmentLookupSchema,
   CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema, CrmRenewalResultSchema, CrmRenewalObservationSchema,
   CrmRenewalPlanSchema, CrmRenewalVerificationSchema, CrmRenewalParticipantResultSchema,
-  CrmRenewalPolicyChangeSchema, CrmRenewalPolicyReceiptSchema, CrmRenewalPolicySchema,
+  CrmRenewalPolicyChangeSchema, CrmRenewalPolicyReceiptSchema, CrmRenewalPolicySchema, CrmRenewalOperationsSchema,
   CrmRenewalControlSchema, CrmRenewalControlReceiptSchema, CrmRenewalManualSchema, CrmRenewalManualReceiptSchema,
   CrmRenewalTaskRecordSchema, CrmRenewalBasisSchema, CrmRenewalStopReceiptSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDecisionSchema,
   CrmRenewalDecisionReceiptSchema, CrmRenewalKnowledgeQuerySchema, CrmRenewalKnowledgeCatalogSchema,
@@ -26,6 +26,8 @@ const mandate = z.object({ mandateId }).strict();
 export const CRM_AGENT_GOAL_HTTP = {
   renewalPolicy: { ...read, resource: "settings", permission: "manage", method: "GET", path: "settings/renewal-policy",
     response: CrmRenewalPolicySchema, summary: "读取本企业续租协作模板、角色和已验证的文本模型" },
+  renewalOperations: { ...read, resource: "settings", permission: "manage", method: "GET", path: "settings/renewal-policy/operations",
+    response: CrmRenewalOperationsSchema, summary: "核对本企业续租任务状态、原账占用记录数和本机巡检来源" },
   renewalPolicyChange: { ...read, resource: "settings", permission: "manage", method: "POST", path: "settings/renewal-policy",
     body: CrmRenewalPolicyChangeSchema, response: CrmRenewalPolicyReceiptSchema, summary: "按原版本启用或关闭本企业续租协作模板" },
   renewalKnowledgeSources: { ...read, method: "POST", path: "agent/renewals/knowledge-sources",

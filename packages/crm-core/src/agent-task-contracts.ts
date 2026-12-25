@@ -95,6 +95,14 @@ export const CrmRenewalPolicyChangeSchema = z.discriminatedUnion("action", [
 ]);
 export const CrmRenewalPolicyReceiptSchema = z.object({ revision: CrmRevisionSchema, replayed: z.boolean() }).strict();
 export type CrmRenewalPolicy = z.infer<typeof CrmRenewalPolicySchema>;
+const operationCount = z.number().int().nonnegative().safe();
+export const CrmRenewalOperationsSchema = z.object({ checkedAt: timestamp, total: operationCount,
+  queued: operationCount, running: operationCount, awaitingInput: operationCount, awaitingConfirmation: operationCount,
+  awaitingExternal: operationCount, stopping: operationCount, cancelled: operationCount, succeeded: operationCount,
+  partial: operationCount, failed: operationCount, failedSpecialists: operationCount,
+  gatewayHeld: operationCount, gatewayPending: operationCount, resourceHeld: operationCount, resourcePending: operationCount,
+  watch: z.object({ state: z.enum(["not_installed", "disabled", "starting", "observed", "unavailable", "stopped"]),
+    lastScanAt: timestamp.nullable() }).strict() }).strict();
 export type CrmRenewalPolicyChange = z.infer<typeof CrmRenewalPolicyChangeSchema>;
 export const CrmRenewalPreparationSchema = CrmRenewalCheckSchema.required({ configuration: true }).extend({
   customerId: CrmIdSchema, goal: z.string().trim().min(1).max(4000).regex(/^[^\u0000]+$/),

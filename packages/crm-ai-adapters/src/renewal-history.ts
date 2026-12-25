@@ -331,11 +331,12 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
     }
     return { reader, assertCurrent };
   }
+  const mandates = createRenewalMandates({ db, clock, crm, transactions, watch: input.watch, assertDataAvailable: input.assertDataAvailable,
+    entitlementOn: assignments.entitlementOn, withMember });
   const service: Reader & Pick<ReturnType<typeof createRenewalMandates>, 'watch'> = {
-    ...createRenewalPolicy({ db, crm, clock, authority: taskAuthority(), assertDataAvailable: input.assertDataAvailable,
+    ...createRenewalPolicy({ db, crm, clock, watch: mandates.watch, authority: taskAuthority(), assertDataAvailable: input.assertDataAvailable,
       entitlementOn: assignments.entitlementOn }),
-    ...createRenewalMandates({ db, clock, crm, transactions, watch: input.watch, assertDataAvailable: input.assertDataAvailable,
-      entitlementOn: assignments.entitlementOn, withMember }),
+    ...mandates,
     knowledgeSources(request, principal, query) {
       return withMember(request, principal, async () => {
         if (!input.workspacePrincipal || !knowledgeReader) {

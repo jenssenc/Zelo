@@ -286,6 +286,7 @@ export function createRenewalWatch(input: {
 }) {
   const { db, clock, host, transactions } = input;
   let after = '', stopped = false, timer: ReturnType<typeof setInterval> | undefined, active: Promise<void> | undefined;
+  let lastScanAt: string | null = null, sourceUnavailable = false;
   async function check(tenantId: string, mandateId: string, principal: Actor) {
     await db.$transaction(async tx => {
       const signed = await host.lock(tx, principal);
@@ -388,6 +389,9 @@ export function createRenewalWatch(input: {
         { content: { path: ['mandate', 'status'], equals: 'active' } },
         { content: { path: ['mandate', 'expiresAt'], gt: clock().toISOString() } }
       ] }, select: { id: true, tenantId: true, content: true }, orderBy: { id: 'asc' }, take: 20 });
+    // 只记录本进程对委托源的观察，不用扫描成功推断某个租户或用户已办理。
+    lastScanAt = clock().toISOString();
+    sourceUnavailable = false;
     for (const row of rows) {
       if (stopped) return;
       after = row.id;
@@ -402,10 +406,19 @@ export function createRenewalWatch(input: {
     if (rows.length < 20) after = '';
   }
   return {
+    watchStatus() {
+      if (!host.enabled) return { state: 'disabled', lastScanAt } as const;
+      if (stopped) return { state: 'stopped', lastScanAt } as const;
+      if (sourceUnavailable) return { state: 'unavailable', lastScanAt } as const;
+      return { state: lastScanAt ? 'observed' : 'starting', lastScanAt } as const;
+    },
     onApplicationBootstrap() {
       if (!host.enabled || stopped || timer) return;
       const start = () => {
-        if (!active && !stopped) active = tick().catch(() => { console.warn('crm_renewal_watch_source_unavailable'); })
+        if (!active && !stopped) active = tick().catch(() => {
+          sourceUnavailable = true;
+          console.warn('crm_renewal_watch_source_unavailable');
+        })
           .finally(() => { active = undefined; });
       };
       timer = setInterval(start, 60000);

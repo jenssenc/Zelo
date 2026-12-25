@@ -52,6 +52,7 @@ export interface CrmPrincipalAccessor { current(): CorePrincipal }
 export interface CrmHttpApplication { service: CrmSettingsService; customers: CrmCustomerService; contacts?: CrmContactService;
   renewalTasks?: {
     policy(request: IncomingMessage, principal: CorePrincipal): Promise<z.infer<typeof CRM_HTTP.renewalPolicy.response>>;
+    operations(request: IncomingMessage, principal: CorePrincipal): Promise<z.infer<typeof CRM_HTTP.renewalOperations.response>>;
     changePolicy(request: IncomingMessage, principal: CorePrincipal, command: z.infer<typeof CRM_HTTP.renewalPolicyChange.body>):
       Promise<z.infer<typeof CRM_HTTP.renewalPolicyChange.response>>;
     knowledgeSources(request: IncomingMessage, principal: CorePrincipal, query: z.infer<typeof CRM_HTTP.renewalKnowledgeSources.body>):
@@ -201,6 +202,14 @@ export class CrmController {
     return this.invoke(async who => {
       const result = CRM_HTTP.renewalPolicy.response.safeParse(await this.renewalRuntime().policy(request, who));
       if (!result.success) throw new ServiceUnavailableException("协作模板暂不可用");
+      return result.data;
+    });
+  }
+  @Get(CRM_HTTP.renewalOperations.path)
+  renewalOperations(@Req() request: IncomingMessage) {
+    return this.invoke(async who => {
+      const result = CRM_HTTP.renewalOperations.response.safeParse(await this.renewalRuntime().operations(request, who));
+      if (!result.success) throw new ServiceUnavailableException("协作运行情况暂不可核对");
       return result.data;
     });
   }
