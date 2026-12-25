@@ -1,10 +1,5 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
 // Codex review #9：归还计费与续租生效之间有一段时间窗。
 //
 // 修复前逾期费与提前归还退款全部在控制器**事务外**按 `getOrder` 的快照算好，再传进
@@ -13,7 +8,7 @@ require("ts-node").register({
 //
 // 修复后计费搬进事务内、锁单之后重取（returnCharges）。这里用「事务外快照与锁内订单
 // 不一致」的入参确定性地验证：计费必须采信锁内的值，不能采信快照。
-const { RentalCoreController } = require("../apps/api/src/modules/rental-core/rental-core.controller");
+const { RentalCoreController } = require("../packages/rental-core/dist/http-core.controller.js");
 
 let passed = 0;
 const ok = (message) => { passed += 1; console.log(`  PASS  ${message}`); };
@@ -42,6 +37,7 @@ function controller({ locked = LOCKED, extensions = [] } = {}) {
   const seen = { overdue: [], earlyReturn: [], lockedFor: [] };
   const instance = Object.create(RentalCoreController.prototype);
   instance.context = () => ({ profile: {}, category: {}, settings: {} });
+  instance.assertStaffHandoverEvidence = async () => [];
   instance.committed = (_tenantId, value) => value;
   instance.emitOrderEvent = async () => {};
   instance.serviceCapacities = { settleReturnForOrder: async () => {} };
