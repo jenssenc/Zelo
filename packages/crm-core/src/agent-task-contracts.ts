@@ -217,6 +217,9 @@ export const CrmRenewalApprovalReviewSchema = proposal.extend({ taskId: CrmIdSch
   recommendation: z.string().min(1).max(128000),
   knowledge: knowledgeReferences, analyses: renewalAnalyses,
   expiresAt: timestamp, checkedAt: timestamp, visibleUntil: timestamp });
+const resourceUsage = z.array(z.object({ resource: z.enum(["steps", "calls", "active_ms", "output_bytes"]),
+  limit: CrmRevisionSchema, consumed: z.number().int().nonnegative().safe(), reserved: z.number().int().nonnegative().safe(),
+  pending: z.number().int().nonnegative().safe(), remaining: z.number().int().nonnegative().safe() }).strict()).length(4);
 export const CrmRenewalTaskRecordSchema = z.object({
   taskId: CrmIdSchema, revision: CrmRevisionSchema, status: taskStatus, updatedAt: timestamp,
   planCursor: z.string().regex(/^(0|[1-9][0-9]{0,19})$/).optional(),
@@ -224,10 +227,11 @@ export const CrmRenewalTaskRecordSchema = z.object({
   expiresAt: timestamp, collaborationRevision: CrmRevisionSchema, cancellationRequested: z.boolean(),
   settlement: z.enum(["unverified", "pending", "settled"]), hasAnalysis: z.boolean().optional(),
   modelUsage: z.object({ limit: modelLimit, consumed: modelLimit, reserved: modelLimit,
-    pending: modelLimit, remaining: modelLimit }).strict().nullable(),
-  resourceUsage: z.array(z.object({ resource: z.enum(["steps", "calls", "active_ms", "output_bytes"]),
-    limit: CrmRevisionSchema, consumed: z.number().int().nonnegative().safe(), reserved: z.number().int().nonnegative().safe(),
-    pending: z.number().int().nonnegative().safe(), remaining: z.number().int().nonnegative().safe() }).strict()).length(4).nullable().optional(),
+    pending: modelLimit, remaining: modelLimit, professionalRemaining: modelLimit.optional(),
+    reservationsRemaining: z.number().int().min(0).max(256).optional() }).strict().nullable(),
+  resourceUsage: resourceUsage.nullable().optional(),
+  roleUsage: z.object({ professional: resourceUsage, roles: z.array(z.object({ role: z.enum(AI_COLLABORATION_ROLES),
+    resources: resourceUsage }).strict()).min(1).max(4) }).strict().optional(),
   control: z.object({ state: CrmRenewalControlReceiptSchema.shape.state, revision: z.number().int().nonnegative(),
     manualSaved: z.boolean() }).strict(),
   participants: z.array(z.object({ role: z.enum(AI_COLLABORATION_ROLES), roleVersion: CrmRevisionSchema,
@@ -247,15 +251,42 @@ export const CrmRenewalTaskRecordSchema = z.object({
 }).strict();
 export type CrmRenewalTaskRecord = z.infer<typeof CrmRenewalTaskRecordSchema>;
 
+type UsageReview = Pick<CrmRenewalTaskRecord, "modelUsage" | "resourceUsage" | "roleUsage"> & {
+  participants?: readonly Pick<CrmRenewalTaskRecord["participants"][number], "role" | "required" | "status">[];
+};
+
 /** 两类用量各按原单位核对。跟进待办消耗任务资源，分析完成后无需再留一次模型调用。 */
-export function crmRenewalBudgetBlocker({ modelUsage, resourceUsage }: Pick<CrmRenewalTaskRecord, "modelUsage" | "resourceUsage">,
+export function crmRenewalBudgetBlocker({ modelUsage, resourceUsage: total, roleUsage, participants }: UsageReview,
   requiresModel: boolean) {
-  if (!modelUsage || !resourceUsage || new Set(resourceUsage.map(row => row.resource)).size !== 4) return "unverified";
+  if (!modelUsage || !total || new Set(total.map(row => row.resource)).size !== 4) return "unverified";
   const empty = (quantity: typeof modelUsage.remaining) => quantity.unit === "money" ? quantity.amount === "0.000000" : quantity.value === 0;
-  if (!empty(modelUsage.pending) || resourceUsage.some(row => row.pending > 0)) return "pending";
-  if (!empty(modelUsage.reserved) || resourceUsage.some(row => row.reserved > 0)) return "reserved";
-  if (requiresModel && empty(modelUsage.remaining)
-    || resourceUsage.some(row => row.remaining === 0 && (requiresModel || row.resource !== "calls"))) return "exhausted";
+  if (!empty(modelUsage.pending) || total.some(row => row.pending > 0)) return "pending";
+  if (!empty(modelUsage.reserved) || total.some(row => row.reserved > 0)) return "reserved";
+  const outstanding = requiresModel ? (participants ?? []).filter(item => item.required && item.role !== "coordinator"
+    && item.status !== "succeeded") : [];
+  // 现行计划中每次专业分析和最终汇总各走一次模型，已完成的岗位无需重新占用。
+  const steps = outstanding.length + 1, pool = modelUsage.professionalRemaining;
+  const insufficient = (balance: typeof modelUsage.remaining, count: number) => balance.unit === "calls" ? balance.value < count : empty(balance);
+  if (requiresModel && (insufficient(modelUsage.remaining, steps)
+    || modelUsage.reservationsRemaining !== undefined && modelUsage.reservationsRemaining < steps
+    || outstanding.length > 0 && pool && insufficient(pool, outstanding.length))) return "exhausted";
+  // 毫秒和字节的具体预占量由 Runner 核定，不能把步骤数当作时间或输出大小。
+  const short = (rows: typeof total, count: number) => count > 0 && rows.some(row => {
+    if (row.resource === "calls") return requiresModel && row.remaining < count;
+    return row.resource === "steps" ? row.remaining < count : row.remaining === 0;
+  });
+  if (short(total, steps)) return "exhausted";
+  if (roleUsage) {
+    const roles = new Map(roleUsage.roles.map(entry => [entry.role, entry.resources]));
+    const coordinator = roles.get("coordinator");
+    if (!coordinator || roles.size !== roleUsage.roles.length) return "unverified";
+    if (short(coordinator, 1) || short(roleUsage.professional, outstanding.length)) return "exhausted";
+    for (const role of new Set(outstanding.map(item => item.role))) {
+      const resources = roles.get(role);
+      if (!resources) return "unverified";
+      if (short(resources, outstanding.filter(item => item.role === role).length)) return "exhausted";
+    }
+  }
   return null;
 }
 

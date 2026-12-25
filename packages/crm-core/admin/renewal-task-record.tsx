@@ -12,7 +12,7 @@ import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
-import { ActionButton, Alert, Button, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Table } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Button, ConfirmAction, ListSection, QueryState, RecordDetailStack, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
 import { RenewalExcerpts, RenewalLimits, renewalQuantity, renewalRoleNames as roleNames } from "./renewal-review";
 import { DraftHistory, DraftSummary, RenewalAnalyses, RenewalEvidence, RenewalModel, RenewalPlan, useRenewalProgress, type Progress, type RenewalDraft } from "./renewal-plan";
 
@@ -225,6 +225,34 @@ function OriginalBasis({ task, current, progress }: { task: CrmRenewalTaskRecord
 }
 
 type Participant = CrmRenewalTaskRecord["participants"][number];
+
+function ResourceUsage({ task }: { task: CrmRenewalTaskRecord }) {
+  const { locale } = useLocale(), index = locale === "en-US" ? 1 : 0;
+  const text = (zh: string, en: string) => index ? en : zh;
+  const [scope, select] = useState("total");
+  const options = [{ value: "total", label: text("全部岗位合计", "All roles"), rows: task.resourceUsage }];
+  if (task.roleUsage) {
+    if (task.mode === "multi") options.push({ value: "professional", label: text("专业岗位合计", "All specialists"),
+      rows: task.roleUsage.professional });
+    for (const item of task.roleUsage.roles) {
+      options.push({ value: item.role, label: roleNames[item.role][index], rows: item.resources });
+    }
+  }
+  const selected = options.find(item => item.value === scope) ?? options[0];
+  return <ListSection title={text("任务资源用量", "Task resource usage")}>
+    {options.length > 1 && <Select aria-label={text("查看岗位用量", "Usage by role")}
+      options={options.map(({ value, label }) => ({ value, label }))} value={selected.value} onChange={select} />}
+    {selected.rows ? <Table<NonNullable<CrmRenewalTaskRecord["resourceUsage"]>[number]>
+      rowKey="resource" dataSource={selected.rows} pagination={false} scroll={{ x: "max-content" }} columns={[
+        { title: text("资源", "Resource"), render: (_, row) => resourceNames[row.resource][index] },
+        { title: text("上限", "Limit"), render: (_, row) => row.limit.toLocaleString(locale) },
+        { title: text("已消耗", "Used"), render: (_, row) => row.consumed.toLocaleString(locale) },
+        { title: text("已预占", "Reserved"), render: (_, row) => row.reserved.toLocaleString(locale) },
+        { title: text("待核占用", "Pending"), render: (_, row) => row.pending.toLocaleString(locale) },
+        { title: text("可用余额", "Available"), render: (_, row) => row.remaining.toLocaleString(locale) },
+      ]} /> : <p>{text("任务资源记录尚未核清。", "Task usage is unverified.")}</p>}
+  </ListSection>;
+}
 
 function ParticipantAnalysis({ task, row, current, close }: { task: CrmRenewalTaskRecord; row: Participant;
   current(): boolean; close(): void }) {
@@ -440,19 +468,13 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
             { key: "reserved", label: text("已预占", "Reserved"), value: renewalQuantity(task.modelUsage.reserved, locale) },
             { key: "pending", label: text("待核占用", "Pending reconciliation"), value: renewalQuantity(task.modelUsage.pending, locale) },
             { key: "remaining", label: text("剩余", "Remaining"), value: renewalQuantity(task.modelUsage.remaining, locale) },
+            ...task.mode === "multi" && task.modelUsage.professionalRemaining ? [{ key: "professional",
+              label: text("专业岗位剩余额度", "Specialist allowance left"), value: renewalQuantity(task.modelUsage.professionalRemaining, locale) }] : [],
+            ...task.modelUsage.reservationsRemaining !== undefined ? [{ key: "attempts", label: text("剩余预占次数", "Reservations left"),
+              value: task.modelUsage.reservationsRemaining.toLocaleString(locale) }] : [],
           ]} /> : <p>{text("原调用与预算记录尚未核清。", "The original model usage is still being reconciled.")}</p>}
         </ListSection>}
-        {task.role === "coordinator" && <ListSection title={text("任务资源用量", "Task resource usage")}>
-          {task.resourceUsage ? <Table<NonNullable<CrmRenewalTaskRecord["resourceUsage"]>[number]>
-            rowKey="resource" dataSource={task.resourceUsage} pagination={false} scroll={{ x: "max-content" }} columns={[
-              { title: text("资源", "Resource"), render: (_, row) => resourceNames[row.resource][index] },
-              { title: text("上限", "Limit"), render: (_, row) => row.limit.toLocaleString(locale) },
-              { title: text("已消耗", "Used"), render: (_, row) => row.consumed.toLocaleString(locale) },
-              { title: text("已预占", "Reserved"), render: (_, row) => row.reserved.toLocaleString(locale) },
-              { title: text("待核占用", "Pending"), render: (_, row) => row.pending.toLocaleString(locale) },
-              { title: text("剩余", "Remaining"), render: (_, row) => row.remaining.toLocaleString(locale) },
-            ]} /> : <p>{text("任务资源记录尚未核清。", "Task usage is unverified.")}</p>}
-        </ListSection>}
+        {task.role === "coordinator" && <ResourceUsage task={task} />}
         {task.control.manualSaved && <Alert type="info" title={text("已由本人在 CRM 办理", "Handled manually in CRM")} />}
         {(human || paused) && !task.control.manualSaved && !task.cancellationRequested && <Alert type="info"
           title={human ? text("人工已接管，助手已停止新派发", "Human takeover in effect") : text("已暂停新派发", "New dispatches paused")}

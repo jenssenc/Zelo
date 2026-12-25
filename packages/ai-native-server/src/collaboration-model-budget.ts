@@ -146,8 +146,10 @@ async function readOriginalUsage(tx: Tx, root: Root, taskIds: readonly string[],
 
 /** Called by an authorized root reader with the complete membership from the same transaction. */
 export async function readAiCollaborationModelUsage(tx: Tx, root: Root, taskIds: readonly string[], tenantId: string,
-  limits: { total: AiUsageQuantityDraft; maximumReservations: number }) {
-  if (!taskIds.includes(root.rootTaskId) || taskIds.length > 7 || limits.maximumReservations > 256) throw unavailable();
+  limits: { total: AiUsageQuantityDraft; professionals?: AiUsageQuantityDraft; maximumReservations: number }) {
+  if (!taskIds.includes(root.rootTaskId) || taskIds.length > 7 || new Set(taskIds).size !== taskIds.length
+    || !Number.isSafeInteger(limits.maximumReservations) || limits.maximumReservations < 1 || limits.maximumReservations > 256
+    || limits.professionals && !sameUnit(limits.total, limits.professionals)) throw unavailable();
   // An incomplete budget projection must not hide a separately authorized Core
   // receipt. Admission still calls readOriginalUsage directly and fails closed.
   const original = await readOriginalUsage(tx, root, taskIds, tenantId, limits.total, limits.maximumReservations).catch(error => {
@@ -169,8 +171,11 @@ export async function readAiCollaborationModelUsage(tx: Tx, root: Root, taskIds:
     if (atoms > BigInt(Number.MAX_SAFE_INTEGER)) throw unavailable();
     return { unit: limits.total.unit, value: Number(atoms) };
   };
-  const limit = quantityAtoms(limits.total);
+  const limit = quantityAtoms(limits.total), professional = limits.professionals && quantityAtoms(limits.professionals);
+  // Released reservations still count toward the Gateway's bound on original attempts.
   return { consumed: format(usage.consumed), reserved: format(usage.reserved), pending: format(usage.pending),
+    ...(professional !== undefined && { professionalRemaining: format(professional > usage.professionals ? professional - usage.professionals : 0n),
+      reservationsRemaining: limits.maximumReservations - original.count }),
     remaining: format(limit > usage.total ? limit - usage.total : 0n), limit: limits.total };
 }
 

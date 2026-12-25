@@ -6,14 +6,15 @@ import { createPublicAiCollaborationSettings, readCollaborationTextRouteOn } fro
 import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy,
   type AiCollaborationPolicyConfiguration } from '@rental-os/ai-native-server/collaboration-policy';
 import { readAiCollaborationModelUsage } from '@rental-os/ai-native-server/collaboration-model-budget';
-import { readAiCollaborationResourceUsage } from '@rental-os/ai-native-server/collaboration-resource-budget';
+import { readAiCollaborationResourceBreakdown } from '@rental-os/ai-native-server/collaboration-resource-budget';
 import type { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
+import type { AiCollaborationPlan } from '@rental-os/platform-contracts/ai-collaboration';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import type { createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
-import { CrmRenewalPolicyChangeSchema, CrmRenewalPolicyLimitsSchema, CrmError, crmRenewalBudgetBlocker,
-  type CrmRenewalPolicyChange, type CrmRenewalPolicy } from '@rental-os/crm-core/contracts';
+import { CrmRenewalPolicyChangeSchema, CrmRenewalPolicyLimitsSchema, CrmRenewalTaskRecordSchema, CrmError, crmRenewalBudgetBlocker,
+  type CrmRenewalPolicyChange, type CrmRenewalPolicy, type CrmRenewalTaskRecord } from '@rental-os/crm-core/contracts';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 import type { createRenewalWatch } from './renewal-watch';
 
@@ -25,21 +26,45 @@ const denied = () => new CrmError('denied', '需要企业参数和 CRM 配置管
 const changed = () => new CrmError('revision_conflict', '续租协作配置或模型已变化，请重新核对');
 
 type Root = Prisma.AiCollaborationGetPayload<{}>;
-export async function readRenewalUsageOn(tx: Tx, root: Root, tenantId: string, taskIds: readonly string[]) {
+type Participant = Pick<CrmRenewalTaskRecord['participants'][number], 'role' | 'taskId' | 'required' | 'status'>;
+export async function readRenewalUsageOn(tx: Tx, root: Root, tenantId: string, participants: Participant[]) {
   const limits = readAiCollaborationOriginalPolicy(root);
-  const modelUsage = await readAiCollaborationModelUsage(tx, root, taskIds, tenantId, limits.model);
-  const resourceUsage = await readAiCollaborationResourceUsage(tx, root, taskIds, limits.resources.total);
-  return { modelUsage, resourceUsage };
+  const usage = await readAiCollaborationResourceBreakdown(tx, root, participants, limits);
+  const ids = participants.flatMap(member => member.taskId ? [member.taskId] : []);
+  const modelUsage = ids.includes(root.rootTaskId) ? await readAiCollaborationModelUsage(tx, root, ids, tenantId, limits.model) : null;
+  return { modelUsage, resourceUsage: usage?.total ?? null,
+    roleUsage: usage ? { roles: usage.roles, professional: usage.professional } : undefined };
+}
+
+export async function readRenewalPlanOn(tx: Tx, root: Root) {
+  const { scopeId, rootTaskId: taskId } = root;
+  const version = await tx.aiCollaborationPlan.findUnique({ where: { scopeId_collaborationId_revision: {
+    scopeId, collaborationId: taskId, revision: root.planRevision } } });
+  const plan = version?.content as unknown as AiCollaborationPlan;
+  if (!version || !plan || hash(plan) !== version.contentHash || plan.collaborationId !== taskId || plan.revision !== root.planRevision
+    || plan.templateId !== root.templateId || plan.templateVersion !== root.templateVersion || plan.mode !== root.mode
+    || !Array.isArray(plan.nodes) || !plan.nodes.length || plan.nodes.length > 7
+    || new Set(plan.nodes.map(node => node.nodeId)).size !== plan.nodes.length
+    || plan.nodes.some(node => node.nodeId !== node.role + ':' + node.generation)) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+  return plan;
 }
 
 /** 原任务已核权。预检不发放执行资格，实际预占仍在 Gateway 和 Runner 原事务内裁定。 */
 export async function assertRenewalUsageOn(tx: Tx, scopeId: string, taskId: string, tenantId: string, requiresModel: boolean) {
   const root = await tx.aiCollaboration.findUnique({ where: { scopeId_id: { scopeId, id: taskId } } });
   if (!root || root.rootTaskId !== taskId || root.cancelRequestedAt) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+  const plan = await readRenewalPlanOn(tx, root);
   const dispatches = await tx.aiCollaborationDispatch.findMany({ where: { scopeId, collaborationId: taskId },
-    select: { taskId: true }, take: 8 });
-  const ids = new Set([taskId, ...dispatches.map(row => row.taskId)]);
-  if (dispatches.length > 7 || crmRenewalBudgetBlocker(await readRenewalUsageOn(tx, root, tenantId, [...ids]), requiresModel))
+    select: { nodeId: true, dispatchKey: true, taskId: true, task: { select: { status: true, creationKey: true, ownerId: true } } }, take: 8 });
+  if (dispatches.some(row => !plan.nodes.some(node => node.nodeId === row.nodeId && node.dispatchKey === row.dispatchKey
+    && node.taskKey === row.task.creationKey && row.task.ownerId === root.ownerId && (node.role === 'coordinator') === (row.taskId === taskId))))
+    throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+  const participants = plan.nodes.map((node): Participant => {
+    const row = dispatches.find(item => item.nodeId === node.nodeId);
+    return { role: node.role, required: node.required, taskId: node.role === 'coordinator' ? taskId : row?.taskId,
+      status: row ? CrmRenewalTaskRecordSchema.shape.status.parse(row.task.status.toLowerCase()) : null };
+  });
+  if (crmRenewalBudgetBlocker({ ...await readRenewalUsageOn(tx, root, tenantId, participants), participants }, requiresModel))
     throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 }
 

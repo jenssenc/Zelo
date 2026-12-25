@@ -6,7 +6,6 @@ import type { SecretBox } from '@rental-os/platform-server/secret-box';
 import { AI_CONTRACT_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { SystemDataScope } from '@rental-os/platform-contracts';
 import { AI_TASK_DRAFT_VERSION, AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
-import type { AiCollaborationPlan } from '@rental-os/platform-contracts/ai-collaboration';
 import type { AiProposalPayloadDraft } from '@rental-os/platform-contracts';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { createPublicTaskObservation, aiTaskAccessFromContext, aiTaskHasUnresolvedEffects } from '@rental-os/ai-native-server/task-observation';
@@ -30,7 +29,7 @@ import { readRenewalDraftsOn } from './renewal-drafts';
 import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } from './renewal-assignment';
 import { advanceRenewal, childReference } from './renewal-progress';
 import { checkRenewalPlan, renewalGoalEvidence } from './renewal-goal';
-import { createRenewalPolicy, readRenewalUsageOn, assertRenewalUsageOn } from './renewal-policy';
+import { createRenewalPolicy, readRenewalPlanOn, readRenewalUsageOn, assertRenewalUsageOn } from './renewal-policy';
 import { createRenewalMandates } from './renewal-mandates';
 import type { RenewalWatchHost } from './renewal-watch';
 
@@ -642,12 +641,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         const tasksToVerify = new Set([rootId]);
         let role: CrmRenewalTaskRecord['role'] | undefined = rootId === taskId ? 'coordinator' : undefined;
         if (root.planRevision) {
-          const version = await tx.aiCollaborationPlan.findUnique({ where: { scopeId_collaborationId_revision: {
-            scopeId, collaborationId: root.id, revision: root.planRevision } } });
-          const plan = version?.content as unknown as AiCollaborationPlan;
-          if (!version || hash(plan) !== version.contentHash || plan.collaborationId !== root.id || plan.revision !== root.planRevision
-            || plan.mode !== root.mode || plan.templateId !== root.templateId || plan.templateVersion !== root.templateVersion
-            || !Array.isArray(plan.nodes) || !plan.nodes.length || plan.nodes.length > 7) throw conflict();
+          const plan = await readRenewalPlanOn(tx, root);
           const dispatched = await tx.aiCollaborationDispatch.findMany({ where: { scopeId, collaborationId: root.id }, take: 8 });
           if (dispatched.length > plan.nodes.length || dispatched.some(item => !plan.nodes.some(node => node.nodeId === item.nodeId))) throw conflict();
           // A coordinator can remain queued while a specialist has already lost its lease.
@@ -740,7 +734,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         }
         let usage;
         if (taskId === rootId && !incomplete) {
-          try { usage = await readRenewalUsageOn(tx, root, principal.tenantId, [...tasksToVerify]); }
+          try { usage = await readRenewalUsageOn(tx, root, principal.tenantId, participants); }
           catch (error) {
             if (!(error instanceof AiTaskRepositoryError && error.code === 'AI_RESOURCE_UNAVAILABLE')) throw error;
           }
@@ -758,7 +752,8 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           ...(events && events.expiresAt >= visibleUntil && { planCursor: task.eventCursor.toString() }),
           updatedAt: task.updatedAt.toISOString(), expiresAt: root.expiresAt.toISOString(), mode: root.mode, planRevision: root.planRevision,
           collaborationRevision: root.revision, cancellationRequested: Boolean(task.cancelRequestedAt || root.cancelRequestedAt), participants, ...effect,
-          control, settlement, modelUsage, resourceUsage, hasAnalysis, checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
+          control, settlement, modelUsage, resourceUsage, roleUsage: usage?.roleUsage, hasAnalysis,
+          checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },
   };

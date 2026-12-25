@@ -4,6 +4,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { AI_COLLABORATION_ROLES, type AiCollaborationRole } from '@rental-os/platform-contracts/ai-collaboration';
 import { AI_CRM_RENEWAL_TEMPLATE_V1 } from './collaboration-plan';
+import type { AiCollaborationPolicyConfiguration } from './collaboration-policy';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from './task-transactions';
 import { AiTaskExecutionBudgetError, type AiTaskExecutionCounters, type AiTaskExecutionResource } from './runtime/task-execution-budget.ports';
 
@@ -55,18 +56,48 @@ export async function readAiCollaborationResourceUsage(tx: Tx, root: Root, taskI
   limits: Readonly<Record<AiTaskExecutionResource, number>>) {
   if (!taskIds.includes(root.rootTaskId) || new Set(taskIds).size !== taskIds.length
     || taskIds.length > AI_CRM_RENEWAL_TEMPLATE_V1.limits.nodes) return null;
-  return readUsageOn(tx, root, taskIds, limits);
+  const rows = await readCountersOn(tx, root, taskIds);
+  return rows && summarize(rows, limits);
+}
+
+/** 按原计划岗位汇总，同一岗位的补充节点共享额度。这里的可用量还受总账和专业池约束。 */
+export async function readAiCollaborationResourceBreakdown(tx: Tx, root: Root,
+  members: readonly { role: AiCollaborationRole; taskId?: string }[], policy: AiCollaborationPolicyConfiguration) {
+  const lead = members.filter(member => member.role === 'coordinator');
+  const taskIds = members.flatMap(member => member.taskId ? [member.taskId] : []);
+  if (lead.length !== 1 || lead[0].taskId !== root.rootTaskId || members.length > AI_CRM_RENEWAL_TEMPLATE_V1.limits.nodes
+    || new Set(taskIds).size !== taskIds.length || members.some(member => !policy.roles[member.role]?.enabled)) return null;
+  const rows = await readCountersOn(tx, root, taskIds);
+  if (!rows) return null;
+  const total = summarize(rows, policy.resources.total);
+  const professional = summarize(rows.filter(row => row.taskId !== root.rootTaskId), policy.resources.professionals);
+  if (!total || !professional) return null;
+  const roles = [];
+  for (const role of new Set(members.map(member => member.role))) {
+    const ids = members.filter(member => member.role === role).map(member => member.taskId);
+    const resources = summarize(rows.filter(row => ids.includes(row.taskId)), policy.roles[role].resources);
+    if (!resources) return null;
+    // 三组都按同一份 fields 顺序生成。
+    for (const [index, row] of resources.entries()) {
+      row.remaining = Math.min(row.remaining, total[index].remaining);
+      if (role !== 'coordinator') row.remaining = Math.min(row.remaining, professional[index].remaining);
+    }
+    roles.push({ role, resources });
+  }
+  return { total, roles, professional };
 }
 
 /** 核销一次已停止的运行时只验证自身的账。其他岗位可能仍在等待原结果。 */
 export async function isStoppedRunAccountedOn(tx: Tx, root: Root, taskId: string,
   limits: Readonly<Record<AiTaskExecutionResource, number>>) {
-  const usage = await readUsageOn(tx, root, [taskId], limits);
+  const rows = await readCountersOn(tx, root, [taskId]);
+  const usage = rows && summarize(rows, limits);
   return !!usage && usage.every(row => !row.pending && !row.reserved);
 }
 
-async function readUsageOn(tx: Tx, root: Root, taskIds: readonly string[],
-  limits: Readonly<Record<AiTaskExecutionResource, number>>) {
+type Counter = { taskId: string; resource: AiTaskExecutionResource; consumed: bigint; reserved: bigint; pending: bigint };
+
+async function readCountersOn(tx: Tx, root: Root, taskIds: readonly string[]) {
   const where = { scopeId: root.scopeId, taskId: { in: [...taskIds] } };
   const budgets = await tx.aiTaskExecutionBudget.findMany({ where });
   const initialized = new Set(budgets.map(row => row.taskId));
@@ -83,19 +114,30 @@ async function readUsageOn(tx: Tx, root: Root, taskIds: readonly string[],
     if (!initialized.has(group.taskId) || !amount(group._min.amount) || group._count.actualAmount !== expected
       || group._count.outcomeFingerprint !== expected || (recorded && !amount(group._min.actualAmount))) return null;
   }
-  const result = [];
+  const result: Counter[] = [];
   for (const resource of Object.keys(fields) as AiTaskExecutionResource[]) {
     const [held, used] = fields[resource];
-    let consumed = 0n, reserved = 0n, pending = 0n;
     for (const row of budgets) {
       const groups = charges.filter(group => group.taskId === row.taskId && group.resource === resource.toUpperCase());
       const recorded = groups.find(group => group.status === 'RECORDED')?._sum.actualAmount ?? 0n;
       const open = groups.find(group => group.status === 'RESERVED')?._sum.amount ?? 0n;
       const unknown = groups.find(group => group.status === 'UNKNOWN')?._sum.amount ?? 0n;
       if (recorded !== row[used] || open + unknown !== row[held]) return null;
-      consumed += recorded;
-      reserved += open;
-      pending += unknown;
+      result.push({ taskId: row.taskId, resource, consumed: recorded, reserved: open, pending: unknown });
+    }
+  }
+  return result;
+}
+
+function summarize(rows: Counter[], limits: Readonly<Record<AiTaskExecutionResource, number>>) {
+  const result = [];
+  for (const resource of Object.keys(fields) as AiTaskExecutionResource[]) {
+    let consumed = 0n, reserved = 0n, pending = 0n;
+    for (const row of rows) {
+      if (row.resource !== resource) continue;
+      consumed += row.consumed;
+      reserved += row.reserved;
+      pending += row.pending;
     }
     const limit = limits[resource], total = consumed + reserved + pending;
     if (!Number.isSafeInteger(limit) || limit <= 0 || total > BigInt(Number.MAX_SAFE_INTEGER)) return null;
