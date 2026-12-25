@@ -40,6 +40,14 @@ export class MultimodalRouteSearchService {
         const row = await context.store.transportResources.version({ id: ref.id, version: ref.revision }), current = await context.store.transportResources.get(ref.id);
         if (!row || !current || row.tenantId !== value.tenantId || current.tenantId !== value.tenantId || row.enterpriseId !== current.enterpriseId
           || row.enterpriseId !== null && row.enterpriseId !== value.enterpriseId) throw new MultimodalError("denied", "历史线路来源已不可读");
+      } else if (ref.kind === "commission") {
+        const current = await context.store.transportPlans.get("commission", ref.id);
+        const accepted = await context.store.transportPlans.version("commission", ref.id, ref.revision);
+        if (!this.original.plans || !current || !accepted || accepted.state !== "accepted" || accepted.tenantId !== value.tenantId
+          || accepted.enterpriseId !== value.enterpriseId || accepted.orderId !== order.id || current.orderId !== order.id
+          || current.id !== ref.id || accepted.id !== ref.id || accepted.revision !== ref.revision)
+          throw new MultimodalError("denied", "原线路采购委托或接受版本已不可读");
+        await this.original.plans.assertReadIn(context, { kind: "commission", value: current }, value.enterpriseId, "owner");
       } else if (ref.kind === "trip") {
         const trip = await context.store.waybills.get("trip", ref.id), version = await context.store.waybills.version("trip", ref.id, ref.revision);
         if (!trip || !version || version.tenantId !== value.tenantId || version.enterpriseId !== value.enterpriseId) throw new MultimodalError("denied", "历史趟次已不可读");

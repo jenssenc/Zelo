@@ -46,7 +46,7 @@ const checkpointExtensionModules = [
     "forecast-railway", "forecast-rules", "forecast-service", "forecast-source-postgres", "forecast-sources",
     "policy-intervention-postgres", "policy-operations", "policy-postgres", "postgres", "route-plan-contracts", "route-plan-ports",
     "route-plan-postgres", "route-plan-prepare", "route-plan-service", "route-postgres", "route-preference-postgres",
-    "route-preference-service", "services"].map(name => `optimization/${name}`),
+    "route-preference-service", "route-procurement", "services"].map(name => `optimization/${name}`),
   "communications/customer/evaluation-client", "communications/customer/evaluation-contracts",
   "communications/customer/evaluation-ports", "communications/customer/evaluation-postgres", "communications/customer/evaluation-source",
   "customer-profile/closure-impact", "customer-profile/transfer-reference",

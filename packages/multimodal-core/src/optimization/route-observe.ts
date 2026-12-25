@@ -7,6 +7,7 @@ import type { RouteSearchServices } from "./route-ports";
 import { readRouteSources, routeNodeKey, type RouteEdge } from "./route-sources";
 import { createRouteLegReader } from "./route-leg";
 import { rankRouteCandidates } from "./route-ranking";
+import { routeProcurementReader } from "./route-procurement";
 import { optimizationHash } from "./observe";
 export async function observeRoutesIn(context: OptimizationContext, enterpriseId: string, request: PreviewRouteSearch, original: RouteSearchServices, now: Date) {
   if (request.sort === "weighted" && (!request.weights || Object.values(request.weights).reduce((sum, value) => sum + value, 0) !== 100)) planConflict("权重排序须明确到达、成本和中转权重且合计100");
@@ -19,12 +20,14 @@ export async function observeRoutesIn(context: OptimizationContext, enterpriseId
   for (const edge of source.edges) { const key = routeNodeKey(edge.leg.to), prior = reverse.get(key) ?? []; prior.push(routeNodeKey(edge.leg.from)); reverse.set(key, prior); }
   for (let index = 0; index < queue.length; index++) for (const prior of reverse.get(queue[index]) ?? []) if (!reachable.has(prior)) { reachable.add(prior); queue.push(prior); }
   const reader = createRouteLegReader(context, source, request, original, now), candidates: RouteCandidate[] = [], rejectedLegs: RouteLegObservation[] = [];
+  const procurement = original.plans && !original.costs ? routeProcurementReader(context, original.plans, source) : undefined;
   let expanded = 0, limited = !source.complete;
   const start = new Date(Math.max(now.getTime(), Date.parse(source.readyFrom))).toISOString(), destination = routeNodeKey(source.to);
   async function visit(node: string, cursor: string | null, legs: RouteLegObservation[], seen: Set<string>): Promise<void> {
     if (node === destination) {
       if (candidates.length >= 100) { limited = true; return; }
       const cost = original.costs ? DispatchCandidate.shape.cost.parse(await original.costs.readIn(context, source.order, legs))
+        : procurement ? await procurement(legs, source.references)
         : { status: "not_connected" as const, currency: "CNY" as const, amount: null, evidence: null, sourceRevision: null };
       if (cost.status === "known" ? cost.amount === null || !cost.evidence || !cost.sourceRevision : cost.amount !== null) throw new Error("线路成本来源状态、金额和原版本不符");
       const notes: string[] = []; if (cost.status !== "known") notes.push("原完整采购成本尚未核定，不参加合法候选排名");
