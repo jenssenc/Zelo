@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id, MultimodalError } from "../contracts";
-import { ConfirmPeriodData, PeriodDataSchema, PeriodCategory, ReportExportSchema, ReportOutputSchema, ReportQuery, ReportReference, ReportSnapshotSchema, ReportingQuery,
+import { ConfirmPeriodData, PeriodDataSchema, PeriodCategory, ReportExportSchema, ReportOutputSchema, ReportQuery, type ReportReference, ReportSourceRequest, ReportSnapshotSchema, ReportingQuery,
   SavePeriodData, SaveReport, SaveSupervisionNote, SupervisionNoteSchema, type ReportMetric, type ReportSnapshot, type ReportingPermission,
   type ReportingResult, type SupervisionCase } from "./contracts";
 import { ReportingDataset } from "./sources";
@@ -468,7 +468,12 @@ export class MultimodalReportingService {
   referenceIn(context: Context, reference: ReportReference) {
     return readReportingReferenceIn(context, this.sources, reference);
   }
-  reference(principal: CorePrincipal, enterpriseId: string, input: unknown) { const reference = ReportReference.parse(input); return this.read(principal, enterpriseId, context => this.referenceIn(context, reference)); }
+  reference(principal: CorePrincipal, enterpriseId: string, input: unknown) {
+    const { caseId, ...reference } = ReportSourceRequest.parse(input);
+    return this.read(principal, enterpriseId, context => caseId
+      ? this.supervisionCases.sourceIn(context, caseId, reference)
+      : this.referenceIn(context, reference));
+  }
   saveSupervisionNote(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = SaveSupervisionNote.parse(input);
     return this.change(principal, enterpriseId, "reporting:supervision-note", "supervision-note", parsed, async context => {

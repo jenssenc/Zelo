@@ -1,6 +1,6 @@
 /** 报告、普通监管和确认参加者共用精确版本下钻；期间资料读本域，其他业务仍由原来源逐次复权。 */
 import { MultimodalError } from "../contracts";
-import { PeriodDataSchema, ReportingReferenceDetail, type ReportReference } from "./contracts";
+import { PeriodDataSchema, ReportingReferenceDetail, sameReportReference, type ReportReference } from "./contracts";
 import type { ReportingContext, ReportingSources } from "./ports";
 import { requireInternalPerformance } from "./trip-performance";
 
@@ -48,9 +48,7 @@ export async function readReportingReferenceIn(context: ReportingContext, source
   if (!sources.reference) throw new MultimodalError("state_conflict", "原业务明细与附件范围尚未接入");
   const fact = await sources.reference(context.store, context.access, reference);
   if (!fact) throw new MultimodalError("not_found", "原业务明细或版本不存在或不可见");
-  if (fact.tenantId !== context.access.tenantId || fact.enterpriseId !== reference.enterpriseId
-    || fact.reference.enterpriseId !== reference.enterpriseId || fact.reference.kind !== reference.kind
-    || fact.reference.id !== reference.id || fact.reference.version !== reference.version)
+  if (fact.tenantId !== context.access.tenantId || fact.enterpriseId !== reference.enterpriseId || !sameReportReference(fact.reference, reference))
     throw new MultimodalError("state_conflict", "原业务来源返回了其他企业、对象或版本");
   return ReportingReferenceDetail.parse({ ...fact, notes: await context.store.reporting.notes(context.enterprise.id, reference) });
 }

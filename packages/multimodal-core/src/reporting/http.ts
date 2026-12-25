@@ -1,7 +1,7 @@
 /** 报表HTTP贡献明确区分只读查询、企业期间确认与监管意见；所有字段投影在原执行事务内复权。 */
 import { z } from "zod";
-import { ConfirmPeriodData, PeriodDataSchema, PeriodPage, ReportExportSchema, ReportOutputSchema, ReportPage, ReportQuery, ReportReference, ReportSnapshotSchema,
-  ReportingId, ReportingQuery, ReportingReferenceDetail, SavePeriodData, SaveReport, SaveSupervisionNote, ConfirmPerformanceReview, OpenSupervisionCase, SupervisionCaseQuery, SupervisionDetailQuery,
+import { ConfirmPeriodData, PeriodDataSchema, PeriodPage, ReportExportSchema, ReportOutputSchema, ReportPage, ReportQuery, ReportSourceRequest, ReportSnapshotSchema,
+  ReportingId, ReportingQuery, ReportSourceDetail, SavePeriodData, SaveReport, SaveSupervisionNote, ConfirmPerformanceReview, OpenSupervisionCase, SupervisionCaseQuery, SupervisionDetailQuery,
   PerformancePolicyPage, PerformancePolicySchema, PerformanceReviewPage, PerformanceReviewSchema, ReplySupervisionCase, ReviewSupervisionCase, SavePerformancePolicy, SupervisionCaseDetail, SupervisionCasePage, type ReportingPermission } from "./contracts";
 import { ReportingReceiptSchema } from "./receipts";
 import { ChangeSupervisionReply, RemindSupervisionCase, SupervisionReplyDesk } from "./contracts";
@@ -39,6 +39,6 @@ export const MULTIMODAL_REPORTING_HTTP: Readonly<Record<ReportingHttpRouteId, Ro
   reportSnapshot: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/reports/:recordId", permission: "reporting:read", summary: "读取原查询截止时间与不可变报告", params: record, response: ReportSnapshotSchema },
   saveReportSnapshot: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/reports", permission: "reporting:reports", summary: "生成保存四方式及中转周期报告", params: scope, body: SaveReport, response: ReportingReceiptSchema },
   reportExport: { ...business, method: "GET", path: "enterprises/:enterpriseId/reporting/reports/:recordId/export", permission: "reporting:read", summary: "按当前权限导出原报告快照", params: record, response: ReportExportSchema },
-  reportReference: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/reference", permission: "reporting:read", summary: "按原来源版本下钻业务明细及获权附件", params: scope, body: ReportReference, response: ReportingReferenceDetail },
+  reportReference: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/reference", permission: "reporting:read", summary: "按版本读取业务明细和获权附件，带事项号时核实签发依据或更正来源", params: scope, body: ReportSourceRequest, response: ReportSourceDetail },
   saveSupervisionNote: { ...business, method: "POST", path: "enterprises/:enterpriseId/reporting/supervision-notes", permission: "reporting:supervision-note", summary: "政府追加监管意见或更正且不改企业业务", params: scope, body: SaveSupervisionNote, response: ReportingReceiptSchema }
 };

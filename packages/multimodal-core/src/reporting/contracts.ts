@@ -15,6 +15,9 @@ export type ReportQuery = z.infer<typeof ReportQuery>;
 export const ReportReference = z.object({ enterpriseId: ReportingId, kind: z.enum(["order", "waybill", "trip", "freight", "capacity", "transfer", "performance", "charge", "revenue", "allocation", "cost", "invoice", "period"]),
   id: z.string().min(1).max(191), version: z.string().min(1).max(191) }).strict();
 export type ReportReference = z.infer<typeof ReportReference>;
+export function sameReportReference(left: ReportReference, right: ReportReference) {
+  return left.enterpriseId === right.enterpriseId && left.kind === right.kind && left.id === right.id && left.version === right.version;
+}
 const StationBasis = z.object({ id: ReportingId, revision: Revision, title: z.string().min(1).max(160) }).strict();
 export const ReportRow = z.object({ key: z.string().min(1).max(300), label: z.string().max(300), value: z.string().nullable(), unit: z.string().max(30), at: z.string().datetime().nullable(),
   station: StationBasis.optional(),
@@ -136,6 +139,12 @@ export const SupervisionMetricBasis = ReportWindow.extend({ cutoff: ReportQuery.
 export const SupervisionIssuance = z.object({ requirements: SupervisionRequirements, metric: SupervisionMetricBasis.optional(),
   signer: z.object({ name: PlatformId, organizationName: PlatformId.nullable() }).strict() }).strict();
 export type SupervisionIssuance = z.infer<typeof SupervisionIssuance>;
+// 事项号只用于查验关联。业务原件和企业回复中的更正引用有不同的证据归属。
+export const ReportSourceRequest = ReportReference.extend({ caseId: ReportingId.optional() });
+export const ReportSourceDetail = ReportingReferenceDetail.extend({ supervision: z.discriminatedUnion("relation", [
+  z.object({ caseId: ReportingId, relation: z.literal("original"), metric: SupervisionMetricBasis.optional(), replyRevisions: z.array(Revision) }).strict(),
+  z.object({ caseId: ReportingId, relation: z.literal("correction"), replyRevisions: z.array(Revision).min(1) }).strict()
+]).optional() });
 const SupervisionStep = SupervisionCaseEventSchema.extend({ inboxAt: z.string().datetime().nullable().optional() });
 export const SupervisionCaseDetail = z.object({ record: SupervisionCaseSchema, events: z.array(SupervisionStep),
   issuance: SupervisionIssuance.optional(), schedule: SupervisionSchedule.optional(), reminders: z.array(ReminderSummary).optional() }).strict();

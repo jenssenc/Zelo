@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { BillingEvidence } from "../../billing/contracts";
 import { MetricId, OpenSupervisionCase, ReportingId, ReportQuery, ReportSnapshotSchema, ReviewSupervisionCase, SupervisionCaseDetail, SupervisionCaseSchema,
-  SupervisionIssuance, SupervisionMetricBasis, SupervisionRequirements, type ReportOutput, type ReportReference } from "../contracts";
+  sameReportReference, SupervisionIssuance, SupervisionMetricBasis, SupervisionRequirements, type ReportOutput, type ReportReference } from "../contracts";
 const Hash = z.string().regex(/^[0-9a-f]{64}$/), Time = z.string().datetime(), Version = z.string().min(1).max(191);
 const QueryMetric = z.object({ query: ReportQuery, metricId: MetricId }).strict();
 export const SupervisionMetricSelection = z.discriminatedUnion("origin", [
@@ -24,8 +24,7 @@ export function supervisionMetricDescription(metric: z.infer<typeof SupervisionM
 export function supervisionMetricSource(output: ReportOutput, selection: SupervisionMetricSelection, reference: ReportReference) {
   const matches = output.metrics.filter(item => item.id === selection.metricId);
   const metric = matches[0];
-  if (matches.length !== 1 || !metric.rows.some(row => row.references.some(item => item.enterpriseId === reference.enterpriseId
-    && item.kind === reference.kind && item.id === reference.id && item.version === reference.version))) return;
+  if (matches.length !== 1 || !metric.rows.some(row => row.references.some(item => sameReportReference(item, reference)))) return;
   const { filter, ...window } = output.query;
   const basis = SupervisionMetricBasis.parse({ ...window, definitionVersion: output.definitionVersion, metricId: metric.id,
     label: metric.label, unit: metric.unit, timeBasis: metric.timeBasis, status: metric.status, filteredBy: Object.keys(filter).sort(),

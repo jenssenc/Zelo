@@ -5,7 +5,7 @@ import { useReplyEditor } from "./reply-work";
 import { Alert, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, Pagination, RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
 import { ConfirmPerformanceReview, PerformancePolicySchema, PerformanceReviewSchema, SupervisionReplyDesk,
-  ReportPage, ReportSnapshotSchema, SavePerformancePolicy, SupervisionCaseDetail, type ReportSnapshot } from "../../src/reporting/contracts";
+  ReportPage, ReportSnapshotSchema, SavePerformancePolicy, SupervisionCaseDetail, type ReportReference, type ReportSnapshot } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema, type ReportingReceipt } from "../../src/reporting/receipt-contracts";
 import { columnRole, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
@@ -94,6 +94,12 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
   const reminders = value?.reminders ?? [];
   const previousReminders = reminders.filter(entry => entry.caseRevision === value?.record.revision).length;
   const work = useReplyEditor(desk, operation, context);
+  function openReference(reference: ReportReference, label: string) {
+    // 获准核对期间身份的监管岗仍可能没有财务明细权。
+    if (reference.kind === "period" && !can("settlements:read") && !can("reporting:period")) return "未获期间明细权限";
+    return <RowAction onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId,
+      kind: reference.kind, recordId: reference.id, version: reference.version })}>{label}</RowAction>;
+  }
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回说明事项", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "supervision-cases" }) }];
   if (value?.record.state === "awaiting_review" && can("reporting:supervision-note") && !operation.unknown) actions.push({ id: "review", kind: "navigate", label: "复核企业说明",
     permissions: permit("reporting:supervision-note"), to: destination("reporting-supervision-submission", { enterpriseId, mode: "review", recordId }) });
@@ -131,7 +137,7 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
             { key: "reply-time", label: "最近答复时间", value: at(lastReply.createdAt) }] : []),
           ...(lastReview ? [{ key: "last-review", label: lastReview.kind === "closed" ? "办结意见" : "最近退补要求", value: lastReview.text, wide: true },
             { key: "review-time", label: lastReview.kind === "closed" ? "办结时间" : "退补时间", value: at(lastReview.createdAt) }] : []),
-          { key: "source", label: "原关联记录", value: <RowAction onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</RowAction> }
+          { key: "source", label: "原关联记录", value: openReference(value.record.reference, "查看原明细") }
         ]} /></ListSection>
         {desk && (!desk.assignment || desk.assignment.mine) && context?.renderSupervisionSupplement?.({ enterpriseId, caseId: recordId,
           revision: value.record.revision, responsibility: desk.assignment ? "mine" : "unclaimed", disabled: work.locked })}
@@ -152,7 +158,11 @@ function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSuper
           { title: "办理时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
           { title: "首次站内收件", dataIndex: "inboxAt", ...columnRole.dateTime(160), render: time => time
             ? <TabularText>{shortAt(time)}</TabularText> : time === null ? "未查到收件记录" : "—" },
-          { title: "业务更正引用", key: "corrections", ...columnRole.text(140), render: (_, event) => event.corrections.length ? <RowActions>{event.corrections.map(reference => <RowAction key={`${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看更正</RowAction>)}</RowActions> : "—" },
+          { title: "业务更正引用", key: "corrections", ...columnRole.text(192), render: (_, event) => event.corrections.length ? <RowActions>
+            {event.corrections.map((reference, index) => <span key={index}>
+              {openReference(reference, "查看更正 · " + sourceNames[reference.kind] + " " + reference.id.slice(0, 8) + " · " + reference.version)}
+            </span>)}
+          </RowActions> : "—" },
           { title: "回复附件", key: "attachments", ...columnRole.text(160), render: (_, event) => event.attachments.length || event.withheldAttachments ? <RowActions>{event.attachments.map(file => <RowAction key={file.attachmentId} disabled={!context?.download || downloading} onClick={async () => {
             setDownloading(true); setDownloadError(undefined);
             try { await context!.download!(file, { enterpriseId, signal: lifetime.current.signal }); }

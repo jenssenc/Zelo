@@ -5,7 +5,7 @@ import { Id, MultimodalError } from "../contracts";
 import { add, compare, decimal, exact } from "../billing/decimal";
 import { ConfirmPerformanceReview, OpenSupervisionCase, PerformancePolicyPage, PerformancePolicySchema, PerformanceReviewSchema,
   ReplySupervisionCase, ReportingQuery, ReviewSupervisionCase, SavePerformancePolicy, SupervisionCaseDetail, SupervisionCaseEventSchema, SupervisionCaseSchema,
-  SupervisionCaseQuery, SupervisionDetailQuery, type SupervisionFilters, type SupervisionListItem, type SupervisionSchedule,
+  SupervisionCaseQuery, SupervisionDetailQuery, sameReportReference, ReportSourceDetail, type SupervisionFilters, type SupervisionListItem, type SupervisionSchedule,
   type ReportingPermission, type ReportingReferenceDetail, type ReportingResult, type ReportReference, type SupervisionCase } from "./contracts";
 import type { ReportingContext, ReportingSources, ReportingStore, SupervisionStepIndex } from "./ports";
 import type { SupervisionTerms } from "./supervision-submissions/contracts";
@@ -127,19 +127,53 @@ export class ReportingSupervisionService {
       return { rows, total: visible.total };
     });
   }
-  private async find(context: ReportingContext, id: string) {
+  private async recordIn(context: ReportingContext, id: string) {
     Id.parse(id); const value = await context.store.reporting.supervisionCase(context.enterprise.id, id);
     if (!value) throw new MultimodalError("not_found", "监管说明事项不存在或不可见");
-    await this.workflow.reference(context, value.reference, "supervision_case"); return value;
+    if (value.id !== id || value.enterpriseId !== context.enterprise.id || value.tenantId !== context.access.tenantId)
+      reportingConflict("监管说明事项与所属企业不一致");
+    return value;
+  }
+  private async find(context: ReportingContext, id: string) {
+    const record = await this.recordIn(context, id);
+    await this.workflow.reference(context, record.reference, "supervision_case");
+    return record;
+  }
+  private async historyIn(context: ReportingContext, id: string, target?: ReportReference) {
+    const record = await this.recordIn(context, id);
+    const events = await context.store.reporting.caseEvents(context.enterprise.id, id);
+    supervisionProgress(record, events);
+    // 共用事项的原件与更正核权。实际打开的那份必须有明细权，不能沿用只核期间身份的权限。
+    let detail: z.infer<typeof ReportingReferenceDetail> | undefined;
+    for (const reference of [record.reference, ...events.flatMap(event => event.corrections)]) {
+      if (target && sameReportReference(reference, target)) {
+        detail ??= await this.workflow.reference(context, reference);
+      } else {
+        await this.workflow.reference(context, reference, "supervision_case");
+      }
+    }
+    return { record, events, detail };
+  }
+  async sourceIn(context: ReportingContext, caseId: string, reference: ReportReference) {
+    const { record, events, detail } = await this.historyIn(context, caseId, reference);
+    if (!detail) throw new MultimodalError("not_found", "该版本未关联当前监管事项");
+    // 同一版本也可能被多轮答复再次引用，保留每次关联的原事项版本。
+    const replyRevisions = events.filter(event => event.kind === "replied" && event.corrections.some(item => sameReportReference(item, reference)))
+      .map(event => event.caseRevision);
+    if (sameReportReference(record.reference, reference)) {
+      if (record.sourceVersion !== detail.sourceVersion) reportingConflict("明细来源版本与监管签发时不一致");
+      const [row] = context.access.operationsRead ? [] : await supervisionSelection(context.store, { includeMetric: "true" }, this.clock()).batch([record]);
+      return ReportSourceDetail.parse({ ...detail, supervision: { caseId, relation: "original", metric: row?.issuance?.metric, replyRevisions } });
+    }
+    if (!replyRevisions.length) reportingConflict("监管更正记录缺少原企业答复");
+    return ReportSourceDetail.parse({ ...detail, supervision: { caseId, relation: "correction", replyRevisions } });
   }
   get(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown = {}) {
     const query = SupervisionDetailQuery.parse(input);
     return this.workflow.read(principal, enterpriseId, async context => {
-      const record = await this.find(context, id), events = await context.store.reporting.caseEvents(enterpriseId, id);
+      const { record, events } = await this.historyIn(context, id);
       const projected = [];
-      supervisionProgress(record, events);
       for (const event of events) {
-        for (const reference of event.corrections) await this.workflow.reference(context, reference, "supervision_case");
         const attachments = [];
         for (const attachment of event.attachments) {
           const fact = await this.workflow.sources.attachment?.(context.store, context.access, enterpriseId, attachment.attachmentId);

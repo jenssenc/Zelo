@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
-import { ReportReference, ReportingReferenceDetail, SaveSupervisionNote } from "../../src/reporting/contracts";
+import { ReportReference, ReportSourceDetail, sameReportReference, SaveSupervisionNote } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
 import { columnRole, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
@@ -39,7 +39,7 @@ function displayField(label: string, value: string | null, timeZone?: string) {
   return ["state", "状态", "direction", "mode", "businessKind"].includes(label) ? values.get(value) ?? value : value;
 }
 function Reference({ context }: { context?: ReportingAdminContext }) {
-  const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind, recordId, version } = params, { request, queryKey } = useCoreRequest();
+  const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind, recordId, version, caseId } = params, { request, queryKey } = useCoreRequest();
   type Values = { text: string; evidence: string; previousId?: string };
   const session = useCoreSession();
   const metric = useMetricOrigin();
@@ -51,11 +51,12 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
     return () => controller.abort();
   }, []);
   const reference = ReportReference.parse({ enterpriseId, kind, id: recordId, version });
-  const query = useQuery({ queryKey: [...queryKey, "report-reference", reference], gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
-    const detail = ReportingReferenceDetail.parse(await request(reportPath(enterpriseId, "reference"),
-      { method: "post", data: reference, signal, retryAuthentication: false }));
+  const query = useQuery({ queryKey: [...queryKey, "report-reference", reference, caseId], gcTime: 0, refetchOnMount: "always", queryFn: async ({ signal }) => {
+    const detail = ReportSourceDetail.parse(await request(reportPath(enterpriseId, "reference"),
+      { method: "post", data: { ...reference, caseId }, signal, retryAuthentication: false }));
     if (!session.isCurrent("multimodal") || detail.tenantId !== session.data?.tenantId || detail.enterpriseId !== enterpriseId
-      || JSON.stringify(detail.reference) !== JSON.stringify(reference)) throw new Error("原业务明细与当前范围或版本不一致");
+      || detail.supervision?.caseId !== caseId || !sameReportReference(detail.reference, reference))
+      throw new Error("原业务明细与当前事项、范围或版本不一致");
     return detail;
   } });
   const unavailable = !query.isSuccess || !query.isFetchedAfterMount || query.fetchStatus !== "idle" || query.isPlaceholderData;
@@ -67,12 +68,12 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   } });
   const reportId = metric?.selection.origin === "report" ? metric.selection.reportId : params.reportId;
   const originId = metric?.enterpriseId ?? params.reportEnterpriseId ?? enterpriseId;
-  const back = params.caseId ? destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: params.caseId })
+  const back = caseId ? destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: caseId })
     : reportId ? destination("reporting-report", { enterpriseId: originId, recordId: reportId })
     : destination("reporting-workspace", { enterpriseId: originId });
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: params.caseId ? "返回监管事项" : reportId ? "返回原报告" : "返回统计", slot: "navigation", to: back }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: caseId ? "返回监管事项" : reportId ? "返回原报告" : "返回统计", slot: "navigation", to: back }];
   if (can("reporting:supervision-note") && !unavailable && !missingMetric && !operation.busy && !operation.unknown) actions.push({ id: "request", kind: "navigate",
-    label: "要求企业说明", permissions: permit("reporting:supervision-note"), to: params.selectionId
+    label: caseId ? "另发说明要求" : "要求企业说明", permissions: permit("reporting:supervision-note"), to: params.selectionId
       ? destination("reporting-metric-request", { enterpriseId, kind, recordId, version, selectionId: params.selectionId })
       : destination("reporting-supervision-source", { enterpriseId, kind, recordId, version }) });
   if (!operation.receipt && can("reporting:supervision-note")) actions.push({ id: "note", kind: "save", label: "追加监管意见", form, onSave: editor.submit,
@@ -81,6 +82,7 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
     const result = await operation.reconcile(); editor.markClean(); void query.refetch(); return result;
   } });
   const value = unavailable ? undefined : query.data, receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
+  const linkage = value?.supervision;
   const period = reference.kind === "period";
   const timeZone = period ? value?.fields.find(field => field.label === "业务时区")?.value ?? "UTC" : context?.timeZone;
   if (receipt?.reporting.kind === "supervision_case") actions.push({ id: "case", kind: "navigate", label: "查看说明事项", to: destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: receipt.reporting.value.id }) });
@@ -96,7 +98,13 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
       {Boolean(editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(editor.error || operation.failure || downloadError)} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         {missingMetric && <Alert type="info" title="当前明细缺少原指标依据" description="如需签发，请返回统计，从可查的指标组成记录重新进入。" />}
-        {metric?.basis && <ListSection title="原统计指标"><RecordFacts items={metricFacts(metric.basis)} /></ListSection>}
+        {linkage && <ListSection title="监管事项依据"><RecordFacts items={[
+          { key: "case", label: "事项号", value: linkage.caseId },
+          { key: "relation", label: "关联方式", value: linkage.relation === "original" ? "签发原件" : "企业答复中的更正引用" },
+          ...(linkage.replyRevisions.length ? [{ key: "references", label: "引用该版本的答复", value: "事项第 " + linkage.replyRevisions.join("、") + " 版" }] : []),
+          ...(linkage.relation === "original" && linkage.metric ? metricFacts(linkage.metric) : [])
+        ]} /></ListSection>}
+        {!linkage && metric?.basis && <ListSection title="原统计指标"><RecordFacts items={metricFacts(metric.basis)} /></ListSection>}
         <ListSection title="业务明细"><RecordFacts items={value.fields.map((field, index) => ({ key: String(index), label: displayLabel(field.label, period), value: displayField(field.label, field.value, timeZone) }))} /></ListSection>
         <ListSection title="相关业务附件"><Table rowKey="attachmentId" dataSource={value.attachments} pagination={false} columns={[
           { title: "原文件", dataIndex: "fileName", ...columnRole.primary(240) },
