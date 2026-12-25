@@ -8,7 +8,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { CRM_DATA_READABLE, CrmError } from "./contracts";
 
 export function createCrmAgentGoalAuthority<Tx extends PlatformCoreTransaction>(input: {
-  principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx>;
+  principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">; access: PlatformCoreAccess<Tx>;
 }) {
   return { async human(tx: Tx, principal: CorePrincipal, action: "read" | "manage" | "run", purpose: "business" | "original_receipt" = "business",
     minimumDataVersion = "0.12.0") {

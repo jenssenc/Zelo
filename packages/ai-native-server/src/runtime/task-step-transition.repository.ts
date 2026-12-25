@@ -1,4 +1,4 @@
-import type { AiTaskTransactionBoundary } from '../task-transactions';
+import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from '../task-transactions';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma, PrismaClient, AiStepStatus, AiStepEffect } from "@prisma/client";
 import { z } from "zod";
@@ -119,14 +119,15 @@ export class TaskStepTransitionRepository {
     } catch { throw denied(); }
   }
 
-  async transition(value: unknown) {
+  async transition(value: unknown, native?: Prisma.TransactionClient) {
+    if (native && (!this.delivery || !isStrictAiTaskTransactionBoundary(this.transactions) || '$transaction' in native)) throw denied();
     const parsed = commandSchema.safeParse(value);
     if (!parsed.success) throw new AiTaskRepositoryError("AI_INVALID_INPUT");
-    const input = parsed.data, initial = await this.resolve(input);
+    const input = parsed.data, initial = await this.resolve(input, native);
     let writeAttempted = false, callbackCompleted = false;
     try {
-      const result = await this.db.$transaction(async tx => {
-const originalWork = async () => {
+      const transitionOn = async (tx: Prisma.TransactionClient) => {
+        const originalWork = async () => {
         const task = await tx.aiTask.findFirst({ where: initial.access.where, select: taskSelect });
         if (!task) throw new AiTaskRepositoryError("AI_RESOURCE_UNAVAILABLE");
         if (task.id !== input.taskId || task.contractVersion !== AI_TASK_DRAFT_VERSION || !["RUNNING", "WAITING_EXTERNAL", "CANCEL_REQUESTED"].includes(task.status)
@@ -215,17 +216,20 @@ const originalWork = async () => {
         callbackCompleted = true;
         return { event, runRevision: lease.revision + 1 };
 
-};
-const newWork = initial.grant.next.outcome.status === 'running';
-return newWork || this.delivery ? this.transactions.withAiTaskTransaction(tx,
-  { kind: newWork ? 'task' : 'task_control', taskId: input.taskId }, originalWork) : originalWork();
-}, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 10000 });
+        };
+        const newWork = initial.grant.next.outcome.status === 'running';
+        return newWork || this.delivery ? this.transactions.withAiTaskTransaction(tx,
+          { kind: newWork ? 'task' : 'task_control', taskId: input.taskId }, originalWork) : originalWork();
+      };
+      const result = native ? await transitionOn(native) : await this.db.$transaction(transitionOn,
+        { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 10000 });
       if (this.delivery) {
         const context = await this.delivery.resolve(input.taskId, 'read_step_terminal');
         if (!validContext(context) || aiTaskAccessFromContext(context, input.taskId, this.clock()).bindingKey !== initial.access.bindingKey) throw denied();
       }
       return result;
     } catch (error) {
+      if (native) throw error;
       // Once the callback returned, an error-shaped acknowledgement cannot
       // prove rollback, even if it resembles a known CAS/access refusal.
       if (callbackCompleted) throw new AiStepTransitionResultUnknownError();

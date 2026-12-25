@@ -30,7 +30,7 @@ const opportunityOperations: Record<NonNullable<CrmCustomerExecutionRequest["opp
 };
 
 export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(input: {
-  principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
+  principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">; access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
 }) {
   return {
     async authorize(transaction: Tx, request: CrmCustomerExecutionRequest,

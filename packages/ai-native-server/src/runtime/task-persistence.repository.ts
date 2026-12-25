@@ -157,8 +157,8 @@ export class TaskPersistenceRepository {
     };
   }
 
-  async claimRun(value: unknown) {
-    return this.claimLease(value, "claim_run");
+  async claimRun(value: unknown, native?: Prisma.TransactionClient) {
+    return this.claimLease(value, "claim_run", native);
   }
 
   /** Reacquire the original run to reload/reconcile waiting or cancelling work.
@@ -179,7 +179,7 @@ export class TaskPersistenceRepository {
     if (current.bindingKey !== access.bindingKey || Date.parse(lease.expiresAt) <= current.now.getTime()) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
   }
 
-  private async claimLease(value: unknown, operation: "claim_run" | "claim_recovery_run") {
+  private async claimLease(value: unknown, operation: "claim_run" | "claim_recovery_run", native?: Prisma.TransactionClient) {
     const parsed = leaseInput.safeParse(value);
     if (!parsed.success) throw new AiTaskRepositoryError("AI_INVALID_INPUT");
     const input = parsed.data, fence = BigInt(input.expectedFencingToken);
@@ -215,7 +215,9 @@ export class TaskPersistenceRepository {
     });
     const control = operation === 'claim_recovery_run';
     const strict = isStrictAiTaskTransactionBoundary(this.transactions);
+    if (native && (!strict || control || '$transaction' in native)) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
     const result = await this.stored(async () => {
+      if (native) return this.transactions.withAiTaskTransaction(native, { kind: 'task', taskId: input.taskId }, () => claim(native));
       if (control ? !strict : !this.transactions.hasAiTaskTransactionAuthority()) return claim(this.db);
       if (!this.db.$transaction) throw new AiTaskRepositoryError("AI_STORAGE_UNAVAILABLE");
       const reference = control ? { kind: 'task_control', taskId: input.taskId, operation: 'claim_recovery_run' } as const
@@ -235,7 +237,7 @@ export class TaskPersistenceRepository {
     return { taskId: input.taskId, runId: input.runId, holderId: input.holderId, revision: input.expectedRunRevision + 1, fencingToken: (fence + 1n).toString(), expiresAt: expiresAt.toISOString() };
   }
 
-  async releaseRun(value: unknown) {
+  async releaseRun(value: unknown, native?: Prisma.TransactionClient) {
     const parsed = releaseInput.safeParse(value);
     if (!parsed.success) throw new AiTaskRepositoryError("AI_INVALID_INPUT");
     const input = parsed.data;
@@ -251,6 +253,11 @@ export class TaskPersistenceRepository {
       data: { revision: { increment: 1 }, leaseOwnerId: null, leaseExpiresAt: null }
     });
     const result = await this.stored(() => {
+      if (native) {
+        if (!strict || '$transaction' in native) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+        return this.transactions.withAiTaskTransaction(native, { kind: 'task_control', taskId: input.taskId,
+          operation: 'release_run' }, () => release(native));
+      }
       if (!strict) return release(this.db);
       if (!this.db.$transaction) throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
       return this.strictRunWrite({ kind: 'task_control', taskId: input.taskId, operation: 'release_run' }, release);

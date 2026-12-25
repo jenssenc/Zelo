@@ -44,6 +44,7 @@ export function projectCrmRenewalReview(observation: Observation, customerId: st
 
 export function createCrmRenewalMappingReader<Tx extends PlatformCoreTransaction>(input: {
   customer: Parameters<typeof createCrmMemberCustomerReader<Tx>>[0];
+  ownOnly?: boolean;
   /** 使用同宿主已注册的原映射版本；投影由Rental正式出口提供。 */
   definition: CollaborationDefinition;
   rental: { projection: CollaborationMemberProjection; memberObject: CollaborationObjectParticipant<Tx> };
@@ -54,7 +55,7 @@ export function createCrmRenewalMappingReader<Tx extends PlatformCoreTransaction
     throw new ForbiddenException("续租协作没有已登记的原映射版本");
   const reads = new CollaborationMemberReads(input.customer.principals, { definition: input.definition,
     sourceProjection: input.rental.projection, targetProjection: CRM_MEMBER_CUSTOMER_PROJECTION_V1,
-    memberObjects: [createCrmMemberCustomerReader(input.customer), input.rental.memberObject] });
+    memberObjects: [createCrmMemberCustomerReader(input.customer, input.ownOnly), input.rental.memberObject] });
   const readOn = async (tx: Tx, principal: PlatformPrincipal, customerId: string) => {
     principal = structuredClone(principal);
     CrmIdSchema.parse(customerId);

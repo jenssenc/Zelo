@@ -4,32 +4,27 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { AI_DELEGATION_MANDATE_VERSION, type AiDelegationMandateDraft } from '@rental-os/platform-contracts/ai-delegation-mandate';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
-import { createDelegationMandateService, createPrismaDelegationMandateStore, type DelegationManagementActor } from '@rental-os/ai-native-server/delegation';
+import { createDelegationMandateService, createPrismaDelegationMandateStore, readDelegationWakeupOn,
+  readDelegationWakeupRecord, type DelegationManagementActor } from '@rental-os/ai-native-server/delegation';
 import { createCrmAgentGoalAuthority } from '@rental-os/crm-core/collaboration';
-import { CRM_CORE_ID, CRM_FOLLOWUP_PRESET, CRM_FOLLOWUP_RECEIPT, CRM_RENEWAL_READ, CrmError,
+import { CRM_CORE_ID, CRM_FOLLOWUP_PRESET, CRM_RENEWAL_PRESET, CRM_RENEWAL_READ, CrmError, CrmRenewalMandateDraftSchema,
   type CrmCreateRenewalMandate } from '@rental-os/crm-core/contracts';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 
+import { createRenewalWatch, readWatchUsage, watchable, watchOccupancy, watchResult, watchRoleDigest, watchWakeups, watchRecordSelect,
+  type RenewalWatchHost } from './renewal-watch';
+import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
+
 type Tx = Prisma.TransactionClient;
 type Reader = NonNullable<CrmHttpApplication['renewalTasks']>;
-type MandatesService = Pick<Reader, 'listMandates' | 'createMandate' | 'transitionMandate' | 'mandateOperation'>;
+type MandatesService = Pick<Reader, 'listMandates' | 'createMandate' | 'mandateCreation' | 'transitionMandate' | 'mandateOperation' | 'wakeupReceipt'>;
 type Principal = Parameters<Reader['listMandates']>[1];
-type Configuration = { templateVersion: string; templateDigest: string; configurationRevision: number };
+const managedPreset = (id: string) => id === CRM_RENEWAL_PRESET.presetId || id === CRM_FOLLOWUP_PRESET.presetId;
 
 const cursorSchema = z.object({
   id: z.string().min(1).max(191),
   revision: z.number().int().positive(),
   binding: z.string().regex(/^[a-f0-9]{64}$/),
-}).strict();
-const wakeupRowSchema = z.object({
-  schema: z.literal('delegation-wakeup-1'),
-  tenantId: z.string().min(1).max(191),
-  mandateId: z.string().min(1).max(191),
-  eventKey: z.string().min(1).max(191),
-  wakeupId: z.string().min(1).max(191),
-  dispatchKey: z.string().min(1).max(191),
-  batchId: z.string().min(1).max(191).optional(),
-  status: z.enum(['dispatched', 'coalesced', 'unknown', 'blocked_self_trigger']),
 }).strict();
 type ProjectedWakeup = {
   wakeupId: string;
@@ -39,9 +34,10 @@ type ProjectedWakeup = {
   dispatchKey?: string;
   summary: string;
 };
-const allowedCapabilities = [CRM_RENEWAL_READ, CRM_FOLLOWUP_RECEIPT] as const;
-const allowedKeys = new Set(allowedCapabilities.map(item => `${item.id}@${item.version}`));
 const conflict = () => new CrmError('state_conflict', '持续委托分页锚点或状态已变化，请刷新后重试');
+const transactionOptions = { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 } as const;
+const creationId = (principal: Principal, operationId: string) =>
+  'crm-mnd-' + hash([principal.tenantId, principal.subjectId, operationId]).slice(0, 28);
 
 function decodeCursor(raw?: string | null) {
   if (!raw) return undefined;
@@ -56,10 +52,10 @@ function encodeCursor(next: z.infer<typeof cursorSchema> | null): string | null 
   return next ? Buffer.from(JSON.stringify(next), 'utf8').toString('base64url') : null;
 }
 
-function projectWakeupRow(row: { content: unknown; createdAt: Date }, tenantId: string, mandateId: string): ProjectedWakeup | null {
-  const parsed = wakeupRowSchema.safeParse(row.content);
-  if (!parsed.success || parsed.data.tenantId !== tenantId || parsed.data.mandateId !== mandateId) return null;
-  const { wakeupId, eventKey, dispatchKey, status } = parsed.data;
+function projectWakeupRow(row: Prisma.SystemParameterSetGetPayload<{ select: typeof watchRecordSelect }>, tenantId: string, mandateId: string): ProjectedWakeup | null {
+  const record = readDelegationWakeupRecord(row, tenantId, mandateId);
+  if (!record) return null;
+  const { wakeupId, eventKey, dispatchKey, status } = record;
   const disposition = status === 'unknown' ? ('reconcile_required' as const) : status;
   const summary = status === 'dispatched'
     ? '已派发一轮委托检查'
@@ -68,81 +64,111 @@ function projectWakeupRow(row: { content: unknown; createdAt: Date }, tenantId: 
       : status === 'blocked_self_trigger'
         ? '已拦截自触发循环'
         : '派发结果未确认，须按原派发键核对';
-  return { wakeupId, eventKey, occurredAt: row.createdAt.toISOString(), disposition, dispatchKey, summary };
+  const occurredAt = record.occurredAt ? new Date(record.occurredAt).toISOString() : row.createdAt.toISOString();
+  return { wakeupId, eventKey, occurredAt, disposition, dispatchKey,
+    summary: record.occurredAt ? summary : summary + '（时间为记录入账时间）' };
 }
 
-function projectMandateItem(mandate: AiDelegationMandateDraft, nowMs: number, recentWakeups: ProjectedWakeup[]) {
-  const stopped = mandate.status !== 'active' || Date.parse(mandate.expiresAt) <= nowMs;
-  const needsReconcile = recentWakeups.some(item => item.disposition === 'reconcile_required');
-  const first = mandate.triggerAllowlist[0];
-  const waitState = needsReconcile
-    ? ('unknown_reconcile_required' as const)
-    : stopped
-      ? ('stopped' as const)
-      : mandate.triggerAllowlist.some(item => item.kind === 'domain_event')
-        ? ('waiting_event' as const)
-        : ('waiting_schedule' as const);
-  const nextWakeupSummary = needsReconcile
-    ? '存在未确认唤醒派发，请先核对原派发键'
-    : stopped
-      ? '已停止后续派发'
-      : first?.kind === 'domain_event'
-        ? `等待事件：${first.coreId}.${first.eventType}@v${first.eventVersion}`
-        : first?.kind === 'schedule'
-          ? `定时窗口：${first.scheduleId}`
-          : '等待下一次触发窗口';
-  return {
-    mandate: {
-      ...mandate,
-      allowedCapabilities: [...mandate.allowedCapabilities],
-      triggerAllowlist: mandate.triggerAllowlist.map(item => ({ ...item })),
-    },
-    waitState,
-    nextWakeupSummary,
-    activeRunningCount: 0,
-    waitingCount: 0,
-    lastRound: null,
-    budgetUsage: {
-      observed: false,
-      periodCallsUsed: null,
-      periodInputTokensUsed: null,
-      periodOutputTokensUsed: null,
-      periodMoneyMinorUnitsUsed: null,
-      currencyCode: null,
-    },
-    recentWakeups,
-    pendingUnknownOperation: null,
-  };
+type MandateItem = Awaited<ReturnType<Reader['listMandates']>>['items'][number];
+
+async function readableObservation(tx: Tx, principal: Principal, mandate: AiDelegationMandateDraft,
+  reader?: ReturnType<RenewalWatchHost['mapping']>) {
+  if (!reader || principal.audience !== 'operator' || !mandate.target || !watchable(mandate)) return;
+  return reader.readOn(tx, { ...principal, audience: principal.audience }, mandate.target.objectId).catch(() => undefined);
+}
+
+/** 收据只证明一次巡检。当前成员失去客户或订单读权后，仍可停止委托，但隐藏对象和派生摘要。 */
+async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDelegationMandateDraft, now: Date,
+  reader: ReturnType<RenewalWatchHost['mapping']> | undefined, enabled: boolean,
+  current?: { templateDigest: string; rolePolicyDigest: string }): Promise<MandateItem> {
+  if (principal.audience !== 'operator') throw conflict();
+  const original = CrmRenewalMandateDraftSchema.parse(mandate);
+  const supported = watchable(mandate);
+  const observation = await readableObservation(tx, principal, mandate, reader);
+  if (!observation) delete original.target;
+  const rows = await tx.systemParameterSet.findMany({ where: watchWakeups(mandate),
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 10, select: watchRecordSelect });
+  const recentWakeups = rows.map(row => projectWakeupRow(row, principal.tenantId, mandate.mandateId))
+    .filter((entry): entry is ProjectedWakeup => entry !== null);
+  const usage = await readWatchUsage(tx, mandate, now);
+  const slots = await watchOccupancy(tx, mandate);
+  // 合并事件和首事件可以同毫秒入账。最近十条可能全是合并记录，单独按派发筛选最近一轮。
+  const head = await tx.systemParameterSet.findFirst({ where: { ...watchWakeups(mandate),
+    content: { path: ['status'], equals: 'dispatched' } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: watchRecordSelect });
+  const latest = head && readDelegationWakeupRecord(head, mandate.tenantId, mandate.mandateId);
+  const lastRound = latest?.dispatchKey ? await watchResult(tx, mandate, latest.dispatchKey, latest.wakeupId, observation) : null;
+  const pending = rows.length !== recentWakeups.length || recentWakeups.some(item => item.disposition === 'reconcile_required') || !!head && !lastRound;
+  const authorized = current?.templateDigest === mandate.presetRef.templateDigest
+    && current.rolePolicyDigest === mandate.principal.rolePolicyDigest;
+  const canResume = enabled && authorized && supported && !!observation?.sources.length && usage.available && !pending;
+  const trigger = mandate.triggerAllowlist[0];
+  let waitState: MandateItem['waitState'] = 'stopped';
+  let nextWakeupSummary = '已停止后续派发';
+  if (pending) {
+    waitState = 'unknown_reconcile_required';
+    nextWakeupSummary = '原派发结果待核对';
+  } else if (mandate.status === 'active') {
+    if (!supported) nextWakeupSummary = '旧委托缺少已授权的巡检范围，请重新选择对象创建委托';
+    else if (!enabled) nextWakeupSummary = '当前宿主未启用巡检';
+    else if (!authorized) nextWakeupSummary = '请核对当前岗位技能、成员授权和租户权益';
+    else if (!observation?.sources.length) nextWakeupSummary = '请核对本人负责的客户、关联订单与读取权限';
+    else if (slots.activeRunningCount) {
+      waitState = 'running_round';
+      nextWakeupSummary = '本轮检查正在运行';
+    } else if (slots.waitingHumanOrExternalCount || !usage.available) {
+      waitState = 'unknown_reconcile_required';
+      nextWakeupSummary = '请核对原任务及用量记录';
+    } else if (usage.periodCallsUsed >= mandate.budget.period.maxCalls) {
+      waitState = 'waiting_budget';
+      nextWakeupSummary = '本期巡检次数已用完，等待下一预算周期';
+    } else if (trigger.kind === 'domain_event') {
+      waitState = 'waiting_event';
+      nextWakeupSummary = '关联租赁订单结算后核对';
+    } else {
+      waitState = 'waiting_schedule';
+      nextWakeupSummary = '周一至周五 09:00（北京时间）核对';
+    }
+  }
+  return { mandate: original, waitState, nextWakeupSummary, canResume,
+    activeRunningCount: slots.activeRunningCount, waitingCount: slots.waitingHumanOrExternalCount,
+    lastRound, recentWakeups, pendingUnknownOperation: null,
+    budgetUsage: { observed: usage.available, periodCallsUsed: usage.available ? usage.periodCallsUsed : null,
+      periodInputTokensUsed: usage.available ? usage.periodInputTokensUsed : null,
+      periodOutputTokensUsed: usage.available ? usage.periodOutputTokensUsed : null,
+      periodMoneyMinorUnitsUsed: null, currencyCode: null } };
 }
 
 export function createRenewalMandates(input: {
   db: PrismaClient;
+  watch?: RenewalWatchHost;
+  transactions: AiTaskTransactionBoundary<Tx>;
   clock(): Date;
   crm: Parameters<typeof createCrmAgentGoalAuthority<Tx>>[0];
   assertDataAvailable(tx: Tx): Promise<void>;
-  configurationOn(tx: Tx): Promise<Configuration>;
   entitlementOn(tx: Tx, tenantId: string): Promise<number>;
-  withMember<T>(request: Parameters<Reader['listMandates']>[0], principal: Principal,
-    work: (bound: { identities: { resolve(): Promise<{ actor: { kind: 'user'; userId: string }; scope: { kind: 'tenant'; tenantId: string }; access: { permissions: readonly string[]; dataScope: string } }> } }) => Promise<T>): Promise<T>;
-}): MandatesService {
-  const { db, clock, crm } = input;
+  withMember<T>(request: Parameters<Reader['listMandates']>[0], principal: Principal, work: () => Promise<T>): Promise<T>;
+}): MandatesService & { watch?: ReturnType<typeof createRenewalWatch> } {
+  const { db, clock, crm, watch } = input;
   const members = createCrmAgentGoalAuthority(crm);
+  const reader = watch?.mapping(crm.principals);
+  const enabled = watch?.enabled === true;
 
-  function delegationFor(tenantId: string) {
-    const store = createPrismaDelegationMandateStore<Tx>({
-      tenantId,
-      withTransaction: work => db.$transaction(work, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 }),
-    });
+  function storeFor(tenantId: string, held?: Tx) {
+    return createPrismaDelegationMandateStore<Tx>({ tenantId,
+      withTransaction: work => held ? work(held) : db.$transaction(work, transactionOptions) });
+  }
+  function delegationFor(tenantId: string, store = storeFor(tenantId),
+    background?: (mandate: AiDelegationMandateDraft) => Promise<void>) {
     return createDelegationMandateService<Tx>({
       store,
       clock: () => clock().toISOString(),
       budgetUsage: {
-        // 独立续租持续委托账本尚未产出周期实耗前保持 fail-closed，绝不将缺失账本冒充为 0。
-        async readPeriodUsageIn() { return { available: false }; }
+        readPeriodUsageIn(tx, { mandate, now }) { return readWatchUsage(tx, mandate, new Date(now)); }
       },
       authority: {
         async authorizeManagementIn(tx, request) {
-          if (request.actor.audience !== 'operator' || request.actor.tenantId !== tenantId || request.tenantId !== tenantId) {
+          if (background || request.actor.audience !== 'operator' || request.actor.tenantId !== tenantId || request.tenantId !== tenantId) {
             return { allowed: false, reason: 'unauthorized' };
           }
           try {
@@ -155,26 +181,18 @@ export function createRenewalMandates(input: {
               const proposal = request.proposal;
               if (!proposal || proposal.scope.kind !== 'tenant' || proposal.scope.tenantId !== tenantId
                 || proposal.principal.userId !== request.actor.subjectId || proposal.principal.audience !== 'operator'
-                || proposal.autonomyBoundary !== 'draft'
-                || proposal.presetRef.coreId !== CRM_CORE_ID || proposal.presetRef.presetId !== CRM_FOLLOWUP_PRESET.presetId) {
-                return { allowed: false, reason: 'unauthorized' };
-              }
-              const config = await input.configurationOn(tx);
-              if (proposal.presetRef.templateVersion !== config.templateVersion
-                || proposal.presetRef.templateDigest !== config.templateDigest) {
-                return { allowed: false, reason: 'policy_tightened' };
-              }
-              await input.entitlementOn(tx, tenantId);
+                || !enabled || !watchable(proposal)) return { allowed: false, reason: 'unauthorized' };
             } else {
               if (!request.mandateId) return { allowed: false, reason: 'unauthorized' };
               const owned = await store.lockMandateIn(tx, tenantId, request.mandateId);
               if (!owned || owned.tenantId !== tenantId || owned.principal.userId !== request.actor.subjectId
                 || owned.principal.audience !== request.actor.audience
-                || owned.presetRef.coreId !== CRM_CORE_ID || owned.presetRef.presetId !== CRM_FOLLOWUP_PRESET.presetId) {
+                || owned.presetRef.coreId !== CRM_CORE_ID || !managedPreset(owned.presetRef.presetId)) {
                 return { allowed: false, reason: 'unauthorized' };
               }
               if (request.action === 'resume') {
                 await input.entitlementOn(tx, tenantId);
+                if (!(await readWatchUsage(tx, owned, clock())).available) return { allowed: false, reason: 'unauthorized' };
               }
             }
             return { allowed: true };
@@ -184,22 +202,26 @@ export function createRenewalMandates(input: {
         },
         async verifyLivePrincipalIn(tx, request) {
           const { mandate, requiredCapabilities } = request;
-          if (mandate.tenantId !== tenantId || mandate.principal.audience !== 'operator'
-            || mandate.autonomyBoundary !== 'draft'
-            || requiredCapabilities.some(item => !allowedKeys.has(`${item.id}@${item.version}`))) {
+          if (!enabled || !watch || !reader || mandate.tenantId !== tenantId || !watchable(mandate) || !mandate.target
+            || requiredCapabilities.some(item => item.id !== CRM_RENEWAL_READ.id || item.version !== CRM_RENEWAL_READ.version)) {
             return { allowed: false, reason: 'policy_tightened' };
           }
           try {
             await input.assertDataAvailable(tx);
-            const lease = await members.human(tx, { tenantId, subjectId: mandate.principal.userId, audience: 'operator' }, 'run');
-            await lease.revalidate();
-            const config = await input.configurationOn(tx);
-            if (mandate.presetRef.coreId !== CRM_CORE_ID || mandate.presetRef.presetId !== CRM_FOLLOWUP_PRESET.presetId
-              || mandate.presetRef.templateVersion !== config.templateVersion
-              || mandate.presetRef.templateDigest !== config.templateDigest) {
-              return { allowed: false, reason: 'policy_tightened' };
-            }
             await input.entitlementOn(tx, tenantId);
+            if (background) {
+              await background(mandate);
+            } else {
+              const principal = { tenantId, subjectId: mandate.principal.userId, audience: 'operator' as const };
+              const lease = await crm.principals.lock(tx, principal, tenantId);
+              const config = await watch.configuration(tx);
+              const observation = await reader.readOn(tx, principal, mandate.target.objectId);
+              const user = await lease.revalidate();
+              if (mandate.presetRef.templateVersion !== config.templateVersion || mandate.presetRef.templateDigest !== config.templateDigest
+                || mandate.principal.rolePolicyDigest !== watchRoleDigest(user)
+                || !observation.sources.length || mandate.revision === 1 && observation.target.reference.revision !== mandate.target.revision)
+                return { allowed: false, reason: 'policy_tightened' };
+            }
             return { allowed: true, tenantActive: true };
           } catch {
             return { allowed: false, reason: 'principal_permission_revoked' };
@@ -207,7 +229,9 @@ export function createRenewalMandates(input: {
         },
         async verifyOriginalReceiptReadIn(tx, request) {
           const { actor, mandate } = request;
-          if (actor.audience !== 'operator' || actor.tenantId !== tenantId || mandate.tenantId !== tenantId
+          if (background || actor.audience !== 'operator' || actor.tenantId !== tenantId || mandate.tenantId !== tenantId
+            || mandate.scope.kind !== 'tenant' || mandate.presetRef.coreId !== CRM_CORE_ID
+            || !managedPreset(mandate.presetRef.presetId)
             || actor.subjectId !== mandate.principal.userId || mandate.principal.audience !== actor.audience) {
             return { allowed: false, reason: 'unauthorized' };
           }
@@ -229,78 +253,69 @@ export function createRenewalMandates(input: {
   }
 
   return {
+    watch: watch && createRenewalWatch({ db, clock, host: watch, transactions: input.transactions, access: crm.access,
+      service: (tenantId, tx, verify) => delegationFor(tenantId, storeFor(tenantId, tx), verify) }),
     listMandates(request, principal, query) {
-      return input.withMember(request, principal, async () => {
-        const service = delegationFor(principal.tenantId);
+      return input.withMember(request, principal, () => db.$transaction(async tx => {
+        // 后台与前台按同一顺序锁定成员再读委托，避免查询与唤醒反向等待。
+        const lease = await crm.principals.lock(tx, principal, principal.tenantId);
+        const service = delegationFor(principal.tenantId, storeFor(principal.tenantId, tx));
         const cursor = decodeCursor(query.cursor);
         const page = await service.listOwnedMandates(managementActor(principal), {
-          scope: { kind: 'tenant', tenantId: principal.tenantId },
-          coreId: CRM_CORE_ID,
-          statusFilter: query.statusFilter,
-          limit: 10,
-          ...(cursor ? { cursor } : {}),
+          scope: { kind: 'tenant', tenantId: principal.tenantId }, coreId: CRM_CORE_ID,
+          statusFilter: query.statusFilter, limit: 10, ...(cursor ? { cursor } : {}),
         });
-        const nowMs = clock().getTime();
-        const wakeupsByMandate = new Map<string, ProjectedWakeup[]>();
-        if (page.items.length > 0) {
-          await db.$transaction(async tx => {
-            for (const item of page.items) {
-              const rows = await tx.systemParameterSet.findMany({
-                where: {
-                  tenantId: principal.tenantId,
-                  status: 'EFFECTIVE',
-                  module: { startsWith: 'ai-delegation-wakeup:' },
-                  AND: [
-                    { content: { path: ['schema'], equals: 'delegation-wakeup-1' } },
-                    { content: { path: ['mandateId'], equals: item.mandateId } },
-                  ],
-                },
-                orderBy: { createdAt: 'desc' },
-                take: 10,
-                select: { content: true, createdAt: true },
-              });
-              const projected = rows
-                .map(row => projectWakeupRow(row, principal.tenantId, item.mandateId))
-                .filter((entry): entry is ProjectedWakeup => entry !== null);
-              wakeupsByMandate.set(item.mandateId, projected);
-            }
-          }, { isolationLevel: 'ReadCommitted', maxWait: 2500, timeout: 5000 });
+        let current: { templateDigest: string; rolePolicyDigest: string } | undefined;
+        if (enabled && watch && lease.user.permissions.includes('crm:agent:run')) {
+          try {
+            const config = await watch.configuration(tx);
+            await input.entitlementOn(tx, principal.tenantId);
+            current = { templateDigest: config.templateDigest, rolePolicyDigest: watchRoleDigest(await lease.revalidate()) };
+          } catch { /* 原收据和停止入口独立于当前派发资格。 */ }
         }
-        return {
-          items: page.items.map(item => projectMandateItem(item, nowMs, wakeupsByMandate.get(item.mandateId) ?? [])),
-          nextCursor: encodeCursor(page.next),
-          hostReady: true,
-        };
-      });
+        const now = clock();
+        const items: MandateItem[] = [];
+        for (const item of page.items) items.push(await projectMandateItem(tx, principal, item, now, reader, enabled, current));
+        await lease.revalidate();
+        return { items, nextCursor: encodeCursor(page.next), hostReady: true, watchEnabled: !!current };
+      }, transactionOptions));
     },
     createMandate(request, principal, command: CrmCreateRenewalMandate) {
-      return input.withMember(request, principal, async bound => {
-        const current = await bound.identities.resolve();
-        const config = await db.$transaction(tx => input.configurationOn(tx), { isolationLevel: 'ReadCommitted', maxWait: 2500, timeout: 5000 });
-        const mandateId = 'crm-mnd-' + hash([principal.tenantId, principal.subjectId, command.operationId]).slice(0, 28);
-        const rolePolicyDigest = hash({ tenantId: current.scope.tenantId, userId: current.actor.userId,
-          permissions: [...current.access.permissions].sort(), dataScope: current.access.dataScope });
-        const result = await delegationFor(principal.tenantId).createMandate(managementActor(principal), {
+      return input.withMember(request, principal, () => db.$transaction(async tx => {
+        if (!enabled || !watch) return { status: 'rejected' as const, reason: 'watch_unavailable' };
+        const lease = await crm.principals.lock(tx, principal, principal.tenantId);
+        const current = await lease.revalidate();
+        const config = await watch.configuration(tx);
+        const mandateId = creationId(principal, command.operationId);
+        const store = storeFor(principal.tenantId, tx);
+        // 生效时间由首次受理确定。同键比较沿用原值，其他字段仍由公共服务逐项核对。
+        const existing = await store.lockMandateIn(tx, principal.tenantId, mandateId);
+        if (!existing && Date.parse(command.expiresAt) <= clock().getTime())
+          return { status: 'rejected' as const, reason: 'invalid_command' };
+        const rolePolicyDigest = watchRoleDigest(current);
+        const result = await delegationFor(principal.tenantId, store).createMandate(managementActor(principal), {
           contractVersion: AI_DELEGATION_MANDATE_VERSION,
           operationId: command.operationId,
           mandateId,
           scope: { kind: 'tenant', tenantId: principal.tenantId },
+          target: { tenantId: principal.tenantId, coreId: CRM_CORE_ID, objectType: 'customer',
+            objectId: command.target.objectId, revision: command.target.revision },
           title: command.title,
           purpose: command.purpose,
           principal: {
             userId: principal.subjectId,
             audience: 'operator',
             rolePolicyDigest,
-            grantAuditRef: 'crm-mandate:' + command.operationId,
+            grantAuditRef: command.operationId.length <= 179 ? 'crm-mandate:' + command.operationId : 'crm-mandate:' + hash(command.operationId),
           },
           presetRef: {
             coreId: CRM_CORE_ID,
-            presetId: CRM_FOLLOWUP_PRESET.presetId,
+            presetId: CRM_RENEWAL_PRESET.presetId,
             templateVersion: config.templateVersion,
             templateDigest: config.templateDigest,
           },
-          autonomyBoundary: 'draft',
-          allowedCapabilities: allowedCapabilities.map(item => ({ id: item.id, version: item.version })),
+          autonomyBoundary: 'read',
+          allowedCapabilities: [CRM_RENEWAL_READ],
           triggerAllowlist: [command.trigger],
           budget: {
             periodWindow: command.periodWindow,
@@ -321,12 +336,23 @@ export function createRenewalMandates(input: {
             coalesceWindowMs: command.coalesceWindowMs,
             maxCoalescedEventsPerBatch: command.maxCoalescedEventsPerBatch,
           },
-          validFrom: clock().toISOString(),
+          validFrom: existing?.validFrom ?? clock().toISOString(),
           expiresAt: command.expiresAt,
         });
         if (result.status !== 'ok') return { status: 'rejected' as const, reason: result.reason };
-        return { status: 'ok' as const, mandateId: result.mandate.mandateId, operationId: command.operationId,
-          revision: result.mandate.revision, replayed: result.replayed };
+        await lease.revalidate();
+        if (result.mandate.revision !== 1 || result.mandate.mandateId !== mandateId) throw conflict();
+        return { status: 'ok' as const, mandateId, operationId: command.operationId, revision: 1 as const, replayed: result.replayed };
+      }, transactionOptions));
+    },
+    mandateCreation(request, principal, operationId) {
+      return input.withMember(request, principal, async () => {
+        const mandateId = creationId(principal, operationId);
+        const result = await delegationFor(principal.tenantId).readOriginalOperation(managementActor(principal), mandateId, operationId);
+        if (result.status !== 'observed' || result.action !== 'create' || result.revision !== 1
+          || result.tenantId !== principal.tenantId || result.mandateId !== mandateId || result.operationId !== operationId)
+          return { status: 'unknown' as const, operationId, retryable: false as const };
+        return { status: 'ok' as const, mandateId, operationId, revision: 1 as const, replayed: true };
       });
     },
     transitionMandate(request, principal, mandateId, command) {
@@ -351,6 +377,7 @@ export function createRenewalMandates(input: {
             outcome: result.mandate.status,
           };
         }
+        if (result.reason === 'idempotency_conflict') return { status: 'unavailable' as const };
         return {
           status: 'rejected' as const,
           tenantId: principal.tenantId,
@@ -361,6 +388,27 @@ export function createRenewalMandates(input: {
           reason: result.reason,
         };
       });
+    },
+    wakeupReceipt(request, principal, mandateId, eventKey) {
+      return input.withMember(request, principal, () => db.$transaction(async tx => {
+        const lease = await crm.principals.lock(tx, principal, principal.tenantId);
+        const service = delegationFor(principal.tenantId, storeFor(principal.tenantId, tx));
+        const access = await service.authorizeMandateReceiptReadIn(tx, { actor: managementActor(principal), mandateId });
+        const unknown = { status: 'unknown' as const, retryable: false as const };
+        if (!access.allowed || !watchable(access.mandate)) return unknown;
+        const record = await readDelegationWakeupOn(tx, access.mandate, eventKey);
+        if (!record || record.status === 'blocked_self_trigger') return unknown;
+        // 合并事件保留自己的原键，只有同一委托的首事件和原任务能共同证明这次派发。
+        const first = record.batchId ? await readDelegationWakeupOn(tx, access.mandate, record.batchId) : record;
+        if (!first || first.batchId || first.dispatchKey !== record.dispatchKey
+          || first.status !== 'dispatched' && first.status !== 'unknown') return unknown;
+        const observation = await readableObservation(tx, principal, access.mandate, reader);
+        const round = await watchResult(tx, access.mandate, first.dispatchKey, first.wakeupId, observation);
+        await lease.revalidate();
+        if (!round) return unknown;
+        return { status: 'observed' as const, mandateId, eventKey, wakeupId: record.wakeupId,
+          dispatchKey: first.dispatchKey, round };
+      }, transactionOptions));
     },
     mandateOperation(request, principal, mandateId, operationId) {
       return input.withMember(request, principal, async () => {

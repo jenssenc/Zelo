@@ -45,6 +45,10 @@ export interface RentalHostCoreContext {
     requireApproval(tx: RentalDatabaseTransaction, preset: { presetId: string; templateVersion: string },
       action: CoreAiCapabilityReference, receipt: CoreAiCapabilityReference, source: CoreAiCapabilityReference):
       Promise<Pick<CoreAiConversationBinding, "templateVersion" | "templateDigest" | "configurationRevision">>;
+    readWatchConfiguration?(tx: RentalDatabaseTransaction, preset: { presetId: string; templateVersion: string },
+      capability: CoreAiCapabilityReference,
+      delegated?: import("@rental-os/platform-server/principal").PlatformPrincipalLease):
+      Promise<Pick<CoreAiConversationBinding, "templateVersion" | "templateDigest" | "configurationRevision">>;
     /** 仅同宿主原经营空间投影，供已发布知识按空间 ACL 逐次核权，不向租户任务透传空间权限。 */
     workspacePrincipal?: {
       resolveOn(tx: RentalDatabaseTransaction, subject: { tenantId: string; actorId: string }, workspaceId: string): Promise<{

@@ -161,18 +161,18 @@ export function createRentalServiceCompletion(input: {
         withOrder(tx, request.actor.tenantId, user, reference, request.purpose, request.intent, request.fields, work));
     }
   };
-  const memberObject: CollaborationObjectParticipant<Tx> = { ...RENTAL_MEMBER_ORDER_PROJECTION_V1,
+  const memberReader = (principals: typeof input.tenantPrincipals): CollaborationObjectParticipant<Tx> => ({ ...RENTAL_MEMBER_ORDER_PROJECTION_V1,
     async withObject(tx, request, work) {
       request = structuredClone(request);
       const reference = CollaborationReferenceSchema.parse(request.reference), workspaceId = reference.container?.id;
-      if (!input.tenantPrincipals || request.actor.audience !== "operator" || request.intent !== "read" || request.purpose !== "business"
+      if (!principals || request.actor.audience !== "operator" || request.intent !== "read" || request.purpose !== "business"
         || reference.coreId !== RENTAL_CORE_ID || reference.objectType !== "order" || reference.tenantId !== request.actor.tenantId
         || reference.container?.type !== RENTAL_WORKSPACE_CONTAINER_TYPE || !workspaceId
         || new Set(request.fields).size !== request.fields.length
         || request.fields.some(field => !RENTAL_MEMBER_ORDER_PROJECTION_V1.fields.includes(field)))
         throw new ForbiddenException("Rental成员对象读取未装配或超出原范围");
       const principal = { tenantId: request.actor.tenantId, subjectId: request.actor.userId, audience: "operator" as const };
-      const lease = await input.tenantPrincipals.lock(tx, principal, principal.tenantId);
+      const lease = await principals.lock(tx, principal, principal.tenantId);
       const result = await withWorkspaceMember(tx, request.actor, lease.user, workspaceId, "business", user => {
         if (user.id !== principal.subjectId || user.tenantId !== principal.tenantId || !user.isActive
           || user.mustChangePassword || user.isSaasAdmin) throw new ForbiddenException("当前订单空间主体不一致");
@@ -181,7 +181,8 @@ export function createRentalServiceCompletion(input: {
       await core(tx, request.actor, await lease.revalidate(), "business");
       return result;
     }
-  };
+  });
+  const memberObject = memberReader(input.tenantPrincipals);
   async function completion(tx: Tx, tenantId: string, value: CoreEventEnvelope) {
     if (value.tenantId !== tenantId || value.coreId !== RENTAL_CORE_ID) throw new ForbiddenException("原完成事件不属于当前范围");
     const rows = await tx.$queryRaw<Array<{ receiptReference: string | null }>>`SELECT "receiptReference" FROM automation_events
@@ -251,7 +252,7 @@ export function createRentalServiceCompletion(input: {
         ...rentalCorePermissionCodes({ tenantUser, workspaceUser, workspaceId, audience: "operator" })])] };
     });
   } });
-  return { manifest: input.manifest, events, authority, definition, object, memberObject, services,
+  return { manifest: input.manifest, events, authority, definition, object, memberObject, memberReader, services,
     trigger: { coreId: RENTAL_CORE_ID, type: "order.settled", version: 1 }, committed, confirm, principals,
     assertAccess: (tx: Tx, actor: AutomationActor, purpose: AutomationObservationPurpose) =>
       withAutomationDelegate(tx, input.identities, actor, user => core(tx, actor, user, purpose)),
