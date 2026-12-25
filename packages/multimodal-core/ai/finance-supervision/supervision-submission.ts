@@ -8,7 +8,7 @@ import type { createPublicAiApprovalPersistence, ApprovalEffectSource, HeldAppro
 import { MultimodalError } from "../../src/contracts";
 import { withMultimodalNative } from "../../src/postgres";
 import type { MultimodalRepository } from "../../src/service";
-import { PreparedSupervisionSubmission, type SubmitSupervision, type SupervisionSubmissionService } from "../../src/reporting/supervision-submissions";
+import { PreparedSupervisionSubmission, supervisionSelectionFromCommand, type SubmitSupervision, type SupervisionSubmissionService } from "../../src/reporting/supervision-submissions";
 export const OriginalSupervisionSubmission = PreparedSupervisionSubmission.extend({ version: z.literal("multimodal-supervision-submit-1") }).strict();
 export type OriginalSupervisionSubmission = z.infer<typeof OriginalSupervisionSubmission>;
 export interface SupervisionSubmissionBinding { principal: CorePrincipal; command: SubmitSupervision; inputHash: string }
@@ -80,9 +80,7 @@ export function createSupervisionSubmissionParticipant(service: SupervisionSubmi
           await effect.replay(binding, expected); return existing.receipt;
         }
         if (existing.status === "recorded") throw new MultimodalError("operation_conflict", "原事项已有结果但缺匹配批准消费");
-        const selection = command.kind === "request" ? (({ sourceHash: _hash, sourceVersion: _version, ...rest }) => rest)(command)
-          : (({ replyEventId: _id, replyHash: _hash, ...rest }) => rest)(command);
-        const prepared = await service.prepareIn(principal, store, access, selection);
+        const prepared = await service.prepareIn(principal, store, access, supervisionSelectionFromCommand(command));
         if (requestFingerprint(prepared) !== requestFingerprint({ command, preview: original.preview })) throw new MultimodalError("revision_conflict", "监管预览或原回复已变化");
         const tx = native as Parameters<typeof effect.prepare>[0]; await effect.prepare(tx, binding);
         const result = await service.submitIn(principal, store, access, command);

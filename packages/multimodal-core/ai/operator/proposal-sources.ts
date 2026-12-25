@@ -2,6 +2,7 @@
 import type { AiProposalPayloadDraft, AiProposalSnapshotRefDraft } from "@rental-os/platform-contracts";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { supervisionSelectionFromCommand } from "../../src/reporting/supervision-submissions/contracts";
 import { OriginalNotificationInput, createFinanceNotificationProposal } from "../finance-supervision/proposal";
 import type { createFinanceNotificationParticipant } from "../finance-supervision/notifications";
 import { OriginalSupervisionSubmission, createSupervisionSubmissionProposal, type createSupervisionSubmissionParticipant } from "../finance-supervision/supervision-submission";
@@ -79,12 +80,14 @@ export function createOperatorProposalSources(snapshots: OperatorProposalSnapsho
     for (const toolCode of ["multimodal.supervision.request.submit", "multimodal.supervision.review.submit"]) sources.push({ toolCode, toolVersion: "1",
       async review(context, principal, scope, payload) {
         const value = await read(context, scope, payload), { preview: p, command } = value;
-        const selection = command.kind === "request" ? (({ sourceHash: _hash, sourceVersion: _version, ...rest }) => rest)(command)
-          : (({ replyHash: _hash, replyEventId: _id, ...rest }) => rest)(command);
-        exact((await participant.prepare(principal, selection)).original, value);
+        exact((await participant.prepare(principal, supervisionSelectionFromCommand(command))).original, value);
+        const issuance: Array<[string, unknown]> = p.issuance ? [
+          ["签发人所属单位", p.issuance.signer.organizationName], ["签发人", p.issuance.signer.name],
+          ["核查用途", p.issuance.requirements.purpose], ["所需最少材料", p.issuance.requirements.materials]
+        ] : [];
         return { operationId: command.operationId, card: card(command.kind === "request" ? "确认发出监管说明要求" : "确认复核原企业回复", p.evidence,
           "只提交说明事项或复核原回复；不代企业更正业务、不执行资金或行政处罚。",
-          [["责任企业", p.responsibleEnterprise], ["来源", p.reference], ["来源版本", p.sourceVersion], ["期限", p.dueAt], ["原问题", p.question],
+          [["责任企业", p.responsibleEnterprise], ...issuance, ["来源", p.reference], ["来源版本", p.sourceVersion], ["期限", p.dueAt], ["原问题", p.question],
             ["原回复", p.replyText], ["回复证据", p.replyEvidence], ["回复附件数", p.replyAttachmentCount], ["业务更正数", p.correctionCount], ["本次决定", p.decision], ["本次内容", p.text]]) };
       }, async observe(context, principal, scope, payload) {
         const value = await read(context, scope, payload), observed = await participant.observe(principal, value);
