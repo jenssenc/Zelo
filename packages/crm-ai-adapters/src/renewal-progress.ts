@@ -14,6 +14,7 @@ import { initialProposal, registerRenewalActions, type createRenewalAssignments 
 import { CrmRenewalSourceManifestSchema, type CrmRenewalSourceManifest } from './renewal-inputs';
 import { createRenewalRun, type RenewalRunHost } from './renewal-runner';
 import { appendRenewalDraftOn } from './renewal-drafts';
+import { assertRenewalUsageOn } from './renewal-policy';
 
 type Tx = Prisma.TransactionClient;
 type Host = Pick<RenewalRunHost, 'db' | 'authority' | 'transactions' | 'clock' | 'capacity' | 'secrets' | 'receiptOn'> & {
@@ -29,7 +30,13 @@ export const childReference = (taskId: string, nodeId: string) => 'renewal-node:
 export async function advanceRenewal(host: Host, taskId: string, command: CrmRenewalProgress) {
   const { db, authority, transactions, clock, assignments } = host;
   const recovery = command.action === 'reconcile' ? command : undefined;
-  const original = await db.$transaction(tx => assignments.originalOn(tx, authority, taskId, !recovery), options);
+  const original = await db.$transaction(async tx => {
+    const data = await assignments.originalOn(tx, authority, taskId, !recovery);
+    if (command.action === 'analyze' || command.action === 'execute') {
+      await assertRenewalUsageOn(tx, data.root.scopeId, taskId, data.principal.tenantId, command.action === 'analyze');
+    }
+    return data;
+  }, options);
   const { root, limits, basis, principal } = original, { scopeId, ownerId } = root;
   if (root.revision !== command.expectedRevision || !recovery && (root.cancelRequestedAt || root.expiresAt <= clock())) throw conflict();
   const task = await db.aiTask.findFirst({ where: { scopeId, id: taskId, revision: command.taskRevision,
@@ -72,6 +79,7 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     await collaboration.renewGrant({ collaborationId: taskId, expectedRevision: root.revision, creationOperationKey: initial.operationKey,
       operationKey: hash([root.id, root.revision, command.reviewedHash]) }, async tx => {
       const live = await assignments.basisOn(tx, authority, taskId, true);
+      await assertRenewalUsageOn(tx, scopeId, taskId, principal.tenantId, task.status === 'QUEUED');
       if (live.limits.reviewedHash !== command.reviewedHash || !await tx.aiTask.findFirst({ where: {
         scopeId, id: taskId, revision: command.taskRevision, status: task.status, cancelRequestedAt: null }, select: { id: true } })) throw conflict();
     });

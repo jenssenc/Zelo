@@ -3,13 +3,16 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { createTenantConfigurationTransactions } from '@rental-os/ai-native-server/tenant-configuration-transactions';
 import { createPublicAiCollaborationSettings, readCollaborationTextRouteOn } from '@rental-os/ai-native-server/collaboration-settings';
-import { parseAiCollaborationPolicy, type AiCollaborationPolicyConfiguration } from '@rental-os/ai-native-server/collaboration-policy';
+import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy,
+  type AiCollaborationPolicyConfiguration } from '@rental-os/ai-native-server/collaboration-policy';
+import { readAiCollaborationModelUsage } from '@rental-os/ai-native-server/collaboration-model-budget';
+import { readAiCollaborationResourceUsage } from '@rental-os/ai-native-server/collaboration-resource-budget';
 import type { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import type { createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
-import { CrmRenewalPolicyChangeSchema, CrmRenewalPolicyLimitsSchema, CrmError,
+import { CrmRenewalPolicyChangeSchema, CrmRenewalPolicyLimitsSchema, CrmError, crmRenewalBudgetBlocker,
   type CrmRenewalPolicyChange, type CrmRenewalPolicy } from '@rental-os/crm-core/contracts';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 import type { createRenewalWatch } from './renewal-watch';
@@ -20,6 +23,25 @@ type Authority = ReturnType<typeof createPublicTenantTaskAuthority>;
 type Enable = Extract<CrmRenewalPolicyChange, { action: 'enable' }>;
 const denied = () => new CrmError('denied', '需要企业参数和 CRM 配置管理权限');
 const changed = () => new CrmError('revision_conflict', '续租协作配置或模型已变化，请重新核对');
+
+type Root = Prisma.AiCollaborationGetPayload<{}>;
+export async function readRenewalUsageOn(tx: Tx, root: Root, tenantId: string, taskIds: readonly string[]) {
+  const limits = readAiCollaborationOriginalPolicy(root);
+  const modelUsage = await readAiCollaborationModelUsage(tx, root, taskIds, tenantId, limits.model);
+  const resourceUsage = await readAiCollaborationResourceUsage(tx, root, taskIds, limits.resources.total);
+  return { modelUsage, resourceUsage };
+}
+
+/** 原任务已核权。预检不发放执行资格，实际预占仍在 Gateway 和 Runner 原事务内裁定。 */
+export async function assertRenewalUsageOn(tx: Tx, scopeId: string, taskId: string, tenantId: string, requiresModel: boolean) {
+  const root = await tx.aiCollaboration.findUnique({ where: { scopeId_id: { scopeId, id: taskId } } });
+  if (!root || root.rootTaskId !== taskId || root.cancelRequestedAt) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+  const dispatches = await tx.aiCollaborationDispatch.findMany({ where: { scopeId, collaborationId: taskId },
+    select: { taskId: true }, take: 8 });
+  const ids = new Set([taskId, ...dispatches.map(row => row.taskId)]);
+  if (dispatches.length > 7 || crmRenewalBudgetBlocker(await readRenewalUsageOn(tx, root, tenantId, [...ids]), requiresModel))
+    throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+}
 
 // 每个启用岗位最多一次模型生成，负责人另有一个需审批的 CRM 步骤。
 // 公共策略要求预留正数专业资源，关闭全部专业岗位时模型额度严格为零。

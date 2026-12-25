@@ -26,6 +26,15 @@ const decisions = {
   pending: ["待审批", "Pending"], approved: ["已批准", "Approved"], rejected: ["已拒绝", "Rejected"],
   expired: ["已到期", "Expired"], closed: ["已关闭", "Closed"],
 };
+const progressMessages = {
+  working: ["岗位正在办理，请稍后核对原任务。", "Work is in progress. Check the original task again shortly."],
+  pending: ["原运行或用量尚待核实，请查看分工进度和用量记录。", "Check the original run and usage records before continuing."],
+  unverified: ["无法核实全部岗位的用量，请核对当前权限和原记录。", "Usage is incomplete. Check access and the original records."],
+  reserved: ["原任务仍有预占，请先核对用量记录。", "Check the outstanding reservations before continuing."],
+  exhausted: ["剩余额度不足，请核对模型预算与任务资源。", "Check the remaining model and task limits."],
+  expired: ["交办或审批已到期，请核对原任务和待办收据。", "The assignment or approval expired. Check the task and receipt."],
+  specialist: ["必要的专业分析未完成，请查看分工进度。", "Review incomplete specialist tasks before continuing."],
+};
 const resourceNames = {
   steps: ["步骤", "Steps"], calls: ["任务调用", "Task calls"], active_ms: ["执行时长 (ms)", "Active time (ms)"],
   output_bytes: ["输出 (B)", "Output (B)"],
@@ -88,7 +97,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
     } catch (error) { if (active.current) setFailed(true); throw error; }
   };
   const decide = async (decision: "approved" | "rejected") => {
-    if (!preview || !canReview() || !navigator.locks) throw Error("AI_ACCESS_DENIED");
+    if (!preview || !canReview() || !navigator.locks || decision === "approved" && !progress.allowed) throw Error("AI_ACCESS_DENIED");
     const { proposalId, proposalRevision, reviewedPayloadHash } = preview.review;
     const original = { proposalId, proposalRevision, reviewedPayloadHash };
     setBusy(true);
@@ -109,8 +118,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
   const approved = approval.state === "approved";
   if ((!approved && approval.state !== "pending") || task.cancellationRequested || task.business.state !== "unconfirmed" || task.control.state !== "active"
     || !["waiting_confirmation", "running"].includes(task.status)) return null;
-  if (Date.parse(approval.expiresAt) <= Date.parse(task.checkedAt)) return <Alert type="warning"
-    title={text("批准期限已过，请核对原待办收据。", "Approval expired. Check the original CRM receipt.")} />;
+  if (progress.blocker === "expired" || approved && !progress.allowed) return null;
   if (journal.pending || journal.blocked) return <Alert type="warning" title={text("请先核对这笔审批的原决定，避免重复提交。",
     "Check the original decision before submitting again.")} action={<ActionButton label={text("核对原决定", "Check decision")} onAction={refresh} />} />;
   if (!permitted) return <Alert type="info" title={text("审批需要当前跟进技能和本人待办权限。", "Review requires the follow-up skill and personal task permissions.")} />;
@@ -166,7 +174,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
           }} /> : <>
         <ConfirmAction disabled={busy} label={text("驳回", "Reject")} tone="danger" prompt={text("驳回这版安排并停止后续办理？原方案会保留。", "Reject this proposal and stop further work? The analysis will be retained.")}
           onConfirm={() => decide("rejected")} />
-        <ConfirmAction disabled={busy} label={text("批准创建 1 条跟进待办", "Approve one follow-up")}
+        <ConfirmAction disabled={busy || !progress.allowed} label={text("批准创建 1 条跟进待办", "Approve one follow-up")}
           prompt={text("批准本版安排，由本人跟进客户？", "Approve this version for your own follow-up?")} onConfirm={() => decide("approved")} />
         </>}
       </span>
@@ -321,8 +329,9 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
     meta: { liveRefresh: false }, refetchOnWindowFocus: false, queryFn: async ({ signal }) => {
       const started = performance.now();
       const data = CrmRenewalTaskRecordSchema.parse(await request("/agent/renewals/" + encodeURIComponent(CrmIdSchema.parse(taskId)), { signal }));
-      const expiresAt = data.approval && Date.parse(data.approval.expiresAt) > Date.parse(data.checkedAt)
-        ? Date.parse(data.approval.expiresAt) : Infinity;
+      // 交办可以早于材料读取权到期。届时撤下旧操作，按原任务重新核权。
+      const expiresAt = Math.min(...[data.expiresAt, data.approval?.expiresAt]
+        .filter((time): time is string => !!time && time > data.checkedAt).map(time => Date.parse(time)));
       const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS,
         Math.min(Date.parse(data.visibleUntil), expiresAt) - Date.parse(data.checkedAt));
       if (!current() || data.taskId !== taskId || !(until > performance.now())) throw Error("AI_SCOPE_CHANGED");
@@ -399,8 +408,9 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
           }} /> : undefined} />
           : task.business.state === "unknown" ? <Alert type="warning" title={text("待办创建结果待核实，请核对原操作，避免重复创建。",
             "The result is uncertain. Check the original operation before creating another task.")} />
-          : approval?.state === "approved" && !task.cancellationRequested && <Alert type="info" title={task.status === "waiting_confirmation"
-            && task.control.state === "active" && approval.expiresAt > task.checkedAt
+          : progress.blocker ? <Alert type={progress.blocker === "working" ? "info" : "warning"} title={progressMessages[progress.blocker][index]} />
+          : approval?.state === "approved" && !task.cancellationRequested && <Alert type="info" title={progress.allowed
+            && (task.status === "waiting_confirmation" || task.status === "running")
             ? text("已批准，请核对安排后执行创建待办。", "Approved. Check the details before creating the follow-up.")
             : text("提案已批准，待核实 CRM 待办收据。", "Approved. Check the original CRM receipt.")} />}
         {progress.busy && <span role="status">{text("正在办理，请等待原任务更新…", "Processing the original task…")}</span>}
@@ -453,7 +463,7 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
             prompt={text("CRM 待办尚未确认创建。停止助手新派发，改由本人在 CRM 核对并保存？", "Stop new dispatches and handle this follow-up in CRM?")}
             onConfirm={() => control("human_takeover")} />}
           {human && canTakeOver && <ActionButton label={text("在 CRM 办理", "Handle in CRM")} onAction={openManual} />}
-          {(human || paused) && task.business.state === "unconfirmed" && <ConfirmAction label={text("恢复办理", "Resume")}
+          {(human || paused) && task.business.state === "unconfirmed" && !progress.blocker && <ConfirmAction label={text("恢复办理", "Resume")}
             prompt={text("按原任务和剩余额度恢复后续办理？", "Resume with the original task and remaining limits?")} onConfirm={() => control("resume")} />}
           <ConfirmAction label={text("停止后续办理", "Stop future work")}
           prompt={text("停止后续派发？已经提交的动作仍需核对原结果。", "Stop dispatching work? Check any actions already submitted separately.")}

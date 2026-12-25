@@ -15,6 +15,7 @@ import { bindAiBodyStorageTransaction } from '@rental-os/ai-native-server/task-p
 import { withRequiredHeldAiTaskTransaction } from '@rental-os/ai-native-server/task-transactions';
 import { CreateCrmCustomerTaskSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDraftVersionSchema } from '@rental-os/crm-core/contracts';
 import { readRenewalDraftsOn, verifyRenewalDraft } from './renewal-drafts';
+import { assertRenewalUsageOn } from './renewal-policy';
 import { createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
 import type { createCrmRenewalInputParticipant } from './renewal-inputs';
 import { createCrmRenewalAiParticipant, CrmRenewalAiActionSchema, CRM_RENEWAL_AI_TOOL as tool,
@@ -62,6 +63,7 @@ export function createCrmRenewalFollowup(input: Options) {
       const root = await collaboration.assertCoordinatorOn(native, taskId), { scopeId } = root;
       const tx = bindAiBodyStorageTransaction(bodyDatabase, native);
       const prepared = await sources.prepareFollowupOn(native, { scopeId, taskId, resultId, command });
+      await assertRenewalUsageOn(native, scopeId, taskId, prepared.value.tenantId, false);
       const [latest] = await readRenewalDraftsOn(tx, { scopeId, taskId, runId, ownerId: root.ownerId, resultId, contentHash: prepared.contentHash });
       verifyRenewalDraft(latest, { draft, command });
       await tasks.verifyCreationOn(native, { tenantId: prepared.value.tenantId, subjectId: root.ownerId, audience: 'operator' },
@@ -154,6 +156,7 @@ export function createCrmRenewalFollowup(input: Options) {
       if (decision.scopeId !== record.scopeId || decision.reviewedPayloadHash !== record.payloadHash
         || principal.actorKind !== 'user' || principal.audience !== 'operator' || principal.actorId !== record.value.ownerId)
         throw new AiApprovalRepositoryError('FORBIDDEN');
+      if (decision.decision === 'approved') await assertRenewalUsageOn(tx, record.scopeId, decision.taskId, record.value.tenantId, false);
       await approval.verifyDecisionOn(tx, decision, principal);
     } });
   async function proposeOn(tx: Tx, taskId: string, transaction: Authority['transaction']) {
@@ -205,6 +208,7 @@ export function createCrmRenewalFollowup(input: Options) {
       proposalRevision: payload.revision, payloadHash, actorKind: 'USER', actorId: value.ownerId,
       audience: 'OPERATOR', decision: 'APPROVED', expiresAt: new Date(payload.expiresAt), issuedAt: { lte: clock() } } });
     if (!decision || decision.expiresAt <= clock() || await tx.aiApprovalConsumption.findFirst({ where: { scopeId, taskId } })) throw denied();
+    await assertRenewalUsageOn(tx, scopeId, taskId, value.tenantId, false);
     await sources.revalidateSourcesOn(tx, value, scopeId);
     await tasks.verifyCreationOn(tx, { tenantId: value.tenantId, subjectId: value.ownerId, audience: 'operator' }, value.customerId, value.command);
   }

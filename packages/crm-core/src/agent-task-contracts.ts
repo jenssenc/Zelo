@@ -229,7 +229,7 @@ export const CrmRenewalTaskRecordSchema = z.object({
   participants: z.array(z.object({ role: z.enum(AI_COLLABORATION_ROLES), roleVersion: CrmRevisionSchema,
     generation: z.union([z.literal(1), z.literal(2)]),
     taskId: CrmIdSchema.optional(), runId: CrmIdSchema.optional(), stepId: CrmIdSchema.optional(),
-    needsReconciliation: z.boolean().optional(), reconcileRevision: CrmRevisionSchema.optional(),
+    inProgress: z.boolean().optional(), needsReconciliation: z.boolean().optional(), reconcileRevision: CrmRevisionSchema.optional(),
     required: z.boolean(), status: taskStatus.nullable() }).strict()).max(7),
   approval: z.object({ proposalId: CrmIdSchema, revision: CrmRevisionSchema, payloadHash, expiresAt: timestamp,
     state: z.enum(["pending", "approved", "rejected", "expired", "closed"]), decidedAt: timestamp.nullable() }).strict().nullable(),
@@ -241,6 +241,31 @@ export const CrmRenewalTaskRecordSchema = z.object({
   checkedAt: timestamp, visibleUntil: timestamp,
 }).strict();
 export type CrmRenewalTaskRecord = z.infer<typeof CrmRenewalTaskRecordSchema>;
+
+/** 两类用量各按原单位核对。跟进待办消耗任务资源，分析完成后无需再留一次模型调用。 */
+export function crmRenewalBudgetBlocker({ modelUsage, resourceUsage }: Pick<CrmRenewalTaskRecord, "modelUsage" | "resourceUsage">,
+  requiresModel: boolean) {
+  if (!modelUsage || !resourceUsage || new Set(resourceUsage.map(row => row.resource)).size !== 4) return "unverified";
+  const empty = (quantity: typeof modelUsage.remaining) => quantity.unit === "money" ? quantity.amount === "0.000000" : quantity.value === 0;
+  if (!empty(modelUsage.pending) || resourceUsage.some(row => row.pending > 0)) return "pending";
+  if (!empty(modelUsage.reserved) || resourceUsage.some(row => row.reserved > 0)) return "reserved";
+  if (requiresModel && empty(modelUsage.remaining)
+    || resourceUsage.some(row => row.remaining === 0 && (requiresModel || row.resource !== "calls"))) return "exhausted";
+  return null;
+}
+
+/** 任务详情和工作台使用相同的原记录提示。推进时仍由服务端在原事务复核。 */
+export function crmRenewalProgressBlocker(task: CrmRenewalTaskRecord) {
+  if (task.business.state === "unknown" || task.settlement === "pending" || task.status === "waiting_external"
+    || task.status === "cancel_requested" || task.participants.some(item => item.needsReconciliation)) return "pending";
+  if (task.business.state === "recorded" || task.cancellationRequested || task.control.manualSaved) return null;
+  if (task.expiresAt <= task.checkedAt || task.approval && task.approval.expiresAt <= task.checkedAt) return "expired";
+  if (task.participants.some(item => item.inProgress)) return "working";
+  if (task.participants.some(item => item.role !== "coordinator" && item.required && item.status !== "succeeded"
+    && !(task.status === "queued" && (item.status === null || item.status === "queued")))) return "specialist";
+  return crmRenewalBudgetBlocker(task, task.status === "queued");
+}
+
 /** 工作台预览只带核过的原事项定位、成果种类和有效期。正文与业务编号另行核权。 */
 export const CrmRenewalObservationSchema = CrmRenewalTaskRecordSchema.pick({ taskId: true, revision: true, status: true,
   checkedAt: true, visibleUntil: true }).extend({

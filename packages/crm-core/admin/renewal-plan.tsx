@@ -2,7 +2,7 @@
  * 原草稿、提审和执行分别以相应的服务端收据为准。 */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CRM_CORE_ID, CrmRenewalDraftHistorySchema, CrmRenewalResultSchema, CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema,
+import { CRM_CORE_ID, crmRenewalProgressBlocker, CrmRenewalDraftHistorySchema, CrmRenewalResultSchema, CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema,
   type CrmRenewalTaskRecord, type CrmRenewalProgress, type CrmRenewalFollowupDraft } from "@rental-os/crm-core/contracts";
 import { Form, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale, useCoreForm, UnsavedChangesGuard,
   useOriginalTaskReadExpiry } from "@rental-os/platform-admin/core";
@@ -26,14 +26,17 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
     && host.canAccess(CRM_CORE_ID, [{ resource: "agent", action: "run" }, { resource: "customer", action: "read" },
       { resource: "customer-field-name", action: "read" }, { resource: "task", action: "read" },
       { resource: "task", action: "create" }, { resource: "task", action: "process" }]);
-  const allowed = authorized && task.control.state === "active";
+  const blocker = task && crmRenewalProgressBlocker(task);
+  const canDraft = authorized && task.control.state === "active" && task.status === "waiting_input" && !task.approval;
+  const allowed = authorized && task.control.state === "active" && !blocker;
   const canReconcile = task?.role === "coordinator" && !task.control.manualSaved
     && host.canAccess(CRM_CORE_ID, [{ resource: "agent", action: "run" }]);
   // 续签只更新本次交办的会话。暂停和接管仍需成员另行恢复。
-  const canRenew = authorized && (["queued", "waiting_input", "waiting_confirmation"].includes(task.status)
+  const canRenew = authorized && !blocker && (["queued", "waiting_input", "waiting_confirmation"].includes(task.status)
     || task.status === "running" && task.approval?.state === "approved" && task.approval.expiresAt > task.checkedAt);
   async function submit(action: Action<CrmRenewalProgress>) {
-    const permitted = action.action === "reconcile" ? canReconcile : action.action === "reauthorize" ? canRenew : allowed;
+    const permitted = action.action === "reconcile" ? canReconcile : action.action === "reauthorize" ? canRenew
+      : action.action === "save_draft" ? canDraft : allowed;
     if (!task || !permitted || !available() || running.current) throw Error("AI_SCOPE_CHANGED");
     const data = CrmRenewalProgressSchema.parse({ ...action, expectedRevision: task.collaborationRevision, taskRevision: task.revision });
     running.current = true;
@@ -58,7 +61,7 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
       finally { running.current = false; setBusy(false); }
     }
   }
-  return { busy, failed, allowed, canRenew, canReconcile, submit };
+  return { busy, failed, allowed, blocker, canDraft, canRenew, canReconcile, submit };
 }
 export type Progress = ReturnType<typeof useRenewalProgress>;
 
@@ -218,7 +221,7 @@ function FollowupFields({ result, progress, current, draft, zone, reload }: { re
         </Form.Item>
       <div className="crm-uxd-row-actions">
         <SaveButton form={form} onSave={editor.submit} disabled={blocked || editor.busy || !!latest && !changed} label={text("保存草稿", "Save draft")} />
-        <ActionButton disabled={blocked || editor.busy || changed || !latest?.fields.dueAt}
+        <ActionButton disabled={!progress.allowed || blocked || editor.busy || changed || !latest?.fields.dueAt}
           label={text("提交已保存版供审批", "Submit saved draft for approval")} onAction={submit} />
       </div>
     </Form>
@@ -299,10 +302,6 @@ export function RenewalPlan({ task, progress, current, showResult, showDrafts, d
     return () => { active.current = false; controller.abort(); };
   }, [showResult, task.taskId, task.revision]);
   if (task.status === "queued" && progress.allowed && !task.approval) {
-    const blocked = !task.modelUsage || !task.resourceUsage || task.resourceUsage.some(row => row.pending > 0)
-      || task.participants.some(item => item.needsReconciliation || item.role !== "coordinator" && item.status
-      && !["queued", "succeeded"].includes(item.status));
-    if (blocked) return <Alert type="warning" title={text("专业任务尚未核清，请查看分工进度。", "Check the outstanding specialist tasks.")} />;
     return <ConfirmAction label={text("生成跟进方案", "Generate follow-up plan")} disabled={progress.busy}
       prompt={text("按本次交办的分工和预算调用模型生成方案？待办需另行批准。", "Use the assigned roles and budget to generate a plan? The follow-up requires approval.")}
       onConfirm={() => progress.submit({ action: "analyze" })} />;
@@ -310,7 +309,7 @@ export function RenewalPlan({ task, progress, current, showResult, showDrafts, d
   if (!(task.hasAnalysis ?? (task.approval || ["waiting_input", "succeeded", "partially_succeeded"].includes(task.status)))) return null;
   if (!visible || visible.until <= performance.now() || !current()) return <div className="crm-uxd-stack">
     {failed && <Alert type="warning" title={text("请核对原成果及客户、订单的读取权限。", "Check access to the original analysis, customer and orders.")} />}
-    <ActionButton label={task.status === "waiting_input" && progress.allowed ? text("查看方案并安排跟进", "Review plan and schedule follow-up")
+    <ActionButton label={progress.canDraft ? text("查看方案并安排跟进", "Review plan and schedule follow-up")
       : text("查看原方案", "Open original analysis")} onAction={() => read()} />
   </div>;
   const { data: result, until } = visible;
@@ -331,7 +330,7 @@ export function RenewalPlan({ task, progress, current, showResult, showDrafts, d
       </RecordDisclosure>
       <RenewalAnalyses analyses={result.analyses} />
     </ListSection>
-    {task.status === "waiting_input" && progress.allowed && !task.approval ? <ScheduledFollowup result={result}
+    {progress.canDraft ? <ScheduledFollowup result={result}
       progress={progress} draft={draft} current={() => readable() && until > performance.now()} reload={() => read()} />
       : showDrafts && result.drafts && <SavedVersions result={result} versions={result.drafts} current={() => readable() && until > performance.now()} />}
   </div>;

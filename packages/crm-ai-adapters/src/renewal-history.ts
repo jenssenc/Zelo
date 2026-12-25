@@ -18,12 +18,9 @@ import { authorizePublicKnowledgeReadOn, createPublicAiKnowledgeSourceReader, Kn
 import { createAiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 import { createPrismaGuiFenceStore } from '@rental-os/ai-native-server/runtime/gui-takeover-fence';
 import { createPublicAiCollaborationPersistence } from '@rental-os/ai-native-server/collaboration-persistence';
-import { readAiCollaborationOriginalPolicy } from '@rental-os/ai-native-server/collaboration-policy';
-import { readAiCollaborationModelUsage } from '@rental-os/ai-native-server/collaboration-model-budget';
-import { readAiCollaborationResourceUsage } from '@rental-os/ai-native-server/collaboration-resource-budget';
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
-  CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, CrmRenewalParticipantResultSchema,
+  CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, CrmRenewalParticipantResultSchema, crmRenewalProgressBlocker,
   type CrmRenewalTaskRecord, type CrmRenewalObservation } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
@@ -34,7 +31,7 @@ import { readRenewalDraftsOn } from './renewal-drafts';
 import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } from './renewal-assignment';
 import { advanceRenewal, childReference } from './renewal-progress';
 import { checkRenewalPlan, renewalGoalEvidence } from './renewal-goal';
-import { createRenewalPolicy } from './renewal-policy';
+import { createRenewalPolicy, readRenewalUsageOn, assertRenewalUsageOn } from './renewal-policy';
 import { createRenewalMandates } from './renewal-mandates';
 import type { RenewalWatchHost } from './renewal-watch';
 
@@ -487,8 +484,11 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
     control(request, principal, taskId, command) {
       return withMember(request, principal, async bound => {
         const { collaboration } = coordinator(bound, principal, taskId);
-        const result = await collaboration.control({ collaborationId: taskId, ...command }, async tx => {
+        const result = await collaboration.control({ collaborationId: taskId, ...command }, async (tx, root) => {
           await assignments.basisOn(tx, bound, taskId, true);
+          const task = await tx.aiTask.findUnique({ where: { id: taskId }, select: { status: true } });
+          if (!task) throw conflict();
+          await assertRenewalUsageOn(tx, root.scopeId, taskId, principal.tenantId, task.status === 'QUEUED');
         });
         if (result.controlState === 'cancelled') throw conflict();
         return { taskId, revision: result.controlRevision, state: result.controlState };
@@ -554,20 +554,16 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         if (business.state === 'recorded') deliveries.push('original_core_receipt');
         const open = !record.cancellationRequested && business.state === 'unconfirmed' && !control.manualSaved
           && record.expiresAt > record.checkedAt;
-        const available = open && control.state === 'active';
-        const participantBlocked = record.participants.some(item => item.needsReconciliation ||
-          item.role !== 'coordinator' && item.required && !record.cancellationRequested && item.status
-            && ['failed', 'partially_succeeded', 'cancelled', 'waiting_input', 'waiting_confirmation'].includes(item.status));
-        const expired = business.state === 'unconfirmed' && !record.cancellationRequested
-          && (record.expiresAt <= record.checkedAt || approval?.state === 'expired'
-            || approval?.state === 'approved' && approval.expiresAt <= record.checkedAt);
-        if (business.state === 'unknown' || status === 'waiting_external' || status === 'cancel_requested'
-          || record.settlement === 'pending' || participantBlocked || expired || record.resourceUsage?.some(row => row.pending > 0)) {
+        const blocker = crmRenewalProgressBlocker(record);
+        const available = open && !blocker && control.state === 'active';
+        // 人工办理保留独立的 CRM 准入，模型额度耗尽不应遮住已接管的事项。
+        const manual = open && control.state === 'taken_over_by_human' && (!blocker || blocker === 'exhausted');
+        if (blocker && blocker !== 'working' && !manual) {
           deliveries.push('unresolved');
           attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
         }
         if (!record.modelUsage || !record.resourceUsage) incomplete = true;
-        if (open && !attention && control.state === 'taken_over_by_human' && control.revision > 0
+        if (manual && control.revision > 0
           && approval?.state !== 'approved' && ['queued', 'waiting_input', 'waiting_confirmation'].includes(status)) {
           // 手动保存不依赖模型成果。打开事项前先核对本人接管版本、客户与当前待办资格。
           try {
@@ -678,11 +674,14 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             if (item?.id === taskId) role = node.role;
             if (item) tasksToVerify.add(item.id);
             const runs = item ? await tx.aiRun.findMany({ where: { scopeId, taskId: item.id }, take: 2,
-              select: { id: true, actorKind: true, actorId: true, sequence: true, leaseOwnerId: true, leaseExpiresAt: true,
+              select: { id: true, actorKind: true, actorId: true, sequence: true, status: true, fencingToken: true,
+                leaseOwnerId: true, leaseExpiresAt: true,
                 steps: { orderBy: { sequence: 'desc' }, take: 3, select: { id: true, status: true, effect: true } } } }) : [];
             const [run] = runs;
             const verified = runs.length === 1 && run.actorKind === 'USER' && run.actorId === root.ownerId && run.sequence === 1 && run.steps.length <= 2;
-            const held = run?.leaseOwnerId && run.leaseExpiresAt && run.leaseExpiresAt > now;
+            const held = !!run?.leaseOwnerId && !!run.leaseExpiresAt && run.leaseExpiresAt > now;
+            const inProgress = held || !!dispatch && dispatch.leaseExpiresAt > now
+              && (item?.status === 'QUEUED' || item?.status === 'RUNNING');
             const last = run?.steps[0];
             const interrupted = !!item && !held && (root.cancelRequestedAt ? item.status === 'CANCEL_REQUESTED'
               : item.status === 'RUNNING' || item.status === 'WAITING_EXTERNAL')
@@ -690,10 +689,11 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
                 || !!root.cancelRequestedAt && last.status === 'PENDING' && last.effect === 'NONE'
                   && await canSettlePendingCancellation(tx, scopeId, item.id, last.id, principal.tenantId));
             const needsReconciliation = !!item && (!verified || !!interrupted || ['WAITING_EXTERNAL', 'CANCEL_REQUESTED'].includes(item.status)
+              || !held && item.status === 'QUEUED' && (run.status !== 'QUEUED' || !run.fencingToken.isZero() || !!last)
               || run.steps.some(step => step.status === 'UNKNOWN' || !held && (step.status === 'RUNNING' || step.effect === 'POSSIBLE'))
               || !held && (item.status === 'RUNNING' && node.role !== 'coordinator' || !!run.leaseOwnerId || !!run.leaseExpiresAt));
             participants.push({ role: node.role, roleVersion: node.roleVersion, generation: node.generation, required: node.required,
-              ...(item && { taskId: item.id, needsReconciliation }),
+              ...(item && { taskId: item.id, needsReconciliation, inProgress }),
               ...(item && verified && interrupted && dispatch && dispatch.leaseExpiresAt <= now
                 && { reconcileRevision: item.revision }),
               ...(verified ? { runId: run.id, stepId: run.steps[0]?.id } : {}),
@@ -734,15 +734,14 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             }
           }
         }
-        let limits;
+        let usage;
         if (taskId === rootId && !incomplete) {
-          try { limits = readAiCollaborationOriginalPolicy(root); }
+          try { usage = await readRenewalUsageOn(tx, root, principal.tenantId, [...tasksToVerify]); }
           catch (error) {
             if (!(error instanceof AiTaskRepositoryError && error.code === 'AI_RESOURCE_UNAVAILABLE')) throw error;
           }
         }
-        const modelUsage = limits ? await readAiCollaborationModelUsage(tx, root, [...tasksToVerify], principal.tenantId, limits.model) : null;
-        const resourceUsage = limits ? await readAiCollaborationResourceUsage(tx, root, [...tasksToVerify], limits.resources.total) : null;
+        const { modelUsage, resourceUsage } = usage ?? { modelUsage: null, resourceUsage: null };
         if (settlement === 'settled' && (!modelUsage || !resourceUsage || resourceUsage.some(row => row.reserved || row.pending))) {
           settlement = 'pending';
         }
