@@ -7,7 +7,7 @@ import { AI_DELEGATION_MANDATE_VERSION, validateAiDelegationMandateDraft,
 import type { PlatformPrincipalAuthority, PlatformPrincipalLease } from '@rental-os/platform-server/principal';
 import { dueAutomationSchedule, previewAutomationSchedule } from '@rental-os/platform-server/automation';
 import { createAiEventWakeupBridge, createPrismaDelegationMandateStore, createPrismaDelegationWakeupStore,
-  runDelegatedReadOn, readDelegationWakeupOn, readDelegationWakeupRecord, type DelegationMandateService } from '@rental-os/ai-native-server/delegation';
+  runDelegatedReadOn, readDelegationWakeupRecord, type DelegationMandateService } from '@rental-os/ai-native-server/delegation';
 import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 import { CRM_RENEWAL_PRESET, CRM_RENEWAL_READ, CRM_RENEWAL_WATCH_TRIGGERS } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, type createCrmRenewalMappingReader } from '@rental-os/crm-core/collaboration';
@@ -86,7 +86,7 @@ export const watchWakeups = (m: Mandate): Prisma.SystemParameterSetWhereInput =>
 
 export const watchRecordSelect = { id: true, module: true, versionNo: true, content: true, createdAt: true } as const;
 const roundSelect = {
-  id: true, sceneCode: true, sceneVersion: true, status: true, inputRef: true, creationKey: true, inputHash: true,
+  id: true, sceneCode: true, sceneVersion: true, status: true, inputRef: true, traceId: true, creationKey: true, inputHash: true,
   createdAt: true, inputRevision: true, policyRevision: true, policyExpiresAt: true,
   runs: { take: 2, select: { id: true, status: true, actorKind: true, actorId: true, sequence: true, endedAt: true,
     leaseOwnerId: true, leaseExpiresAt: true, _count: { select: { gatewayInvocations: true } } } },
@@ -94,10 +94,12 @@ const roundSelect = {
     status: true, effect: true, requestFingerprint: true, resultRef: true } }
 } satisfies Prisma.AiTaskSelect;
 
-function verifiedRound(task: Prisma.AiTaskGetPayload<{ select: typeof roundSelect }>, m: Mandate, wakeupId?: string) {
+type RoundTask = Prisma.AiTaskGetPayload<{ select: typeof roundSelect }>;
+type WatchRow = Prisma.SystemParameterSetGetPayload<{ select: typeof watchRecordSelect }>;
+function verifiedRound(task: RoundTask, m: Mandate, wakeupId: string) {
   const [run] = task.runs, [step] = task.steps;
   if (task.sceneCode !== scene.code || task.sceneVersion !== scene.version || task.status !== 'SUCCEEDED'
-    || !wakeupId || task.inputRef !== wakeupId || !task.inputHash || task.policyRevision !== task.inputRevision
+    || !wakeupId || task.inputRef !== wakeupId || task.traceId !== wakeupId || !task.inputHash || task.policyRevision !== task.inputRevision
     || !task.policyRevision || task.policyRevision > m.revision || task.policyExpiresAt?.getTime() !== Date.parse(m.expiresAt)
     || task.runs.length !== 1 || run.sequence !== 1 || run.status !== 'SUCCEEDED' || !run.endedAt
     || run.leaseOwnerId !== null || run.leaseExpiresAt !== null || run.actorKind !== 'AUTOMATION'
@@ -200,7 +202,50 @@ async function settlements(tx: Tx, host: RenewalWatchHost, m: Mandate, observati
   return result;
 }
 
-/** 只比对触发与原派发，不补跑。时刻表只看本次生效以来最近七天，
+async function watchRows(tx: Tx, m: Mandate, keys: string[]) {
+  if (!keys.length) return [];
+  return tx.systemParameterSet.findMany({ where: { ...watchWakeups(m),
+    OR: keys.map(key => ({ content: { path: ['eventKey'], equals: key } })) },
+    take: keys.length + 1, select: watchRecordSelect });
+}
+
+/** 在已核权的委托快照中，按原事件、同一批次和同事务原任务核对。一个合并批次只读一次任务。 */
+async function originalRounds(tx: Tx, m: Mandate, rows: WatchRow[]) {
+  const byEvent = new Map<string, { record: NonNullable<ReturnType<typeof readDelegationWakeupRecord>>; createdAt: Date }>();
+  const collect = (row: WatchRow) => {
+    const record = readDelegationWakeupRecord(row, m.tenantId, m.mandateId);
+    if (!record || byEvent.has(record.eventKey)) throw denied();
+    byEvent.set(record.eventKey, { record, createdAt: row.createdAt });
+    return record;
+  };
+  const requested = rows.map(collect);
+  // 首事件可能已移出本次获权的订单范围。只查询原批次凭据，不返回其业务信息。
+  const missing = new Set(requested.flatMap(row => row.batchId && !byEvent.has(row.batchId) ? [row.batchId] : []));
+  for (const row of await watchRows(tx, m, [...missing])) collect(row);
+  const keys = [...new Set(requested.map(row => row.dispatchKey))];
+  const tasks = keys.length ? await tx.aiTask.findMany({ where: { ...watchTasks(m), archivedAt: null,
+    creationKey: { in: keys } }, select: roundSelect, take: keys.length + 1 }) : [];
+  const byDispatch = new Map(tasks.map(task => [task.creationKey, task]));
+  if (tasks.length !== byDispatch.size || tasks.length > keys.length) throw denied();
+  return requested.map(record => {
+    const first = byEvent.get(record.batchId ?? record.eventKey);
+    const task = byDispatch.get(record.dispatchKey);
+    if (!first || first.record.batchId || first.record.dispatchKey !== record.dispatchKey
+      || first.record.status !== 'dispatched' && first.record.status !== 'unknown'
+      || !task || task.createdAt.getTime() !== first.createdAt.getTime()) return { record };
+    if (record.batchId) {
+      const start = Date.parse(first.record.occurredAt ?? ''), at = Date.parse(record.occurredAt ?? '');
+      if (m.triggerAllowlist[0].kind !== 'domain_event' || m.concurrency.maxCoalescedEventsPerBatch < 2
+        || !(at >= start && at < start + m.concurrency.coalesceWindowMs)
+        || byEvent.get(record.eventKey)!.createdAt.getTime() !== first.createdAt.getTime()
+        || (record.status === 'coalesced' ? first.record.status !== 'dispatched' : first.record.status !== 'unknown')) return { record };
+    }
+    const proof = verifiedRound(task, m, first.record.wakeupId);
+    return { record, round: proof ? { task, proof } : undefined };
+  });
+}
+
+/** 只比对触发、原派发和已结束的核对步骤，不补跑。时刻表只看本次生效以来最近七天，
  * 订单事件只看当前获权的显式关系。缺事件、缺回执和错过窗口分别展示。 */
 export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observation?: Observation, host?: RenewalWatchHost) {
   const trigger = m.triggerAllowlist[0];
@@ -229,19 +274,11 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
     }
   }
   if (!expected.size) return coverage;
-  const records = await tx.systemParameterSet.findMany({ where: { ...watchWakeups(m),
-    OR: [...expected.keys()].map(key => ({ content: { path: ['eventKey'], equals: key } })) },
-    take: expected.size + 1, select: watchRecordSelect });
-  for (const row of records) {
-    const record = readDelegationWakeupRecord(row, m.tenantId, m.mandateId);
-    if (!record || !expected.has(record.eventKey)) throw denied();
+  const records = await watchRows(tx, m, [...expected.keys()]);
+  for (const { record, round } of await originalRounds(tx, m, records)) {
     const slot = expected.get(record.eventKey)!;
-    if (record.occurredAt !== slot.at || record.status !== 'dispatched' && record.status !== 'coalesced') coverage.unverified++;
-    else if (record.status === 'coalesced') {
-      // 首事件可能已经超出当前可见订单范围。只按本委托核实同批派发，不返回其他订单信息。
-      const primary = record.batchId && await readDelegationWakeupOn(tx, m, record.batchId);
-      if (!primary || primary.status !== 'dispatched' || primary.dispatchKey !== record.dispatchKey) coverage.unverified++;
-    }
+    if (!slot) throw denied();
+    if (!round || record.occurredAt !== slot.at || record.status === 'unknown') coverage.unverified++;
     expected.delete(record.eventKey);
   }
   for (const slot of expected.values()) {
@@ -264,19 +301,20 @@ function summary(observation: Observation, at: Date) {
     partial: observation.mappingCoverage === 'partial' };
 }
 
-export async function watchResult(tx: Tx, m: Mandate, dispatchKey: string, wakeupId: string, observation?: Observation) {
-  const row = await tx.aiTask.findFirst({ where: { ...watchTasks(m), inputRef: wakeupId, creationKey: dispatchKey,
-    archivedAt: null }, select: roundSelect });
-  if (!row) return null;
-  const proof = verifiedRound(row, m, wakeupId);
-  if (!proof) return null;
+export async function watchReceipt(tx: Tx, m: Mandate, eventKey: string, observation?: Observation, known?: WatchRow) {
+  const rows = known ? [known] : await watchRows(tx, m, [eventKey]);
+  if (rows.length !== 1) return null;
+  const [{ record, round }] = await originalRounds(tx, m, rows);
+  if (!round || record.eventKey !== eventKey) return null;
+  const { task, proof } = round;
   let receiptSummary = '原核对已结束，当前客户或关联订单依据需重新核实';
   if (observation) {
-    const result = summary(observation, row.createdAt);
+    const result = summary(observation, task.createdAt);
     if (hash(result) === proof.resultHash) receiptSummary = '核对 ' + result.count + ' 条已关联订单，约定结束日在未来 7 天内的有 '
       + result.due + ' 条' + (result.partial ? '（仅部分可见）' : '');
   }
-  return { taskId: row.id, runId: proof.runId, finishedAt: proof.finishedAt, roundStatus: 'succeeded' as const, receiptSummary };
+  return { wakeupId: record.wakeupId, dispatchKey: record.dispatchKey,
+    round: { taskId: task.id, runId: proof.runId, finishedAt: proof.finishedAt, roundStatus: 'succeeded' as const, receiptSummary } };
 }
 
 export function createRenewalWatch(input: {
@@ -373,9 +411,10 @@ export function createRenewalWatch(input: {
       } });
       const [outcome] = await bridge.handleTrigger(first, related);
       if (outcome?.disposition === 'dispatched') {
-        const receipt = await watchResult(tx, mandate, outcome.dispatchKey, outcome.wakeupId, original);
+        const receipt = await watchReceipt(tx, mandate, first.eventKey, original);
         const finished = clock();
-        if (!receipt || receipt.taskId !== outcome.taskId || receipt.runId !== outcome.runId
+        if (!receipt || receipt.dispatchKey !== outcome.dispatchKey || receipt.wakeupId !== outcome.wakeupId
+          || receipt.round.taskId !== outcome.taskId || receipt.round.runId !== outcome.runId
           || now < periodStart(mandate.budget.periodWindow, finished)
           || finished.getTime() >= Date.parse(mandate.expiresAt) || stopped) throw denied();
       }

@@ -4,14 +4,14 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { AI_DELEGATION_MANDATE_VERSION, type AiDelegationMandateDraft } from '@rental-os/platform-contracts/ai-delegation-mandate';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
-import { createDelegationMandateService, createPrismaDelegationMandateStore, readDelegationWakeupOn,
+import { createDelegationMandateService, createPrismaDelegationMandateStore,
   readDelegationWakeupRecord, type DelegationManagementActor } from '@rental-os/ai-native-server/delegation';
 import { createCrmAgentGoalAuthority } from '@rental-os/crm-core/collaboration';
 import { CRM_CORE_ID, CRM_FOLLOWUP_PRESET, CRM_RENEWAL_PRESET, CRM_RENEWAL_READ, CrmError, CrmRenewalMandateDraftSchema,
   type CrmCreateRenewalMandate } from '@rental-os/crm-core/contracts';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 
-import { createRenewalWatch, readWatchCoverage, readWatchUsage, watchable, watchOccupancy, watchResult, watchRoleDigest, watchWakeups, watchRecordSelect,
+import { createRenewalWatch, readWatchCoverage, readWatchUsage, watchable, watchOccupancy, watchReceipt, watchRoleDigest, watchWakeups, watchRecordSelect,
   type RenewalWatchHost } from './renewal-watch';
 import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 
@@ -99,7 +99,7 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
     content: { path: ['status'], equals: 'dispatched' } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: watchRecordSelect });
   const latest = head && readDelegationWakeupRecord(head, mandate.tenantId, mandate.mandateId);
-  const lastRound = latest?.dispatchKey ? await watchResult(tx, mandate, latest.dispatchKey, latest.wakeupId, observation) : null;
+  const lastRound = head && latest ? (await watchReceipt(tx, mandate, latest.eventKey, observation, head))?.round ?? null : null;
   const pending = coverage === null || rows.length !== recentWakeups.length
     || recentWakeups.some(item => item.disposition === 'reconcile_required') || !!head && !lastRound;
   const authorized = current?.templateDigest === mandate.presetRef.templateDigest
@@ -404,18 +404,11 @@ export function createRenewalMandates(input: {
         const access = await service.authorizeMandateReceiptReadIn(tx, { actor: managementActor(principal), mandateId });
         const unknown = { status: 'unknown' as const, retryable: false as const };
         if (!access.allowed || !watchable(access.mandate)) return unknown;
-        const record = await readDelegationWakeupOn(tx, access.mandate, eventKey);
-        if (!record || record.status === 'blocked_self_trigger') return unknown;
-        // 合并事件保留自己的原键，只有同一委托的首事件和原任务能共同证明这次派发。
-        const first = record.batchId ? await readDelegationWakeupOn(tx, access.mandate, record.batchId) : record;
-        if (!first || first.batchId || first.dispatchKey !== record.dispatchKey
-          || first.status !== 'dispatched' && first.status !== 'unknown') return unknown;
         const observation = await readableObservation(tx, principal, access.mandate, reader);
-        const round = await watchResult(tx, access.mandate, first.dispatchKey, first.wakeupId, observation);
+        const receipt = await watchReceipt(tx, access.mandate, eventKey, observation);
         await lease.revalidate();
-        if (!round) return unknown;
-        return { status: 'observed' as const, mandateId, eventKey, wakeupId: record.wakeupId,
-          dispatchKey: first.dispatchKey, round };
+        if (!receipt) return unknown;
+        return { status: 'observed' as const, mandateId, eventKey, ...receipt };
       }, transactionOptions));
     },
     mandateOperation(request, principal, mandateId, operationId) {
