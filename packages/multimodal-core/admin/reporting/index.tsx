@@ -7,11 +7,13 @@ import dayjs from "dayjs";
 import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
-import { Alert, CorePage, DataTableText, QueryState, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, DataTableText, QueryState, Select, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
 import { ListSection, RecordFacts, CardFacts, CardSection, DatePicker, ListFilterItem, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { PerformancePolicyPage, PerformanceReviewPage, PeriodPage as PeriodDataPage, ReportExportSchema, ReportPage, ReportSnapshotSchema, SupervisionCasePage,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportSnapshot, type SupervisionFilters, type SupervisionListItem } from "../../src/reporting/contracts";
+import type { z } from "zod";
+import type { ReplyAssignmentFilter } from "../../src/reporting/contracts";
 import { PeriodPage } from "./period";
 import { ReportingWorkspace } from "./workspace";
 import { replyDeadline, reportTime, sourceNames, supervisionFilters } from "./shared";
@@ -66,11 +68,18 @@ function Records() {
     </CorePage>;
   return <RecordList key={JSON.stringify([params.enterpriseId, params.kind])} />;
 }
+function replyAssignee(row: SupervisionListItem) {
+  if (row.assignment === undefined) return "—";
+  if (!row.assignment) return "待认领";
+  return row.assignment.mine ? "我负责" : row.assignment.name ?? "已认领";
+}
 function RecordList() {
   const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const [range, setRange] = useMultimodalListState<{ from?: string; until?: string }>(queryKey, "report-window:" + enterpriseId + ":" + kind, {});
   const session = useCoreSession();
-  const [cases, setCases] = useMultimodalListState<SupervisionFilters>(queryKey, "supervision-cases:" + enterpriseId, { timing: "all" });
+  const canHandle = kind === "supervision-cases" && can("reporting:supervision-reply");
+  type CaseFilters = SupervisionFilters & { assignment?: z.infer<typeof ReplyAssignmentFilter> };
+  const [cases, setCases] = useMultimodalListState<CaseFilters>([...queryKey, canHandle], "supervision-cases:" + enterpriseId, { timing: "all" });
   const filters = kind === "supervision-cases" ? cases : undefined;
   const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, range, filters];
   type Row = PeriodData | ReportSnapshot | SupervisionListItem | PerformancePolicy | PerformanceReview;
@@ -111,6 +120,7 @@ function RecordList() {
         </CardMetaList>
         <CardDividerRow label="创建时间" value={shortAt(row.createdAt)} />
         {"question" in row && <CardDividerRow label="回复期限" value={replyDeadline(row.schedule)} />}
+        {canHandle && "question" in row && <CardDividerRow label="本轮经办" value={replyAssignee(row)} />}
       </CardStack>
     ),
     details: row => (
@@ -139,6 +149,11 @@ function RecordList() {
         permissions: permit(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") }] : [])]}>
     <MultimodalList<Row> query={query} queryKey={key} rowKey="id" caption={definition?.title ?? "报表记录"} cardView={cardView} controls={<>
       {filters && supervisionFilters(filters, value => { setOffset(0); setCases(value); })}
+      {canHandle && <ListFilterItem label="本轮经办" width="select" active={!!cases.assignment}>
+        <Select aria-label="本轮经办" allowClear placeholder="全部经办" value={cases.assignment}
+          options={[{ value: "mine", label: "我负责的" }, { value: "unclaimed", label: "待认领" }, { value: "assigned", label: "已认领" }]}
+          onChange={assignment => { setOffset(0); setCases({ ...cases, assignment }); }} />
+      </ListFilterItem>}
       <ListFilterItem label="创建日期" width="dateRange" active={Boolean(range.from)}><DatePicker.RangePicker placeholder={["创建开始日期", "创建截止日期"]} value={range.from && range.until ? [dayjs(range.from), dayjs(range.until).subtract(1, "day")] : null}
       onChange={dates => { setOffset(0); setRange(dates?.[0] && dates?.[1] ? { from: dates[0].startOf("day").toISOString(), until: dates[1].startOf("day").add(1, "day").toISOString() } : {}); }} /></ListFilterItem>
     </>} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
@@ -156,6 +171,7 @@ function RecordList() {
         { title:"统计范围", key:"scope", ...columnRole.text(150), render:(_:unknown,row:Row) => "output" in row && [row.query.filter.region, row.query.filter.mode && reportTypes[row.query.filter.mode], row.query.filter.routeId && "指定线路", row.query.filter.customerId && "指定客户"].filter(Boolean).join(" · ") || "企业全部授权范围" },
       ] : kind === "supervision-cases" ? [
         { title: "回复期限", key: "due", ...columnRole.dateTime(164), render: (_: unknown, row: Row) => "question" in row && replyDeadline(row.schedule) },
+        ...(canHandle ? [{ title: "本轮经办", key: "assignment", ...columnRole.text(128), render: (_: unknown, row: Row) => "question" in row && replyAssignee(row) }] : []),
         { title:"核查依据", key:"evidence", ...columnRole.text(196), render:(_:unknown,row:Row) => row.evidence },
         { title:"当前责任方", key:"party", ...columnRole.text(118), render:(_:unknown,row:Row) => "question" in row && (row.state === "awaiting_reply" ? "物流企业" : row.state === "awaiting_review" ? "政府监管" : "已结案") },
         { title:"最近办理", key:"updated", ...columnRole.dateTime(148), render:(_:unknown,row:Row) => shortAt(row.updatedAt) },

@@ -1,12 +1,12 @@
 /** 监管说明和企业绩效集中办理，沿公共表单、文件、原操作恢复及未保存保护；页面不代替服务端岗位核权。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { z } from "zod";
-import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FileUpload, FormSection, Pagination, RecordDetailLayout, RecordFacts, type FileUploadItem } from "@rental-os/platform-admin/ui";
-import { ConfirmPerformanceReview, PerformancePolicySchema, PerformanceReviewSchema, ReplySupervisionCase, ReportAttachment, ReportReference,
+import { useReplyEditor } from "./reply-work";
+import { Alert, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { FormSection, Pagination, RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
+import { ConfirmPerformanceReview, PerformancePolicySchema, PerformanceReviewSchema, SupervisionReplyDesk,
   ReportPage, ReportSnapshotSchema, SavePerformancePolicy, SupervisionCaseDetail, type ReportSnapshot } from "../../src/reporting/contracts";
-import { ReportingReceiptSchema } from "../../src/reporting/receipts";
+import { ReportingReceiptSchema, type ReportingReceipt } from "../../src/reporting/receipt-contracts";
 import { columnRole, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { at, destination, options, performanceWeightLabels, sourceNames, permit, replyDeadline, reportPath, reportTime, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
@@ -19,87 +19,109 @@ export function ReportingGovernancePage({ context }: { context?: ReportingAdminC
   return params.kind === "supervision-cases" ? <Supervision key={JSON.stringify([queryKey, params.enterpriseId, params.recordId])} context={context} />
     : <Performance key={JSON.stringify([queryKey, params.enterpriseId, params.kind, params.recordId])} />;
 }
-function Supervision({ context }: { context?: ReportingAdminContext }) {
-  const { params, navigate, can } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
-  const [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), lifetime = useRef(new AbortController());
-  const [files, setFiles] = useState<FileUploadItem[]>([]), [downloadError, setDownloadError] = useState<unknown>(), [downloading, setDownloading] = useState(false);
-  const uploaded = useRef(new Map<File, z.infer<typeof ReportAttachment>>());
+const replyPermission = "reporting:supervision-reply";
+const replyResults = { claim: "已认领本轮说明", save: "已保存企业草稿", transfer: "已转办本轮说明" };
+function describeReceipt(receipt: ReportingReceipt, recordId: string) {
+  const { operationId, reporting } = receipt;
+  if (reporting.kind === "supervision_reply_work" && reporting.value.caseId === recordId) {
+    const { action, revision, caseRevision } = reporting.value;
+    return { operationId, title: replyResults[action], caseRevision, workRevision: revision };
+  }
+  if (reporting.kind === "supervision_case" && reporting.value.id === recordId)
+    return { operationId, title: "已保留本次办理结果", caseRevision: reporting.value.revision };
+  return { operationId, title: "已核对上次操作" };
+}
+
+function useSupervision() {
+  const { params, navigate, can } = useReportingNavigation(), { enterpriseId, recordId } = params;
+  const operation = useEnterpriseOperation(enterpriseId), { request, queryKey } = useCoreRequest(), session = useCoreSession();
+  const [last, setLast] = useState<ReturnType<typeof describeReceipt>>();
+  // 只在原操作已有收据后进入下一步。转办后重新取当前归属，不沿用收据里的内部材料。
   useEffect(() => {
-    const controller = new AbortController(); lifetime.current = controller;
-    return () => controller.abort();
-  }, []);
-  const session = useCoreSession();
-  const query = useQuery({ queryKey: [...queryKey, "supervision-case", enterpriseId, recordId], meta: { liveRefresh: false },
-    gcTime: 0, refetchOnMount: "always", refetchOnWindowFocus: false, queryFn: async ({ signal }) => {
+    if (!operation.receipt || operation.busy || !operation.ready) return;
+    setLast(describeReceipt(ReportingReceiptSchema.parse(operation.receipt), recordId));
+    operation.prepareNext();
+  }, [operation.receipt, operation.busy, operation.ready, recordId]);
+  const scope = [...queryKey, "supervision-case", enterpriseId, recordId, last?.operationId];
+  const policy = { gcTime: 0, retry: false, refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: false,
+    meta: { liveRefresh: false } } as const;
+  const query = useQuery({ ...policy, queryKey: scope, queryFn: async ({ signal }) => {
       const detail = SupervisionCaseDetail.parse(await request(reportPath(enterpriseId, `supervision-cases/${recordId}`), { signal, params: { include: "schedule" } }));
       if (!session.isCurrent("multimodal") || detail.record.tenantId !== session.data?.tenantId || detail.record.id !== recordId || detail.record.enterpriseId !== enterpriseId
         || detail.events.some(row => row.caseId !== recordId || row.enterpriseId !== enterpriseId || row.tenantId !== detail.record.tenantId))
         throw new Error("监管事项或办理记录与当前企业不一致");
+      if (last?.caseRevision && detail.record.revision < last.caseRevision) throw new Error("监管事项尚未更新至办理版本");
       return detail;
     } });
-  const receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
-  const saved = receipt?.reporting.kind === "supervision_case" ? receipt.reporting.value : undefined;
-  const latest = query.isSuccess && query.isFetchedAfterMount && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined;
-  const value = saved?.id === recordId && latest && latest.record.revision < saved.revision ? undefined : latest;
-  const reply = value?.record.state === "awaiting_reply", permission = "reporting:supervision-reply";
-  const disabled = !reply || !can(permission) || operation.busy || operation.unknown || Boolean(receipt);
+  const value = query.isSuccess && query.isFetchedAfterMount && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined;
+  const reply = value?.record.state === "awaiting_reply", editable = reply && can(replyPermission);
+  const workQuery = useQuery({ ...policy, enabled: editable, queryKey: [...scope, "reply-work", value?.record.revision],
+    queryFn: async ({ signal }) => {
+      const result = SupervisionReplyDesk.parse(await request(reportPath(enterpriseId, `supervision-cases/${recordId}/reply-work`), { signal }));
+      if (!session.isCurrent("multimodal") || result.tenantId !== session.data?.tenantId || result.caseId !== recordId
+        || result.enterpriseId !== enterpriseId || result.caseRevision !== value?.record.revision
+        || (last?.caseRevision === result.caseRevision && (last.workRevision ?? 0) > (result.assignment?.revision ?? 0))
+        || (!result.assignment?.mine && (result.draft || result.candidates.length))
+        || result.draft?.corrections.some(ref => ref.enterpriseId !== enterpriseId)) throw new Error("请重新核对本轮经办和材料范围");
+      return result;
+    } });
+  const desk = editable && workQuery.isSuccess && workQuery.isFetchedAfterMount && workQuery.fetchStatus === "idle"
+    && !workQuery.isPlaceholderData ? workQuery.data : undefined;
+  return { enterpriseId, recordId, navigate, can, operation, last, query, value, reply, editable, workQuery, desk };
+}
+
+function Supervision({ context }: { context?: ReportingAdminContext }) {
+  const page = useSupervision();
+  const version = [page.last?.operationId, page.value?.record.revision, page.desk?.assignment?.revision];
+  return <SupervisionDetail key={JSON.stringify(version)} page={page} context={context} />;
+}
+
+function SupervisionDetail({ page, context }: { page: ReturnType<typeof useSupervision>; context?: ReportingAdminContext }) {
+  const { enterpriseId, recordId, navigate, can, operation, last, query, value, reply, editable, workQuery, desk } = page;
+  const lifetime = useRef(new AbortController());
+  const [downloadError, setDownloadError] = useState<unknown>(), [downloading, setDownloading] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController(); lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
   const lastReply = value?.events.filter(event => event.kind === "replied").at(-1);
   const lastReview = value?.events.filter(event => event.kind === "supplement_requested" || event.kind === "closed").at(-1);
   const round = value?.events.filter(event => event.kind === "requested" || event.kind === "supplement_requested").length;
-  const editor = useCoreForm({ form, permissions: permit(permission), disabled, onSave: async fields => {
-    if (!value || !reply) throw new Error("请重新核对说明要求");
-    if (files.length > 20 || files.length && !context?.upload) throw new Error("回复附件须通过原公共文件服务上传，最多20份");
-    const attachments = [];
-    for (const item of files) {
-      let attachment = uploaded.current.get(item.file);
-      if (!attachment) { attachment = ReportAttachment.parse(await context!.upload!(item.file, { enterpriseId, signal: lifetime.current.signal })); uploaded.current.set(item.file, attachment); }
-      attachments.push(attachment);
-    }
-    lifetime.current.signal.throwIfAborted();
-    const { operationId, ...body } = ReplySupervisionCase.parse({ operationId: crypto.randomUUID(), expectedRevision: value.record.revision,
-      text: fields.text, evidence: fields.evidence, attachments, corrections: fields.corrections ?? [] });
-    const result = await operation.execute(reportPath(enterpriseId, `supervision-cases/${recordId}/replies`), body, operationId);
-    void query.refetch();
-    return result;
-  } });
+  const work = useReplyEditor(desk, operation, context);
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回说明事项", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "supervision-cases" }) }];
   if (value?.record.state === "awaiting_review" && can("reporting:supervision-note") && !operation.unknown) actions.push({ id: "review", kind: "navigate", label: "复核企业说明",
     permissions: permit("reporting:supervision-note"), to: destination("reporting-supervision-submission", { enterpriseId, mode: "review", recordId }) });
-  if (!receipt && reply && can(permission)) actions.push({ id: "save", kind: "command", label: "提交企业说明", intent: "review", execute: async () => editor.submit(await form.validateFields()),
-    confirmation: "提交本次企业说明及原依据？提交后保留往返记录。",
-    permissions: permit(permission), disabled: disabled || !operation.ready });
-  if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原办理结果", intent: "review", execute: async () => {
-    const result = await operation.reconcile(); editor.markClean(); void query.refetch(); return result;
-  } });
-  const locked = disabled || editor.busy;
-  // 原结果可能先于详情刷新返回；旧修订不能挂载当前待办。
-  const supplementCurrent = query.isSuccess && !query.isPlaceholderData && !query.isFetching && query.fetchStatus === "idle"
-    && value?.record.id === recordId && value.record.enterpriseId === enterpriseId
-    && (!receipt || receipt.reporting.kind === "supervision_case" && receipt.reporting.value.id === recordId
-      && value.record.revision >= receipt.reporting.value.revision);
-  return <Form form={form} layout="vertical" initialValues={{ corrections: [] }} {...editor.formProps}>
-    <UnsavedChangesGuard dirty={editor.dirty || operation.unknown || files.length > 0 && !receipt} busy={editor.busy || operation.busy} />
+  if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原办理结果", intent: "review", execute: operation.reconcile });
+  else actions.push(...work.actions);
+  return <>
+    <UnsavedChangesGuard dirty={operation.unknown || work.dirty && !operation.receipt} busy={work.editor.busy || operation.busy} />
     <RecordDetailLayout title="监管说明事项" onBack={() => navigate("reporting-records", { enterpriseId, kind: "supervision-cases" })} header={<CorePage actions={actions}>{null}</CorePage>}>
-      {receipt && <Alert type="success" title={saved?.id === recordId ? "已保留本次办理结果" : "已核对上次操作"}
-        description={saved ? `事项 ${saved.id} · 第 ${saved.revision} 版 · 原操作号 ${receipt.operationId}` : receipt.operationId} />}
+      {last && <Alert type="success" title={last.title} description={[
+        last.caseRevision && "事项第 " + last.caseRevision + " 版", last.workRevision && "经办第 " + last.workRevision + " 版",
+        "原操作号 " + last.operationId].filter(Boolean).join(" · ")} />}
       {operation.unknown && <Alert type="warning" title="办理结果待核对" description={`原操作号 ${operation.operationId}`} />}
-      {Boolean(editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(editor.error || operation.failure || downloadError)} />}
+      {Boolean(work.editor.error || operation.failure || downloadError) && <Alert type="error" title="当前操作未完成" description={enterpriseOperationFailure(work.editor.error || operation.failure || downloadError)} />}
       <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         <ListSection title="原要求及当前阶段"><RecordFacts items={[{ key: "state", label: "办理阶段", value: <StatusPill tone={value.record.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[value.record.state]}</StatusPill> },
+          { key: "question", label: "待说明事项", value: value.record.question, wide: true },
+          { key: "evidence", label: "原核查依据", value: value.record.evidence, wide: true },
           { key: "party", label: "当前责任方", value: reply ? "责任企业" : value.record.state === "awaiting_review" ? "政府监管" : "已结案" },
           { key: "round", label: "说明轮次", value: "第 " + round + " 轮" }, { key: "revision", label: "办理版本", value: String(value.record.revision) },
           { key: "id", label: "事项号", value: recordId }, { key: "issuer", label: "签发人编号", value: value.record.createdBy },
           { key: "issued", label: "签发时间", value: at(value.record.createdAt) }, { key: "due", label: "原回复期限", value: replyDeadline(value.schedule) },
           { key: "basis", label: "原业务与版本", value: `${sourceNames[value.record.reference.kind]} · ${value.record.reference.id} · ${value.record.reference.version}` },
-          { key: "question", label: "待说明事项", value: value.record.question, wide: true }, { key: "evidence", label: "原核查依据", value: value.record.evidence, wide: true },
+          ...(desk ? [{ key: "assignee", label: "本轮经办", value: desk.assignment
+            ? (desk.assignment.mine ? "我" : desk.assignment.name ?? "本企业经办人") + " · 经办第 " + desk.assignment.revision + " 版" : "待认领" }] : []),
           ...(lastReply ? [{ key: "last-reply", label: "最近企业说明", value: lastReply.text, wide: true },
             { key: "reply-time", label: "最近答复时间", value: at(lastReply.createdAt) }] : []),
           ...(lastReview ? [{ key: "last-review", label: lastReview.kind === "closed" ? "办结意见" : "最近退补要求", value: lastReview.text, wide: true },
             { key: "review-time", label: lastReview.kind === "closed" ? "办结时间" : "退补时间", value: at(lastReview.createdAt) }] : []),
           { key: "source", label: "原关联记录", value: <RowAction onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</RowAction> }
         ]} /></ListSection>
-        {supplementCurrent && reply && can(permission) && context?.renderSupervisionSupplement?.({ enterpriseId: value.record.enterpriseId,
-          caseId: value.record.id, revision: value.record.revision, disabled: locked || !operation.ready })}
+        {desk && (!desk.assignment || desk.assignment.mine) && context?.renderSupervisionSupplement?.({ enterpriseId, caseId: recordId,
+          revision: value.record.revision, disabled: work.locked })}
+        {editable && <QueryState loading={workQuery.isPending || workQuery.isFetching} error={workQuery.error}
+          onRetry={() => workQuery.refetch({ throwOnError: true })}>{work.panel}</QueryState>}
         <ListSection title="双方往返依据"><Table rowKey="id" pagination={{ pageSize: 10 }} dataSource={value.events} columns={[
           { title: "次序", dataIndex: "caseRevision", ...columnRole.compact(72), render: value => <TabularText>{`#${value}`}</TabularText> },
           { title: "办理动作", key: "kind", ...columnRole.compact(112), render: (_, event) => ({ requested: "要求说明", replied: "企业答复", supplement_requested: "退回补充", closed: "复核办结" })[event.kind] },
@@ -115,21 +137,9 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
             finally { if (!lifetime.current.signal.aborted) setDownloading(false); }
           }}>{file.fileName}</RowAction>)}{event.withheldAttachments > 0 && `另有${event.withheldAttachments}份不可读`}</RowActions> : "—" }
         ]} /></ListSection>
-        {reply && can(permission) && !receipt && <FormSection title="企业说明及更正依据">
-          <Form.Item name="text" label="企业说明" rules={[{ required: true }, { max: 5000 }]}><Input.TextArea disabled={locked} /></Form.Item>
-          <Form.Item name="evidence" label="事实依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} /></Form.Item>
-          <FileUpload value={files} onChange={setFiles} disabled={locked || !context?.upload} multiple label="回复附件" description={context?.upload ? "原公共文件服务核对企业范围后提交。" : "当前宿主尚未接入回复附件上传。"} />
-            <Form.List name="corrections">{(fields, controls) => <FormSection title="沿原业务办理的更正结果（可选）">{fields.map(field => <FormSection key={field.key} title={`原结果${field.name + 1}`}>
-              <Form.Item name={[field.name, "enterpriseId"]} initialValue={enterpriseId} hidden><Input /></Form.Item>
-              <Form.Item name={[field.name, "kind"]} label="原记录类型" rules={[{ required: true }]}><Select disabled={locked} options={ReportReference.shape.kind.options.map(value => ({ value, label: sourceNames[value] }))} /></Form.Item>
-              <Form.Item name={[field.name, "id"]} label="原记录编号" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
-              <Form.Item name={[field.name, "version"]} label="原记录版本" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
-              <Button disabled={locked} onClick={() => controls.remove(field.name)}>移除引用</Button>
-            </FormSection>)}<Button disabled={locked || fields.length >= 50} onClick={() => controls.add({ enterpriseId })}>关联更正结果</Button></FormSection>}</Form.List>
-        </FormSection>}
       </>}</QueryState>
     </RecordDetailLayout>
-  </Form>;
+  </>;
 }
 type PerformanceSubject = Pick<ReportSnapshot["output"]["performance"][number], "subjectKind" | "subjectId">;
 const subjectKey = (subject: PerformanceSubject) => JSON.stringify([subject.subjectKind, subject.subjectId]);
