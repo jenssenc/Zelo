@@ -66,6 +66,7 @@ const checkpointExtensionModules = [
   "portal/account-applications/organization-members", "portal/account-applications/postgres",
   "portal/account-applications/registration", "portal/account-applications/service", "portal/account-applications/services",
   "reporting/financial-pages", "reporting/financial-references", "reporting/route-adoptions", "reporting/list-scope", "reporting/receipt-contracts",
+  "reporting/history", "reporting/station-activity",
   "reporting/supervision-submissions/contracts", "reporting/supervision-submissions/ports", "reporting/supervision-submissions/postgres",
   "settlements/charge-due", "settlements/cost-periods/contracts", "settlements/cost-periods/integrity",
   "settlements/cost-periods/operations", "settlements/cost-periods/ports", "settlements/cost-periods/postgres", "settlements/cost-periods/reporting",
@@ -73,7 +74,7 @@ const checkpointExtensionModules = [
 ];
 const checkpointExtensionAdminAssets = [
   "admin/customer-applications.tsx", "admin/invoices/payable-trace.tsx", "admin/member-stations.tsx",
-  "admin/reporting/period-import.ts", "admin/settlements/allocation-correction.tsx", "admin/settlements/cost-periods.tsx",
+  "admin/reporting/period-import.ts", "admin/reporting/station-activity.tsx", "admin/settlements/allocation-correction.tsx", "admin/settlements/cost-periods.tsx",
   "admin/settlements/deductible-evidence.tsx", "admin/settlements/movement-select.tsx", "admin/settlements/movement-verification.tsx",
   "admin/settlements/payment-charge.tsx", "admin/settlements/payment-movement.tsx", "admin/settlements/payment-receipt.tsx",
   "admin/settlements/payment-statement.tsx", "admin/settlements/revenue-reversal.tsx", "admin/settlements/statement-review.tsx",

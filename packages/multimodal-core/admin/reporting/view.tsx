@@ -5,6 +5,7 @@ import { DataTableStatus, RecordDetailStack, RecordFacts, Tabs } from "@rental-o
 import type { ReportOutput } from "../../src/reporting/contracts";
 import { reportTime, sourceNames, useReportingNavigation } from "./shared";
 import { ReportingChart } from "./charts";
+import { StationActivity } from "./station-activity";
 import styles from "../list-ui.module.css";
 const displayTerms = new Map(Object.entries({ road: "公路", rail: "铁路", air: "航空", water: "水运", transfer: "中转", active: "已生效",
   driver: "司机", carrier: "承运商", confirmed: "已确认", cancelled: "已取消", signed: "已签收", completed: "已完成", in_transit: "运输中", delivered: "已交付" }));
@@ -97,10 +98,7 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
       { title: "缺项", dataIndex: "missing", render: missing => missing.join("；") },
       { title: "原趟次", key: "references", render: (_, row) => row.references.map(reference => <Button key={reference.id} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原趟次</Button>) }
     ]} /></ListSection>}
-    {display.group === "modes" && <ListSection title="分段与中转周期报告"><Table rowKey="key" scroll={{ x: "max-content" }} dataSource={[...value.modeRows, ...value.transferRows]} pagination={{ pageSize: 10 }} columns={[
-      { title: "原任务", dataIndex: "label", render: (label: string) => label.replace(/^(road|rail|water|air|transfer)(?=分段实际运输)/, mode => term(mode)) }, { title: "处理量", key: "value", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` },
-      { title: "实际时点", dataIndex: "at", render: stamp => stamp ? time(stamp) : "—" }, { title: "时效、容量及消耗", key: "facts", render: (_, row) => row.facts.map(item => `${item.label}：${/方式|状态|类型/.test(item.label) ? term(item.value) : item.value ?? "待核"}`).join("；") }
-    ]} /></ListSection>}
+    {display.group === "modes" && <StationActivity key={value.generatedAt} report={value} />}
     {display.group === "performance" && <ListSection title="司机与承运商绩效"><Table rowKey={row => `${row.enterpriseId}:${row.subjectKind}:${row.subjectId}`} scroll={{ x: "max-content" }} dataSource={value.performance} pagination={{ pageSize: 10 }} columns={[
       { title: "企业", dataIndex: "enterpriseId" }, { title: "对象", dataIndex: "subjectId" }, { title: "类型", dataIndex: "subjectKind", render: value => term(value) }, { title: "样本数", dataIndex: "sampleCount" },
       { title: "准时率", dataIndex: "onTimeRate", render: value => value === null ? "待核" : `${value}%` }, { title: "完成率", dataIndex: "completionRate", render: value => value === null ? "待核" : `${value}%` },

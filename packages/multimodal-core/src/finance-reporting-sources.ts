@@ -14,35 +14,8 @@ import { knownBy, reportReference, reportingConflict } from "./reporting/rules";
 import type { Waybill } from "./waybills/contracts";
 import { assertOperationsObject } from "./operations-sources";
 import { assertStatisticalObject, usesStatisticalScope } from "./reporting/statistics-scope";
-
-async function atCutoff<T extends { revision: number; createdAt: string; updatedAt: string }>(current: T, cutoff: string,
-  version: (revision: number) => Promise<T | undefined>): Promise<T | undefined> {
-  if (!knownBy(current.createdAt, cutoff)) return undefined;
-  for (let revision = current.revision; revision >= 1; revision--) {
-    const value = revision === current.revision ? current : await version(revision);
-    if (!value) throw new MultimodalError("state_conflict", "原报表来源缺少历史修订，不能用当前资料替代");
-    if (knownBy(value.updatedAt, cutoff)) return value;
-  }
-  throw new MultimodalError("state_conflict", "原业务创建时间与历史版本不一致");
-}
-/** 确认全范围后才允许输出订单数、营业额和空账。分页漂移、缺页或重复对象都拒绝本次汇总。 */
-async function* pages<T>(read: (offset: number, limit: number) => Promise<{ rows: T[]; total: number }>, identity: (row: T) => string) {
-  const seen = new Set<string>(), limit = 100;
-  let total: number | undefined;
-  for (let offset = 0; ; offset += limit) {
-    const page = await read(offset, limit);
-    if (!Number.isSafeInteger(page.total) || page.total < 0 || total !== undefined && page.total !== total
-      || page.rows.length !== Math.min(limit, page.total - offset)) return reportingConflict("报表原对象分页缺失或总数已变化");
-    total = page.total;
-    for (const row of page.rows) {
-      const id = identity(row);
-      if (seen.has(id)) return reportingConflict("报表来源分页含重复对象");
-      seen.add(id);
-    }
-    yield page.rows;
-    if (seen.size === total) return;
-  }
-}
+import { atCutoff, pages } from "./reporting/history";
+import { stationActivitiesIn, stationReferenceIn } from "./reporting/station-activity";
 
 export function createMultimodalReportingSources(services: () => ReportServices, financialReference: ReportingSources["reference"]) {
   const sources: Pick<ReportingSources, "reference" | "dataset" | "supervisionEnterprises"> & { costPeriodReference: ReportingSources["reference"] } = {
@@ -67,6 +40,8 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       const businesses: ReportingBusinessFact[] = [], segments: ReportingDataset["segments"] = [], trips: ReportingDataset["trips"] = [];
       const capacities: ReportingDataset["capacities"] = [];
       const performance: ReportingDataset["performance"] = [];
+      const stationActivities: NonNullable<ReportingDataset["stationActivities"]> = [];
+      const canReadStations = !access.operationsRead && access.handoverPermissions?.includes("handovers:read");
       const internalPerformance = !statisticalScope && !access.globalRead;
       const freight: ReportingDataset["freight"] = [], versions: string[] = [];
       const plans = context.store.routePlans;
@@ -76,7 +51,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       const coverage: ReportingDataset["coverage"] = { businesses: "complete", contracts: "complete", completions: "complete",
         firstReceipts: "complete", publications: "complete", segments: "incomplete", trips: "complete",
         freight: readAdoptions && canReadAdoptions ? "complete" : "unavailable",
-        capacities: context.store.waybills.tripReceipts ? "complete" : "unavailable", transfers: "unavailable",
+        capacities: context.store.waybills.tripReceipts ? "complete" : "unavailable", transfers: canReadStations ? "complete" : "unavailable",
         performance: internalPerformance ? "complete" : "unavailable" };
       for (const enterpriseId of enterpriseIds) {
         if (statisticalScope) {
@@ -176,6 +151,14 @@ export function createMultimodalReportingSources(services: () => ReportServices,
               contractOrigin: order.acceptedAt && order.acceptedBy ? "online" : null });
           }
         }
+        if (canReadStations && (!query.filter.mode || query.filter.mode === "transfer")) {
+          const activity = await stationActivitiesIn(context, service, enterpriseId, query, businesses);
+          if (!activity.complete) coverage.transfers = "incomplete";
+          for (const item of activity.items) {
+            stationActivities.push(item);
+            for (const ref of item.row.references) versions.push("station:" + ref.id + ":" + ref.version);
+          }
+        }
         if (readAdoptions && canReadAdoptions) {
           const read = (offset: number, limit: number) => readAdoptions(enterpriseId, offset, limit);
           for await (const rows of pages(read, row => row.id)) {
@@ -245,8 +228,8 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       }
       return ReportingDataset.parse({ tenantId: access.tenantId, enterpriseIds: [...enterpriseIds], cutoff: query.cutoff,
         sourceVersion: createHash("sha256").update(JSON.stringify(versions.sort())).digest("hex"), businesses, segments, trips,
-        freight, coverage, capacities, transfers: [], performance, weights: null,
-        missing: ["实测里程、能耗和完整成本依据待核", "运力仅覆盖已结束趟次的实配承载资源，未含闲置运力和场站能力"] });
+        freight, coverage, capacities, transfers: [], stationActivities, performance, weights: null,
+        missing: ["实测里程、能耗和完整成本依据待核", "运力利用率仅覆盖已结束趟次的实配承载资源，闲置运力、场站整体利用率待核"] });
     },
     async costPeriodReference(store, access, reference) {
       if (!access.supervisionRead || access.operationsRead) return financialReference(store, access, reference);
@@ -270,6 +253,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       const context = financeContext(store, access), revision = Number(reference.version);
       if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== reference.version) return undefined;
       if (reference.kind === "capacity") return capacityReferenceIn(context, services(), reference);
+      if (reference.kind === "transfer") return stationReferenceIn(context, services(), reference);
       if (reference.kind === "performance") return performanceReferenceIn(context, services(), reference);
       let value: { id: string; revision: number; tenantId: string; enterpriseId: string; operatorEnterpriseId?: string } | undefined;
       if (reference.kind === "freight") {
