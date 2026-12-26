@@ -137,7 +137,7 @@ function compatibilitySnapshot(raw, entry) {
   }
   if (entry.source !== 'workspace/' + entry.target || entry.roles.length !== 1 || entry.roles[0] !== 'compatibility'
     || declared?.format !== 'rental-legacy-source-1' || declared.path !== entry.target
-    || !['https://github.com/jenssenc/Zelo', 'https://github.com/JinPen-G/Zelo', 'https://github.com/JinPen-G/Nativark'].includes(declared.repository)
+    || !['https://github.com/jenssenc/skylark-saas', 'https://github.com/jenssenc/Zelo', 'https://github.com/JinPen-G/Zelo', 'https://github.com/JinPen-G/Nativark'].includes(declared.repository)
     || !/^[a-f0-9]{40}$/u.test(declared.commit ?? '') || !/^[a-f0-9]{64}$/u.test(declared.sha256 ?? '')
     || !Number.isSafeInteger(declared.files) || declared.files < 1)
     throw Error('旧兼容包须声明完整固定来源：' + entry.target);

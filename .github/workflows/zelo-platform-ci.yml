@@ -113,7 +113,7 @@ jobs:
           set -euo pipefail
           node <<'PRIVATE_WINDOW'
           const e = process.env;
-          if (e.GITHUB_EVENT_NAME !== 'workflow_dispatch' || e.GITHUB_REPOSITORY !== 'jenssenc/Zelo'
+          if (e.GITHUB_EVENT_NAME !== 'workflow_dispatch' || e.GITHUB_REPOSITORY !== 'jenssenc/skylark-saas'
             || e.ZP05_REPOSITORY_FORK !== 'false' || !/^refs\/heads\/(main|codex\/productization-distribution)$/.test(e.GITHUB_REF)
             || !/^[a-f0-9]{40}$/.test(e.ZP05_APPROVED_SHA ?? '') || e.GITHUB_SHA !== e.ZP05_APPROVED_SHA
             || e.GITHUB_REF !== e.ZP05_APPROVED_REF) {
@@ -224,8 +224,8 @@ jobs:
               packages/platform-core-host/test/platform-bridge.test.cjs \
               apps/crm-api/test/platform-data-bridge.test.cjs \
               apps/multimodal-api/test/platform-facts-bridge.test.cjs \
-              tests/core-split-db-boundary.test.cjs \
-              tests/core-split-db-fault-isolation.test.cjs
+              tests/core-split-db-boundary.test.cjs
+            # 分库故障与恢复由 rental-development-ci 的同仓作业在独占 PG17 实例执行。
           fi
           tar -tzf "$task/platform.tgz" > "$task/archive.list"
           if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|crm-api|crm-admin|multimodal-api|multimodal-admin|multimodal-web|example-multi-core-api|example-multi-core-admin|tenant-website|enterprise-portal|miniprogram|staff-miniprogram|website|website-next)|packages/(rental-core|rental-mcp-host|rental-ai-adapters|rental-legacy-ai-admin|rental-legacy-ai-data|rental-legacy-ai-server|crm-core|multimodal-core|shared|web-client))(/|$)' "$task/archive.list"; then
@@ -238,9 +238,9 @@ jobs:
         working-directory: ${{ env.CI_DIR }}/platform
         shell: bash
         env:
-          ZP05_REAL_PRIVATE_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && 'true' || 'false' }}
-          ZP05_TOKEN_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_SOURCE_TOKEN || '' }}
-          ZP05_ACCEPTANCE_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_ACCEPTANCE || '' }}
+          ZP05_REAL_PRIVATE_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/skylark-saas' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && 'true' || 'false' }}
+          ZP05_TOKEN_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/skylark-saas' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_SOURCE_TOKEN || '' }}
+          ZP05_ACCEPTANCE_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/skylark-saas' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_ACCEPTANCE || '' }}
         run: |
           set -euo pipefail
           # 真实资料只交给下方验收进程，构建、API/Web、Chrome 均不继承它们。
@@ -412,7 +412,7 @@ jobs:
             const { GitHubCoreReleasePinSchema, GitHubPrivateTokenSchema } = require('@rental-os/core-contracts/github');
             const { z } = require('zod');
             const acceptance = realPrivateSource ? z.object({ format: z.literal('zp05-private-source-acceptance-1'),
-              workflow: z.object({ repository: z.literal('jenssenc/Zelo'), ref: z.literal(process.env.GITHUB_REF), commit: z.literal(process.env.GITHUB_SHA) }).strict(),
+              workflow: z.object({ repository: z.literal('jenssenc/skylark-saas'), ref: z.literal(process.env.GITHUB_REF), commit: z.literal(process.env.GITHUB_SHA) }).strict(),
               release: GitHubCoreReleasePinSchema.refine(pin => pin.visibility === 'private' && pin.coreId === 'example-tickets' && pin.version === '0.1.6'),
               deployment: z.object({ executorId: z.literal('ci-local-install'), approvalReference: z.string().min(1).max(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/) }).strict()
             }).strict().parse(JSON.parse(acceptanceJson)) : undefined;
@@ -721,7 +721,7 @@ jobs:
               tag_key="PG17_UPGRADE_${label^^}_TAG" tag="${!tag_key}"
               git -C "$task/source" fetch --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
               test "$(git -C "$task/source" rev-parse "refs/tags/$tag^{commit}")" = "$commit"
-              curl -fsSL --proto '=https' --max-time 30 "https://api.github.com/repos/jenssenc/Zelo/releases/tags/$tag" -o "$CI_UPGRADE_ROOT/$label.release.json"
+              curl -fsSL --proto '=https' --max-time 30 "https://api.github.com/repos/jenssenc/skylark-saas/releases/tags/$tag" -o "$CI_UPGRADE_ROOT/$label.release.json"
               node - "$CI_UPGRADE_ROOT/$label.release.json" "$tag" "$task/source" "$commit" <<'PG_RELEASE_GATE'
           const assert = require('node:assert/strict'), fs = require('node:fs'), { execFileSync } = require('node:child_process');
           const [file, tag, source, commit] = process.argv.slice(2), release = JSON.parse(fs.readFileSync(file));

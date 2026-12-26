@@ -1,7 +1,8 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const { persistedApprovedOrderHarness } = require('./approved-order-persisted.cjs');
-const { PrismaAiApprovalRepository } = require('../../../apps/api/src/modules/ai-native/ai-approval-repository');
+const { PrismaAiApprovalRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-approval-repository');
 async function businessApprovedHarness() {
   const h = await persistedApprovedOrderHarness(), { state, dependencies: d } = h;
   for (const name of ['aiProposal', 'aiProposalVersion', 'aiProposalAction', 'aiApproval']) state.records[name] = [];

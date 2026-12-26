@@ -25,7 +25,7 @@ test('MM 标准包携带固定 PG17 初始基线及业务升级，逐份核对�
     const platformPackage = JSON.parse(cp.execFileSync('git', ['show', platformSource + ':package.json'], {cwd: root, encoding: 'utf8'}));
     const host = {platform: platformPackage.version, contract: CORE_CONTRACT_VERSION, node: process.versions.node, capabilities: {}};
     const guide = cp.execFileSync('git', ['show', platformSource + ':' + CORE_GUIDE_SOURCE_FILE], {cwd: root, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024});
-    const repository = 'https://github.com/jenssenc/Zelo';
+    const repository = 'https://github.com/jenssenc/skylark-saas';
     const packed = packMultimodalPackage({directory: path.resolve(__dirname, '..'), source: {repository, commit: coreSource},
       sourceDirectory: 'packages/multimodal-core', platformSource: {repository, commit: platformSource}, platformTask: guide, host});
     const archive = readCoreArchive(packed.bytes, packed.sha256), inspection = inspectCorePackageFiles(archive.files, host);

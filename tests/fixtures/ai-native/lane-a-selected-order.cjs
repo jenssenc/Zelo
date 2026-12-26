@@ -1,17 +1,18 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { Prisma } = require('../../../apps/api/node_modules/@prisma/client');
+const { prismaRuntime: Prisma } = loadRental('@rental-os/platform-server/prisma-runtime');
 const { persistedApprovedOrderHarness } = require('./approved-order-persisted.cjs');
 const { clone, matches } = require('./task-input-store.cjs');
-const { composeControlledApprovedOrder } = require('../../../apps/api/src/modules/ai-native/approval-execution/controlled-approved-order.composition');
-const { AiApprovedOrderRouteAuthority } = require('../../../apps/api/src/modules/ai-native/approval-execution/approved-order-route.authority');
-const { AiCurrentOriginalRequestAuthority } = require('../../../apps/api/src/modules/ai-native/task-request/original-request.authority');
-const { PrismaOriginalRequestRepository } = require('../../../apps/api/src/modules/ai-native/task-request/prisma-original-request.repository');
-const { composeHumanQuoteOrder } = require('../../../apps/api/src/modules/ai-native/scenes/human-quote-order.composition');
-const { AI_SCENE_REQUEST_DRAFT_VERSION } = require('../../../packages/shared/src/ai-scene-request-draft');
-const { AI_QUOTE_SELECTION_DRAFT_VERSION } = require('../../../packages/shared/src/ai-quote-selection-draft');
-const { AI_TOOL_DRAFT_VERSION, AI_PROPOSAL_DRAFT_VERSION } = require('./local-shared.cjs');
+const { composeControlledApprovedOrder } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/controlled-approved-order.composition');
+const { AiApprovedOrderRouteAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/approved-order-route.authority');
+const { AiCurrentOriginalRequestAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-request/original-request.authority');
+const { PrismaOriginalRequestRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-request/prisma-original-request.repository');
+const { composeHumanQuoteOrder } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/human-quote-order.composition');
+const { AI_SCENE_REQUEST_DRAFT_VERSION } = loadRental('@rental-os/shared');
+const { AI_QUOTE_SELECTION_DRAFT_VERSION } = loadRental('@rental-os/shared');
+const { AI_TOOL_DRAFT_VERSION, AI_PROPOSAL_DRAFT_VERSION } = loadRental('@rental-os/shared');
 
 exports.selectedOrderHarness = async ({ initializeOnly = false, runPreparationEvidence = false } = {}) => {
   const h = await persistedApprovedOrderHarness(), { state } = h;
@@ -168,7 +169,7 @@ exports.selectedOrderHarness = async ({ initializeOnly = false, runPreparationEv
   dependencies.core = sceneCore;
   dependencies.business = sceneBusiness;
   const route = new AiApprovedOrderRouteAuthority(dependencies.guard, dependencies.credentials, dependencies.clock);
-  const identity = new (require('../../../apps/api/src/modules/ai-native/task-current-identity.authority').AiTaskCurrentIdentityAuthority)(h.auth, dependencies.credentials, dependencies.clock);
+  const identity = new (loadRental('@rental-os/rental-legacy-ai-server/runtime/task-current-identity.authority').AiTaskCurrentIdentityAuthority)(h.auth, dependencies.credentials, dependencies.clock);
   const authority = new AiCurrentOriginalRequestAuthority(dependencies.db, { ...dependencies,
     creationRules: [{ sceneCode: 'quote_clarification', sceneVersion: '1', revision: 1, audiences: ['operator'], requiredPermissions: ['rental-os:order:create'], maxInputAgeMs: 3600000 }],
     authorizeResources: async () => route.withOrderPreparation(await identity.resolve(), h.body, async context => context)
@@ -215,7 +216,7 @@ exports.selectedOrderHarness = async ({ initializeOnly = false, runPreparationEv
 
 exports.selectedReprepareHarness = async ({ exposeAcknowledgedLease = false } = {}) => {
   const h = await exports.selectedOrderHarness(), { state } = h;
-  const { composeFormalApprovedOrderReprepareServices } = require('../../../apps/api/src/modules/ai-native/approval-execution/formal-approved-order-reprepare.composition');
+  const { composeFormalApprovedOrderReprepareServices } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/formal-approved-order-reprepare.composition');
   Object.assign(h.sceneDependencies.core, {
     getProfile: () => ({ tenantId: 'tenant-a', categoryCode: 'camera' }),
     getWorkspaceCategory: async () => ({ code: 'camera', businessModel: { pricingUnits: ['day'], fulfillmentModes: ['store_pickup_return'] } }),

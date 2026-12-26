@@ -1,22 +1,17 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
 // Codex review #6：续租申请的资金与失效处理。
 //
 // 三条各自独立：
 //   (a) 租金差额为 0 但需追加押金 100 时，续租仍直接生效——押金从此漏收；
 //   (b) 订单已终结却仍为遗留待付款续租计入待收，页面给出一个必然失败的补款按钮；
 //   (c) 归还/取消/完成时未处理未生效申请，pending_payment 没有自然终态。
-const { RentalCoreService } = require("../apps/api/src/modules/rental-core/rental-core.service");
+const { RentalCoreService } = require("../packages/rental-core/dist/postgres-core-runtime.js");
 const { RentalCoreOrderStatus } = require("@rental-os/shared");
 const {
   extensionPaymentRequired,
   pendingExtensionCountsAsDue
-} = require("../apps/api/src/modules/rental-core/rental-extension-lifecycle");
+} = require("../packages/rental-core/dist/extension-lifecycle.js");
 
 let passed = 0;
 const ok = (message) => { passed += 1; console.log(`  PASS  ${message}`); };

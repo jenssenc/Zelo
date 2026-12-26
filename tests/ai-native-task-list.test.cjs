@@ -1,8 +1,9 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
 const fixture = require('./fixtures/ai-native/contract-consumer.cjs'); fixture.blockNetwork(test);
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', target: 'es2022' } });
-const { AiTaskListRepository } = require('../apps/api/src/modules/ai-native/ai-task-list.repository');
+
+const { AiTaskListRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task-list.repository');
 const now = new Date('2026-10-03T00:01:00Z');
 const row = id => ({ id, status: 'RUNNING', revision: 1, sceneCode: 'order-explain', sceneVersion: '1', createdAt: now, updatedAt: now, cancelRequestedAt: null, secret: 'not-public' });
 function setup(context = fixture.contexts[0]) {

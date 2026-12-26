@@ -1,10 +1,5 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: true,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
 const {
   matchRuleVersionAt,
   resolveRuleVersionStatus,
@@ -16,7 +11,7 @@ const {
   isIssuedRuleVersion,
   nextRuleVersionNumber,
   previewRulePublish
-} = require("../apps/api/src/modules/rental-core/rental-rule-version-chain");
+} = require("../packages/rental-core/dist/rule-version-chain.js");
 
 /**
  * RULE-01A 专项：规则版本链的时点匹配、展示状态、发布冲突与状态机（需求 4.6.1、4.6.14）。

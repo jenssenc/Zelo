@@ -1,31 +1,29 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: true,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
-const { runWithRequestIdentity } = require("../apps/api/src/common/request-identity");
-const { ApiAuthGuard } = require("../apps/api/src/common/api-auth.guard");
-const { buildOrganizationWhere, buildSystemUserWhere, isOrganizationScopedUser } = require("../apps/api/src/common/data-permission");
-const { enabledOrganizationSubtreeIds, organizationLocationScope } = require("../apps/api/src/common/organization-location-scope");
-const { MembershipService } = require("../apps/api/src/modules/platform/membership.service");
-const { PlatformRepository } = require("../apps/api/src/modules/platform/platform.repository");
-const { OriginalPublicManagementAdapter } = require("../apps/api/src/modules/platform/public-management.adapter");
+// 同宿主的正式包与请求上下文。旧内存 PlatformService 已退场，改核事务中的组织投影。
+const { runWithRequestIdentity } = require("@rental-os/platform-server/request-identity");
+const { Guard: ApiAuthGuard } = require("@rental-os/rental-core/http-auth").createRentalAuthorization(require("@rental-os/shared"));
+const { buildOrganizationWhere, buildSystemUserWhere, isOrganizationScopedUser } = require("../packages/platform-server/src/common/platform-data-permission.ts");
+const { enabledOrganizationSubtreeIds, organizationLocationScope } = require("@rental-os/platform-server/organization-location-scope");
+const { MembershipService } = require("@rental-os/rental-core/postgres-membership");
 const { fixture: publicManagementFixture } = require("./fixtures/platform-management.cjs");
-const { PlatformService } = require("../apps/api/src/modules/platform/platform.service");
-const { RentalWorkspaceReportRepository } = require("../apps/api/src/modules/rental-core/rental-workspace-report.repository");
-const { CustomerOperationsRepository } = require("../apps/api/src/modules/platform/customer-operations.repository");
-const { RentalCoreFactRepository } = require("../apps/api/src/modules/rental-core/rental-core-fact.repository");
-const { RentalCoreService } = require("../apps/api/src/modules/rental-core/rental-core.service");
+const { RentalWorkspaceReportRepository } = require("@rental-os/rental-core/postgres-reports");
+const { CustomerOperationsRepository } = require("@rental-os/rental-core/postgres-customer-operations");
+const { RentalCoreFactRepository } = require("@rental-os/rental-core/postgres-core-facts");
+const { RentalCoreService } = require("@rental-os/rental-core/postgres-core-runtime");
 const {
   assigneeCanAccessLocation,
   assigneeScopesOverlap,
   resolveAssigneeLocationIds,
   resolveWorkspaceMemberDataScope
-} = require("../apps/api/src/modules/rental-core/work-order-assignee-scope");
-const { SharedCustomerRepository } = require("../apps/api/src/modules/platform/shared-customer.repository");
-const { CustomerOperationsService } = require("../apps/api/src/modules/platform/customer-operations.service");
+} = require("@rental-os/rental-core/work-order-assignee-scope");
+const { SharedCustomerRepository } = require("@rental-os/rental-core/postgres-customer-master");
+const { CustomerOperationsService } = require("@rental-os/rental-core/postgres-customer-governance");
+
+const factContacts = {
+  ...require("@rental-os/platform-server/request-identity"), enabledOrganizationSubtreeIds,
+  resolveWorkspaceId: require("@rental-os/rental-core/postgres-workspace-scope").resolveScopeWorkspaceId
+};
 
 void (async () => {
   const memberQueries = [];
@@ -121,30 +119,6 @@ void (async () => {
     tenantId: "tenant-a", id: "__no_authorized_organization__"
   });
 
-  const memoryPlatform = Object.create(PlatformService.prototype);
-  memoryPlatform.organizations = [
-    { id: "org-root", tenantId: "tenant-a", type: "operator", code: "ROOT", name: "根组织", status: "enabled" },
-    { id: "org-child", tenantId: "tenant-a", parentId: "org-root", type: "store", code: "CHILD", name: "下级组织", status: "enabled" },
-    { id: "org-disabled", tenantId: "tenant-a", parentId: "org-root", type: "store", code: "OFF", name: "停用组织", status: "disabled" },
-    { id: "org-hidden", tenantId: "tenant-a", parentId: "org-disabled", type: "store", code: "HIDDEN", name: "停用链下级", status: "enabled" },
-    { id: "org-sibling", tenantId: "tenant-a", type: "operator", code: "SIBLING", name: "平级组织", status: "enabled" },
-    { id: "org-other-tenant", tenantId: "tenant-b", type: "operator", code: "OTHER", name: "其他租户", status: "enabled" }
-  ];
-  memoryPlatform.users = [
-    { id: "user-root", tenantId: "tenant-a", organizationId: "org-root" },
-    { id: "user-child", tenantId: "tenant-a", organizationId: "org-child" },
-    { id: "user-disabled", tenantId: "tenant-a", organizationId: "org-disabled" },
-    { id: "user-hidden", tenantId: "tenant-a", organizationId: "org-hidden" },
-    { id: "user-sibling", tenantId: "tenant-a", organizationId: "org-sibling" },
-    { id: "user-other-tenant", tenantId: "tenant-b", organizationId: "org-root" }
-  ];
-  memoryPlatform.usePostgresDataSource = () => false;
-  memoryPlatform.toUserRow = (user) => user;
-  assert.deepEqual(memoryPlatform.listOrganizations("tenant-b", scopedOrganizationUser).map((row) => row.id), ["org-root", "org-child"]);
-  assert.deepEqual(memoryPlatform.listUsers("tenant-b", scopedOrganizationUser).map((row) => row.id), ["user-root", "user-child"]);
-  assert.deepEqual(memoryPlatform.listOrganizations("tenant-a", { ...scopedOrganizationUser, organizationId: "missing" }), []);
-  console.log("  PASS 内存模式组织与运营账号列表按当前组织启用子树和会话租户过滤");
-
   const repositoryQueries = { organization: [], users: [] };
   const repositoryOrganizationRows = [
     { id: "org-root", tenantId: "tenant-a", parentId: null, type: "OPERATOR", code: "ROOT", name: "根组织", status: "enabled" },
@@ -163,17 +137,25 @@ void (async () => {
     repositoryQueries.users.push(args);
     return [];
   };
-  const platformRepository = new PlatformRepository(publicFixture.database);
-  const management = new OriginalPublicManagementAdapter(publicFixture.service);
-  assert.deepEqual((await platformRepository.listOrganizations("tenant-b", scopedOrganizationUser)).map((row) => row.id), ["org-root", "org-child"]);
+  const management = publicFixture.service;
+  await assert.rejects(publicFixture.as(scopedOrganizationUser.id, () => management.listOrganizations("tenant-b")),
+    (error) => error.status === 403);
   await assert.rejects(publicFixture.as(scopedOrganizationUser.id, () => management.listUsers("tenant-b")),
     (error) => error.status === 403, "读取人员仍需当前原管理权限");
   publicFixture.operators[scopedOrganizationUser.id].permissions = ["system:user:manage"];
+  const visible = await publicFixture.as(scopedOrganizationUser.id, () => management.listOrganizations("tenant-b"));
+  assert.deepEqual(visible.map(row => row.id).sort(), ["org-child", "org-root"]);
   await publicFixture.as(scopedOrganizationUser.id, () => management.listUsers("tenant-b"));
   assert.deepEqual(repositoryQueries.organization[0].where, { tenantId: "tenant-a" });
   assert.deepEqual(repositoryQueries.users[0].where, {
     tenantId: "tenant-a", isSaasAdmin: false, organizationId: { in: ["org-child", "org-root"] }
   });
+  publicFixture.operators[scopedOrganizationUser.id].organizationId = "missing";
+  await publicFixture.as(scopedOrganizationUser.id, async () => {
+    assert.deepEqual(await management.listOrganizations("tenant-a"), []);
+    assert.deepEqual(await management.listUsers("tenant-a"), []);
+  });
+  assert.equal(repositoryQueries.users.length, 1, "缺少启用组织时不能退回完整租户列表");
   console.log("  PASS Prisma 查询条件将组织及运营账号限制在租户内的启用组织子树");
 
   const organizationQueries = [];
@@ -364,7 +346,7 @@ void (async () => {
         return [];
       }
     }
-  });
+  }, factContacts);
   await runWithRequestIdentity(identity, () => factRepository.listOrders("tenant-a"));
   const expectedOrderScope = [
     { OR: [
@@ -404,14 +386,14 @@ void (async () => {
     businessWorkspace: { async findFirst({ where }) { return { id: where.id ?? "workspace-a" }; } },
     async $transaction(run) { return run(this); },
     async $queryRaw(query) {
-      assert.match(query.sql, /SELECT id FROM Tenant WHERE id=.*LOCK IN SHARE MODE/u);
+      assert.match(query.sql, /SELECT id FROM "Tenant" WHERE id=.*FOR SHARE/u);
       assert.deepEqual(query.values, ["tenant-a"]);
       return [{ id: "tenant-a" }];
     },
     rentalStockDisposition: {
       async findFirst({ where }) { restoreDispositionWhere = where; return null; }
     }
-  });
+  }, factContacts);
   await assert.rejects(
     () => runWithRequestIdentity(identity, () => restoreScopeRepository.restoreStockDisposition("tenant-a", "outside-disposition", "operator-a")),
     /不存在或不属于当前经营空间/u
@@ -462,9 +444,7 @@ void (async () => {
   console.log("  PASS 工单处理人范围继承、组织地点映射、显式地点收窄及停用角色拒绝");
 
   const checkedAssignmentLocations = [];
-  const workOrderService = Object.create(RentalCoreService.prototype);
-  workOrderService.state = () => ({});
-  workOrderService.factStore = {
+  const workOrderService = new RentalCoreService({}, {
     async listStockDispositions() {
       return [{ id: "disposition-a", locationId: "loc-a", status: "blocked", blockReason: "需检修" }];
     },
@@ -475,13 +455,13 @@ void (async () => {
       checkedAssignmentLocations.push(locationId);
       return [];
     }
-  };
+  });
   await assert.rejects(
-    () => workOrderService.createWorkOrder("tenant-a", { dispositionId: "disposition-a", type: "repair", assigneeId: "unauthorized-worker" }, "manager"),
+    () => runWithRequestIdentity(identity, () => workOrderService.createWorkOrder("tenant-a", { dispositionId: "disposition-a", type: "repair", assigneeId: "unauthorized-worker" }, "manager")),
     /无权访问该履约地点/u
   );
   await assert.rejects(
-    () => workOrderService.assignWorkOrder("tenant-a", "work-order-b", { assigneeId: "unauthorized-worker" }),
+    () => runWithRequestIdentity(identity, () => workOrderService.assignWorkOrder("tenant-a", "work-order-b", { assigneeId: "unauthorized-worker" })),
     /无权访问该履约地点/u
   );
   assert.deepEqual(checkedAssignmentLocations, ["loc-a", "loc-b"]);
@@ -527,7 +507,7 @@ void (async () => {
       },
       async findFirst({ where }) { return ["loc-a", "loc-b"].includes(where.id) ? { id: where.id } : null; }
     }
-  });
+  }, factContacts);
   const locationScopedIdentity = {
     tenantId: "tenant-a", userId: "manager-a", workspaceId: "workspace-a", isSaasAdmin: false,
     dataScope: "all", locationScope: { mode: "selected", locationIds: ["loc-a"] }

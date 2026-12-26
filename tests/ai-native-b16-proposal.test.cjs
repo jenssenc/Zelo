@@ -6,7 +6,7 @@ const path = require('node:path');
 const ts = require('typescript');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
-const file = path.join(root, 'apps/admin/src/features/ai-native/proposal-preview-state.ts');
+const file = path.join(root, 'packages/rental-legacy-ai-admin/src/ai-native/proposal-preview-state.ts');
 const output = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const modExports = {};
 vm.runInNewContext(output, { exports: modExports, require, console });

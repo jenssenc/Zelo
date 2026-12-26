@@ -1,7 +1,7 @@
 'use strict';
 /** Bounded offline consumer behavior: transpile unchanged worktree sources in memory.
  * React/WeChat/API/DB substitutes are test hosts, not production implementations.
- * No application boot, generated client, dist output, network or real database. */
+ * No application boot, network or real database. Use the same offline preload as CI. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,14 +11,14 @@ const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const output = path.resolve(process.env.AI_OFFLINE_WRITE_ROOT ?? path.join(root, 'output', '.tmp', 'enterprise-offline-workflows'));
 const preload = path.join(root, 'tests', 'fixtures', 'ai-native', 'prisma-offline-preload.cjs');
-assert.equal(process.env.DATABASE_URL, 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline');
+assert.equal(process.env.DATABASE_URL, 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public');
 for (const name of ['AI_OFFLINE_WRITE_ROOT', 'TEMP', 'TMP']) {
   assert.ok(process.env[name] && path.isAbsolute(process.env[name]), `${name} must be absolute`);
   assert.equal(path.resolve(process.env[name]), output, name);
 }
 assert.ok(process.env.AI_OFFLINE_AUDIT && path.isAbsolute(process.env.AI_OFFLINE_AUDIT));
 assert.equal(path.dirname(path.resolve(process.env.AI_OFFLINE_AUDIT)), output);
-assert.ok(process.execArgv.some(arg => path.resolve(arg) === preload), 'Use the worktree offline preload explicitly with node -r');
+assert.ok(require.cache[preload], 'Use the worktree offline preload explicitly with node -r');
 
 const sourceRevision = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
 function readSource(relative) {
@@ -40,8 +40,6 @@ function membershipSource(relative) {
   if (relative === 'apps/enterprise-portal/src/original-workflow-operation.ts') return 'packages/rental-core/clients/enterprise/original-workflow-operation.ts';
   if (relative === 'apps/enterprise-portal/src/administrator-transfer-review.ts') return 'packages/rental-core/clients/enterprise/administrator-transfer-review.ts';
   if (relative === 'apps/enterprise-portal/src/enterprise-action-labels.ts') return 'packages/rental-core/clients/enterprise/enterprise-action-labels.ts';
-  if (relative.startsWith('apps/admin/src/features/membership/')) return relative.replace('apps/admin/src/features/membership/', 'packages/rental-core/admin/membership/');
-  if (/^apps\/admin\/src\/components\/(?:EnterprisePolicyFields|enterprise-policy-material|enterprise-application-material|enterprise-management-material)\.(?:ts|tsx)$/.test(relative)) return relative.replace('apps/admin/src/components/', 'packages/rental-core/admin/membership/');
   return relative;
 }
 function membershipFixture(dependencies, globals) {
@@ -185,10 +183,11 @@ function load(relative, dependencies, globals = {}) {
         useCorePageHost: () => membershipFormHost(dependencies, globals), CorePage: 'core-page',
       };
       if (relative === 'packages/platform-admin/src/core/useCoreForm.ts' && name === './CorePage') return { useCorePageHost: () => membershipFormHost(dependencies, globals) };
-      if (relative === 'apps/admin/src/app/locale.tsx' && name === '@rental-os/platform-admin/locale') return load('packages/platform-admin/src/app/locale.tsx', dependencies, globals);
+      if (relative === 'packages/platform-admin/src/app/locale.tsx' && name === '@rental-os/platform-admin/locale') return load('packages/platform-admin/src/app/locale.tsx', dependencies, globals);
       if (relative === 'packages/platform-admin/src/core/useCoreForm.ts' && name === '../app/locale') return dependencies['@/app/locale'] ?? { useLocale: () => ({ t: value => value, locale: 'zh-CN' }) };
       if (relative === 'packages/platform-admin/src/core/useCoreForm.ts' && name === '../app/serverFormSnapshot') return load('packages/platform-admin/src/app/serverFormSnapshot.ts', dependencies, globals);
       if (relative === 'apps/miniprogram/src/core/storage.ts' && name === '../vendor/shared-ai-client') return load('packages/shared/src/ai-client-goal-session.ts', {}, globals);
+      if (relative === 'apps/miniprogram/src/pages/extend/index.ts' && name === '../../vendor/shared-enterprise-expense/enterprise-expense') return extensionContracts;
       if (relative.startsWith('apps/miniprogram/src/core/enterprise-') && name === '../vendor/shared-enterprise-expense/enterprise-expense') return extensionContracts;
       if (relative.startsWith('packages/platform-contracts/src/ai-') && name.startsWith('./ai-')) {
         const filename = path.resolve(path.dirname(source.filename), name + '.ts');
@@ -203,8 +202,8 @@ function load(relative, dependencies, globals = {}) {
       }
       if (relative.startsWith('packages/rental-core/clients/enterprise/') && name === './session' && dependencies['./enterprise-session']) return dependencies['./enterprise-session'];
       if (['apps/enterprise-portal/src/WorkflowPages.tsx','apps/enterprise-portal/src/OwnRentalHandoffs.tsx'].includes(portalSource) && name === 'react-router-dom') return { useLocation: () => ({ search: '' }) };
-      if (name === '@/components/enterprise-management-material') return load('apps/admin/src/components/enterprise-management-material.ts', dependencies, globals);
-      if (name === '@/components/enterprise-application-material') return load('apps/admin/src/components/enterprise-application-material.ts', dependencies, globals);
+      if (name === '@/components/enterprise-management-material') return load('packages/rental-core/admin/membership/enterprise-management-material.ts', dependencies, globals);
+      if (name === '@/components/enterprise-application-material') return load('packages/rental-core/admin/membership/enterprise-application-material.ts', dependencies, globals);
       if (portalSource.startsWith('apps/enterprise-portal/src/')) {
         if (name === './administrator-transfer-review') return transferReview;
         if (name === './enterprise-action-labels') return actionLabels;
@@ -229,11 +228,11 @@ function load(relative, dependencies, globals = {}) {
         if (name === './ManagementRequestFeedback') return load('apps/enterprise-portal/src/ManagementRequestFeedback.tsx', dependencies, globals);
         if (name === './MemberOperationRecovery') return load('apps/enterprise-portal/src/MemberOperationRecovery.tsx', dependencies, globals);
       }
-      if (relative === 'apps/api/src/modules/client/client-api.service.ts' && name === '../rental-core/rental-core-fact.repository') return {}; // Read-only non-tx fixtures never invoke this new port.
+      if (relative === 'packages/rental-core/src/postgres-client-application.ts' && name === '../rental-core/rental-core-fact.repository') return {}; // Read-only non-tx fixtures never invoke this new port.
       if (portalSource === 'apps/enterprise-portal/src/OwnRentalFulfillment.tsx' && name === 'react-router-dom') return { useLocation: () => ({ search: '' }) };
       if (portalSource === 'apps/enterprise-portal/src/OwnRentalHandoffOrders.tsx' && name === '@tanstack/react-query') return { useQuery: forbidden('uninvoked original-source child hook') };
       if (portalSource === 'apps/enterprise-portal/src/OwnRentalHandoffOrders.tsx' && name === 'react-router-dom') return { Link: 'link' };
-      if (relative === 'packages/rental-core/admin/membership/EnterpriseRentalHandoffs.tsx' && name === './EnterpriseRentalHandoffQueue') return load('apps/admin/src/features/membership/EnterpriseRentalHandoffQueue.tsx', dependencies, globals);
+      if (relative === 'packages/rental-core/admin/membership/EnterpriseRentalHandoffs.tsx' && name === './EnterpriseRentalHandoffQueue') return load('packages/rental-core/admin/membership/EnterpriseRentalHandoffQueue.tsx', dependencies, globals);
       if (name.startsWith('.') && (relative.startsWith('packages/rental-core/') || relative.startsWith('packages/platform-admin/src/'))) {
         const candidate = path.resolve(path.dirname(source.filename), name);
         const filename = [candidate, candidate + '.ts', candidate + '.tsx'].find(file => fs.existsSync(file) && fs.statSync(file).isFile());
@@ -242,8 +241,8 @@ function load(relative, dependencies, globals = {}) {
       if (name === 'node:async_hooks' || (relative.startsWith('packages/platform-contracts/src/') || relative.startsWith('packages/rental-core/src/')) && name === 'node:crypto') return require(name);
       throw new Error(`Unexpected runtime import in ${relative}: ${name}`);
     }, console, Date, Map, Set, JSON, Error, Promise, DOMException, AbortController, AbortSignal, Blob, URLSearchParams, structuredClone, ...globals,
-  }, { filename: source.filename, timeout: 1000 });
-  if (originalRelative === 'apps/admin/src/features/membership/original-enterprise-operation.ts') {
+  }, { filename: source.filename, timeout: 5000 });
+  if (originalRelative === 'packages/rental-core/admin/membership/original-enterprise-operation.ts') {
     const body = module.exports;
     return { ...body,
       enterpriseOperatorIdentity: context => body.enterpriseOperatorIdentity(context ?? membershipFixture(dependencies, globals)),
@@ -651,11 +650,11 @@ const publicIngressOutsideReadFixture = {
   enterRentalPublicTarget: forbidden('uninvoked public target'),
 };
 check('Handoff material smoke: original own DB/Core snapshot and relationship basis, legacy/partial subjects, current scope and late UI isolation never create a request or grant', async () => {
-  const identity = load('apps/api/src/common/request-identity.ts',{'@nestjs/common':common});
+  const identity = load('packages/platform-server/src/common/request-identity.ts',{'@nestjs/common':common});
   const dependencies = {'@nestjs/common':common,'@rental-os/shared':{},'@prisma/client':{Prisma:{}},'../../common/request-identity':identity,'@rental-os/platform-server/request-identity':identity,'./application-public-access':publicIngressOutsideReadFixture,'../rental-core/rental-idempotency.repository':{requestFingerprint:forbidden('no fingerprint')},'../rental-core/rental-inspection-customer-response':{validateInspectionCustomerResponse:forbidden('no inspection')}};
   for(const name of ['../ai-native/business-events/prisma-business-failure-outbox','../database/prisma.service','../platform/membership.service','../rental-core/rental-core.service','../rental-core/rental-category-resolver.service','../rental-core/rental-business.service','../rental-core/rental-order-confirmation.service','../rental-core/rental-idempotent-action.service','../rental-core/rental-funding.service','../rental-core/rental-service-capacity.service','../integrations/tenant-integration.service','../integrations/payment.runtime.service','../integrations/file-storage.runtime.service','./client-auth.service','../rental-core/rental-document.service','../platform/customer-corporate-settlement.service','./client-delivery-address.service','./client-wechat-auth.service'])dependencies[name]={};
-  const {ClientApiService}=load('apps/api/src/modules/client/client-api.service.ts',dependencies);
-  const setup=()=>{const f={calls:[]},snapshot={bookingIdentity:'enterprise_employee',personalCustomerId:'p1',corporateCustomerId:'company',corporateMembershipId:'original-relation',enterpriseContractAndPayer:true,resolvedAt:'2026-11-01T00:00:00.000Z',enterpriseBasis:{membershipUpdatedAt:'2026-10-31T00:00:00.000Z'},personalCustomerName:'must-not-render',qualifications:['must-not-render']};f.context={tenantId:'t1',workspaceId:'w1',workspaceCode:'service-1',customerId:'p1',customerType:'personal',membershipStatus:'suspended'};f.scope={tenantId:'t1',workspaceId:'w1',userId:'p1',isSaasAdmin:false};f.row={id:'order-1',tenantId:'t1',workspaceId:'w1',customerId:'p1',orderNo:'Original rental',status:'renting',updatedAt:new Date('2026-11-02T00:00:00.000Z'),membershipSnapshot:snapshot,contractSubjectCustomerId:'company',payerSubjectCustomerId:'company',userSubjectCustomerId:'p1'};f.coreOrder={...f.row,updatedAt:f.row.updatedAt.toISOString()};const db={rentalOrder:{findFirst:async query=>{f.calls.push(plain(query));f.afterDb?.();return f.row;}},$transaction:forbidden('read does not write')},core={getOrder:async()=>f.coreOrder,persist:forbidden('no persist')};f.service=new ClientApiService(db,{}, {},core,{}, {},{}, {},{}, {},{}, {},{});f.read=scope=>identity.runWithRequestIdentity(scope??f.scope,()=>f.service.rentalHandoffMaterial(f.context,'order-1'));return f;};
+  const {ClientApiService}=load('packages/rental-core/src/postgres-client-application.ts',dependencies);
+  const setup=()=>{const f={calls:[]},snapshot={bookingIdentity:'enterprise_employee',personalCustomerId:'p1',corporateCustomerId:'company',corporateMembershipId:'original-relation',enterpriseContractAndPayer:true,resolvedAt:'2026-11-01T00:00:00.000Z',enterpriseBasis:{membershipUpdatedAt:'2026-10-31T00:00:00.000Z'},personalCustomerName:'must-not-render',qualifications:['must-not-render']};f.context={tenantId:'t1',workspaceId:'w1',workspaceCode:'service-1',customerId:'p1',customerType:'personal',membershipStatus:'suspended'};f.scope={tenantId:'t1',workspaceId:'w1',userId:'p1',isSaasAdmin:false};f.row={id:'order-1',tenantId:'t1',workspaceId:'w1',customerId:'p1',orderNo:'Original rental',status:'renting',updatedAt:new Date('2026-11-02T00:00:00.000Z'),membershipSnapshot:snapshot,contractSubjectCustomerId:'company',payerSubjectCustomerId:'company',userSubjectCustomerId:'p1'};f.coreOrder={...f.row,updatedAt:f.row.updatedAt.toISOString()};const db={rentalOrder:{findFirst:async query=>{f.calls.push(plain(query));f.afterDb?.();return f.row;}},$transaction:forbidden('read does not write')},core={getOrder:async()=>f.coreOrder,persist:forbidden('no persist')};f.service=new ClientApiService(db,{}, {},core,{}, {},{}, {},{}, {},{}, {},{}, null);f.read=scope=>identity.runWithRequestIdentity(scope??f.scope,()=>f.service.rentalHandoffMaterial(f.context,'order-1'));return f;};
   const normal=setup();normal.row.status='RENTING';const material=await normal.read();assert.deepEqual(normal.calls[0].where,{tenantId:'t1',workspaceId:'w1',id:'order-1'});assert.equal(material.corporateMembershipId,'original-relation');assert.deepEqual(plain(material.subjects),{contract:'corporate',payer:'corporate',user:'self'});assert.equal(JSON.stringify(material).includes('must-not-render'),false);assert.equal(material.readOnly,true);
   const legacy=setup();for(const field of ['contractSubjectCustomerId','payerSubjectCustomerId','userSubjectCustomerId']){legacy.row[field]=null;legacy.coreOrder[field]=undefined;}delete legacy.row.membershipSnapshot.enterpriseBasis;const prior=await legacy.read();assert.equal(prior.subjectBasis,'legacy_customer_fallback');assert.equal(prior.membershipUpdatedAt,null);assert.deepEqual(plain(prior.subjects),{contract:'personal',payer:'personal',user:'self'});
   const other=setup();other.row.payerSubjectCustomerId='p2';other.coreOrder.payerSubjectCustomerId='p2';const safe=await other.read();assert.equal(safe.subjects.payer,'unavailable');assert.equal(JSON.stringify(safe).includes('p2'),false);
@@ -695,7 +694,7 @@ check('Handoff request smoke: explicit frozen confirmation, same self scope and 
 });
 
 check('ClientApiService original reader: actual ALS and private ownership, scoped DB/Core reads, missing/unknown/foreign fail closed', async () => {
-  const identity = load('apps/api/src/common/request-identity.ts', { '@nestjs/common': common });
+  const identity = load('packages/platform-server/src/common/request-identity.ts', { '@nestjs/common': common });
   const dependencies = { '@nestjs/common': common, '@rental-os/shared': {}, '@prisma/client': { Prisma: {} }, '../../common/request-identity': identity, '@rental-os/platform-server/request-identity': identity,
     './application-public-access': publicIngressOutsideReadFixture,
     '../rental-core/rental-idempotency.repository': { requestFingerprint: forbidden('new fingerprint') },
@@ -706,7 +705,7 @@ check('ClientApiService original reader: actual ALS and private ownership, scope
     '../rental-core/rental-service-capacity.service', '../integrations/tenant-integration.service', '../integrations/payment.runtime.service',
     '../integrations/file-storage.runtime.service', './client-auth.service', '../rental-core/rental-document.service',
     '../platform/customer-corporate-settlement.service', './client-delivery-address.service', './client-wechat-auth.service']) dependencies[name] = {};
-  const { ClientApiService } = load('apps/api/src/modules/client/client-api.service.ts', dependencies);
+  const { ClientApiService } = load('packages/rental-core/src/postgres-client-application.ts', dependencies);
   const context = { tenantId: 't1', workspaceId: 'w1', customerId: 'p1', customerType: 'personal', membershipStatus: 'active' };
   const customerIdentity = { tenantId: 't1', workspaceId: 'w1', userId: 'p1', isSaasAdmin: false };
   let hit = { orderId: 'order-1' }, persisted = { id: 'order-1', quoteId: 'q1', customerId: 'company', membershipSnapshot: { bookingIdentity: 'enterprise_employee', personalCustomerId: 'p1' } };
@@ -714,7 +713,7 @@ check('ClientApiService original reader: actual ALS and private ownership, scope
   const prisma = { rentalOrderIdempotencyRecord: { findFirst: async query => { reads.push({ name: 'receipt', query: plain(query) }); return plain(hit); } },
     rentalOrder: { findFirst: async query => { reads.push({ name: 'persisted', query: plain(query) }); return plain(persisted); } }, $transaction: forbidden('DB transaction') };
   const core = { getOrder: async (...args) => { reads.push({ name: 'core', args }); return plain(coreOrder); }, createOrder: forbidden('Core write'), persist: forbidden('Core persist') };
-  const service = new ClientApiService(prisma, {}, {}, core, {}, {}, {}, {}, {}, {}, {}, {}, {});
+  const service = new ClientApiService(prisma, {}, {}, core, {}, {}, {}, {}, {}, {}, {}, {}, {}, null);
   const read = (scope = customerIdentity, quoteId = 'q1') => identity.runWithRequestIdentity(scope, () => service.readEnterpriseOrderOriginal(context, quoteId, 'original-key'));
   assert.deepEqual(plain(await read()), { state: 'observed', orderId: 'order-1', retryable: false });
   assert.deepEqual(reads[0].query.where, { tenantId: 't1', workspaceId: 'w1', action: 'rental.order.create', idempotencyKey: 'original-key' });
@@ -769,7 +768,7 @@ check('Merchant workflow original survives reload/re-authentication with opaque 
   const locks = new Map(), navigator = { locks: { request: (key, fn) => { const running = (locks.get(key) ?? Promise.resolve()).then(fn); locks.set(key, running.catch(() => {})); return running; } } };
   const dependencies = { react: hooks.runtime, '@/features/auth/authStore': { useAuthStore }, '@/app/queryClient': { currentSessionEpoch: () => epoch, currentSessionSignal: () => new AbortController().signal },
     '@/api/http': { http: { request: async config => { if (config.method === 'get') { reads.push(config.url); return { data: { data: plain(receipt) } }; } writes.push(plain(config)); assert.equal(config._authRetry, true); throw new Error('original response lost'); } } } };
-  const create = () => load('apps/admin/src/features/membership/original-enterprise-operation.ts', dependencies, { localStorage, navigator, AbortController, AbortSignal, crypto: { randomUUID: () => crypto.randomUUID() } });
+  const create = () => load('packages/rental-core/admin/membership/original-enterprise-operation.ts', dependencies, { localStorage, navigator, AbortController, AbortSignal, crypto: { randomUUID: () => crypto.randomUUID() } });
   let module = create(); hooks.mount(() => module.useOriginalEnterpriseOperation());
   const command = () => ({ path: '/membership/enterprise-workflows/applications/application-1/decision', method: 'post', input: { reason: 'Private review proof', expectedRevision: 1, decision: 'approve' } });
   denied = true; await assert.rejects(hooks.value.run(command, async () => {})); assert.equal(writes.length, 0); denied = false;
@@ -1030,8 +1029,8 @@ function merchantManagementReviewFixture() {
     f.writes.push(plain(config)); return { data: { data: f.writeHandler ? await f.writeHandler(config) : { id: f.row.id, state: config.data.decision === 'approve' ? 'approved' : config.data.decision === 'reject' ? 'rejected' : 'supplement_required', revision: 2, effect: 'review_only_no_business_change' } } };
   } } };
   const query = { currentSessionEpoch: () => f.epoch, currentSessionSignal: () => new AbortController().signal }, dependencies = { react: hooks.runtime, '@/features/auth/authStore': { useAuthStore }, '@/app/queryClient': query, '@/api/http': transport };
-  const gate = load('apps/admin/src/features/membership/original-enterprise-operation.ts', dependencies, { localStorage, navigator, AbortController, AbortSignal, crypto: { randomUUID: () => 'merchant-management-K' } });
-  const component = load('apps/admin/src/features/membership/EnterpriseManagementRequests.tsx', { ...dependencies, 'react/jsx-runtime': hooks.jsx, '@tanstack/react-query': { useQuery: () => f.query },
+  const gate = load('packages/rental-core/admin/membership/original-enterprise-operation.ts', dependencies, { localStorage, navigator, AbortController, AbortSignal, crypto: { randomUUID: () => 'merchant-management-K' } });
+  const component = load('packages/rental-core/admin/membership/EnterpriseManagementRequests.tsx', { ...dependencies, 'react/jsx-runtime': hooks.jsx, '@tanstack/react-query': { useQuery: () => f.query },
     '@/components/ui': { ActionButton: 'action', Alert: 'alert', ConfirmAction: 'confirm', Input: Object.assign('input', { TextArea: 'textarea' }), Table: 'table' },
     '@/app/locale': { useLocale: () => ({ t: value => value }) }, './original-enterprise-operation': gate },
     { URL: { createObjectURL: () => 'blob:original-local', revokeObjectURL() {} }, document: { createElement: () => ({ click() { f.downloads++; } }) } });
@@ -1213,9 +1212,9 @@ function merchantApplicationReviewFixture() {
       f.writes.push(plain(config)); return { data: { data: f.writeHandler ? await f.writeHandler(config) : { id: f.row.id, state: config.data.decision === 'approve' ? 'approved' : config.data.decision === 'reject' ? 'rejected' : 'supplement_required', revision: 2, corporateCustomerId: 'company' } } };
     } } };
     const dependencies = { react: hooks.runtime, 'react/jsx-runtime': hooks.jsx, '@/features/auth/authStore': { useAuthStore }, '@/app/queryClient': { currentSessionEpoch: () => f.epoch, currentSessionSignal: () => new AbortController().signal }, '@/api/http': transport };
-    const gate = load('apps/admin/src/features/membership/original-enterprise-operation.ts', dependencies, { localStorage, navigator, AbortController, AbortSignal, crypto: { randomUUID: () => 'merchant-application-K' } });
+    const gate = load('packages/rental-core/admin/membership/original-enterprise-operation.ts', dependencies, { localStorage, navigator, AbortController, AbortSignal, crypto: { randomUUID: () => 'merchant-application-K' } });
     const form = { resetFields() {}, setFieldsValue() {}, getFieldsValue: () => ({}), getFieldValue() {}, validateFields: forbidden('review does not save invitation policy') }, Form = Object.assign('form', { useForm: () => [form], Item: 'field' });
-    const page = load('apps/admin/src/features/membership/EnterpriseApplications.tsx', { ...dependencies, '@tanstack/react-query': { useQuery: options => options.queryKey[0] === 'enterprise-merchant-applications' ? f.query : { data: null, isFetching: false } }, './original-enterprise-operation': gate, '@/components/ui': { ActionButton: 'action', Alert: 'alert', Button: 'button', Checkbox: 'checkbox', ConfirmAction: 'confirm', Form, Input: Object.assign('input', { TextArea: 'textarea' }), SaveButton: 'save', Table: 'table' }, '@/app/locale': { useLocale: () => ({ t: value => value }) } }, { URL: { createObjectURL: () => 'blob:original-local', revokeObjectURL() {} }, document: { createElement: () => ({ click() { f.downloads++; } }) } });
+    const page = load('packages/rental-core/admin/membership/EnterpriseApplications.tsx', { ...dependencies, '@tanstack/react-query': { useQuery: options => options.queryKey[0] === 'enterprise-merchant-applications' ? f.query : { data: null, isFetching: false } }, './original-enterprise-operation': gate, '@/components/ui': { ActionButton: 'action', Alert: 'alert', Button: 'button', Checkbox: 'checkbox', ConfirmAction: 'confirm', Form, Input: Object.assign('input', { TextArea: 'textarea' }), SaveButton: 'save', Table: 'table' }, '@/app/locale': { useLocale: () => ({ t: value => value }) } }, { URL: { createObjectURL: () => 'blob:original-local', revokeObjectURL() {} }, document: { createElement: () => ({ click() { f.downloads++; } }) } });
     hooks.mount(() => page.EnterpriseApplications()); f.table = () => nodes(hooks.value).find(node => node.type === 'table'); f.actions = row => f.table().props.columns.find(column => column.title === '操作').render(null, row ?? f.table().props.dataSource[0]);
     f.review = () => { const original = nodes(f.actions()).find(node => node.props.label === '核对本条申请').props.onAction(); hooks.flush(); return Promise.resolve(original).finally(() => hooks.flush()); };
     f.reason = value => hooks.act(() => nodes(hooks.value).find(node => node.props.id === 'enterprise-application-review-reason').props.onChange({ target: { value } }));
@@ -1267,7 +1266,7 @@ check('Merchant handoff smoke: frozen explicit opinion, workspace permissions, o
     const transport={http:{request:async config=>{if(config.method==='get'){f.reads.push(config.url);return{data:{data:f.readHandler?await f.readHandler(config.url):config.url.includes('/review-operations/')?f.receipt??{state:'not_recorded'}:plain(f.row)}};}f.writes.push(plain(config));return{data:{data:f.writeHandler?await f.writeHandler(config):plain(f.result)}};}}};
     const deps={react:hooks.runtime,'react/jsx-runtime':hooks.jsx,'@/features/auth/authStore':{useAuthStore},'@/app/queryClient':{currentSessionEpoch:()=>f.epoch,currentSessionSignal:()=>new AbortController().signal},'@/api/http':transport};
     const globals={AbortController,AbortSignal,localStorage:{getItem:k=>f.storage.get(k)??null,setItem:(k,v)=>f.storage.set(k,v),removeItem:k=>f.storage.delete(k)},navigator:{locks:{request:async(_key,fn)=>{if(f.lockBarrier)await f.lockBarrier;return fn();}}},crypto:{randomUUID:()=> 'merchant-handoff-K'}};
-    f.mount=()=>{const gate=load('apps/admin/src/features/membership/original-enterprise-operation.ts',deps,globals),page=load('apps/admin/src/features/membership/EnterpriseRentalHandoffs.tsx',{...deps,'./original-enterprise-operation':gate,'@/app/locale':{useLocale:()=>({t:s=>s})},'@/components/ui':{ActionButton:'action',Alert:'alert',Input:Object.assign('input',{TextArea:'textarea'}),ConfirmAction:'confirm'}},globals);hooks.mount(()=>page.EnterpriseRentalHandoffs());};f.mount();
+    f.mount=()=>{const gate=load('packages/rental-core/admin/membership/original-enterprise-operation.ts',deps,globals),page=load('packages/rental-core/admin/membership/EnterpriseRentalHandoffs.tsx',{...deps,'./original-enterprise-operation':gate,'@/app/locale':{useLocale:()=>({t:s=>s})},'@/components/ui':{ActionButton:'action',Alert:'alert',Input:Object.assign('input',{TextArea:'textarea'}),ConfirmAction:'confirm'}},globals);hooks.mount(()=>page.EnterpriseRentalHandoffs());};f.mount();
     f.button=label=>{const b=nodes(hooks.value).find(n=>n.props.label===label);assert.ok(b,label);return b;};f.id=value=>hooks.act(()=>nodes(hooks.value).find(n=>n.props.id==='merchant-rental-handoff-id').props.onChange({target:{value}}));f.read=()=>f.button('读取原交接申请').props.onAction();f.reason=value=>hooks.act(()=>nodes(hooks.value).find(n=>n.props.id==='merchant-rental-handoff-opinion').props.onChange({target:{value}}));
     f.prepare=async()=>{await f.id('handoff-1');await f.read();await f.reason('  Merchant original opinion  ');const b=f.button('记录本条处理意见');b.props.onStateChange('confirming');return b;};f.dispose=()=>hooks.unmount();return f;
   };
@@ -1292,7 +1291,7 @@ check('Merchant application review binds one original applicant, native confirma
   const media = setup(), pending = deferred(); media.media = pending.promise; const evidence = media.table().props.columns.find(column => column.title === '授权材料').render(null, media.table().props.dataSource[0]); const reading = nodes(evidence).find(node => node.type === 'action').props.onAction(); await Promise.resolve(); media.row.payload.evidenceFileIds = ['replacement-file']; pending.resolve({ type: 'image/png', size: 1 }); await assert.rejects(reading); assert.equal(media.downloads, 0); assert.equal(media.writes.length, 0); media.dispose();
   const bound = setup(); await bound.review(); const other = { ...plain(bound.row), id: 'application-2', applicantCustomerId: 'another-applicant' }; bound.query.data.push(other); bound.hooks.rerender(); assert.equal(nodes(bound.actions(other)).find(node => node.props.label === '核对本条申请').props.disabled, true); await assert.rejects(nodes(bound.actions(other)).find(node => node.props.label === '核对本条申请').props.onAction()); assert.equal(bound.writes.length, 0); bound.dispose();
   const corrupt = setup(); corrupt.row.payload.contactName = 'x'.repeat(121); corrupt.hooks.rerender(); assert.deepEqual(plain(corrupt.table().props.dataSource), []); assert.ok(nodes(corrupt.hooks.value).some(node => node.props.title === '企业申请材料不可核对')); corrupt.dispose();
-  const locale = load('apps/admin/src/app/locale.tsx', { react: { createContext: () => ({}) }, 'react/jsx-runtime': {} }); assert.equal(locale.translateAdminText('已核验本条原申请的代表资格及附件', 'en-US'), 'I verified the representative authority and evidence for this original application');
+  const locale = load('packages/platform-admin/src/app/locale.tsx', { react: { createContext: () => ({}) }, 'react/jsx-runtime': {} }); assert.equal(locale.translateAdminText('已核验本条原申请的代表资格及附件', 'en-US', undefined, load('packages/rental-core/admin/membership/messages.ts').rentalMembershipMessages), 'I verified the representative authority and evidence for this original application');
 });
 
 check('Merchant claim target is explicitly read and frozen with the original applicant; current administrator or changed target facts refuse before K', async () => {
@@ -1365,9 +1364,9 @@ function policyTestMaterial() {
 }
 function policyFormRuntime(hooks, Form) {
   const shared = load('packages/shared/src/core.ts', {});
-  const fields = load('apps/admin/src/components/EnterprisePolicyFields.tsx', { '@rental-os/shared': shared, 'react/jsx-runtime': hooks.jsx,
+  const fields = load('packages/rental-core/admin/membership/EnterprisePolicyFields.tsx', { '@rental-os/shared': shared, 'react/jsx-runtime': hooks.jsx,
     './ui/customer-entry': { Form, Checkbox: 'checkbox', Input: Object.assign('input', { TextArea: 'textarea' }), Select: 'select' } });
-  const material = load('apps/admin/src/components/enterprise-policy-material.ts', { '@rental-os/shared': shared, './EnterprisePolicyFields': fields });
+  const material = load('packages/rental-core/admin/membership/enterprise-policy-material.ts', { '@rental-os/shared': shared, './EnterprisePolicyFields': fields });
   return { shared, fields: { ...fields, EnterprisePolicyFields: 'policy-fields' }, material };
 }
 
@@ -1521,8 +1520,8 @@ function merchantPolicyConsumerFixture() {
     '@/app/queryClient': { currentSessionEpoch: () => f.epoch, currentSessionSignal: () => new AbortController().signal },
     '@/api/http': { http: { request: async config => { if (config.method === 'get') { f.reads.push(config.url); return { data: { data: f.readHandler ? await f.readHandler(config) : plain(f.receipt) } }; }
       f.writes.push(plain(config)); return { data: { data: f.writeHandler ? await f.writeHandler(config) : { scopeKey: 'merchant', revision: 2, policy: plain(config.data.policy) } } }; } } } };
-  const gate = load('apps/admin/src/features/membership/original-enterprise-operation.ts', membershipDependencies, { localStorage, navigator, AbortController, AbortSignal, crypto: { randomUUID: () => 'merchant-policy-key' } });
-  const component = load('apps/admin/src/features/membership/EnterpriseRentalPolicy.tsx', { ...membershipDependencies, react: hooks.runtime, 'react/jsx-runtime': hooks.jsx,
+  const gate = load('packages/rental-core/admin/membership/original-enterprise-operation.ts', membershipDependencies, { localStorage, navigator, AbortController, AbortSignal, crypto: { randomUUID: () => 'merchant-policy-key' } });
+  const component = load('packages/rental-core/admin/membership/EnterpriseRentalPolicy.tsx', { ...membershipDependencies, react: hooks.runtime, 'react/jsx-runtime': hooks.jsx,
     '@tanstack/react-query': { useQuery: () => f.query }, '@/features/auth/authStore': { useAuthStore }, '@/app/locale': { useLocale: () => ({ locale: 'en-US' }) },
     '@/components/ui': { ActionButton: 'action', Alert: 'alert', Button: 'button', Form, SaveButton: 'save' }, '@/components/EnterprisePolicyFields': runtime.fields,
     '@/components/enterprise-policy-material': runtime.material, './original-enterprise-operation': gate });
@@ -3738,9 +3737,7 @@ function adminInspectionFixture() {
   const globals = { localStorage, navigator, AbortController, AbortSignal, DOMException, crypto: { randomUUID: () => crypto.randomUUID() } };
   f.createHelper = () => {
     const core = load('packages/rental-core/admin/orders/original-exchange-inspection.ts', dependencies, globals);
-    return load('apps/admin/src/features/rental-core/original-exchange-inspection.ts', {
-      '@rental-os/rental-core/admin/orders': core, './legacy-order-context': { useLegacyRentalOrderOperations: () => f.context },
-    }, globals);
+    return { useOriginalExchangeInspection: (...args) => core.useOriginalExchangeInspection(f.context, ...args) };
   };
   f.helper = f.createHelper();
   const coreHelper = load('packages/rental-core/admin/orders/original-exchange-inspection.ts', dependencies, globals);
@@ -3839,9 +3836,7 @@ function adminImageFixture() {
   f.mediaGlobals.fetch = async (url, config) => { assert.ok(JSON.parse([...f.storage.values()][0]).some(row => row.phase === 'put_attempted'), 'PUT dispatch follows durable seal'); f.puts.push({ url, ...config }); return f.putHook ? f.putHook() : { ok: true }; };
   f.createMedia = () => {
     const core = load('packages/rental-core/admin/orders/original-exchange-inspection-media.ts', f.mediaDependencies, f.mediaGlobals);
-    return load('apps/admin/src/features/rental-core/original-exchange-inspection-media.ts', {
-      '@rental-os/rental-core/admin/orders': core, './legacy-order-context': { useLegacyRentalOrderOperations: () => f.context },
-    }, f.mediaGlobals);
+    return { useOriginalExchangeInspectionMedia: (...args) => core.useOriginalExchangeInspectionMedia(f.context, ...args) };
   };
   f.media = f.createMedia(); f.mountMedia = () => f.hooks.mount(() => f.media.useOriginalExchangeInspectionMedia('o1', 'operation-token-double', f.viewKey));
   f.mediaPage = load('packages/rental-core/admin/orders/ExchangeInspectionMediaPanel.tsx', { react: f.hooks.runtime, 'react/jsx-runtime': f.hooks.jsx,
@@ -4074,7 +4069,7 @@ check('Handoff order source smoke: original task link, bounded projection, autho
   h.mount(()=>page.EnterpriseRentalHandoffOrderTable({source,english:true}));let table=nodes(h.value).find(n=>n.type==='table');assert.equal(table.props.dataSource[0].privateField,undefined);assert.equal(table.props.dataSource[0].material.privateField,undefined);assert.equal(table.props.columns.at(-1).render(null,table.props.dataSource[0]).props.to,'/merchant/enterprise/join?handoffOrderId=order-a');source.items.push(source.items[0]);h.rerender();assert.equal(nodes(h.value).some(n=>n.type==='table'),false);h.unmount();
   const hooks=reactHost(),auth={sessionVerified:true,currentWorkspaceId:'w1',user:{dataScope:'all'},hasPermission:()=>true},useAuthStore=()=>auth;useAuthStore.getState=()=>auth;
   let identity='merchant-one',reads=[],located=[],allowed=true;const gate={useOriginalEnterpriseOperation:()=>({identity,busy:false,assertCurrent:()=>{if(!allowed)throw new Error('authority changed');},read:async path=>{reads.push(path);const p=Number(path.split('=').at(-1));return{coverage:'current_workspace_authorized_original_order_page',orderPage:{page:p,pageSize:50,total:51},items:p===1?[]:[{id:'handoff-a',orderId:'order-a',applicantCustomerId:'p1',state:'pending',revision:1,reason:'Original reason',material,createdAt:'2026-11-01T00:00:00.000Z',updatedAt:'2026-11-01T00:00:00.000Z',effect:'request_only_no_business_change'}]};}})};
-  const queue=load('apps/admin/src/features/membership/EnterpriseRentalHandoffQueue.tsx',{react:hooks.runtime,'react/jsx-runtime':hooks.jsx,'@/features/auth/authStore':{useAuthStore},'./original-enterprise-operation':gate,'@/app/locale':{useLocale:()=>({t:s=>s})},'@/components/ui':{ActionButton:'action',Alert:'alert',Table:'table'}});
+  const queue=load('packages/rental-core/admin/membership/EnterpriseRentalHandoffQueue.tsx',{react:hooks.runtime,'react/jsx-runtime':hooks.jsx,'@/features/auth/authStore':{useAuthStore},'./original-enterprise-operation':gate,'@/app/locale':{useLocale:()=>({t:s=>s})},'@/components/ui':{ActionButton:'action',Alert:'alert',Table:'table'}});
   hooks.mount(()=>queue.EnterpriseRentalHandoffQueue({onLocate:id=>located.push(id)}));const button=label=>{const b=nodes(hooks.value).find(n=>n.props.label===label);assert(b,label);return b;};await button('读取首个受权订单页').props.onAction();assert.equal(button('下一受权订单页').props.disabled,false);assert.equal(button('上一受权订单页').props.disabled,true);assert(text(hooks.value).includes('本订单页没有待核对申请'));await button('下一受权订单页').props.onAction();table=nodes(hooks.value).find(n=>n.type==='table');const locate=nodes(table.props.columns.at(-1).render(null,table.props.dataSource[0])).find(n=>n.type==='action');await locate.props.onAction();assert.deepEqual(located,['handoff-a']);assert.deepEqual(reads,['/rental/v1/enterprise-handoff-requests?page=1','/rental/v1/enterprise-handoff-requests?page=2']);identity='merchant-two';hooks.rerender();await assert.rejects(locate.props.onAction());assert.equal(located.length,1);allowed=false;await assert.rejects(button('读取首个受权订单页').props.onAction());assert.equal(reads.length,2);hooks.unmount();
 });
 

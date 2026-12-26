@@ -1,19 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
-const vm = require('node:vm');
-const root = path.resolve(__dirname, '..');
-function load() {
-  const file = path.join(root, 'apps/admin/src/features/ai-native/order-facts-display.ts');
-  const output = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const exports = {};
-  vm.runInNewContext(output, { exports, require, console });
-  return exports;
-}
-const { toDisplayOrderFacts, orderFactsRows } = load();
+// 历史订单和检查展示件沿固定原件，仍在使用的提案通过现行出口加载。
+const { loadFeature } = require('./fixtures/ai-native/b04-render.cjs');
+const { toDisplayOrderFacts, orderFactsRows } = loadFeature('order-facts-display.ts');
 const base = {
   draftVersion: 'ain-order-facts-draft-1', paymentEvidence: 'not_loaded', historicalFeeEvidence: 'not_loaded', observedAt: '2026-10-04T10:00:00Z',
   scope: { id: 'workspace-a' }, sources: [{ scope: { id: 'workspace-a' }, basis: { kind: 'current' } }],

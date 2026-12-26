@@ -1,8 +1,9 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
 require('./fixtures/ai-native/contract-consumer.cjs').blockNetwork(test);
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', experimentalDecorators: true, emitDecoratorMetadata: true } });
-const { PrismaProviderProfileRepository } = require('../apps/api/src/modules/ai-native/provider-profile.repository');
+
+const { PrismaProviderProfileRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/provider-profile.repository');
 const scope = { id: 'scope-1', kind: 'TENANT', tenantId: 'tenant-1' }, row = { id: 'profile-1', scopeId: 'scope-1', scopeKind: 'TENANT', profileKey: 'default', role: 'DEFAULT', serviceMode: 'tenant_managed', protocol: 'openai_chat_completions', provider: 'compatible', model: 'model-1', credentialRef: 'vault-1', configRevision: 1, enabled: true, allowedCapabilities: ['text'], disabledAt: null };
 function harness() {
   const rows = [structuredClone(row)], calls = [];
@@ -15,7 +16,7 @@ function harness() {
       const key = args.where.scopeId_scopeKind_profileKey;
       const found = rows.find(x => x.scopeId === key.scopeId && x.scopeKind === key.scopeKind && x.profileKey === key.profileKey && x.configRevision === args.where.configRevision);
       if (!found) {
-        const { Prisma } = require('../apps/api/node_modules/@prisma/client');
+        const { prismaRuntime: Prisma } = loadRental('@rental-os/platform-server/prisma-runtime');
         throw new Prisma.PrismaClientKnownRequestError('synthetic CAS conflict', { code: 'P2025', clientVersion: 'test' });
       }
       found.enabled = args.data.enabled ?? found.enabled;

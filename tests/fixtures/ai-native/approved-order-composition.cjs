@@ -1,16 +1,15 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
-const { createRequire } = require('node:module');
-const apiRequire = createRequire(require('node:path').resolve(__dirname, '../../../apps/api/package.json'));
-const shared = apiRequire('@rental-os/shared');
-const { AuthService } = require('../../../apps/api/src/modules/auth/auth.service');
-const { ApiAuthGuard } = require('../../../apps/api/src/common/api-auth.guard');
-const { getRequestIdentity } = require('../../../apps/api/src/common/request-identity');
-const { RentalOrderConfirmationService } = require('../../../apps/api/src/modules/rental-core/rental-order-confirmation.service');
-const { RentalIdempotencyRepository, requestFingerprint } = require('../../../apps/api/src/modules/rental-core/rental-idempotency.repository');
-const { AiProposalRepository } = require('../../../apps/api/src/modules/ai-native/ai-proposal-repository');
-const { PrismaAiApprovalRepository } = require('../../../apps/api/src/modules/ai-native/ai-approval-repository');
-const { aiPersistenceScopeColumns } = require('../../../apps/api/src/modules/ai-native/persistence-scope');
+const shared = loadRental('@rental-os/shared');
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
+const { RentalOrderConfirmationService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-order-confirmation.service');
+const { RentalIdempotencyRepository, requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
+const { AiProposalRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-proposal-repository');
+const { PrismaAiApprovalRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-approval-repository');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
 const { user } = require('./authorization-baseline.cjs');
 
 function matches(value, rule) {
@@ -177,7 +176,7 @@ async function approvedOrderHarness() {
     prepareOrder: async (_tenant, request, name, storedQuote) => {
       assert.equal(getRequestIdentity().userId, 'operator-a'); assert.equal(name, 'Synthetic operator'); assert.equal(requestFingerprint(request), requestFingerprint(body));
       assert.equal(storedQuote.payableAmount, 123); state.prepares++;
-      return { id: `order-${state.prepares}`, tenantId: 'tenant-a', workspaceId: 'workspace-a', status: 'draft', payableAmount: 123, quoteId: quote.id, lines: body.lines };
+      return { id: `order-${state.prepares}`, tenantId: 'tenant-a', workspaceId: 'workspace-a', status: 'draft', payableAmount: 123, quoteId: quote.id, customerId: body.customerId, lines: body.lines };
     },
     // Explicit fulfillment facts through the actual gate; not a constant grant
     // or proof of PostgreSQL row-lock timing. Preserve this harness's partial order.
@@ -185,7 +184,7 @@ async function approvedOrderHarness() {
       const source = { locations: ['location-a', 'location-b'].map(id => ({ id, tenantId: 'tenant-a', workspaceId: 'workspace-a',
         code: id, name: id, type: 'store', status: 'enabled', operatorId: 'operator-location', capabilities: ['pickup', 'return', 'delivery'] })),
         operators: [{ id: 'operator-location', tenantId: 'tenant-a', workspaceId: 'workspace-a', code: 'OP', name: 'Synthetic operator', type: 'self_operated', status: 'enabled' }] };
-      const gate = require('../../helpers/fulfillment-admission-fixture.cjs').fulfillmentAdmissionFixture('tenant-a', 'workspace-a', source);
+      const gate = require('../../helpers/fulfillment-admission-fixture.cjs').fulfillmentAdmissionFixture('tenant-a', 'workspace-a', source, undefined, loadRental);
       // Each harness provides only its order's named locations, bounded to the original request.
       source.locations = source.locations.filter(row => row.id === body.fulfillmentLocationId || row.id === (body.returnLocationId ?? body.fulfillmentLocationId));
       const current = await gate.read('tenant-a', 'workspace-a', [{ locationId: body.fulfillmentLocationId,

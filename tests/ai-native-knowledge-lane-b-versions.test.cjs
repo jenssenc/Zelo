@@ -7,7 +7,11 @@ test.after(() => assert.deepEqual(h.attempts, []));
 test('version comparison returns bounded authorized chunk changes and old-reference status', async () => {
   const { ports, f, db } = fixture(), api = new HumanKnowledgeService(ports);
   await api.create(h.draft()); await api.parse({ documentId: 'doc-1', expectedRevision: 1, operationId: 'parse-1' });
-  await api.revise(3, h.draft({ documentVersion: 'v2', operationId: 'revise-1' }));
+  const revised = await api.revise(3, h.draft({ documentVersion: 'v2', operationId: 'revise-1' }));
+  // 仅有版本标签，缺原正文摘要时不可将第二版当成空正文。
+  await assert.rejects(api.compareVersions('doc-1', 'v1', 'v2'), { code: 'unavailable' });
+  f.text = 'Changed synthetic paragraph.';
+  await api.parse({ documentId: 'doc-1', expectedRevision: revised.revision, operationId: 'parse-2' });
   const queries = [], findVersions = db.aiKnowledgeVersion.findMany;
   db.aiKnowledgeVersion.findMany = async args => { queries.push(args); return findVersions(args); };
   const listed = await api.versions('doc-1');

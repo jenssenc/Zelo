@@ -3,11 +3,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: true,
-  compilerOptions: { module: "commonjs", moduleResolution: "node" }
-});
-
 const {
   addCalendarYears,
   anniversaryFromAnchor,

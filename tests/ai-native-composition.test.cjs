@@ -1,6 +1,7 @@
 'use strict';
-const test = require('node:test'), assert = require('node:assert/strict'); require('./fixtures/ai-native/contract-consumer.cjs').blockNetwork(test); require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node' } });
-const { inspectAiNativeWiring, assertAiNativeWiring } = require('../apps/api/src/modules/ai-native/ai-native-composition');
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+const test = require('node:test'), assert = require('node:assert/strict'); require('./fixtures/ai-native/contract-consumer.cjs').blockNetwork(test);
+const { inspectAiNativeWiring, assertAiNativeWiring } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-native-composition');
 const methods = { router: ['resolve'], capabilityEvidence: ['preflight', 'record'], admission: ['admit', 'transition'], usageAccounting: ['reserve', 'settle', 'release', 'reconcile'], gateway: ['invoke', 'stream'], knowledge: ['create', 'withdraw', 'search'], memory: ['putMemory', 'activeMemory'], humanConfirmation: ['requestConfirmation', 'confirm'], transport: ['invoke', 'stream'], audit: ['append'] };
 const full = Object.fromEntries(Object.entries(methods).map(([key, names]) => [key, Object.fromEntries(names.map(name => [name, () => undefined]))]));
 test('explicit composition reports all required AI Native components', () => { const checks = inspectAiNativeWiring(full); assert.equal(checks.length, 10); assert.equal(checks.every(item => item.present && item.enabled), true); assert.doesNotThrow(() => assertAiNativeWiring(full)); });

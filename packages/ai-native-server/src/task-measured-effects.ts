@@ -30,7 +30,10 @@ export function createPublicAiTaskMeasuredRunnerPorts<Answer = TaskInputAnswer>(
    * public tenant actionOn authority for each independent Native read. */
   nativeEffectReads?: { authority: object; tools: readonly { code: string; version: string }[] };
   effectDiagnostic?(event: EffectReadDiagnostic): void;
-}) {
+}): Readonly<ReturnType<typeof createPublicAiTaskRunnerResources> & {
+  effects: TaskMeasuredEffects<Answer>;
+  tasks: Pick<TaskPersistenceRepository, 'readMetadata' | 'claimRun' | 'claimRecoveryRun' | 'assertRecoveryRun' | 'releaseRun'>;
+}> {
   if (!isStrictAiTaskTransactionBoundary(input?.transactions) || typeof input.actions?.resolve !== 'function'
     || typeof input.execution?.authorize !== 'function' || typeof input.tools?.resolve !== 'function'
     || input.invocations && typeof input.dispatchEvidence?.readDispatch !== 'function')

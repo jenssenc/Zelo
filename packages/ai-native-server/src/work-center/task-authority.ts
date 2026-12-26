@@ -18,6 +18,7 @@ import { SCENE, SCENE_VERSION, creationKey, denied, owner, permission, policy, r
 
 const feature = 'ai.native.use';
 const policyOps = [...readActions, ...workActions];
+type OriginalInput = Awaited<ReturnType<WorkCenterConversations['readOriginal']>>;
 type TaskReader = Pick<Tx, 'aiTask' | 'aiScope'>;
 type Subscriptions = Pick<SubscriptionService, 'readCategoryCommercialContext' | 'lockCategoryCommercialContext'>;
 
@@ -95,14 +96,16 @@ export class WorkCenterTaskAuthority {
     await this.assertTaskAction(tx, context, row.taskId, 'transition_task', tx);
   }
 
-  async originalForTask(conversations: WorkCenterConversations, context: AiExecutionContext, taskId: string, tx?: Tx) {
+  async originalForTask(conversations: WorkCenterConversations, context: AiExecutionContext, taskId: string, tx?: Tx):
+    Promise<Awaited<ReturnType<WorkCenterTaskAuthority['task']>> & { input: OriginalInput['payload']; source: OriginalInput['row'] }> {
     const task = await this.task(tx ?? this.db, context, taskId);
     const input = await conversations.readOriginal(task.inputRef, tx ?? this.db, task.who);
     if (input.row.contentHash !== task.row.inputHash) throw denied();
     return { ...task, input: input.payload, source: input.row };
   }
 
-  async liveOriginal(conversations: WorkCenterConversations, scope: Awaited<ReturnType<typeof owner>>, inputRef: string, tx?: Tx) {
+  async liveOriginal(conversations: WorkCenterConversations, scope: Awaited<ReturnType<typeof owner>>, inputRef: string, tx?: Tx):
+    Promise<OriginalInput & { current: Awaited<ReturnType<typeof policy>>; entitlementRevision: number }> {
     const reader = tx ?? this.db;
     const { row, payload } = await conversations.readOriginal(inputRef, reader, scope);
     const current = await policy(reader, scope.scopeId, this.clock());
@@ -113,7 +116,7 @@ export class WorkCenterTaskAuthority {
   }
 
   creation(conversations: WorkCenterConversations, authority: BoundAuthority,
-    verify: (tx: Tx, tenantId: string, input: Awaited<ReturnType<WorkCenterConversations['readOriginal']>>['payload']) => Promise<void>): AiTaskCreationAuthority {
+    verify: (tx: Tx, tenantId: string, input: OriginalInput['payload']) => Promise<void>): AiTaskCreationAuthority {
     return { resolve: async (sceneCode, inputRef, tx) => {
       if (sceneCode !== SCENE) throw denied();
       const context = await (tx ? authority.principalOn(tx) : authority.identities.resolve());

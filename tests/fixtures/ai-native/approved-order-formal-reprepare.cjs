@@ -1,13 +1,14 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const { controlledApprovedOrderHarness } = require('./approved-order-controlled.cjs');
 const { clone } = require('./task-input-store.cjs');
-const { composeControlledApprovedOrder } = require('../../../apps/api/src/modules/ai-native/approval-execution/controlled-approved-order.composition');
-const { composeFormalApprovedOrderReprepareServices } = require('../../../apps/api/src/modules/ai-native/approval-execution/formal-approved-order-reprepare.composition');
-const { AI_SCENE_REQUEST_DRAFT_VERSION } = require('../../../packages/shared/src/ai-scene-request-draft.ts');
-const { AI_QUOTE_SELECTION_DRAFT_VERSION } = require('../../../packages/shared/src/ai-quote-selection-draft.ts');
-const { AI_PROPOSAL_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } = require('../../../packages/shared/src/index.ts');
-const { AI_APPROVAL_APPLICATION_DRAFT_VERSION } = require('../../../packages/shared/src/ai-approval-application-draft.ts');
+const { composeControlledApprovedOrder } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/controlled-approved-order.composition');
+const { composeFormalApprovedOrderReprepareServices } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/formal-approved-order-reprepare.composition');
+const { AI_SCENE_REQUEST_DRAFT_VERSION } = loadRental('@rental-os/shared');
+const { AI_QUOTE_SELECTION_DRAFT_VERSION } = loadRental('@rental-os/shared');
+const { AI_PROPOSAL_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } = loadRental('@rental-os/shared');
+const { AI_APPROVAL_APPLICATION_DRAFT_VERSION } = loadRental('@rental-os/shared');
 
 // Database/Core facts and runner start states remain fixtures; original/selection repositories and lease CAS are real.
 exports.formalReprepareHarness = async () => {

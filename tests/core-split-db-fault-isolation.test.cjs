@@ -1,71 +1,20 @@
 /**
  * PG v1.3 §7.5.1 / §7.5.2 / §7.5.5 三独立 PG 17 数据库物理分离、跨库端口读取、故障隔离与恢复对账实测。
  * 同时建立三个彼此完全独立的 PG 17 临时库（platform_db / crm_db / mm_db）：
- * 1. 验证物理零交叉：platform 75 表、crm 120 表（0 平台表、0 跨库外键）、mm 161 表（0 平台表、0 跨库外键）。
+ * 1. 验证物理零交叉：platform 75 表、crm 120 表（0 平台表、0 跨库外键）、mm 基线 161 表、升级后 200 表（0 平台表、0 跨库外键）。
  * 2. 验证真实跨库端口闭环：createCrmAttachmentRuntime 业务查询走 crm_db（Proxy 禁止任何 tx.fileAsset），
  *    文件核验经 CrmFileAssetVerificationPort 独立读取 platform_db 的真实 FileAsset 行。
  * 3. 验证独立库故障隔离：pg_dump -Fc 备份后强制下线 crm_db，验证 crm_db 失败且 platform_db 与 mm_db 仍可正常读写。
- * 4. 验证恢复对账与平台不可达 fail closed：pg_restore 恢复至新库，核对物理结构 SHA-256 与绑定行一致、恢复跨库读取，
+ * 4. 验证恢复对账与平台不可达 fail closed：pg_restore 恢复至新库，核对物理结构、原始摘要与绑定行、恢复跨库读取，
  *    随后下线 platform_db 验证 crm 附件读取严格 fail closed，绝不静默返回空成功。
  * 所有临时库与备份目录均在 finally 强制清理并核验残留为 0。
  */
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
+const { startTestPostgres } = require("./fixtures/isolated-pg17.cjs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
-
 const ROOT = path.resolve(__dirname, "..");
-
-function findPgBin(name) {
-  const candidates = [
-    path.join("/Applications/Postgres.app/Contents/Versions/17/bin", name),
-    name
-  ];
-  for (const bin of candidates) {
-    try {
-      execFileSync(bin, ["--version"], { stdio: "ignore" });
-      return bin;
-    } catch { /* try next */ }
-  }
-  return null;
-}
-
-const PSQL = findPgBin("psql");
-const PG_DUMP = findPgBin("pg_dump");
-const PG_RESTORE = findPgBin("pg_restore");
-const PG_HOST = process.env.PGHOST || "127.0.0.1";
-const PG_PORT = process.env.PGPORT || "5432";
-const PG_USER = process.env.PGUSER || process.env.USER || "postgres";
-
-function pgServerReady() {
-  if (!PSQL || !PG_DUMP || !PG_RESTORE) return false;
-  try {
-    const out = execFileSync(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", "postgres", "-tAc", "SHOW server_version_num"], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]
-    }).trim();
-    return Number(out) >= 170000;
-  } catch {
-    return false;
-  }
-}
-
-function psql(db, sql) {
-  return execFileSync(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", db, "-v", "ON_ERROR_STOP=1", "-tAc", sql], {
-    encoding: "utf8"
-  }).trim();
-}
-
-function psqlFile(db, filePath) {
-  execFileSync(PSQL, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", db, "-v", "ON_ERROR_STOP=1", "-q", "-f", filePath], {
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-}
-
-function dbUrl(db) {
-  return `postgresql://${encodeURIComponent(PG_USER)}@${PG_HOST}:${PG_PORT}/${db}?schema=public`;
-}
 
 function wrapCoreOnlyClient(client) {
   const trapTx = tx => new Proxy(tx, {
@@ -91,15 +40,16 @@ function wrapCoreOnlyClient(client) {
   });
 }
 
-const serverAvailable = pgServerReady();
-
-test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort、故障隔离与恢复对账", {
-  skip: !serverAvailable && process.env.ZELO_PG_SPLIT_DRILL !== "1"
-    ? "本机未检测到运行中的 PG 17 服务，跳过实时三库演练（设 ZELO_PG_SPLIT_DRILL=1 强制执行）"
-    : false
-}, async () => {
-  assert.ok(serverAvailable, "ZELO_PG_SPLIT_DRILL=1 时必须具备可连接的本地 PG 17 服务与 psql/pg_dump/pg_restore");
-
+// 仅连接本次创建的套接字集群。CI 必须实际执行，缺 PG17 工具即失败。
+test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort、故障隔离与恢复对账", async () => {
+  const { migrations } = require("../packages/multimodal-core/core.manifest.json").data;
+  const directory = path.join(ROOT, "packages/multimodal-core/migrations");
+  const files = fs.readdirSync(directory).filter(file => file.endsWith(".sql")).sort();
+  assert.deepEqual(migrations.map(({ file, sha256 }) => ({ file, sha256 })), files.map(file => ({
+    file: "migrations/" + file,
+    sha256: require("node:crypto").createHash("sha256").update(fs.readFileSync(path.join(directory, file))).digest("hex"),
+  })), "多式联运发行清单须与导出前核验的 SQL 顺序和摘要一致");
+  const { readMultimodalPhysicalData } = require("../packages/multimodal-core/dist/data.js");
   const { PrismaClient } = require(path.join(ROOT, "apps/platform-api/generated/client"));
   const { createCrmAttachmentRuntime } = require(path.join(ROOT, "packages/crm-core/dist/attachment-runtime.js"));
   const { PostgresCrmRepository } = require(path.join(ROOT, "packages/crm-core/dist/postgres.js"));
@@ -110,15 +60,31 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
   );
   const { frozenFileContentHash } = require(path.join(ROOT, "packages/platform-contracts/dist/file-content-binding.js"));
 
-  const suffix = `${Date.now().toString(36)}_${process.pid}`;
-  const platformDb = `zelo_pg_ag_split_plat_${suffix}`;
-  const crmDb = `zelo_pg_ag_split_crm_${suffix}`;
-  const mmDb = `zelo_pg_ag_split_mm_${suffix}`;
-  const crmRestoreDb = `zelo_pg_ag_split_crm_rst_${suffix}`;
-  const allDbs = [platformDb, crmDb, mmDb, crmRestoreDb];
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "zelo-split-drill-"));
-  const dumpFile = path.join(tmpDir, "crm.dump");
+  // pg_restore 可能把 ARRAY[...]::text[] 变为各元素分别转型。保留官方原始摘要，
+  // 只在比较两库时对 CHECK 复用原结构解释器，其他目录项（含索引）逐项对照。
+  const { postgresCheckShape } = require("@rental-os/platform-core-host/postgres-structure");
+  async function observeCrm(client) {
+    let catalog;
+    const observation = await readCrmCurrentPhysicalData({
+      async $queryRaw(statement) {
+        const rows = await client.$queryRaw(statement);
+        catalog = JSON.parse(rows[0].snapshot);
+        return rows;
+      }
+    });
+    assert.ok(observation, "CRM 结构须通过官方物理核验");
+    for (const check of catalog.checks) {
+      check.clause = postgresCheckShape(check.clause);
+      assert.ok(check.clause, check.name);
+    }
+    return { ...observation, catalog };
+  }
 
+  const platformDb = "platform_db", crmDb = "crm_db", mmDb = "mm_db", crmRestoreDb = "crm_restore_db";
+  const pg = startTestPostgres();
+  const { sql: psql, url: dbUrl } = pg;
+  const psqlFile = (db, file) => psql(db, fs.readFileSync(file, "utf8"));
+  const dumpFile = path.join(pg.dir, "crm.dump");
   const clients = [];
   const connect = db => {
     const c = new PrismaClient({ datasources: { db: { url: dbUrl(db) } } });
@@ -133,14 +99,17 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
     }
     psqlFile(platformDb, path.join(ROOT, "apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql"));
     psqlFile(crmDb, path.join(ROOT, "packages/crm-core/migrations/001-crm-pg17.sql"));
-    psqlFile(mmDb, path.join(ROOT, "packages/multimodal-core/migrations/001-postgres-baseline.sql"));
+    for (const [index, migration] of migrations.entries()) {
+      psqlFile(mmDb, path.join(ROOT, "packages/multimodal-core", migration.file));
+      if (index === 0) assert.equal(psql(mmDb, "SELECT count(*) FROM pg_tables WHERE schemaname='public'"), "161");
+    }
 
     const platTables = Number(psql(platformDb, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'"));
     const crmTables = Number(psql(crmDb, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'"));
     const mmTables = Number(psql(mmDb, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'"));
     assert.equal(platTables, 75, "platform_db 应恰好含 75 张平台表");
     assert.equal(crmTables, 120, "crm_db 应恰好含 120 张 CRM 自有表（0 平台表）");
-    assert.equal(mmTables, 161, "mm_db 应恰好含 161 张 MM 自有表（0 平台表）");
+    assert.equal(mmTables, 200, "mm_db 应恰好含 200 张 MM 自有表（0 平台表）");
 
     // 确认 crm_db 不含 FileAsset、Tenant 等任何平台表
     assert.equal(psql(crmDb, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('Tenant','User','FileAsset')"), "0");
@@ -149,6 +118,7 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
     const platformClient = connect(platformDb);
     const crmClient = connect(crmDb);
     const mmClient = connect(mmDb);
+    assert.ok(await readMultimodalPhysicalData(mmClient), "MM 必须符合当前全部迁移的物理结构");
 
     // 2. 在 platform_db 写入真实 Tenant + 2 个激活冻结 FileAsset（其一在故障窗内被主平台吊销）+ 1 个 pending_upload 占用
     const tenantId = "tenant_split_1";
@@ -219,7 +189,7 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
     await mmClient.$executeRaw`INSERT INTO "multimodal_tenant_locks" ("tenant_id") VALUES (${tenantId})`;
 
     // 记录故障前 crm_db 物理结构摘要
-    const prePhysical = await readCrmCurrentPhysicalData(crmClient);
+    const prePhysical = await observeCrm(crmClient);
     assert.ok(prePhysical.sha256 && prePhysical.sha256.length === 64);
 
     // 跨库运行 createCrmAttachmentRuntime：业务 SQL 走 crm_db（Proxy 阻断平台表委托），文件核验独立读取 platform_db
@@ -247,7 +217,7 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
     assert.equal(listedBefore.rows[0].fileName, "split-db-contract.pdf");
 
     // 3. 备份 crm_db 并强制下线 crm_db（模拟 CRM 独立库故障），证明 platform_db 与 mm_db 完全不受影响
-    execFileSync(PG_DUMP, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-Fc", "--no-owner", "--no-privileges", "-f", dumpFile, crmDb]);
+    pg.run("pg_dump", [...pg.args, "-Fc", "--no-owner", "--no-privileges", "-f", dumpFile, crmDb]);
     await crmClient.$disconnect();
     psql("postgres", `DROP DATABASE "${crmDb}" WITH (FORCE)`);
 
@@ -268,13 +238,14 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
 
     // 4. 恢复 crm_db 至独立新库 crmRestoreDb，逐项核对物理结构与主平台最新撤权权威（v1.4 §7.2.6 & §7.5.5）
     psql("postgres", `CREATE DATABASE "${crmRestoreDb}"`);
-    execFileSync(PG_RESTORE, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", crmRestoreDb, "--no-owner", "--no-privileges", "--exit-on-error", dumpFile]);
+    pg.run("pg_restore", [...pg.args, "-d", crmRestoreDb, "--no-owner", "--no-privileges", "--exit-on-error", dumpFile]);
 
     const crmRestoreClient = connect(crmRestoreDb);
-    const postPhysical = await readCrmCurrentPhysicalData(crmRestoreClient);
+    const postPhysical = await observeCrm(crmRestoreClient);
     assert.ok(postPhysical, "pg_restore 恢复后 crm_db 必须继续通过官方 readCrmCurrentPhysicalData 物理结构与规范化 CHECK 校验");
     assert.equal(postPhysical.version, prePhysical.version, "恢复后 crm_db 数据版本必须与故障前一致");
     assert.match(postPhysical.sha256, /^[a-f0-9]{64}$/);
+    assert.deepEqual(postPhysical.catalog, prePhysical.catalog);
     const restoredTables = Number(psql(crmRestoreDb, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'"));
     assert.equal(restoredTables, crmTables, "恢复后 crm_db 表数必须与故障前完全一致");
 
@@ -306,6 +277,7 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
       drill: "PASS",
       tables: { platform: platTables, crm: crmTables, mm: mmTables, crmRestored: restoredTables },
       crmPhysicalObservedAfterRestore: true,
+      crmCatalogMatched: true, rawDigests: [prePhysical.sha256, postPhysical.sha256],
       crmVersionMatched: postPhysical.version === prePhysical.version,
       crossDbPendingUploadVerified: true,
       crossDbFileAssetVerified: true,
@@ -314,14 +286,7 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
       platformUnavailableFailClosed: true
     }));
   } finally {
-    for (const c of clients) {
-      try { await c.$disconnect(); } catch { /* ignore */ }
-    }
-    for (const db of allDbs) {
-      try { psql("postgres", `DROP DATABASE IF EXISTS "${db}" WITH (FORCE)`); } catch { /* ignore */ }
-    }
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    const remaining = psql("postgres", `SELECT COUNT(*) FROM pg_database WHERE datname LIKE 'zelo_pg_ag_split_%'`);
-    assert.equal(remaining, "0", `临时分库清理后仍有残留: ${remaining}`);
+    try { await Promise.all(clients.map(client => client.$disconnect())); }
+    finally { pg.close(); }
   }
 });

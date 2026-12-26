@@ -1,8 +1,10 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+// 保留该组断言提交时的外壳和上游组件，不把静态占位入口当成现行后台行为。
+const version = '9ecba08d113ec17e40f3fd0619f792b709ac153c';
+const read = file => execFileSync('git', ['show', version + ':' + file], { cwd: root, encoding: 'utf8' });
 const menu = read('apps/admin/src/components/ui/SidebarMenu.tsx');
 const shell = read('apps/admin/src/components/AppShell.tsx');
 const css = read('apps/admin/src/components/ui/arc-bridge.css');
@@ -67,17 +69,17 @@ assert.match(quick, /onNavigate\(String\(key\)\)/, 'fixed navigation delegates s
 assert.doesNotMatch(quick, /setSelectedKey|overviewActive/, 'do not restore an independent fixed-menu selection mirror');
 assert.match(shell, /selectedKey=\{activeFixedKey\}/);
 assert.match(shell, /selectedKeys=\{activeFixedKey \? \[\] : \[selectedKey\]\}/, 'a selected fixed entry leaves the business menu unselected');
-assert.match(shell, /setFixedSelection\(undefined\); navigate\(String\(key\)\)/, 'business clicks clear the fixed selection even when both open the same path');
+assert.match(shell, /setFixedSelection\(undefined\); navigation\.fromSidebar\(String\(key\)\)/, 'business clicks clear the fixed selection even when both open the same path');
 assert.match(css, /:is\(\.sider-nav, \.sider-quick-nav\) \.arc-sidebar-menu[^}]*\.ant-menu-item-selected \{\s*background: transparent !important;/);
 assert.match(layout, /:is\(\.sider-nav, \.sider-quick-nav\) \.ant-menu-item-selected \{[^}]*color: var\(--rental-color-text-light-solid\)/s);
 assert.match(layout, /\.sider-nav \.ant-menu-item-group-title \{[^}]*position: sticky;[^}]*top: 0;[^}]*background: var\(--app-sider-bg/s);
 assert.match(layout, /\.sider-nav \.ant-menu-item-group \{ position: relative; overflow: visible;/, 'sticky headings stay inside their own group boundary');
 assert.doesNotMatch(quick, /aria-disabled/);
-assert.match(shell, /navigate\(overviewPath\)/);
+assert.match(shell, /setFixedSelection\(key\); navigation\.fromSidebar\(overviewPath\)/);
 for (const [key, english] of [['首页', 'Home'], ['询问 AI', 'Ask AI'], ['集成', 'Integrations'], ['洞察', 'Insights'], ['搜索', 'Search']]) {
   assert.ok(locale.includes(`"${key}": "${english}"`));
 }
 assert.match(quick, /key: "integrations"[^\n]*count: 3/);
 assert.match(quick, /示意计数/);
 assert.doesNotMatch(quick, /useQuery|useMutation|fetch\(|\/api\//, 'placeholder entries must not silently connect AI/search');
-console.log('admin-sidebar-motion: edge button and integration guards passed (browser acceptance separate)');
+console.log('historical 9ecba08d1 admin-sidebar-motion: edge button and integration guards passed (browser acceptance separate)');

@@ -11,15 +11,15 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { spawnSync } = require("node:child_process");
 const ts = require("typescript");
 const { RENTAL_CATEGORY_DEFINITIONS } = require("../packages/shared/dist");
 
 const root = path.resolve(__dirname, "../apps/staff-miniprogram");
 const src = path.join(root, "src");
+const { build, dist } = require("./helpers/miniprogram-build.cjs")(root);
 const rentalClientRoot = path.resolve(__dirname, "../packages/rental-core/clients/staff");
 const rentalTimeFile = path.resolve(rentalClientRoot, "../time.ts");
-const apiSrc = path.resolve(__dirname, "../apps/api/src");
+const apiSrc = path.resolve(__dirname, "../packages/rental-core/src");
 const read = (file) => fs.readFileSync(path.join(src, file), "utf8");
 const readApi = (file) => fs.readFileSync(path.join(apiSrc, file), "utf8");
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
@@ -248,8 +248,8 @@ test("订阅动作守卫：到期新业务拒绝，履约善后仍按原权限�
 
 /* ---------------- 工程结构 ---------------- */
 
-test("app.json 声明 28 个页面、4 个 Tab（工作台/订单/扫码/我的），每个页面与组件四件套齐全；组件按页面注册", () => {
-  assert.equal(app.pages.length, 28);
+test("app.json 声明 29 个页面、4 个 Tab（工作台/订单/扫码/我的），每个页面与组件四件套齐全；组件按页面注册", () => {
+  assert.equal(app.pages.length, 29);
   assert.ok(app.pages.includes("pages/subscription/index"));
   assert.equal(app.pages[0], "pages/login/index", "登录页必须是默认入口 pages[0]");
   assert.equal(new Set(app.pages).size, app.pages.length);
@@ -276,7 +276,8 @@ test("app.json 声明 28 个页面、4 个 Tab（工作台/订单/扫码/我的�
   assert.equal(app.window.navigationStyle, "custom");
   assert.ok(app.permission && app.permission["scope.camera"] && app.permission["scope.camera"].desc, "扫码需要声明 scope.camera 用途");
   assert.equal(app.requiredPrivateInfos, undefined, "员工端首期不申请位置等隐私接口");
-  const componentTags = ["nav-bar", "ui-icon", "state-view", "money-text", "status-tag", "sheet", "subscription-card", "ai-task-workbench"];
+  const componentTags = ["nav-bar", "ui-icon", "state-view", "money-text", "status-tag", "sheet", "subscription-card", "ai-task-workbench",
+    "ai-scene-catalog", "ai-entry-actions", "ai-inspection-task", "ai-inspection-assist"];
   const registeredComponents = new Set();
   for (const route of app.pages) {
     for (const ext of ["ts", "json", "wxml", "wxss"]) assert.ok(read(`${route}.${ext}`).trim(), `${route}.${ext} 缺失或为空`);
@@ -295,7 +296,7 @@ test("app.json 声明 28 个页面、4 个 Tab（工作台/订单/扫码/我的�
     const declared = Object.keys(pageJson.usingComponents ?? {});
     same([...used].sort(), [...declared].sort(), `${route} 使用的组件与 usingComponents 声明不一致`);
     for (const [tag, componentPath] of Object.entries(pageJson.usingComponents ?? {})) {
-      const expectedPath = tag === "ai-task-workbench" ? "/components/ai-native/ai-task-workbench/index" : `/components/${tag}/index`;
+      const expectedPath = tag.startsWith("ai-") ? `/components/ai-native/${tag}/index` : `/components/${tag}/index`;
       assert.equal(componentPath, expectedPath);
       registeredComponents.add(componentPath);
     }
@@ -355,15 +356,19 @@ test("页面 WXML 里的每个数据绑定都对应页面 data 的已声明字�
     "status-tag": ["label", "tone", "small"],
     sheet: ["visible", "title", "closable", "footer"]
   };
+  // 交接状态来自共用函数的返回值，按实际类型解析展开字段，避免另抄一份字段表。
+  const program = ts.createProgram(app.pages.map(route => path.join(src, route + ".ts")), {
+    target: ts.ScriptTarget.ES2019, module: ts.ModuleKind.CommonJS, types: []
+  });
+  const checker = program.getTypeChecker();
   for (const route of app.pages) {
-    const tsText = read(`${route}.ts`);
-    const sf = ts.createSourceFile(`${route}.ts`, tsText, ts.ScriptTarget.Latest, true);
+    const sf = program.getSourceFile(path.join(src, route + ".ts"));
     const dataKeys = new Set();
     (function visit(node) {
       const literal = ts.isPropertyAssignment(node) && node.name.getText(sf) === "data"
         ? ts.isObjectLiteralExpression(node.initializer) ? node.initializer : ts.isAsExpression(node.initializer) && ts.isObjectLiteralExpression(node.initializer.expression) ? node.initializer.expression : undefined
         : undefined;
-      if (literal) for (const property of literal.properties) if (property.name) dataKeys.add(property.name.getText(sf).replace(/['"]/g, ""));
+      if (literal) for (const field of checker.getTypeAtLocation(literal).getProperties()) dataKeys.add(field.name);
       if (ts.isInterfaceDeclaration(node) && /Data$/.test(node.name.text)) for (const member of node.members) if (member.name) dataKeys.add(member.name.getText(sf));
       if (ts.isCallExpression(node) && node.expression.getText(sf).endsWith("setData") && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0])) {
         for (const property of node.arguments[0].properties) if (property.name) dataKeys.add(property.name.getText(sf).replace(/['"]/g, "").split(/[.[]/)[0]);
@@ -388,7 +393,7 @@ test("页面 WXML 里的每个数据绑定都对应页面 data 的已声明字�
       for (const attribute of match[2].matchAll(/\s([a-zA-Z:-]+)=/g)) {
         const name = attribute[1];
         if (/^(wx:|bind|catch|class$|style$|slot$|hover-class$|data-)/.test(name)) continue;
-        assert.ok(componentProps[match[1]].includes(name), `${route}.wxml 向 <${match[1]}> 传了未声明的属性 ${name}`);
+        assert.ok(componentProps[match[1]].includes(name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())), `${route}.wxml 向 <${match[1]}> 传了未声明的属性 ${name}`);
       }
     }
   }
@@ -436,9 +441,9 @@ test("领取/归还检查按服务端模板校验必填和数值；照片字段�
 });
 
 test("员工交接照片、现场签字与线下收款均有服务端闭环和权限校验", () => {
-  const uploads = readApi("modules/files/staff-uploads.controller.ts");
-  const fileStorage = readApi("modules/integrations/file-storage.runtime.service.ts");
-  const orderController = readApi("modules/rental-core/rental-core.controller.ts");
+  const uploads = readApi("http-staff-uploads.controller.ts");
+  const fileStorage = readApi("file-application-runtime.ts");
+  const orderController = readApi("http-core.controller.ts");
   const offlinePayments = fs.readFileSync(path.resolve(__dirname, "../packages/rental-core/src/postgres-staff-payments.ts"), "utf8");
   assert.match(fileStorage, /uploadedByUserId/);
   assert.match(uploads, /handoverBatchId/);
@@ -499,9 +504,9 @@ test("订单内部备注与主管人工解除交接锁受权限保护、幂等�
   assert.deepEqual(plain(rt.calls[2].data), { action: "force-release", reason: "员工乙离岗" });
   assert.equal(rt.calls[2].header["Idempotency-Key"], "unlock-key");
 
-  const controller = readApi("modules/rental-core/rental-core.controller.ts");
-  const allocation = readApi("modules/rental-core/rental-allocation.service.ts");
-  const policy = readApi("common/staff-api-policy.ts");
+  const controller = readApi("http-core.controller.ts");
+  const allocation = readApi("postgres-allocation.ts");
+  const policy = readApi("staff-api-policy.ts");
   assert.match(controller, /@Get\("orders\/:id\/internal-notes"\)/);
   assert.match(controller, /@Post\("orders\/:id\/internal-notes"\)/);
   assert.match(controller, /action: "rental\.order\.internal_note"/);
@@ -512,7 +517,7 @@ test("订单内部备注与主管人工解除交接锁受权限保护、幂等�
   assert.match(allocation, /人工解除交接锁必须填写原因/);
   assert.match(allocation, /rental\.order\.operation_lock\.force_release/);
   assert.match(policy, /action === "force-release" \? \["rental-os:order:reassign"\]/);
-  assert.match(readApi("contracts/openapi-document.ts"), /CreateRentalOrderInternalNoteRequest/);
+  assert.match(readApi("http-openapi-operations.ts"), /CreateRentalOrderInternalNoteRequest/);
 });
 
 test("页面不写死品类名词：行业词只能来自服务端术语 terms()，新增品类不改页面", () => {
@@ -782,19 +787,18 @@ test("主题：语义色随深浅解析；用户强制深色时才用 JS 覆盖�
 
 /* ---------------- 构建 ---------------- */
 
-const build = (env, args = []) => spawnSync(process.execPath, [path.join(root, "scripts/build.cjs"), ...args], { encoding: "utf8", env: { ...process.env, STAFF_MINIPROGRAM_API_ORIGIN: "", STAFF_MINIPROGRAM_APP_ID: "", ...env } });
-const distConfig = () => JSON.parse(fs.readFileSync(path.join(root, "dist/config/public.json"), "utf8"));
+const distConfig = () => JSON.parse(fs.readFileSync(path.join(dist, "config/public.json"), "utf8"));
 
 test("默认构建产出全部页面、不绑定租户、运行时不依赖 @rental-os/shared；发布构建拒绝 http 地址", () => {
   const result = build({});
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  for (const route of app.pages) for (const ext of ["js", "json", "wxml", "wxss"]) assert.ok(fs.existsSync(path.join(root, "dist", `${route}.${ext}`)), `缺少产物 ${route}.${ext}`);
-  for (const file of ["app.js", "app.json", "app.wxss", "staff.wxss", "theme.json", "sitemap.json", "project.config.json", "config/public.js", "config/public.json", "assets/logo.png", "assets/tab/scan.png"]) assert.ok(fs.existsSync(path.join(root, "dist", file)), `缺少产物 ${file}`);
+  for (const route of app.pages) for (const ext of ["js", "json", "wxml", "wxss"]) assert.ok(fs.existsSync(path.join(dist, `${route}.${ext}`)), `缺少产物 ${route}.${ext}`);
+  for (const file of ["app.js", "app.json", "app.wxss", "staff.wxss", "theme.json", "sitemap.json", "project.config.json", "config/public.js", "config/public.json", "assets/logo.png", "assets/tab/scan.png"]) assert.ok(fs.existsSync(path.join(dist, file)), `缺少产物 ${file}`);
   const config = distConfig();
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, "dist/project.config.json"), "utf8")).setting.urlCheck, false, "本机联调需关闭合法域名校验");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dist, "project.config.json"), "utf8")).setting.urlCheck, false, "本机联调需关闭合法域名校验");
   assert.equal(config.tenantCode, undefined, "员工端产物不含租户编码");
   assert.equal(config.allowLocalApi, /^http:\/\/(localhost|127\.0\.0\.1)/.test(config.apiOrigin));
-  for (const file of walk(path.join(root, "dist")).filter((f) => f.endsWith(".js"))) {
+  for (const file of walk(dist).filter((f) => f.endsWith(".js"))) {
     assert.doesNotMatch(fs.readFileSync(file, "utf8"), /require\(["']@rental-os\/shared["']\)/, `${path.relative(root, file)} 运行时依赖 shared`);
   }
   const release = build({ STAFF_MINIPROGRAM_API_ORIGIN: "http://localhost:3000" }, ["--release"]);
@@ -802,9 +806,9 @@ test("默认构建产出全部页面、不绑定租户、运行时不依赖 @ren
   assert.match(release.stderr, /拒绝 http/);
   const httpsRelease = build({ STAFF_MINIPROGRAM_API_ORIGIN: "https://api.example.invalid" }, ["--release"]);
   assert.equal(httpsRelease.status, 0, httpsRelease.stdout + httpsRelease.stderr);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, "dist/project.config.json"), "utf8")).setting.urlCheck, true, "发布构建必须开启合法域名校验");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dist, "project.config.json"), "utf8")).setting.urlCheck, true, "发布构建必须开启合法域名校验");
   const bad = build({ STAFF_MINIPROGRAM_API_ORIGIN: "https://api.example.invalid/v1" });
   assert.notEqual(bad.status, 0, "带路径的地址必须拒绝");
-  // 恢复本机联调产物，避免后续手工调试拿到被测试改坏的 dist。
+  // 确认发布构建拒绝后仍可重新构建联调版本。
   assert.equal(build({}).status, 0);
 });

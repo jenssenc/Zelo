@@ -1,19 +1,15 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: true,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
 // ORDER-CLOSE-02 §4.2-4/5：把「裁定该收/该退多少」和「实际收退款」拆成两个权限，
 // 并且「批准退款」不得在界面上显示成「已经退款」。
 //
 // 此前四类审核入口全部认 rental-os:order:settle，而资金事件也认它，
 // 等于一个权限同时授予定金额与动钱——任何能结算的人都能改裁定，反之亦然。
-const { requiredPermissions } = require("../apps/api/src/common/api-auth.guard");
+const { createRentalAuthorization } = require("../packages/rental-core/dist/http-auth.js");
+const { requiredPermissions } = createRentalAuthorization(require("@rental-os/shared"));
 
 /**
- * 管理端是 ESM 包（apps/admin 的 package.json 带 "type": "module"），CJS 专项没法直接
+ * 管理端通过 Vite 装配，CJS 专项没法直接
  * require 它的 .ts。这里把那一个模块按 CommonJS 转译后执行真实代码——它只有一个
  * `import type`，运行时零依赖，因此不需要解析别名或拉起 antd。
  * 这样断言的是**真实实现**，不是源码字符串。
@@ -30,7 +26,7 @@ function loadAdminModule(relativePath) {
 }
 
 const { feeReviewStatusText, hasPendingFeeReview, FEE_REVIEW_TYPE_LABELS, feeReviewAmountCeiling, feeReviewAmountError } =
-  loadAdminModule("../apps/admin/src/features/rental-core/orderFeeReview.ts");
+  loadAdminModule("../packages/rental-core/admin/orders/orderFeeReview.ts");
 
 let passed = 0;
 const ok = (message) => { passed += 1; console.log(`  PASS  ${message}`); };
@@ -138,7 +134,7 @@ ok("四条费用裁定入口都要求 order:fee-review——修复前它们都�
   const nodeFs = require("node:fs");
   const nodePath = require("node:path");
   const detailSource = nodeFs.readFileSync(
-    nodePath.join(__dirname, "../apps/admin/src/features/rental-core/RentalOrderDetailPage.tsx"),
+    nodePath.join(__dirname, "../packages/rental-core/admin/orders/RentalOrderDetailPage.tsx"),
     "utf8"
   );
   assert.match(detailSource, /hasPermission\("rental-os:order:fee-review"\)/u, "订单详情必须消费 order:fee-review 作为审核门禁");
@@ -148,7 +144,7 @@ ok("四条费用裁定入口都要求 order:fee-review——修复前它们都�
   assert.equal(/已退款到账|已实际退款/u.test(detailSource), false, "不得出现「已退款到账」类措辞");
   assert.match(detailSource, /被后续续租替代/u, "审核冲突提示必须点名「被后续续租替代」");
   const listSource = nodeFs.readFileSync(
-    nodePath.join(__dirname, "../apps/admin/src/features/rental-core/RentalOrdersPage.tsx"),
+    nodePath.join(__dirname, "../packages/rental-core/admin/orders/RentalOrdersPage.tsx"),
     "utf8"
   );
   assert.match(listSource, /待裁定费用/u, "订单列表必须渲染待裁定标识");

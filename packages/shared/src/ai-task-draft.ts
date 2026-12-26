@@ -6,7 +6,7 @@ import { AI_TOOL_CODES } from './ai-native';
 import type { AiGatewayModelObservationDraft } from '@rental-os/platform-contracts/ai-gateway';
 import { AI_TASK_DRAFT_VERSION, AI_STEP_STATUSES_DRAFT, AI_TEXT_MODEL_STEP_CODE, AI_IMAGE_MODEL_STEP_CODE, AI_AUDIO_MODEL_STEP_CODE,
   AI_TEXT_CAPABILITY_PROBE_STEP_CODE, type AiTaskStateDraft as TaskState, type AiStepStateDraft as StepState,
-  type AiTaskStatusDraft, type AiStepStatusDraft } from '@rental-os/platform-contracts/ai-task';
+  type AiStepStatusDraft } from '@rental-os/platform-contracts/ai-task';
 export { AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT, AI_TASK_TERMINAL_STATUSES_DRAFT,
   AI_TEXT_MODEL_STEP_CODE, AI_IMAGE_MODEL_STEP_CODE, AI_AUDIO_MODEL_STEP_CODE, AI_TEXT_CAPABILITY_PROBE_STEP_CODE,
   AI_TASK_TRANSITION_REASONS_DRAFT, AI_STEP_TRANSITION_REASONS_DRAFT } from '@rental-os/platform-contracts/ai-task';

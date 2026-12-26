@@ -22,7 +22,7 @@ import type { TenantBootstrapRequest, TenantBootstrapResult } from "./tenant-boo
 export interface RentalWorkspaceManagementDependencies {
   configService: Pick<ConfigService, "get">;
   repository: Pick<RentalWorkspaceManagementRepository, "getTenant" | "listBusinessWorkspacesForTenant" | "createBusinessWorkspaceForTenant" | "updateBusinessWorkspaceForTenant" | "listBusinessWorkspaces" | "createBusinessWorkspace" | "updateBusinessWorkspace" | "listWorkspaceMembers" | "listWorkspaceFulfillmentLocations" | "saveWorkspaceMember" | "saveUserWithWorkspaceAccess" | "hasFixedAllPermissionRole" | "isTenantAdminUser">;
-  rentalCoreService?: Pick<RentalCoreService<Prisma.TransactionClient>, "registerWorkspace" | "getWorkspaceCategoryInTransaction" | "onApplicationBootstrap" | "getCategoryOpeningOptions">;
+  rentalCoreService?: Pick<RentalCoreService<Prisma.TransactionClient>, "registerWorkspace" | "getWorkspaceCategoryInTransaction" | "warmCreatedWorkspace" | "getCategoryOpeningOptions">;
   workspaceCapabilityService?: Pick<WorkspaceCapabilityService<Prisma.TransactionClient>, "initializeRequiredCapabilities" | "overview">;
   logger: Pick<Logger, "warn">;
   /** 只有实际独立宿主供给同事务部署观察后，才开放原SaaS租户初始化。 */
@@ -124,7 +124,7 @@ export class RentalWorkspaceManagementApplication {
       },
       currentUser?.id
     );
-    await this.input.rentalCoreService?.onApplicationBootstrap();
+    await this.input.rentalCoreService.warmCreatedWorkspace(result.tenantId, result.id);
     return result;
   }
 
@@ -182,7 +182,7 @@ export class RentalWorkspaceManagementApplication {
       );
     });
     // 仓储事务已经提交，才允许将新空间发布到本进程缓存。
-    await this.input.rentalCoreService?.onApplicationBootstrap();
+    await this.input.rentalCoreService.warmCreatedWorkspace(result.tenantId, result.id);
     return result;
   }
 

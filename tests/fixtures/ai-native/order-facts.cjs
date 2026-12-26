@@ -1,10 +1,11 @@
 'use strict';
-const { AuthService } = require('../../../apps/api/src/modules/auth/auth.service');
-const { ApiAuthGuard } = require('../../../apps/api/src/common/api-auth.guard');
-const { RentalCoreService } = require('../../../apps/api/src/modules/rental-core/rental-core.service');
-const { AiOrderRouteContextAuthority } = require('../../../apps/api/src/modules/ai-native/order-route-context.authority');
-const { AiOrderReadFactsService } = require('../../../apps/api/src/modules/ai-native/order-read-facts.service');
-const { getRequestIdentity } = require('../../../apps/api/src/common/request-identity');
+const { loadRental } = require('./rental-workspace-source.cjs');
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { RentalCoreService } = loadRental('@rental-os/rental-core/postgres-core-runtime');
+const { AiOrderRouteContextAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/order-route-context.authority');
+const { AiOrderReadFactsService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/order-read-facts.service');
+const { getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
 const stores = require('../../helpers/absorbing-config-store.cjs');
 const samples = require('./authorization-baseline.cjs');
 async function setup(audience = 'operator', tenantId = 'tenant-a') {

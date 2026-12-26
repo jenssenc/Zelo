@@ -12,7 +12,7 @@ function load(file) {
   vm.runInNewContext(output, { exports: mod, require, console });
   return mod;
 }
-const { toReadinessDiagnostics } = load('apps/admin/src/features/ai-native/readiness-diagnostics.ts');
+const { toReadinessDiagnostics } = load('packages/rental-core/admin/task-center/readiness-diagnostics.ts');
 const base = {
   tenantId: 'tenant-synthetic', workspaceId: 'workspace-synthetic', status: 'configuring', ready: false, quoteBlockers: ['营业日历'],
   items: [

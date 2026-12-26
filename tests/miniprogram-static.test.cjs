@@ -11,14 +11,24 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { spawnSync } = require("node:child_process");
 const ts = require("typescript");
 
 const root = path.resolve(__dirname, "../apps/miniprogram");
 const src = path.join(root, "src");
+const { build, dist } = require("./helpers/miniprogram-build.cjs")(root);
 const rentalClientRoot = path.resolve(__dirname, "../packages/rental-core/clients/miniprogram");
 const rentalTimeFile = path.resolve(rentalClientRoot, "../time.ts");
-const nativeContractFile = path.join(root, "dist/vendor/shared-ai-client/index.js");
+const nativeFiles = new Map([
+  ["shared-ai-client", "shared-ai-client/index.js"],
+  ["shared-enterprise-expense/enterprise-expense", "shared-enterprise-expense/enterprise-expense.js"],
+  ["shared-rich-text/client-rich-text", "shared-rich-text/client-rich-text.js"]
+].map(([source, target]) => [path.join(src, "vendor", source), path.join(dist, "vendor", target)]));
+nativeFiles.set(path.join(src, "components/ai-native/entry-action-runtime"), path.join(dist, "components/ai-native/entry-action-runtime.js"));
+// 源码目录仅有类型声明。运行时及默认产物断言必须来自这次构建。
+test.before(() => {
+  const defaultBuild = build({});
+  assert.equal(defaultBuild.status, 0, defaultBuild.stdout + defaultBuild.stderr);
+});
 const read = (file) => fs.readFileSync(path.join(src, file), "utf8");
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
 const app = JSON.parse(read("app.json"));
@@ -79,15 +89,16 @@ function runtime(handler) {
     let absolute = path.resolve(src, relative);
     // The source vendor contains declarations. Execute the canonical runtime
     // produced by the original build, with the same isolated wx context.
-    if (absolute === path.join(src, "vendor/shared-ai-client")) absolute = nativeContractFile;
+    const nativeFile = nativeFiles.get(absolute);
+    if (nativeFile) absolute = nativeFile;
     if ((!fs.existsSync(absolute) || fs.statSync(absolute).isDirectory()) && fs.existsSync(`${absolute}.ts`)) absolute += ".ts";
     if (modules.has(absolute)) return modules.get(absolute).exports;
     assert.ok(absolute.startsWith(src + path.sep) || absolute.startsWith(rentalClientRoot + path.sep)
-      || absolute === rentalTimeFile || absolute === nativeContractFile, `模块不能逃出本端或正式Rental客户端：${relative}`);
+      || absolute === rentalTimeFile || absolute === nativeFile, `模块不能逃出本端或正式Rental客户端：${relative}`);
     const module = { exports: {} };
     modules.set(absolute, module);
     const source = fs.readFileSync(absolute, "utf8");
-    const output = absolute === nativeContractFile ? source
+    const output = absolute === nativeFile ? source
       : ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2019, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText;
     const fn = vm.runInContext(`(function(require,module,exports){${output}\n})`, context, { filename: absolute });
     fn((specifier) => {
@@ -159,6 +170,8 @@ test("原订单事实：实际页面零金额、缺依据、切身份与卸载�
   };
   Object.assign(api, { fetchOrder: async () => { orderReads++; return order; }, fetchFunding: async () => undefined,
     fetchFulfillment: async () => undefined, listExtensions: async () => [], fetchFeeItems: async () => ({ items: [], pendingCount: 0 }) });
+  const approvalReads = [];
+  switched.load("api/enterprise").fetchEnterpriseOrderExchangeApprovals = async id => { approvalReads.push(id); return []; };
   switched.load("core/catalogStore").loadCatalog = async () => undefined;
   switched.load("core/zones").ensureCurrentZone = async () => undefined;
   switched.load("pages/order/index"); const originalPage = switched.page;
@@ -178,6 +191,7 @@ test("原订单事实：实际页面零金额、缺依据、切身份与卸载�
   originalPage.aiOrderFactsActive = true;
   const changed = originalPage.load(); auth.clearSession("logout-during-read"); finish(order); await changed;
   assert.equal(originalPage.data.aiNativeOrderProjection, null); originalPage.onUnload();
+  assert.deepEqual(approvalReads, [order.id, order.id]);
   assert.equal(switched.calls.length, 0, "page lifecycle runs with explicit offline source boundaries");
 });
 
@@ -414,8 +428,8 @@ test("AI原checkout交接：实例host、人工复读原报价、默认关闭与
 
 /* ---------------- 工程结构（AC-18） ---------------- */
 
-test("app.json 声明 21 个页面、4 个 Tab（带图标），每个页面与组件四件套齐全；组件按页面注册以保留按需注入", () => {
-  assert.equal(app.pages.length, 21);
+test("app.json 声明 22 个页面、4 个 Tab（带图标），每个页面与组件四件套齐全；组件按页面注册以保留按需注入", () => {
+  assert.equal(app.pages.length, 22);
   assert.equal(app.pages[0], "pages/splash/index", "启动页必须是默认入口 pages[0]");
   assert.equal(new Set(app.pages).size, app.pages.length);
   same(app.tabBar.list.map((row) => row.text), ["首页", "分类", "订单", "我的"]);
@@ -451,7 +465,8 @@ test("app.json 声明 21 个页面、4 个 Tab（带图标），每个页面与�
   if ((app.requiredPrivateInfos ?? []).includes("getLocation")) {
     assert.ok(app.permission && app.permission["scope.userLocation"] && app.permission["scope.userLocation"].desc, "声明 getLocation 必须同时配 permission.scope.userLocation.desc");
   }
-  const componentTags = ["nav-bar", "ui-icon", "state-view", "money-text", "status-tag", "sheet", "lazy-image", "ai-task-workbench", "ai-order-explanation"];
+  const componentTags = ["nav-bar", "ui-icon", "state-view", "money-text", "status-tag", "sheet", "lazy-image", "ai-task-workbench", "ai-order-explanation",
+    "ai-goal-picker", "ai-public-browse", "ai-booking-transfer", "ai-quote-preparation", "ai-entry-actions"];
   const registeredComponents = new Set();
   for (const route of app.pages) {
     for (const ext of ["ts", "json", "wxml", "wxss"]) assert.ok(read(`${route}.${ext}`).trim(), `${route}.${ext} 缺失或为空`);
@@ -464,7 +479,7 @@ test("app.json 声明 21 个页面、4 个 Tab（带图标），每个页面与�
     const declared = Object.keys(pageJson.usingComponents ?? {});
     same([...used].sort(), [...declared].sort(), `${route} 使用的组件与 usingComponents 声明不一致`);
     for (const [tag, componentPath] of Object.entries(pageJson.usingComponents ?? {})) {
-      const expectedPath = ["ai-task-workbench", "ai-order-explanation"].includes(tag) ? `/components/ai-native/${tag}/index` : `/components/${tag}/index`;
+      const expectedPath = tag.startsWith("ai-") ? `/components/ai-native/${tag}/index` : `/components/${tag}/index`;
       assert.equal(componentPath, expectedPath);
       registeredComponents.add(componentPath);
     }
@@ -492,7 +507,7 @@ test("WXSS/WXML 只使用小程序编译器支持的语法（开发者工具实�
     const label = path.relative(root, file);
     const wxml = fs.readFileSync(file, "utf8");
     for (const match of wxml.matchAll(/\{\{([^}]*)\}\}/g)) {
-      const expression = match[1].replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+      const expression = match[1].replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
       assert.doesNotMatch(expression, /[()]/, `${label}：WXML 表达式不支持括号分组/对括号结果取属性，请在 TS 中预先计算：${match[1].trim()}`);
       assert.doesNotMatch(expression, /!!/, `${label}：WXML 表达式避免 !!，在 TS 中预先算成布尔值：${match[1].trim()}`);
       assert.doesNotMatch(expression, /[A-Za-z_]\w*\[\s*0\s*\]\s*:/, `${label}：不要在 WXML 里对字符串取首字符：${match[1].trim()}`);
@@ -538,7 +553,7 @@ test("页面 WXML 里的每个数据绑定都对应页面 data 的已声明字�
     for (const match of wxml.matchAll(/wx:for-item="([^"]+)"/g)) loopVars.add(match[1]);
     for (const match of wxml.matchAll(/wx:for-index="([^"]+)"/g)) loopVars.add(match[1]);
     for (const match of wxml.matchAll(/\{\{([^}]*)\}\}/g)) {
-      const expression = match[1].replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+      const expression = match[1].replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
       for (const identifier of expression.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)/g)) {
         const name = identifier[1];
         if (["true", "false", "null", "undefined"].includes(name) || loopVars.has(name)) continue;
@@ -549,7 +564,7 @@ test("页面 WXML 里的每个数据绑定都对应页面 data 的已声明字�
       for (const attribute of match[2].matchAll(/\s([a-zA-Z:-]+)=/g)) {
         const name = attribute[1];
         if (/^(wx:|bind|catch|class$|style$|slot$|hover-class$|data-)/.test(name)) continue;
-        assert.ok(componentProps[match[1]].includes(name), `${route}.wxml 向 <${match[1]}> 传了未声明的属性 ${name}`);
+        assert.ok(componentProps[match[1]].includes(name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())), `${route}.wxml 向 <${match[1]}> 传了未声明的属性 ${name}`);
       }
     }
   }
@@ -578,7 +593,12 @@ test("源码不含密钥、模拟资金入口、内部 ID 输入、演示数据�
   assert.doesNotMatch(source, /-----BEGIN [A-Z ]*PRIVATE KEY-----/);
   assert.doesNotMatch(source, /\/funding\/simulate|simulatePayment|mockPayment|development-login/);
   assert.doesNotMatch(source, /(?:name|data-field|placeholder)\s*=\s*["'][^"']*(?:tenantId|workspaceId)[^"']*["']/i);
-  assert.doesNotMatch(source, /\b(?:tenantId|workspaceId)\s*:/);
+  // 仅允许原报价、委托定位和客户任务的范围比对。页面不能从输入框或路由参数指定内部 ID。
+  const scopeFields = source.match(/\b(?:tenantId|workspaceId)\s*:[^,}\n]*/g) ?? [];
+  assert.deepEqual(scopeFields.map(field => field.trim()).sort(), [
+    "tenantId: operation.tenantId", "tenantId: quote.tenantId", "tenantId: value.tenantId",
+    "tenantId: view.scope.tenantId", "workspaceId: view.scope.workspaceId"
+  ]);
   assert.doesNotMatch(source, /(?:demoProducts|mockProducts|sampleProducts|测试商品|演示商品|模拟支付成功)/);
   assert.doesNotMatch(source, /(?:console\.(?:log|debug|info))\s*\(/);
   assert.doesNotMatch(source, /import\s+\{[^}]*\}\s+from\s+["']@rental-os\/shared["']/, "只能 import type，不能引入运行时值");
@@ -601,8 +621,7 @@ test("源码不含密钥、模拟资金入口、内部 ID 输入、演示数据�
 
 /* ---------------- 构建（AC-18） ---------------- */
 
-const build = (env, args = []) => spawnSync(process.execPath, [path.join(root, "scripts/build.cjs"), ...args], { encoding: "utf8", env: { ...process.env, MINIPROGRAM_API_ORIGIN: "", MINIPROGRAM_TENANT_CODE: "", MINIPROGRAM_APP_ID: "", MINIPROGRAM_ALLOW_LOCAL_API: "", ...env } });
-const distConfig = () => JSON.parse(fs.readFileSync(path.join(root, "dist/config/public.json"), "utf8"));
+const distConfig = () => JSON.parse(fs.readFileSync(path.join(dist, "config/public.json"), "utf8"));
 
 test("默认构建取代码里的租户与 API 常量（换租户只改 src/config/public.ts），产出全部页面且运行时不依赖 @rental-os/shared", () => {
   const source = read("config/public.ts");
@@ -610,12 +629,10 @@ test("默认构建取代码里的租户与 API 常量（换租户只改 src/conf
   const apiOrigin = /apiOrigin:\s*"([^"]+)"/.exec(source)?.[1];
   assert.equal(tenantCode, "demo", "第一版绑定演示租户 demo");
   assert.ok(apiOrigin, "代码里必须有 API 地址默认值");
-  const result = build({});
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  for (const route of app.pages) for (const ext of ["js", "json", "wxml", "wxss"]) assert.ok(fs.existsSync(path.join(root, "dist", `${route}.${ext}`)));
-  for (const file of ["app.js", "app.json", "app.wxss", "sitemap.json", "project.config.json", "config/public.js", "config/public.json", "assets/logo.png", "assets/tab/home.png"]) assert.ok(fs.existsSync(path.join(root, "dist", file)), `缺少产物 ${file}`);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, "dist/project.config.json"), "utf8")).miniprogramRoot, "./");
-  for (const file of walk(path.join(root, "dist")).filter((f) => f.endsWith(".js"))) {
+  for (const route of app.pages) for (const ext of ["js", "json", "wxml", "wxss"]) assert.ok(fs.existsSync(path.join(dist, `${route}.${ext}`)));
+  for (const file of ["app.js", "app.json", "app.wxss", "sitemap.json", "project.config.json", "config/public.js", "config/public.json", "assets/logo.png", "assets/tab/home.png"]) assert.ok(fs.existsSync(path.join(dist, file)), `缺少产物 ${file}`);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dist, "project.config.json"), "utf8")).miniprogramRoot, "./");
+  for (const file of walk(dist).filter((f) => f.endsWith(".js"))) {
     assert.doesNotMatch(fs.readFileSync(file, "utf8"), /require\(["']@rental-os\/shared["']\)/, path.relative(root, file));
   }
   const config = distConfig();
@@ -647,7 +664,7 @@ test("发布构建拒绝任何 http 地址；联调构建只放行回环地址�
   assert.equal(release.status, 0, release.stdout + release.stderr);
   assert.equal(distConfig().allowLocalApi, false);
   assert.equal(distConfig().appId, "wx1234567890abcdef");
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, "dist/project.config.json"), "utf8")).appid, "wx1234567890abcdef", "发布构建把 AppID 写进开发者工具项目配置");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dist, "project.config.json"), "utf8")).appid, "wx1234567890abcdef", "发布构建把 AppID 写进开发者工具项目配置");
   // 恢复为默认（代码常量）产物，避免后续用例受影响。
   assert.equal(build({}).status, 0);
 });
@@ -1161,7 +1178,7 @@ test("门店距离：Haversine 估算与降级；无坐标/无位置不显示距
 /* ---------------- 拟新增契约对账 ---------------- */
 
 test("契约对账：无拟新增遗留项，已交付契约的路径确实出现在服务端 OpenAPI 文档中", () => {
-  const openapi = fs.readFileSync(path.resolve(__dirname, "../apps/api/src/contracts/openapi-document.ts"), "utf8");
+  const { paths } = require("@rental-os/rental-core/http-openapi").createRentalOpenApi();
   const r = runtime();
   const { PLANNED_CONTRACTS, DELIVERED_CONTRACTS, contractMissing, featureUnavailable } = r.load("contracts/planned");
   const { ApiError } = r.load("core/http");
@@ -1173,7 +1190,7 @@ test("契约对账：无拟新增遗留项，已交付契约的路径确实出�
   assert.ok(DELIVERED_CONTRACTS.length >= 8, "已交付契约数量异常偏少，可能被误删");
   for (const contract of DELIVERED_CONTRACTS) {
     const literal = `/api/client/v1${contract.path}`;
-    assert.equal(openapi.includes(`"${literal}"`), true, `${contract.task}（${contract.method} ${contract.path}）未出现在 OpenAPI 文档中：契约与实现不一致`);
+    assert.ok(paths[literal]?.[contract.method.toLowerCase()], `${contract.task}（${contract.method} ${contract.path}）未出现在 OpenAPI 文档中：契约与实现不一致`);
     assert.match(contract.task, /^MP-\d{2}[AB]?$/);
   }
 

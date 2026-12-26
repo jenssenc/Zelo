@@ -21,7 +21,7 @@ import { CorePhasedMigrationLockSchema, corePostCapabilityPrismaMigrationName,
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
 import { rentalHostLegacyApiRoutes } from "@rental-os/rental-api/openapi";
 import { platformAdminVite } from "@rental-os/platform-admin/vite";
-import { apiProxyTarget, loadViteEnvironment, publicEnvironmentDefinitions } from "../../config/environment.cjs";
+const { apiProxyTarget, loadViteEnvironment, publicEnvironmentDefinitions } = createRequire(import.meta.url)("../../config/environment.cjs") as typeof import("../../config/environment.cjs");
 
 export default defineConfig(({ mode }) => {
   const offline = mode === "ai-offline" || mode === "rental-fresh-ai-offline";

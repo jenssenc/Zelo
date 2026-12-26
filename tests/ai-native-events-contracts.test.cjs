@@ -1,7 +1,9 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict"), h = require("./fixtures/ai-native/contract-consumer.cjs"); h.blockNetwork(test);
-require("ts-node").register({ project: require('node:path').resolve(__dirname, '../apps/api/tsconfig.json'), transpileOnly: false, compilerOptions: { module: "commonjs", moduleResolution: "node" } });
-const { AI_NATIVE_COMPONENT_SCHEMAS: base } = require("../apps/api/src/contracts/ai-native-schemas"), { AI_EVENTS_DRAFT_SCHEMAS: schemas } = require("../packages/shared/src/ai-events-draft-schemas"), { AI_TOOL_CODES } = require("../packages/shared/src/ai-native"), f = require("./fixtures/ai-native/events-contracts.cjs");
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+const { AI_NATIVE_COMPONENT_SCHEMAS: base } = loadRental('@rental-os/rental-legacy-ai-server/runtime/contracts/ai-native-schemas');
+const { AI_EVENTS_DRAFT_SCHEMAS: schemas, AI_TOOL_CODES } = loadRental('@rental-os/shared');
+const f = require('./fixtures/ai-native/events-contracts.cjs');
 const validators = h.validatorsFor(schemas, base), yes = (n, x) => assert.equal(validators[n](x), true, JSON.stringify(validators[n].errors)), no = (n, x) => assert.equal(validators[n](x), false, n);
 test("C08 schema is closed business input, not task UI event or scheduler", () => h.checkClosed(schemas, { ...base, ...schemas }));
 for (const event of f.events) test(`C08 event ${event.type} minimal payload and resource binding shape`, () => {
@@ -52,8 +54,8 @@ const retry: AiBusinessDeliveryDraft = { draftVersion: "${f.version}", eventId: 
 });
 
 test('failure batch refuses identity replacement, permission loss and earlier candidate revocation', async () => {
-  const { BusinessFailureCandidateService } = require('../apps/api/src/modules/ai-native/business-events/business-failure-candidate.service');
-  const { BusinessFailureError } = require('../apps/api/src/modules/ai-native/business-events/prisma-business-failure-outbox');
+  const { BusinessFailureCandidateService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/business-events/business-failure-candidate.service');
+  const { BusinessFailureError } = loadRental('@rental-os/rental-legacy-ai-server/runtime/business-events/prisma-business-failure-outbox');
   const scope = { tenantId: 'tenant-a', workspaceId: 'workspace-a' };
   for (const mode of ['identity', 'permission', 'earlier', 'unknown']) {
     let principal = 'actor-a', prepared = 0, read = 0;
@@ -81,19 +83,21 @@ test('failure batch refuses identity replacement, permission loss and earlier ca
 });
 
 test('CB08/CB09 real failures produce authorized candidates and original automation tasks', async () => {
-  const { composeBusinessFailureEvents, composeBusinessFailureAutomation } = require('../apps/api/src/modules/ai-native/business-events/business-failure.composition');
-  const { RentalBusinessFactRepository } = require('../apps/api/src/modules/rental-core/rental-business-fact.repository');
-  const { PaymentProviderDefinitiveError, PaymentProviderUnknownError } = require('../apps/api/src/modules/integrations/payment.runtime.service');
-  const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-  const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-  const { runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
+  const { composeBusinessFailureEvents, composeBusinessFailureAutomation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/business-events/business-failure.composition');
+  const { RentalBusinessFactRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-business-fact.repository');
+  const { PaymentProviderDefinitiveError, PaymentProviderUnknownError } = loadRental('@rental-os/platform-server/integration-payment');
+  const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+  const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+  const { runWithRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
   const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
   let now = new Date(), failOutbox = false, active = true, tenantActive = true, loseTaskCommitReply = false, loseReviewCommitReply = false, loseManagementCommitReply = false, writes = 0, taskCreates = 0;
   const scope = { tenantId: 'tenant-a', workspaceId: 'workspace-a' };
   const actor = user({ permissions: ['system:integration:manage', 'rental-os:finance:view', 'rental-os:order:view'] });
-  const state = Object.fromEntries(['inspections', 'notifications', 'refunds', 'events', 'subjects', 'policies', 'inputs', 'scopes', 'budgets', 'plans', 'tasks', 'runs', 'reviewGrants', 'reviewOperations', 'managementGrants', 'policyPreparations', 'managementOperations'].map(name => [name, new Map()]));
+  const state = Object.fromEntries(['logs', 'inspections', 'notifications', 'refunds', 'events', 'subjects', 'policies', 'inputs', 'scopes', 'budgets', 'plans', 'tasks', 'runs', 'reviewGrants', 'reviewOperations', 'managementGrants', 'policyPreparations', 'managementOperations'].map(name => [name, new Map()]));
   const clone = value => structuredClone(value);
   const match = (row, where) => !!row && Object.entries(where).every(([key, value]) => {
+    if (key === 'AND') return value.every(part => match(row, part));
+    if (key === 'detail') return value.path.reduce((current, field) => current?.[field], row.detail) === value.equals;
     if (key === 'OR') return value.some(part => match(row, part));
     if (key === 'event') return match(state.events.get(row.eventId), value.is ?? value);
     if (key === 'automationInputs') return [...state.inputs.values()].some(input => input.eventId === row.id && match(input, value.some));
@@ -134,7 +138,17 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
   };
   let queue = Promise.resolve(), lastTransactionError = null;
   const transactionContext = new (require('node:async_hooks').AsyncLocalStorage)();
-  const db = { rentalInspectionRecord: delegate('inspections'), rentalNotificationLog: delegate('notifications'), rentalPaymentRefund: delegate('refunds'), aiBusinessFailureOutbox: delegate('events'),
+  const db = {
+    operationLog: {
+      ...delegate('logs'),
+      findUnique: async ({ where, select }) => project(state.logs.get(where.id), select),
+      async create({ data }) {
+        assert.equal(state.logs.has(data.id), false);
+        writes++;
+        state.logs.set(data.id, { ...clone(data), createdAt: now });
+      }
+    },
+    rentalInspectionRecord: delegate('inspections'), rentalNotificationLog: delegate('notifications'), rentalPaymentRefund: delegate('refunds'), aiBusinessFailureOutbox: delegate('events'),
     aiAutomationSubject: delegate('subjects'), aiAutomationPolicy: delegate('policies'), aiAutomationInput: delegate('inputs'),
     aiAutomationReviewGrant: delegate('reviewGrants'), aiAutomationReviewOperation: delegate('reviewOperations'),
     aiAutomationManagementGrant: delegate('managementGrants'), aiAutomationPolicyPreparation: delegate('policyPreparations'), aiAutomationPolicyManagementOperation: delegate('managementOperations'),
@@ -143,7 +157,29 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
     rentalOrder: { findFirst: async () => ({ id: 'order-a', ...scope, fulfillmentLocationId: 'location-a', returnLocationId: null }) },
     businessWorkspace: { findFirst: async () => ({ id: scope.workspaceId, tenantId: scope.tenantId, status: 'ACTIVE', tenant: { id: scope.tenantId, status: tenantActive ? 'ACTIVE' : 'INACTIVE' } }) },
     tenant: { findUnique: async () => ({ subscription: { startAt: new Date(now.getTime() - 1000), endAt: new Date(now.getTime() + 86400000) }, subscriptionSegments: [] }) },
-    $queryRaw: async () => [],
+    $queryRaw: async query => {
+      if (query.sql?.includes('FROM "Tenant"') && query.sql.includes('FOR SHARE')) {
+        assert.deepEqual(query.values, [scope.tenantId]);
+        return [{ id: scope.tenantId }];
+      }
+      if (query.sql?.includes('FROM rental_orders') && query.sql.includes('FOR UPDATE')) {
+        assert.deepEqual(query.values, ['order-a', scope.tenantId, scope.workspaceId]);
+        return [{ id: 'order-a' }];
+      }
+      if (query.sql?.includes('FROM rental_payment_refunds') && query.sql.includes('FOR UPDATE')) {
+        if (query.sql.startsWith('SELECT id ')) {
+          assert.deepEqual(query.values, ['refund-a']);
+          return [{ id: 'refund-a' }];
+        }
+        assert.deepEqual(query.values, ['refund-a', scope.tenantId]);
+        return [clone(state.refunds.get('refund-a'))];
+      }
+      const table = /^SELECT id FROM (ai_business_failure_outbox|ai_automation_inputs|ai_automation_review_grants) WHERE id = /u.exec(query.sql)?.[1];
+      if (!table) return [];
+      const rows = { ai_business_failure_outbox: state.events, ai_automation_inputs: state.inputs, ai_automation_review_grants: state.reviewGrants };
+      const [id, tenantId, workspaceId] = query.values, row = rows[table].get(id);
+      return row && match(row, { id, tenantId, workspaceId }) ? [{ id }] : [];
+    },
     $transaction: callback => {
       if (transactionContext.getStore()) return callback(db);
       const work = queue.then(() => transactionContext.run(true, async () => {
@@ -157,7 +193,10 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
     } };
   const auth = new AuthService({ getAuthSession: async () => active ? { id: 'event-session', userId: actor.id, audience: 'operator', currentWorkspaceId: scope.workspaceId } : undefined,
     findUserById: async () => actor, findWorkspaceScopedUser: async () => actor, listUserWorkspaces: async () => [] }, { get: key => key === 'AUTH_TOKEN_SECRET' ? 'synthetic-test-secret' : undefined });
-  const credentials = { current: async () => ({ audience: 'operator', requestId: 'event-request', authorization: `Bearer ${auth.signAccessToken({ sub: actor.id, tid: scope.tenantId, sid: 'event-session', wid: scope.workspaceId, aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 })}` }) };
+  // 同一请求在 Auth 前后读取同一凭据。跨秒重新签发会触发真实的换证拒绝。
+  const authorization = `Bearer ${auth.signAccessToken({ sub: actor.id, tid: scope.tenantId, sid: 'event-session',
+    wid: scope.workspaceId, aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 })}`;
+  const credentials = { current: async () => ({ audience: 'operator', requestId: 'event-request', authorization }) };
   // Current Auth requires the signed workspace to match the same stored session;
   // keep the old missing-workspace credential as a rejection, not an auth bypass.
   await assert.rejects(auth.resolveAccessContext(`Bearer ${auth.signAccessToken({ sub: actor.id, tid: scope.tenantId, sid: 'event-session', aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 })}`, { audience: 'operator', businessScope: true }), /会话经营空间已变化/);
@@ -200,8 +239,8 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
     sceneCode: 'failure.review', sceneVersion: '1', allowedEventTypes: ['notification.failed', 'refund.failed'],
     maxTasksPerDay: 2, cooldownSeconds: 1, counterDay: null, preparedCount: 0, lastPreparedAt: null,
     validFrom: new Date(now.getTime() - 1000), expiresAt: new Date(now.getTime() + 3600000), revokedAt: null });
-  const { aiPersistenceScopeColumns } = require('../apps/api/src/modules/ai-native/persistence-scope');
-  const { AI_TOOL_DRAFT_VERSION } = require('../packages/shared/src/ai-native');
+  const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
+  const { AI_TOOL_DRAFT_VERSION } = loadRental('@rental-os/shared');
   for (const selected of [{ kind: 'platform' }, { kind: 'tenant', tenantId: scope.tenantId }, { kind: 'workspace', ...scope }]) {
     const columns = aiPersistenceScopeColumns(selected), scopeId = `scope-${selected.kind}`;
     state.scopes.set(scopeId, { id: scopeId, ...columns });
@@ -211,13 +250,21 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
         gates: { platform: { enabled: true, revision: 1 }, tenant: { enabled: true, revision: 1 }, scene: { enabled: true, revision: 1 } },
         budget: { state: 'limited', quantity: { unit: 'calls', value: 5 } } } });
   }
-  state.plans.set('plan-a', { scopeId: 'scope-workspace', sceneCode: 'failure.review', sceneVersion: '1', revision: 1, enabled: true,
-    allowedTools: [{ code: 'rental.catalog.search', version: AI_TOOL_DRAFT_VERSION }], expiresAt: new Date(now.getTime() + 3600000),
+  state.plans.set('plan-a', { id: 'plan-a', scopeId: 'scope-workspace', sceneCode: 'failure.review', sceneVersion: '1', revision: 1, enabled: true,
+    allowedTools: [{ code: 'ai.model.text', version: AI_TOOL_DRAFT_VERSION }], expiresAt: new Date(now.getTime() + 3600000),
     limits: { maxSteps: 1, maxCalls: 1, maxConcurrent: 1, maxTotalMs: 1000, maxStepMs: 1000, maxOutputBytes: 4096 } });
   await assert.rejects(automation.prepare({ eventId: refundEvent.id }), /unavailable/);
   state.subjects.get('automation-a').enabled = true;
   await assert.rejects(automation.prepare({ eventId: refundEvent.id }), /unavailable/);
   state.policies.get('policy-a').mode = 'shadow';
+  // 启用也不能代替原政策收据。用同一写入服务记录后再验证撤权和失应答。
+  const { recordOriginalAutomationPolicyBoundary } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/automation-policy-boundary');
+  const recordPolicy = (policy, subject) => recordOriginalAutomationPolicyBoundary(db, {
+    scopeId: 'scope-workspace', actorId: actor.id, policy, subject,
+    constraints: { allowedTools: [], allowedRecipientIds: [], limits: { maxActionsPerRun: 1, maxQuantity: 1, maxCausalDepth: 1 } }
+  });
+  await assert.rejects(automation.prepare({ eventId: refundEvent.id }), /unavailable/);
+  await recordPolicy(state.policies.get('policy-a'), state.subjects.get('automation-a'));
   tenantActive = false;
   await assert.rejects(automation.prepare({ eventId: refundEvent.id }), /unavailable/);
   assert.equal(state.inputs.size, 0); assert.equal(state.policies.get('policy-a').preparedCount, 0);
@@ -269,28 +316,39 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
     expectedEventFence: review.event.fence, expectedTaskId: review.task.taskId, operationKey: 'close-review', reason: 'resolved' };
   await assert.rejects(app.reviews.close(closeCommand), /unavailable/);
   assert.equal(state.inputs.get(prepared.inputRef).reviewRevision, 1); assert.equal(state.reviewOperations.size, 0);
-  const provisionReviewGrant = (view, action) => {
-    const id = require('node:crypto').randomUUID();
-    state.reviewGrants.set(id, { id, ...scope, scopeId: 'scope-workspace', inputId: view.inputRef, eventId: view.event.eventId,
-      actorKind: 'user', actorId: actor.id, audience: 'operator', action, expectedRevision: view.review.revision,
-      resourceHash: view.resourceHash, requiredPermissions: ['system:integration:manage'], revision: 1,
-      enabled: true, expiresAt: new Date(now.getTime() + 3600000) });
-    return id;
+  // 原始事件组合没有发布审核授权。实际办理沿已绑定请求工厂核当前授权和收据。
+  const { HumanAutomationRequestFactory } = loadRental('@rental-os/rental-legacy-ai-server/runtime/automation/human-automation-request.composition');
+  const permission = { requiredPermissions: ['system:integration:manage'] };
+  const reviewPolicy = { enabled: true, policyId: 'review-a', revision: 1, scope,
+    validFrom: now.toISOString(), expiresAt: new Date(now.getTime() + 10800000).toISOString(), maxGrantTtlMs: 60000,
+    actions: { close: permission, feedback: permission } };
+  const factory = new HumanAutomationRequestFactory({ db, auth, guard, core, clock: () => now,
+    reviewGrantPolicy: { read: async () => clone(reviewPolicy), readCurrent: () => clone(reviewPolicy) } });
+  const callReview = async (action, data) => factory.call({ headers: await credentials.current() }, 'operator', action, data);
+  const provisionReviewGrant = async (view, action) => {
+    const proposal = await callReview('prepareGrant', { inputRef: view.inputRef, action });
+    assert.equal(proposal.key.expectedRevision, view.review.revision);
+    assert.equal(proposal.resourceHash, view.resourceHash);
+    const result = await callReview('enableGrant', proposal);
+    assert.equal(result.state, 'observed');
+    assert.equal(result.executionPermission, false);
+    return result.receipt.grantId;
   };
-  const closeGrant = provisionReviewGrant(review, 'close');
+  await assert.rejects(callReview('close', closeCommand), /unavailable/);
+  const closeGrant = await provisionReviewGrant(review, 'close');
   const originalFacts = clone({ notifications: state.notifications, refunds: state.refunds, tasks: state.tasks, runs: state.runs });
   loseReviewCommitReply = true;
-  const unknownClose = await app.reviews.close(closeCommand);
+  const unknownClose = await callReview('close', closeCommand);
   assert.equal(unknownClose.state, 'unknown'); assert.equal(unknownClose.retryable, false);
   assert.equal(state.reviewOperations.size, 1); assert.equal(state.inputs.get(prepared.inputRef).reviewRevision, 2);
   assert.equal(state.inputs.get(prepared.inputRef).status, 'creation_unknown'); assert.equal(state.events.get(refundEvent.id).status, 'closed');
   state.reviewGrants.get(closeGrant).enabled = false;
   const writesBeforeRecovery = writes;
-  const closeReceipt = await app.reviews.operation({ inputRef: prepared.inputRef, operationKey: closeCommand.operationKey });
+  const closeReceipt = await callReview('operation', { inputRef: prepared.inputRef, operationKey: closeCommand.operationKey });
   assert.equal(closeReceipt.state, 'observed'); assert.equal(closeReceipt.status, 'closed'); assert.equal(closeReceipt.taskId, task.id);
   assert.equal(closeReceipt.inputStatusAtCommit, 'creation_unknown');
-  assert.equal((await app.reviews.close(closeCommand)).operationId, closeReceipt.operationId);
-  await assert.rejects(app.reviews.close({ ...closeCommand, reason: 'dismissed' }), /conflict/);
+  assert.equal((await callReview('close', closeCommand)).operationId, closeReceipt.operationId);
+  await assert.rejects(callReview('close', { ...closeCommand, reason: 'dismissed' }), /conflict/);
   assert.equal(writes, writesBeforeRecovery);
   const closedView = await app.reviews.read({ inputRef: prepared.inputRef });
   const historicalEvent=await app.reviews.forEvent({eventId:refundEvent.id,limit:2});
@@ -298,22 +356,22 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
   assert.equal(historicalEvent.inputs.items[0].nextAction,'read_review_operation');
   const feedbackCommand = { inputRef: prepared.inputRef, operationKey: 'review-feedback', expectedRevision: closedView.review.revision,
     expectedEventFence: closedView.event.fence, expectedTaskId: closedView.task.taskId, code: 'helpful' };
-  await assert.rejects(app.reviews.feedback(feedbackCommand), /unavailable/);
-  provisionReviewGrant(closedView, 'feedback');
-  const feedbackReceipt = await app.reviews.feedback(feedbackCommand);
+  await assert.rejects(callReview('feedback', feedbackCommand), /unavailable/);
+  await provisionReviewGrant(closedView, 'feedback');
+  const feedbackReceipt = await callReview('feedback', feedbackCommand);
   assert.equal(feedbackReceipt.state, 'observed'); assert.equal(feedbackReceipt.revision, 3); assert.equal(feedbackReceipt.status, 'closed');
-  assert.equal((await app.reviews.feedback(feedbackCommand)).operationId, feedbackReceipt.operationId);
+  assert.equal((await callReview('feedback', feedbackCommand)).operationId, feedbackReceipt.operationId);
   assert.deepEqual({ notifications: state.notifications, refunds: state.refunds, tasks: state.tasks, runs: state.runs }, originalFacts);
   const unseen = await app.reviews.read({ inputRef: second.inputRef }); assert.equal(unseen.task.state, 'not_observed');
-  provisionReviewGrant(unseen, 'close');
-  const closedUnseen = await app.reviews.close({ inputRef: second.inputRef, operationKey: 'close-unobserved', expectedRevision: unseen.review.revision,
+  await provisionReviewGrant(unseen, 'close');
+  const closedUnseen = await callReview('close', { inputRef: second.inputRef, operationKey: 'close-unobserved', expectedRevision: unseen.review.revision,
     expectedEventFence: unseen.event.fence, expectedTaskId: null, reason: 'dismissed' });
   assert.equal(closedUnseen.state, 'observed'); assert.equal(closedUnseen.taskId, null); assert.equal(closedUnseen.inputStatusAtCommit, 'creation_unknown');
   assert.equal(state.inputs.get(second.inputRef).status, 'creation_unknown'); assert.equal(taskCreates, 1);
   await assert.rejects(automation.create({ inputRef: second.inputRef }), /unavailable/);
   active = false;
   await assert.rejects(app.reviews.read({ inputRef: prepared.inputRef }));
-  await assert.rejects(app.reviews.operation({ inputRef: prepared.inputRef, operationKey: closeCommand.operationKey }));
+  await assert.rejects(callReview('operation', { inputRef: prepared.inputRef, operationKey: closeCommand.operationKey }));
   await assert.rejects(app.reviews.forEvent({eventId:refundEvent.id,limit:2}));
   active = true;
   const count = state.events.size;
@@ -323,6 +381,7 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
   const createPolicy = { operationKey: 'create-managed-policy', subjectId: null, policyId: null, expectedSubjectRevision: null, expectedPolicyRevision: null,
     subject: { enabled: false, revoked: false, permissions: ['system:integration:manage'], locationScope: { mode: 'all', locationIds: [] }, expiresAt: new Date(now.getTime() + 86400000).toISOString() },
     policy: { mode: 'disabled', revoked: false, sceneCode: 'failure.review', sceneVersion: '1', allowedEventTypes: ['notification.failed'], maxTasksPerDay: 2,
+      constraints: { allowedTools: [], allowedRecipientIds: [], limits: { maxActionsPerRun: 1, maxQuantity: 1, maxCausalDepth: 1 } },
       cooldownSeconds: 1, validFrom: new Date(now.getTime() - 1000).toISOString(), expiresAt: new Date(now.getTime() + 3600000).toISOString() } };
   await assert.rejects(management.preview(createPolicy));
   actor.permissions.push('system:params:manage');
@@ -403,7 +462,7 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
   assert.equal(taskCreates, 1); assert.equal(state.runs.size, 1);
   active = false; await assert.rejects(management.operation({ operationKey: enablePolicy.operationKey })); active = true;
 
-  const { RentalCoreFactRepository } = require('../apps/api/src/modules/rental-core/rental-core-fact.repository');
+  const { RentalCoreFactRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-core-fact.repository');
   // This event fixture opts into the same transaction participant as standard DI.
   const facts = new RentalCoreFactRepository(db, app.outbox), uuid = () => require('node:crypto').randomUUID();
   const inspection = () => ({ id: uuid(), tenantId: scope.tenantId, orderId: 'order-a', stage: 'return',
@@ -443,6 +502,7 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
   returnPolicy.mode = 'shadow'; returnSubject.permissions = ['system:integration:manage'];
   await assert.rejects(returns.prepare({ eventId: currentReturn.id }), /unavailable/);
   returnSubject.permissions = ['rental-os:order:view'];
+  await recordPolicy(returnPolicy, returnSubject);
   const returnInput = await returns.prepare({ eventId: currentReturn.id }); assert.equal(returnInput.state, 'prepared');
   assert.equal((await returns.prepare({ eventId: currentReturn.id })).inputRef, returnInput.inputRef);
   const beforeReturnTasks = taskCreates;
@@ -453,8 +513,8 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
   assert.equal(taskCreates, beforeReturnTasks + 1);
   const returnView = await app.reviews.forEvent({ eventId: currentReturn.id, limit: 1 });
   assert.equal(returnView.originalResource.kind, 'inspection'); assert.equal(returnView.originalResource.exceptionId, original.exceptions[0].id);
-  const openReturn = await app.reviews.read({ inputRef: returnInput.inputRef }); provisionReviewGrant(openReturn, 'close');
-  await app.reviews.close({ inputRef: returnInput.inputRef, operationKey: 'close-return', expectedRevision: openReturn.review.revision,
+  const openReturn = await app.reviews.read({ inputRef: returnInput.inputRef }); await provisionReviewGrant(openReturn, 'close');
+  await callReview('close', { inputRef: returnInput.inputRef, operationKey: 'close-return', expectedRevision: openReturn.review.revision,
     expectedEventFence: openReturn.event.fence, expectedTaskId: openReturn.task.taskId, reason: 'dismissed' });
   const countBeforeUpdate = state.events.size;
   await run(() => facts.correctInspectionUsage(scope.tenantId, 'order-a', original.id, { fieldCode: 'meter', correctedCurrent: 15, reason: 'second verified reading' }, 'synthetic'));
@@ -466,6 +526,8 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
   const manualReturnEvent = [...state.events.values()].find(row => row.inspectionId === manualReturn.id);
   await assert.rejects(returns.prepare({ eventId: manualReturnEvent.id }), /unavailable/);
   assert.equal((await app.candidates.prepare({ eventId: manualReturnEvent.id })).status, 'ready');
+  await assert.rejects(returns.prepare({ eventId: manualReturnEvent.id }), /unavailable/);
+  await recordPolicy(returnPolicy, returnSubject);
   const manualReturnInput = await returns.prepare({ eventId: manualReturnEvent.id });
   assert.equal(state.inputs.get(manualReturnInput.inputRef).payload.mode, 'manual_confirmation');
   const manualReceipt = await returns.create({ inputRef: manualReturnInput.inputRef });

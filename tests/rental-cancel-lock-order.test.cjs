@@ -1,15 +1,10 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
 // ORDER-CLOSE-01：取消费必须在锁住订单之后解析。
 // 旧路径在 controller 里先 getOrder / 算费，再进入 cancelOrder 的锁；
 // 这会让并发续租或其他订单变更与取消费计算之间出现事实窗口。
-const { RentalCoreService } = require("../apps/api/src/modules/rental-core/rental-core.service");
-const { RentalCoreOrderStatus } = require("@rental-os/shared");
+const { RentalCoreService } = require("../packages/rental-core/dist/postgres-core-runtime.js");
+const { RentalCoreOrderStatus } = require("../packages/rental-core/dist/contracts.js");
 
 const events = [];
 const order = {

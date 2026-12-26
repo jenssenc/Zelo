@@ -1,7 +1,8 @@
 "use strict";
-const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), test = require("node:test"), net = require("node:net");
+const assert = require("node:assert/strict"), test = require("node:test"), net = require("node:net");
 const matrix = require("./fixtures/ai-native/threat-matrix.cjs");
-const root = path.resolve(__dirname, ".."), attempts = [], originalConnect = net.Socket.prototype.connect, originalFetch = global.fetch;
+const { readEvidence } = require("./fixtures/ai-native/committed-evidence.cjs");
+const attempts = [], originalConnect = net.Socket.prototype.connect, originalFetch = global.fetch;
 test.before(() => {
   net.Socket.prototype.connect = function () { attempts.push("socket"); throw new Error("S01 offline-only"); };
   global.fetch = async () => { attempts.push("fetch"); throw new Error("S01 offline-only"); };
@@ -57,11 +58,9 @@ test("references resolve to existing static source/test anchors, without calling
   for (const row of matrix.cases) {
     const reference = matrix.sources[row.reference]; assert.ok(reference);
     assert.match(reference.commit, /^[a-f0-9]{40}$/u);
-    const file = path.resolve(root, reference.path); assert.ok(file.startsWith(root + path.sep));
-    assert.ok(fs.statSync(file).isFile());
-    assert.ok(fs.readFileSync(file, "utf8").includes(row.anchor), row.anchor);
+    assert.ok(readEvidence(reference).includes(row.anchor), row.anchor);
   }
-  const inventory = fs.readFileSync(path.join(root, matrix.sources.S01.path), "utf8");
+  const inventory = readEvidence(matrix.sources.S01);
   assert.ok(inventory.includes('aiMaturity: "unavailable" as const'));
   assert.ok(inventory.includes("NO dispatch handlers"));
 });

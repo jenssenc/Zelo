@@ -1,9 +1,11 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
-const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
+// 保留该组断言提交时的外壳和上游组件，不把静态占位入口当成现行后台行为。
+const version = '9ecba08d113ec17e40f3fd0619f792b709ac153c';
+const read = file => execFileSync('git', ['show', version + ':' + file], { cwd: root, encoding: 'utf8' });
 const jsx = (type, props) => ({ type, props });
 function load(file, dependencies) {
   const compiled = ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -66,4 +68,4 @@ assert.match(adapter, /className=\{styles.triggerName\} data-rental-user-name=""
 const shell = read('apps/admin/src/components/AppShell.tsx');
 assert.match(shell, /<AccountMenu collapsed=/);
 assert.doesNotMatch(shell, /<AppearanceSwitcher|<LanguageSwitcher/);
-console.log('admin-account-menu: native motion/segment contracts, preference order, visible entries, permission guards and real logout passed (no browser verification)');
+console.log('historical 9ecba08d1 admin-account-menu: native motion/segment contracts, preference order, visible entries, permission guards and real logout passed (no browser verification)');

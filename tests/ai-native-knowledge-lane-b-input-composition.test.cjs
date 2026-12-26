@@ -141,8 +141,8 @@ test('consumption binds observations across waits and recovers the exact memory 
 test('read-only HTTP uses request-local credentials and current exact policies without enabling default routes', async t => {
   const { HumanKnowledgeConsumptionRequestFactory } = h.load('human-knowledge-consumption.composition');
   const { HumanKnowledgeConsumptionController } = h.load('human-knowledge-consumption.controller');
-  const { AI_KNOWLEDGE_CONSUMPTION_HTTP_SCHEMAS: schemas } = require('../packages/shared/src/ai-knowledge-consumption-http-draft');
-  const { aiLeafToOpenApi30 } = require('../apps/api/src/contracts/ai-leaf-openapi');
+  const { AI_KNOWLEDGE_CONSUMPTION_HTTP_SCHEMAS: schemas } = h.shared;
+  const { aiLeafToOpenApi30 } = h.loadPackage('@rental-os/rental-core/http-openapi');
   const Ajv = require('ajv'), ajv = new Ajv({ strict: true, allErrors: true });
   require('ajv-formats')(ajv);
   const validators = Object.fromEntries(Object.entries(schemas).map(([name, schema]) => {
@@ -164,8 +164,8 @@ test('read-only HTTP uses request-local credentials and current exact policies w
     return result;
   });
   const { fingerprint } = h.load('knowledge-validation');
-  const { getRequestIdentity, runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
-  const { f, ports, db, identity } = fixture();
+  const { getRequestIdentity, runWithRequestIdentity } = h.loadPackage('@rental-os/platform-server/request-identity');
+  const { f, ports, db, identity, operationLogs } = fixture();
   const bundle = composePersistedHumanKnowledge({ ...ports, memory: { db, authorization: ports.authorization } });
   const expiresAt = new Date(h.now + 3600000).toISOString();
   await bundle.management.create(h.draft({ validUntil: expiresAt }));
@@ -185,7 +185,7 @@ test('read-only HTTP uses request-local credentials and current exact policies w
   }
   grant('memory', 'read', { owner: memory.owner });
   grant('memory', 'read', { memoryId: memory.memoryId, revision: memory.revision, aclRevision: memory.aclRevision, owner: memory.owner });
-  const dependencies = { db, clock: ports.clock, memory: { db },
+  const dependencies = { db, operationLogs, clock: ports.clock, memory: { db },
     auth: { resolveAccessContext: async (authorization, options) => {
       assert.equal(options.audience, 'operator');
       const store = getRequestIdentity();
@@ -222,7 +222,12 @@ test('read-only HTTP uses request-local credentials and current exact policies w
   valid('AiKnowledgeDocumentReadRequestDraft', { documentId: 'doc-1' });
   valid('AiKnowledgeMemoryReadRequestDraft', { memoryId: 'memory-1' });
   valid('AiKnowledgePreferencesReadRequestDraft', { limit: 1 });
+  const missingAudit = new HumanKnowledgeConsumptionController(new HumanKnowledgeConsumptionRequestFactory({ ...dependencies, operationLogs: undefined }));
+  await assert.rejects(missingAudit.readDocument(request, { documentId: 'doc-1' }), denied);
+  assert.equal(db.state.audit.length, 0);
   const draft = valid('AiKnowledgeDocumentReadResponseDraft', await controller.readDocument(request, { documentId: 'doc-1' }));
+  assert.deepEqual(db.state.audit.map(row => row.action), ['ai.knowledge.document.read']);
+  assert.ok(!JSON.stringify(db.state.audit).includes(draft.preview.sources[0].snippet));
   assert.equal(draft.metadata.publication, 'draft'); assert.equal(draft.body, 'current_readable');
   assert.equal(draft.metadata.permissions, undefined);
   assert.equal(validators.AiKnowledgeDocumentReadResponseDraft({ ...draft, metadata: { ...draft.metadata, internalOnly: 'forbidden' } }), false);

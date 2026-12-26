@@ -1,8 +1,9 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node' } });
-const { AiApprovalConsumptionService } = require('../apps/api/src/modules/ai-native/approval-consumption.service');
+
+const { AiApprovalConsumptionService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-consumption.service');
 
 const base = {
   context: { contractVersion: 'ain-c03-draft-1', requestId: 'req-1', authorizedAt: new Date(Date.now() - 1000).toISOString(), audience: 'staff', actor: { kind: 'user', userId: 'user-1' }, scope: { kind: 'workspace', tenantId: 'tenant-1', workspaceId: 'workspace-1' } },

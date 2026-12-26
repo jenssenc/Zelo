@@ -43,3 +43,15 @@ test('B05 event reset and version changes never preserve a prior cursor', () => 
   assert.equal(blocked.accepted, false);
   assert.equal(blocked.reason, 'scope_reset');
 });
+
+test('read-only board composes feature-local views without transport props', () => {
+  const { ReadOnlyBoard } = loadFeature('ReadOnlyBoard.tsx');
+  const markup = renderToStaticMarkup(React.createElement(ReadOnlyBoard, {
+    taskId: 't1', modelText: '候选文本', tasks: [], steps: [], usage: { status: 'unknown' },
+    proposal: { title: '提案', risk: '低', changes: [] },
+    fields: [], summary: null, assessments: [], sources: [], memories: [],
+  }));
+  assert.ok(markup.includes('AI 只读工作台'));
+  assert.ok(markup.includes('提案'));
+  assert.ok(markup.includes('未知用量'));
+});

@@ -217,6 +217,12 @@ function createTaskInputStore(initial, constraints = {}) {
           trace.push('row.lock');
           return data.tenant.filter(row => row.id === values[0]).map(row => ({ id: row.id }));
         }
+        if (text.trim() === 'SELECT id, "scopeId" FROM ai_tasks WHERE "scopeId" = ? AND id = ? FOR UPDATE') {
+          if (readOnly || values.length !== 2) throw Error('invalid original task lock');
+          trace.push('row.lock');
+          return data.aiTask.filter(row => row.scopeId === values[0] && row.id === values[1])
+            .map(({ id, scopeId }) => ({ id, scopeId }));
+        }
         if (text.includes('FROM business_workspaces')) {
           if (!Array.isArray(data.businessWorkspace)) throw Error('workspace lock facts not configured');
           // Raw SQL returns the schema's mapped enum value, not Prisma's

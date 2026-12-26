@@ -109,7 +109,9 @@ export interface RentalHostAssembly<Binding = unknown, Additional = unknown> {
     statements: RentalApplication["integrations"]["statements"]; core: RentalApplication["primary"]["core"] };
   readonly jobs: RentalApplication["integrations"]["ledger"];
   readonly notifications: RentalApplication["integrations"]["ledger"];
-  readonly lifecycle: RentalApplicationLifecycle;
+  // 普通与选装 AI 入口各自产生声明。组合宿主只依赖生命周期的公共方法，
+  // 私有字段属于各自的实现，运行时仍由当前入口注入原实例。
+  readonly lifecycle: Pick<RentalApplicationLifecycle, keyof RentalApplicationLifecycle>;
   readonly permissionStartup: CoreHostPermissionStartup;
   readonly legacyAccess?: ReturnType<typeof createRentalLegacyAccessManagement>;
   readonly installation?: RentalInstallationStatus;

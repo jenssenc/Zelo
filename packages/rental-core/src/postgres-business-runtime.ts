@@ -881,8 +881,10 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
   async tenantReadiness(tenantId: string, context: BusinessContext) {
     const state = this.state(tenantId, context), workspaceId = this.workspaceOf(tenantId), now = new Date();
     const calendars = this.calendarsForDateRange(tenantId, context, `${now.getFullYear()}-01-01T00:00:00.000Z`, `${now.getFullYear() + 1}-12-31T23:59:59.000Z`);
-    const accounts = this.prisma ? await readRentalReadinessAccountFacts(this.prisma, tenantId, workspaceId)
-      : { operationsAccounts: 0, hasActiveRole: false };
+    const accounts = this.prisma ? await readRentalReadinessAccountFacts(this.prisma, tenantId, workspaceId).catch(error => {
+      if (error instanceof HttpException) throw error;
+      throw new ServiceUnavailableException('开业账号信息暂时无法读取', { cause: error });
+    }) : { operationsAccounts: 0, hasActiveRole: false };
     const versionRow = await this.findSpaceVersionAt(tenantId, workspaceId, now, undefined);
     return this.renderTenantReadiness({ tenantId, workspaceId, nowAt: now.getTime(),
       profileCategoryCode: context.profile?.categoryCode, categoryName: context.category?.name,
@@ -8735,6 +8737,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
     }
     const rule = this.currentRule(tenantId, context, args.appliedAt);
     const originalQuote = await this.loadQuote(tenantId, context, args.order.quoteId, args.tx);
+    if (!originalQuote.ruleSnapshot) throw new ConflictException("订单缺少租赁规则快照");
     const extensionRule = effectiveExtensionRule(originalQuote.ruleSnapshot);
     if (!extensionRule.enabled) throw new ConflictException("当前经营空间的规则不允许续租");
     if (!hasOriginalRentalCurrency(originalQuote.currency, context.settings.pricing.currency)) {
@@ -9031,6 +9034,8 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
       throw new BadRequestException(carrierReturnRepricing ? "承运实际计租结束时间必须晚于客户签收时间" : "新的归还时间必须晚于当前归还时间");
     }
     const originalQuote = await this.loadQuote(tenantId, context, args.order.quoteId, args.tx);
+    // 可选的续租条款有旧版缺省值，整份计价规则缺失时不能套用该缺省。
+    if (!originalQuote.ruleSnapshot) throw new ConflictException("订单缺少租赁规则快照");
     const rule = { config: originalQuote.ruleSnapshot, version: originalQuote.ruleVersion };
     if (!lineCancellation && !carrierRepricing && !effectiveExtensionRule(rule.config).enabled) throw new ConflictException("原订单规则不允许续租");
     if (!lineCancellation && !carrierRepricing && (effectiveExtensionRule(rule.config).pricingMode ?? "incremental") === "incremental") {

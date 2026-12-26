@@ -4,16 +4,11 @@
  * SUB-01 SaaS 版本订阅框架：期限/周年纯函数 + OpenAPI 契约齐全性。
  *
  * 期限算法是最易出错的一块（闰日、月末收敛、防漂移、半开区间、服务时区次日零点），
- * 且为无依赖纯函数，最适合单测锁死。用 ts-node 直接加载源码，免整包构建。
+ * 且为无依赖纯函数，最适合单测锁死。在同仓构建后核对平台与 Rental 各自的正式出口。
  */
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-
-require("ts-node").register({
-  transpileOnly: true,
-  compilerOptions: { module: "commonjs", moduleResolution: "node" }
-});
 
 const {
   addCalendarYears,
@@ -22,9 +17,11 @@ const {
   exclusiveEndFromDate,
   isWithinTerm,
   isValidTimeZone
-} = require("../apps/api/src/modules/subscription/subscription-term");
-const { OPENAPI_DOCUMENT } = require("../apps/api/src/contracts/openapi-document");
-const { isNewBusinessRoute, requiredPermissions, PUBLIC_ROUTES, PUBLIC_ROUTE_PREFIXES } = require("../apps/api/src/common/api-auth.guard");
+} = require("@rental-os/platform-server/subscription-term");
+const { createPlatformOpenApi } = require("@rental-os/platform-server");
+const { createRentalOpenApi } = require("@rental-os/rental-core/http-openapi");
+const { createRentalAuthorization } = require("@rental-os/rental-core/http-auth");
+const { isNewBusinessRoute, requiredPermissions, PUBLIC_ROUTES, PUBLIC_ROUTE_PREFIXES } = createRentalAuthorization(require("@rental-os/shared"));
 
 test("addCalendarYears：闰日 2/29 收敛到目标年 2 月最后一日、保留时刻；四年后回到 2/29", () => {
   const from = new Date("2024-02-29T08:30:00.000Z");
@@ -67,7 +64,8 @@ test("isValidTimeZone：识别有效/无效 IANA 时区", () => {
 });
 
 test("OpenAPI 契约：订阅端点齐全且带 x-requiredPermissions", () => {
-  const paths = OPENAPI_DOCUMENT.paths;
+  const paths = createPlatformOpenApi().paths;
+  const rental = createRentalOpenApi().paths;
   assert.ok(paths["/api/platform/subscription/view"].get, "缺租户视图");
   assert.deepEqual(paths["/api/platform/subscription/view"].get["x-requiredPermissions"], ["rental-os:subscription:view"]);
   assert.ok(paths["/api/platform/subscription/requests"].post, "缺租户申请");
@@ -81,8 +79,8 @@ test("OpenAPI 契约：订阅端点齐全且带 x-requiredPermissions", () => {
   assert.deepEqual(paths["/api/platform/subscriptions/{tenantId}/provision"].post["x-requiredPermissions"], ["system:tenant:subscription:manage"]);
   assert.ok(paths["/api/platform/subscriptions/{tenantId}/feature-grants/revoke"].post, "缺撤销授权");
   assert.ok(paths["/api/platform/subscriptions/standard-prices/{plan}"].put, "缺设价");
-  assert.ok(paths["/api/rental/v1/subscription/context"].get, "缺员工端订阅上下文读端点");
-  assert.deepEqual(paths["/api/rental/v1/subscription/context"].get["x-requiredPermissions"], [], "员工上下文应无 RBAC 权限(任意已登录员工可读)");
+  assert.ok(rental["/api/rental/v1/subscription/context"].get, "缺员工端订阅上下文读端点");
+  assert.deepEqual(rental["/api/rental/v1/subscription/context"].get["x-requiredPermissions"], [], "员工上下文应无 RBAC 权限(任意已登录员工可读)");
 });
 
 test("SUB-04A isNewBusinessRoute：拦新业务(下单/报价/续租/换货)，放行善后/查询/试算/付款", () => {

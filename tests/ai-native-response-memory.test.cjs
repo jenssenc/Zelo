@@ -1,9 +1,10 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
 const { blockNetwork, compileConsumer } = require('./fixtures/ai-native/contract-consumer.cjs'); blockNetwork(test);
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node' } });
-const { ModelResponseBuffer } = require('../apps/api/src/modules/ai-native/model-response-limits');
-const { ModelEgressTransport } = require('../apps/api/src/modules/ai-native/model-egress.transport');
+
+const { ModelResponseBuffer } = loadRental('@rental-os/rental-legacy-ai-server/runtime/model-response-limits');
+const { ModelEgressTransport } = loadRental('@rental-os/rental-legacy-ai-server/runtime/model-egress.transport');
 const { harness } = require('./fixtures/ai-native/model-egress.cjs');
 const collect = async iterator => { const events = []; for await (const event of iterator) events.push(event); return events; };
 test('oversized chunk is rejected BEFORE creating an additional Buffer copy', () => {
@@ -28,5 +29,5 @@ for (const [label, chunks] of [['malformed', [Uint8Array.of(0xff)]], ['unfinishe
   await assert.rejects(collect(new ModelEgressTransport(f.dependencies).postStream(f.input)), e => e.code === 'INVALID_RESPONSE'); assert.equal(f.state.timers.size, 0); assert.equal(f.state.responses[0].destroyed, true);
 });
 test('strict noEmit checks bounded transport and response validation implementation', () => {
-  assert.deepEqual(compileConsumer('import { ModelEgressTransport } from "../apps/api/src/modules/ai-native/model-egress.transport"; import { ModelResponseBuffer } from "../apps/api/src/modules/ai-native/model-response-limits";'), []);
+  assert.deepEqual(compileConsumer('/// <reference types="node" />\nimport { ModelEgressTransport } from "@rental-os/rental-legacy-ai-server/runtime/model-egress.transport"; import { ModelResponseBuffer } from "@rental-os/rental-legacy-ai-server/runtime/model-response-limits";'), []);
 });

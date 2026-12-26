@@ -4,13 +4,13 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
-const navigation = read("apps/admin/src/app/navigation.tsx");
-const router = read("apps/admin/src/app/AppRouter.tsx");
-const api = read("apps/admin/src/api/platform.ts");
-const oldPage = read("apps/admin/src/features/tenant-access/TenantAccessPages.tsx");
+const navigation = read("packages/platform-admin/src/application-navigation.tsx");
+const router = read("packages/platform-admin/src/application.tsx");
+const routes = read("packages/platform-admin/src/features/access/PublicManagementPages.tsx");
+const adapter = read("packages/rental-core/admin/access/index.tsx");
 const page = ["packages/platform-admin/src/features/access/PublicOperationsAccountPage.tsx", "packages/rental-core/admin/access/OperationsAccountPage.tsx"].map(read).join("\n");
 const permissionService = [
-  "apps/api/src/modules/platform/platform.service.ts",
+  "packages/rental-core/src/public-management-compatibility.ts",
   "packages/rental-core/src/permissions.ts"
 ].map(read).join("\n");
 const permissionRepository = [
@@ -18,30 +18,31 @@ const permissionRepository = [
   "packages/platform-server/src/modules/platform/platform-management.service.ts",
   "packages/rental-core/src/public-management-compatibility.ts"
 ].map(read).join("\n");
-const permissionMigration = read("apps/api/prisma/migrations/20260913000400_tenant_neutral_permission_labels/migration.sql");
-
-assert.match(navigation, /tenantAccounts: \{ path: "\/tenant\/accounts"[\s\S]*audience: "tenant"/u);
-assert.match(navigation, /tenantRoles: \{ path: "\/tenant\/roles"[\s\S]*audience: "tenant"/u);
-assert.match(router, /TenantOperationsAccountPage/u);
-assert.match(router, /TenantRolePermissionPage/u);
-assert.match(api, /workspaceMembers: \(workspaceId: string\)/u);
-assert.match(api, /saveUserWithWorkspaceAccess: \(payload: SaveSystemUserAccessRequest\)/u);
+// 旧宿主的内存目录和历史标签迁移只适用于固定发行版本，现行目录读取原兼容参加者。
+assert.match(navigation, /tenant\("system:user:manage"\) \? \[\{ path: "\/tenant\/accounts"/u);
+assert.match(navigation, /tenant\("system:role:manage"\) \? \[\{ path: "\/tenant\/roles"/u);
+assert.match(router, /path: "\/tenant\/accounts", element: <PublicManagementPage kind="users"/u);
+assert.match(router, /path: "\/tenant\/roles", element: <PublicManagementPage kind="roles"/u);
+assert.match(routes, /core\?\.UsersPage \?\? PublicOperationsAccountPage/u);
+assert.match(routes, /kind === "roles" \? <PublicRolePermissionPage/u);
+assert.match(routes, /sessionVerified && allowed \? children : <Result status="403"/u);
+assert.match(page, /runtime\.request<WorkspaceMember\[\]>\("\/platform\/workspaces\/" \+ encodeURIComponent\(workspace\.id\) \+ "\/members"/u);
+assert.match(page, /const payload: SaveSystemUserAccessRequest/u);
 assert.match(page, /空间角色（操作权限）/u);
 assert.match(page, /数据范围/u);
 assert.match(page, /currentUserId/u, "必须保护当前登录账号，避免自停用或撤销当前空间");
 assert.match(page, /isActive: row\.enabled/u, "关闭空间访问必须真正写回成员状态");
-assert.match(oldPage, /OriginalRentalOperationsAccountPage/u, "旧宿主复用同一原账号与空间表单");
+assert.match(adapter, /UsersPage: RentalOperationsAccountPage/u, "所选 Rental 使用原账号和空间表单");
 assert.match(page, /business\.saveUser\(payload, signal\)/u, "账号表单经所选业务适配一次保存");
 assert.match(page, /runtime\.request<SystemUserRow>\(payload\.id[\s\S]*?\/access[\s\S]*?\/platform\/users\/access/u, "账号资料与空间授权必须走原单事务access入口");
 assert.match(page, /retryAuthentication: false/u, "空间授权保存不在401后重发");
-assert.doesNotMatch(api, /saveWorkspaceMember/u, "空间授权只能经 saveUserWithWorkspaceAccess 单事务写入，不得再暴露独立成员写接口");
+assert.doesNotMatch(page, /saveWorkspaceMember/u, "空间授权只能经原 access 单事务写入");
 assert.doesNotMatch(page, /audience: "saas"/u);
-assert.match(permissionService, /code: "rental-os",\s*name: "租赁业务"/u, "内存权限目录必须使用租户中立的业务模块名");
-assert.match(permissionService, /createRentalLegacyPermissionModules\(\)/u, "原内存权限目录消费 Rental 的同源目录数据");
+assert.match(permissionService, /code: "rental-os",\s*name: "租赁业务"/u, "权限目录必须使用租户中立的业务模块名");
+assert.match(permissionService, /createRentalLegacyPermissionModules\(\)/u, "原权限目录消费 Rental 的同源目录数据");
 assert.match(permissionRepository, /return \{ code: "rental-os", name: "租赁业务" \}/u, "数据库权限目录必须使用租户中立的业务模块名");
 assert.match(permissionRepository, /compatibility\.permissionModule\(permission\)/u, "原权限目录使用同一公共应用的固定兼容参加者");
 assert.doesNotMatch(permissionService, /code: "rental-os",\s*name: "门市租赁"/u, "权限目录不得回退到旧门市模块名");
-assert.match(permissionMigration, /SET `module` = '租赁业务'/u, "已有数据库的权限模块名必须通过迁移收口");
 
 console.log("Tenant access admin contract passed: tenant routes, RBAC, workspace membership, operation/data split.");
 
@@ -134,6 +135,7 @@ test("public tenant creation cannot fall through to Rental or retry an unconfirm
     current: () => signal, life: { runtime: { getSession: () => ({ user: { isSaasAdmin: true } }) } },
     canManagePublicResource: user => user?.isSaasAdmin === true, createTenant: { error: null }, tenants: { data: [], error: null }, business: undefined,
     t: value => value, api: { createTenant: async (payload, inputSignal) => { calls.push({ payload, inputSignal }); return { tenant: { tenantId: "public-tenant" } }; } },
+    setLastCreateAttempt: attempt => { assert.deepEqual({ ...attempt }, { tenantCode: "sample", tenantName: "Sample", adminAccount: "admin" }); },
     closeEditor() {}, modal: {}, refreshAfter() {}, message: {},
   });
   const input = { tenantCode: "sample", tenantName: "Sample", adminAccount: "admin", adminDisplayName: "Administrator", categoryCode: "camera" };

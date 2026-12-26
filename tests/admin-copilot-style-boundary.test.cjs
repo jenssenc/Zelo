@@ -11,7 +11,7 @@ const root = path.resolve(__dirname, '..');
 // 退役宿主沿删除前的固定 Git 对象核验原归档与兼容出口。
 const legacySourceCommit = '322c9d43cce484296da025404b11e298525029cd';
 const read = file => file.startsWith('apps/admin/')
-  ? execFileSync('git', ['show', `${legacySourceCommit}:${file}`], { cwd: root, encoding: 'utf8' })
+  ? execFileSync('git', ['show', `${legacySourceCommit}:${file}`], { cwd: process.env.AI_ADMIN_HISTORY_ROOT || root, encoding: 'utf8' })
   : fs.readFileSync(path.join(root, file), 'utf8');
 function load(file, name) {
   const ast = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);

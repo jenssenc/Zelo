@@ -9,6 +9,8 @@ import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { CRM_DATA_VERSION } from "./contracts";
 import { CRM_MIGRATIONS } from "./manifest";
 
+// 只复用已核摘要的迁移解析结果。实际目录、原账及当前 Schema 仍在本次请求的原事务中观察。
+let parsed: { key: string; tables: ReturnType<typeof postgresStructureFromMigrations> } | undefined;
 function crmStructure() {
   const migrations = CRM_MIGRATIONS.map(migration => {
     const bytes = readFileSync(resolve(__dirname, "..", migration.file));
@@ -16,7 +18,9 @@ function crmStructure() {
       throw new Error("CRM 迁移与固定清单不一致");
     return bytes.toString("utf8");
   });
-  return postgresStructureFromMigrations(migrations);
+  const key = CRM_MIGRATIONS.map(m => m.sha256).join(":");
+  if (parsed?.key !== key) parsed = { key, tables: postgresStructureFromMigrations(migrations) };
+  return parsed.tables;
 }
 
 export function readCrmCurrentPhysicalData(reader: Pick<CoreHostSqlTransaction, "$queryRaw">) {

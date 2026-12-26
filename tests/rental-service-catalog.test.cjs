@@ -1,10 +1,5 @@
 const assert = require("node:assert/strict");
 
-require("ts-node").register({
-  transpileOnly: true,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
 const {
   resolveQuoteServices,
   serviceBillingUnits,
@@ -12,7 +7,7 @@ const {
   assertExchangeServices,
   resolveExchangeServices,
   exchangeServiceConfirmationHash
-} = require("../apps/api/src/modules/rental-core/rental-service-catalog");
+} = require("../packages/rental-core/dist/service-catalog.js");
 
 /**
  * MKT-02A 专项：增值服务目录的适用性、计费单位、条件强制与条款快照（需求 4.4.11）。

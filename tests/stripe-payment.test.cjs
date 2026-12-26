@@ -1,11 +1,6 @@
 const assert = require("node:assert/strict");
 const { createHmac } = require("node:crypto");
 
-require("ts-node").register({
-  transpileOnly: false,
-  compilerOptions: { module: "commonjs", moduleResolution: "node" }
-});
-
 const {
   verifyStripeSignature,
   isStripeLiveKey,
@@ -14,7 +9,7 @@ const {
   toStripeMinorUnits,
   mapStripeCheckoutStatus,
   STRIPE_SIGNATURE_TOLERANCE_SECONDS
-} = require("../apps/api/src/modules/integrations/stripe-payment");
+} = require("../packages/rental-core/dist/stripe-payment.js");
 
 const secret = "whsec_test_secret";
 const payload = JSON.stringify({ id: "evt_1", type: "checkout.session.completed" });

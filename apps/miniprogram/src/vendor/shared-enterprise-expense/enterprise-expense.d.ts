@@ -5,3 +5,5 @@ export declare const enterpriseExpenseRequestMatches: typeof Shared.enterpriseEx
 export declare const enterpriseExpenseRequestClosureMatches: typeof Shared.enterpriseExpenseRequestClosureMatches;
 export declare const enterpriseExtensionRequestMatches: typeof Shared.enterpriseExtensionRequestMatches;
 export declare const enterpriseExtensionRequestClosureMatches: typeof Shared.enterpriseExtensionRequestClosureMatches;
+export declare const enterpriseExtensionServiceRequests: typeof Shared.enterpriseExtensionServiceRequests;
+export declare const enterpriseExtensionServiceSelectionKey: typeof Shared.enterpriseExtensionServiceSelectionKey;

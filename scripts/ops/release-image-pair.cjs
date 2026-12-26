@@ -8,7 +8,7 @@ const { digestFiles } = require("./release-facts.cjs");
 const { readOrdinary, readReleaseFiles, readPrepared } = require("./release-verify.cjs");
 
 const repositories = {
-  platform: ["jenssenc/Zelo", "JinPen-G/Zelo", "JinPen-G/Nativark"],
+  platform: ["jenssenc/skylark-saas", "jenssenc/Zelo", "JinPen-G/Zelo", "JinPen-G/Nativark"],
   rental: ["jenssenc/Zelo-rental-core", "JinPen-G/nativark-rental-core", "JinPen-G/Zelo-rental-core"],
 };
 
@@ -38,7 +38,7 @@ function buildImagePair(directory, inputSha256, env, run = execFileSync) {
   const platformCommit = env.ZELO_COMMIT, rentalCommit = env.RENTAL_COMMIT;
   const runId = Number(env.GITHUB_RUN_ID), runAttempt = Number(env.GITHUB_RUN_ATTEMPT);
   if (env.GITHUB_ACTIONS !== "true" || env.RUNNER_ENVIRONMENT !== "github-hosted"
-    || !["jenssenc/Zelo", "JinPen-G/Zelo"].includes(env.GITHUB_REPOSITORY)
+    || env.GITHUB_REPOSITORY !== repositories.platform[0]
     || env.GITHUB_REF !== "refs/heads/main" || !["push", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME)
     || !isFullCommit(platformCommit) || platformCommit !== env.GITHUB_SHA || !isFullCommit(rentalCommit)
     || ![runId, runAttempt].every(value => Number.isSafeInteger(value) && value > 0) || !isSha256(inputSha256)) {

@@ -1,13 +1,14 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-const { ClientAuthService } = require('../apps/api/src/modules/client/client-auth.service');
-const { MembershipService } = require('../apps/api/src/modules/platform/membership.service');
-const { CustomerOperationsService } = require('../apps/api/src/modules/platform/customer-operations.service');
-const { PlatformService } = require('../apps/api/src/modules/platform/platform.service');
-const { runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
-const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-const { hashPassword, verifyPassword } = require('../apps/api/src/common/password');
+const { RentalAuthService: AuthService } = require('@rental-os/rental-core/auth-service');
+const { SharedCustomerRepository } = require('@rental-os/rental-core/postgres-customer-master');
+const { ClientAuthService } = require('@rental-os/rental-core/postgres-client-auth');
+const { MembershipService } = require('@rental-os/rental-core/postgres-membership');
+const { CustomerOperationsService } = require('@rental-os/rental-core/postgres-customer-governance');
+const { RentalCustomerManagementApplication } = require('@rental-os/rental-core/customer-management');
+const { runWithRequestIdentity } = require('@rental-os/platform-server/request-identity');
+const { Guard: ApiAuthGuard } = require('@rental-os/rental-core/http-auth').createRentalAuthorization(require('@rental-os/shared'));
+const { hashPassword, verifyPassword } = require('@rental-os/platform-server/password');
 
 test('corporate reversal retains only original locators and refuses unavailable or corrupted recovery storage', () => {
   const fs = require('node:fs'), path = require('node:path'), ts = require('typescript');
@@ -70,14 +71,14 @@ const forbidden = error => error?.status === 403;
 
 test('operator and staff tokens must match current session workspace, including switch requests', async () => {
   for (const audience of ['operator', 'staff']) {
-    const service = Object.create(AuthService.prototype);
     let payload = { sid: 's', sub: 'u', tid: 't', wid: 'a', aud: audience }, scopedReads = 0, writes = 0;
     const session = { userId: 'u', currentWorkspaceId: 'b', audience };
     const user = { id: 'u', tenantId: 't', isActive: true };
-    service.verifyAccessToken = () => payload;
-    service.platformService = { getAuthSession: async () => session, findUserById: async () => user,
+    const source = { getAuthSession: async () => session, findUserById: async () => user,
       findWorkspaceScopedUser: async (_u, wid) => { scopedReads++; assert.equal(wid, 'b'); return user; },
       setSessionWorkspace: async () => { writes++; }, listUserWorkspaces: async () => [] };
+    const service = new AuthService(source, { get: () => undefined });
+    service.verifyAccessToken = () => payload;
     await assert.rejects(service.resolveAccessContext('Bearer old', { audience, allowInvalidWorkspace: true }), error => error.status === 409);
     await assert.rejects(service.switchWorkspace('Bearer old', 'c', audience), error => error.status === 409);
     assert.equal(scopedReads, 0); assert.equal(writes, 0);
@@ -86,7 +87,7 @@ test('operator and staff tokens must match current session workspace, including 
     payload = { ...payload, wid: 'b' };
     assert.equal((await service.resolveAccessContext('Bearer new', { audience })).workspaceId, 'b');
     session.currentWorkspaceId = null; payload = { ...payload, wid: undefined };
-    service.platformService.findWorkspaceScopedUser = async () => undefined;
+    source.findWorkspaceScopedUser = async () => undefined;
     const sharedOnly = await service.resolveAccessContext('Bearer shared', { audience, allowInvalidWorkspace: true });
     assert.equal(sharedOnly.user, user); assert.equal(sharedOnly.workspaceValid, false);
   }
@@ -95,7 +96,7 @@ test('operator and staff tokens must match current session workspace, including 
 test('administrator password reset and client-session revocation commit or roll back together', async () => {
   let account = { passwordHash: 'old', mustChangePassword: false }, revoked = false, failRevoke = false;
   const tx = { $queryRaw: async query => {
-    assert.match(query.sql, /FROM Tenant WHERE id=\? LOCK IN SHARE MODE/u);
+    assert.match(query.sql, /FROM "Tenant" WHERE id=\? FOR SHARE/u);
     assert.deepEqual(query.values, ['t']); return [{ id: 't' }];
   }, clientAuthSession: { updateMany: async ({ where }) => {
     assert.deepEqual(where, { tenantId: 't', customerId: 'c', revokedAt: null });
@@ -128,8 +129,8 @@ function clientFixture() {
     passwordUpdatedAt: new Date(now - 1000), customer: { status: 'active' } };
   let created = 0;
   const tx = { $queryRaw: async query => {
-    if (query.sql.includes('FROM Tenant WHERE')) {
-      assert.match(query.sql, /LOCK IN SHARE MODE/u); assert.deepEqual(query.values, ['t']); return [{ id: 't' }];
+    if (query.sql.includes('FROM "Tenant" WHERE')) {
+      assert.match(query.sql, /FOR SHARE/u); assert.deepEqual(query.values, ['t']); return [{ id: 't' }];
     }
     assert.match(query.sql, /customer_profiles.*FOR UPDATE/); return [{ id: 'c' }];
   },
@@ -143,7 +144,7 @@ function clientFixture() {
     customerProfile: { findFirst: async () => ({ id: 'c', customerType: 'personal', status: 'active', name: 'Customer', phone: 'masked' }) },
     businessWorkspace: { findFirst: async () => session.workspace }, clientWechatIdentity: { count: async () => 0 } };
   const prisma = { ...tx, $transaction: async (work, options) => { assert.equal(options.isolationLevel, 'ReadCommitted'); return work(tx); } };
-  const service = new ClientAuthService(prisma, {});
+  const service = new ClientAuthService(prisma, {}, new SharedCustomerRepository(prisma));
   service.parse = () => ({ sid: 's', sub: 'c', tid: 't', wid: 'w' });
   service.sign = () => 'fixture-not-a-real-token'; service.workspaceRows = async () => [];
   return { service, account, session, tx, created: () => created };
@@ -193,10 +194,8 @@ test('logout revokes only the session proved by the original refresh token witho
   const guard = new ApiAuthGuard({ resolveAccessContext: async () => { throw Error('access token already cleared'); } });
   assert.equal(await guard.canActivate({ switchToHttp: () => ({ getRequest: () => ({ method: 'POST', url: '/api/auth/logout', headers: {} }) }) }), true);
   let revoked;
-  const service = Object.create(AuthService.prototype);
-  service.platformService = { getAuthSessionByRefreshHash: async () => ({ id: 'original', audience: 'operator' }),
-    revokeAuthSession: async id => { revoked = id; } };
-  service.identity = service.platformService;
+  const service = new AuthService({ getAuthSessionByRefreshHash: async () => ({ id: 'original', audience: 'operator' }),
+    revokeAuthSession: async id => { revoked = id; } }, { get: () => undefined });
   assert.deepEqual(await service.logout({ refreshToken: 'fixture-refresh' }), { loggedOut: true });
   assert.equal(revoked, 'original'); revoked = undefined;
   await service.logout({ refreshToken: 'fixture-refresh' }, 'staff'); assert.equal(revoked, undefined);
@@ -205,15 +204,13 @@ test('logout revokes only the session proved by the original refresh token witho
 test('customer operational overview rejects tenant-only or mismatched identity and keeps legitimate restricted partitions', async () => {
   const permissions = ['rental-os:member:view', 'rental-os:order:view', 'rental-os:marketing:manage', 'rental-os:finance:view'];
   const user = { id: 'u', tenantId: 't', isActive: true, permissions, dataScope: 'all', locationScope: { mode: 'all', locationIds: [] } };
-  const platform = Object.create(PlatformService.prototype);
-  platform.configService = { get: () => 'postgresql' };
-  platform.requireWorkspaceDataSource = () => undefined;
-  platform.findWorkspaceScopedUser = async () => undefined;
-  platform.requireCustomerOperations = () => { throw Error('business must not be read'); };
+  const principals = { findWorkspaceScopedUser: async () => undefined };
+  const platform = new RentalCustomerManagementApplication({ configService: { get: () => 'postgresql' }, principals,
+    customerOperations: { getProfileOverview() { throw Error('business must not be read'); } } });
   await runWithRequestIdentity({ tenantId: 't', userId: 'u', workspaceId: 'w', dataScope: 'all' }, async () => {
     await assert.rejects(platform.getCustomerProfileOverview('c', {}, user), forbidden);
     for (const scoped of [{ ...user, isActive: false }, { ...user, tenantId: 'other' }]) {
-      platform.findWorkspaceScopedUser = async () => scoped;
+      principals.findWorkspaceScopedUser = async () => scoped;
       await assert.rejects(platform.getCustomerProfileOverview('c', {}, user), forbidden);
     }
   });
@@ -296,7 +293,7 @@ test('customer profile partitions retain visible orders without financial facts 
   assert.equal(restricted.access.orders, 'restricted'); assert.deepEqual(calls, [], 'member-only profile must not query orders at all');
   assert.equal(restricted.insights, undefined, 'order statistics require the original order read permission');
   assert.deepEqual(restricted.benefits, { accounts: [], rewards: [], coupons: [] });
-  const { OPENAPI_COMPONENT_SCHEMAS: schemas, API_CONTRACT_OPERATIONS: operations } = require('../apps/api/src/contracts/openapi-document');
+  const { RENTAL_HTTP_COMPONENT_SCHEMAS: schemas, RENTAL_HTTP_OPERATIONS: operations } = require('@rental-os/rental-core/http-openapi');
   assert.equal(operations.find(row => row.operationId === 'getCustomerProfileOverview').responseSchema, 'CustomerProfileOverview');
   assert.ok(schemas.CustomerProfileOverview.properties.access.properties.orderAmounts);
   assert.equal(schemas.CustomerProfileOverview.properties.orders.properties.items.items.required.includes('finalPayableAmount'), false);

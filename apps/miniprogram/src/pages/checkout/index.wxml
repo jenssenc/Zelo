@@ -26,9 +26,9 @@
     <view class="card">
       <view class="subtitle">核对原预约</view>
       <view class="muted mt-16">输入此前的原预约交接引用，仅查询本人在当前服务的受理和提交结果，不重新准备或下单。</view>
-      <view class="input-box mt-16"><input value="{{aiReceiptLookup}}" maxlength="36" placeholder="原预约交接引用" disabled="{{aiReceiptOpening || submitting || (!aiEnabled && locked)}}" bindinput="onReceiptLookupInput" /></view>
+      <view class="input-box mt-16"><input value="{{aiReceiptLookup}}" maxlength="36" placeholder="原预约交接引用" disabled="{{aiReceiptOpening || submitting || !aiEnabled && locked}}" bindinput="onReceiptLookupInput" /></view>
       <view wx:if="{{aiReceiptError}}" class="notice notice--warning mt-16">{{aiReceiptError}}</view>
-      <button class="btn btn--block mt-16" bindtap="onOpenOriginalReceipt" loading="{{aiReceiptOpening}}" disabled="{{aiReceiptOpening || submitting || (!aiEnabled && locked)}}">只读原受理与提交结果</button>
+      <button class="btn btn--block mt-16" bindtap="onOpenOriginalReceipt" loading="{{aiReceiptOpening}}" disabled="{{aiReceiptOpening || submitting || !aiEnabled && locked}}">只读原受理与提交结果</button>
     </view>
   </view>
 
@@ -40,8 +40,10 @@
       <view class="small mt-8">原商户委托编号 {{enterpriseDelegationKey}}</view>
       <view class="muted small mt-8">商户可用此编号读取原报价及所需批准，再办理本次预约。</view>
       <view wx:if="{{enterpriseDelegation}}" class="small mt-8">{{enterpriseDelegation.state}} / {{enterpriseDelegation.expiresAt}}</view>
-      <button wx:if="{{enterpriseDelegation && (enterpriseDelegation.state === 'issued' || enterpriseDelegation.state === 'expired') && !enterpriseDelegationRevoking}}"
-        class="btn mt-8" disabled="{{enterpriseBusy}}" bindtap="onRevokeEnterpriseDelegation">明确撤销这份委托</button>
+      <block wx:if="{{enterpriseDelegation && !enterpriseDelegationRevoking}}">
+        <button wx:if="{{enterpriseDelegation.state === 'issued' || enterpriseDelegation.state === 'expired'}}"
+          class="btn mt-8" disabled="{{enterpriseBusy}}" bindtap="onRevokeEnterpriseDelegation">明确撤销这份委托</button>
+      </block>
     </block>
   </view></view>
 
@@ -56,35 +58,39 @@
           <view>有效期：{{aiExpiresAt}}</view><view>原报价：{{aiQuoteId}}</view>
           <view>原起止：{{startText}} / {{endText}}</view><view>时区：{{timeZone}}</view></block>
       </view>
-      <button wx:if="{{!aiReadOnly && (aiStatus === 'idle' || aiStatus === 'available' || aiStatus === 'unavailable' || aiStatus === 'loading')}}" class="btn btn--primary btn--block mt-16" bindtap="onReadBookingHandoff" disabled="{{aiStatus === 'loading'}}" loading="{{aiStatus === 'loading'}}">读取原材料</button>
+      <block wx:if="{{!aiReadOnly}}">
+        <button wx:if="{{aiStatus === 'idle' || aiStatus === 'available' || aiStatus === 'unavailable' || aiStatus === 'loading'}}" class="btn btn--primary btn--block mt-16" bindtap="onReadBookingHandoff" disabled="{{aiStatus === 'loading'}}" loading="{{aiStatus === 'loading'}}">读取原材料</button>
+      </block>
       <button wx:if="{{!aiReadOnly && aiStatus === 'available' && !aiTransferSourceAttempted}}" class="btn btn--primary btn--block mt-16" bindtap="onContinueBookingHandoff">人工继续：复验原报价</button>
-      <block wx:if="{{!aiReadOnly && (aiStatus === 'continued' || aiStatus === 'accepting' || aiStatus === 'accepted')}}">
-        <view class="line" wx:for="{{aiOriginalLines}}" wx:key="itemGroupId"><view style="overflow-wrap:anywhere;word-break:break-all;">商品引用：{{item.itemGroupId}}</view><view>数量：{{item.quantity}} · 原计费单位：{{item.pricingUnit || '未记录'}}{{item.usageQuantity !== '' ? ' · 用量 ' + item.usageQuantity : ''}}</view></view>
-        <view>履约：{{aiFulfillmentLabel}}；地点引用：{{aiLocationId}}</view>
-        <view>归还地点：{{returnLabel}}</view><view wx:if="{{addressLabel}}">本人地址引用：{{addressLabel}}</view>
-        <view>原预约身份：{{aiIdentityLabel}}</view><view wx:if="{{aiEnterpriseNotice}}" class="body mt-8">{{aiEnterpriseNotice}}</view>
-        <view>原应付：<money-text amount="{{payable}}" currency="{{currency}}"></money-text></view>
-        <view>押金：<money-text amount="{{deposit}}" currency="{{currency}}"></money-text></view>
-        <view>预授权：<money-text amount="{{preAuth}}" currency="{{currency}}"></money-text></view>
-        <view class="muted mt-16">{{aiStatus === 'accepted' ? '原材料已受理；建单、付款和资源状态仍须核对原业务结果。' : '原报价已保存；提交和资源状态以原业务收据为准，修改需求须重新准备。'}}</view>
-        <checkbox-group bindchange="onAgreeChange"><label><checkbox value="agree" checked="{{agreed}}" disabled="{{aiStatus === 'accepting'}}"/>我已阅读并同意原租赁规则</label></checkbox-group>
-        <button class="btn btn--block mt-16" bindtap="onOpenRules">查看原租赁规则</button>
-        <view wx:if="{{formError}}" class="notice notice--warning mt-16">{{formError}}</view>
-        <block wx:if="{{!aiEnterpriseApprovalRequired && !aiTransferSourceAttempted && !aiTransferSourceActive}}">
-          <button wx:if="{{aiStatus !== 'accepted'}}" class="btn btn--primary btn--block mt-16" bindtap="onAcceptBookingSubmission" disabled="{{!aiSubmissionAvailable || !agreed || aiStatus === 'accepting'}}" loading="{{aiStatus === 'accepting'}}">{{aiSubmissionAvailable ? '受理原预约材料' : '提交能力未接通'}}</button>
-          <button wx:else class="btn btn--primary btn--block mt-16" bindtap="onSubmitAcceptedBooking" disabled="{{!aiSubmissionAvailable || !agreed}}">明确提交原预约</button>
-        </block>
-        <block wx:elif="{{aiEnterpriseApprovalRequired}}">
-          <view class="body mt-16">原企业政策要求逐单批准。沿本人原报价申请，批准后还须明确提交；未知结果只读原操作。</view>
-          <input class="input-box mt-16" value="{{enterprisePurpose}}" maxlength="500" placeholder="本次租赁用途" disabled="{{enterpriseBusy || enterprisePending}}" bindinput="onEnterprisePurpose" />
-          <button class="btn btn--block mt-16" bindtap="onEnterpriseApproval" disabled="{{!enterprisePurpose || enterpriseBusy || enterprisePending || enterpriseApproval}}">申请原企业批准</button>
-          <view wx:if="{{enterpriseApproval}}">原批准：{{enterpriseApproval.state}} · 有效期 {{enterpriseApproval.expiresAt}}</view>
-          <button class="btn btn--block mt-16" bindtap="onReadEnterpriseApproval" disabled="{{enterpriseBusy}}">只核对原企业操作及批准</button>
-          <button wx:if="{{enterpriseApproval.state === 'approved'}}" class="btn btn--primary btn--block mt-16" bindtap="onSubmitEnterpriseApproval" disabled="{{!agreed || enterpriseBusy || enterprisePending}}">明确提交获批原预约</button>
-          <view wx:if="{{enterpriseError}}" class="notice notice--warning mt-8" role="status">{{enterpriseError}}</view>
+      <block wx:if="{{!aiReadOnly}}">
+        <block wx:if="{{aiStatus === 'continued' || aiStatus === 'accepting' || aiStatus === 'accepted'}}">
+          <view class="line" wx:for="{{aiOriginalLines}}" wx:key="itemGroupId"><view style="overflow-wrap:anywhere;word-break:break-all;">商品引用：{{item.itemGroupId}}</view><view>数量：{{item.quantity}} · 原计费单位：{{item.pricingUnit || '未记录'}}{{item.usageQuantity !== '' ? ' · 用量 ' + item.usageQuantity : ''}}</view></view>
+          <view>履约：{{aiFulfillmentLabel}}；地点引用：{{aiLocationId}}</view>
+          <view>归还地点：{{returnLabel}}</view><view wx:if="{{addressLabel}}">本人地址引用：{{addressLabel}}</view>
+          <view>原预约身份：{{aiIdentityLabel}}</view><view wx:if="{{aiEnterpriseNotice}}" class="body mt-8">{{aiEnterpriseNotice}}</view>
+          <view>原应付：<money-text amount="{{payable}}" currency="{{currency}}"></money-text></view>
+          <view>押金：<money-text amount="{{deposit}}" currency="{{currency}}"></money-text></view>
+          <view>预授权：<money-text amount="{{preAuth}}" currency="{{currency}}"></money-text></view>
+          <view class="muted mt-16">{{aiStatus === 'accepted' ? '原材料已受理；建单、付款和资源状态仍须核对原业务结果。' : '原报价已保存；提交和资源状态以原业务收据为准，修改需求须重新准备。'}}</view>
+          <checkbox-group bindchange="onAgreeChange"><label><checkbox value="agree" checked="{{agreed}}" disabled="{{aiStatus === 'accepting'}}"/>我已阅读并同意原租赁规则</label></checkbox-group>
+          <button class="btn btn--block mt-16" bindtap="onOpenRules">查看原租赁规则</button>
+          <view wx:if="{{formError}}" class="notice notice--warning mt-16">{{formError}}</view>
+          <block wx:if="{{!aiEnterpriseApprovalRequired && !aiTransferSourceAttempted && !aiTransferSourceActive}}">
+            <button wx:if="{{aiStatus !== 'accepted'}}" class="btn btn--primary btn--block mt-16" bindtap="onAcceptBookingSubmission" disabled="{{!aiSubmissionAvailable || !agreed || aiStatus === 'accepting'}}" loading="{{aiStatus === 'accepting'}}">{{aiSubmissionAvailable ? '受理原预约材料' : '提交能力未接通'}}</button>
+            <button wx:else class="btn btn--primary btn--block mt-16" bindtap="onSubmitAcceptedBooking" disabled="{{!aiSubmissionAvailable || !agreed}}">明确提交原预约</button>
+          </block>
+          <block wx:elif="{{aiEnterpriseApprovalRequired}}">
+            <view class="body mt-16">原企业政策要求逐单批准。沿本人原报价申请，批准后还须明确提交；未知结果只读原操作。</view>
+            <input class="input-box mt-16" value="{{enterprisePurpose}}" maxlength="500" placeholder="本次租赁用途" disabled="{{enterpriseBusy || enterprisePending}}" bindinput="onEnterprisePurpose" />
+            <button class="btn btn--block mt-16" bindtap="onEnterpriseApproval" disabled="{{!enterprisePurpose || enterpriseBusy || enterprisePending || enterpriseApproval}}">申请原企业批准</button>
+            <view wx:if="{{enterpriseApproval}}">原批准：{{enterpriseApproval.state}} · 有效期 {{enterpriseApproval.expiresAt}}</view>
+            <button class="btn btn--block mt-16" bindtap="onReadEnterpriseApproval" disabled="{{enterpriseBusy}}">只核对原企业操作及批准</button>
+            <button wx:if="{{enterpriseApproval.state === 'approved'}}" class="btn btn--primary btn--block mt-16" bindtap="onSubmitEnterpriseApproval" disabled="{{!agreed || enterpriseBusy || enterprisePending}}">明确提交获批原预约</button>
+            <view wx:if="{{enterpriseError}}" class="notice notice--warning mt-8" role="status">{{enterpriseError}}</view>
+          </block>
         </block>
       </block>
-      <block wx:if="{{aiTransferSourceAttempted || (aiStatus === 'continued' && aiIdentityLabel === '个人签约付款' && !aiReadOnly)}}">
+      <block wx:if="{{aiTransferSourceAttempted || aiStatus === 'continued' && aiIdentityLabel === '个人签约付款' && !aiReadOnly}}">
         <button wx:if="{{!aiTransferSourceActive}}" class="btn btn--block mt-16" bindtap="onOpenSourceTransfer">在预约网站接续原预约</button>
         <ai-booking-transfer wx:if="{{aiTransferSourceActive}}" id="booking-transfer-source" enabled="{{aiTransferSourceActive}}"
           kind="issue" handoff-ref="{{aiReference}}" scope-key="{{aiTransferScopeKey}}" bind:hold="onSourceTransferHold"></ai-booking-transfer>
@@ -95,7 +101,9 @@
       <block wx:if="{{aiStatus === 'pending_reconcile'}}"><view class="notice notice--warning mt-16">结果仍待核对；没有找到收据也不代表未执行，不会自动再次下单。</view><button class="btn btn--primary btn--block mt-16" bindtap="onReadBookingSubmission" disabled="{{!aiReceiptAvailable}}">核对原提交结果</button></block>
       <block wx:if="{{aiStatus === 'order_observed'}}"><view class="notice mt-16">原订单已找到，付款和履约未据此确认。</view><button class="btn btn--primary btn--block mt-16" bindtap="onOpenAiOrder">查看原订单</button>
         <button class="btn btn--block mt-16" bindtap="onFinishOriginalBooking">结束本次核对，返回普通预约</button></block>
-      <button wx:if="{{aiReceiptAvailable && (aiTransferSourceAttempted || aiStatus === 'idle' || aiStatus === 'unavailable' || aiStatus === 'disabled')}}" class="btn btn--block mt-16" bindtap="onReadBookingSubmission" disabled="{{!aiReceiptAvailable || aiStatus === 'checking'}}">只核对原提交，不再次下单</button>
+      <block wx:if="{{aiReceiptAvailable}}">
+        <button wx:if="{{aiTransferSourceAttempted || aiStatus === 'idle' || aiStatus === 'unavailable' || aiStatus === 'disabled'}}" class="btn btn--block mt-16" bindtap="onReadBookingSubmission" disabled="{{!aiReceiptAvailable || aiStatus === 'checking'}}">只核对原提交，不再次下单</button>
+      </block>
     </view>
   </view>
 
@@ -301,7 +309,7 @@
         </view>
         <view wx:if="{{formError}}" class="notice notice--danger mt-8">{{formError}}</view>
         <button wx:if="{{quote.membershipSnapshot.bookingIdentity === 'enterprise_employee'}}" class="btn btn--secondary mt-12"
-          disabled="{{enterprisePending || enterpriseBusy || submitting || !agreed || quoteExpired || (quote.membershipSnapshot.enterpriseContractAndPayer && quote.membershipSnapshot.enterpriseBasis.approvalMode === 'per_order' && enterpriseApproval.state !== 'approved')}}"
+          disabled="{{enterprisePending || enterpriseBusy || submitting || !agreed || quoteExpired || quote.membershipSnapshot.enterpriseContractAndPayer && quote.membershipSnapshot.enterpriseBasis.approvalMode === 'per_order' && enterpriseApproval.state !== 'approved'}}"
           bindtap="onDelegateEnterpriseOrder">确认并委托商户代办</button>
       </view>
     </view>

@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {load}=require('./fixtures/ai-native/b09-host.cjs');
 test('three-client measurements reject unknown, invalid, negative and unsafe numbers',()=>{
- const admin=load('apps/admin/src/features/ai-native/formatters.ts');
+ const admin=load('packages/rental-legacy-ai-admin/src/ai-native/formatters.ts');
  for(const value of [null,undefined,NaN,Infinity,-1,-1n,Number.MAX_SAFE_INTEGER+1]) assert.equal(admin.formatAmount(value).available,false);
  for(const app of ['miniprogram','staff-miniprogram']){
   const functions=load('apps/'+app+'/src/components/ai-native/display-format.ts');

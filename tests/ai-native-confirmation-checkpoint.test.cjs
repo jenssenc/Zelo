@@ -1,17 +1,18 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', target: 'es2022', experimentalDecorators: true, emitDecoratorMetadata: true } });
-const { Prisma } = require('../apps/api/node_modules/@prisma/client');
-const { AiTaskTransitionRepository } = require('../apps/api/src/modules/ai-native/ai-task-transition.repository');
-const { aiTaskAccessFromContext } = require('../apps/api/src/modules/ai-native/ai-task.repository');
-const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
-const { fingerprintAiProposalDraft } = require('../apps/api/src/modules/ai-native/proposal-binding-draft');
-const { AI_TASK_DRAFT_VERSION, AI_PROPOSAL_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION, AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION } = require('../packages/shared/src/index.ts');
+
+const { prismaRuntime: Prisma } = loadRental('@rental-os/platform-server/prisma-runtime');
+const { AiTaskTransitionRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task-transition.repository');
+const { aiTaskAccessFromContext } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task.repository');
+const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
+const { fingerprintAiProposalDraft } = loadRental('@rental-os/rental-legacy-ai-server/runtime/proposal-binding-draft');
+const { AI_TASK_DRAFT_VERSION, AI_PROPOSAL_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION, AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION } = loadRental('@rental-os/shared');
 const { contexts } = require('./fixtures/ai-native/contract-consumer.cjs');
 const { createTaskInputStore, clone } = require('./fixtures/ai-native/task-input-store.cjs');
 const { controlledApprovedOrderHarness } = require('./fixtures/ai-native/approved-order-controlled.cjs');
-const { PrismaTaskConfirmationCheckpointSource } = require('../apps/api/src/modules/ai-native/runner/prisma-task-confirmation-checkpoint.source');
-const { composePersistedTaskAuthorization } = require('../apps/api/src/modules/ai-native/task-authorization.composition');
+const { PrismaTaskConfirmationCheckpointSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/prisma-task-confirmation-checkpoint.source');
+const { composePersistedTaskAuthorization } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-authorization.composition');
 
 // This tests the actual task transaction against a phase-source double, not phase persistence or PostgreSQL locks.
 function harness() {
@@ -202,7 +203,7 @@ for (const [name, mutate] of [
 });
 
 async function publishedContinuationHarness(approve = true) {
-  const { composeTaskOrderHost } = require('../apps/api/src/modules/ai-native/runner/order-task-host.composition');
+  const { composeTaskOrderHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/order-task-host.composition');
   const h = await controlledApprovedOrderHarness({ initializeOnly: true });
   Object.assign(h.state.records.aiTask[0], { status: 'QUEUED', inputRef: null,
     sceneCode: h.dependencies.scene.code, sceneVersion: h.dependencies.scene.version });
@@ -221,7 +222,7 @@ async function publishedContinuationHarness(approve = true) {
 
 test('published original plan continuation uses original host CAS and cumulative budget without quote selection', { timeout: 30000 }, async () => {
   const h = await publishedContinuationHarness();
-  const { composePublishedOrderTaskContinuation } = require('../apps/api/src/modules/ai-native/runner/published-order-task-continuation.composition');
+  const { composePublishedOrderTaskContinuation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/published-order-task-continuation.composition');
   const planHash = h.state.records.aiTaskRunPlan[0].planHash;
   const budgetKey = { scopeId: h.state.records.aiTaskExecutionBudget[0].scopeId, taskId: h.state.records.aiTaskExecutionBudget[0].taskId };
   const inputCount = h.state.records.aiTaskActionInput.length, policyCount = h.state.records.aiTaskPlanPolicy.length;
@@ -239,7 +240,7 @@ test('published original plan continuation uses original host CAS and cumulative
 });
 
 test('published plan refuses absent approval, wrong wait, stale revision, unknown and changed limits before claiming', { timeout: 30000 }, async () => {
-  const { composePublishedOrderTaskContinuation } = require('../apps/api/src/modules/ai-native/runner/published-order-task-continuation.composition');
+  const { composePublishedOrderTaskContinuation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/published-order-task-continuation.composition');
   for (const name of ['absent approval', 'wrong checkpoint', 'stale task', 'unknown task', 'different limits']) {
     const h = await publishedContinuationHarness(name !== 'absent approval'), command = clone(h.command), limits = clone(h.limits);
     if (name === 'wrong checkpoint') command.checkpointRef = '00000000-0000-4000-8000-000000000002';
@@ -256,7 +257,7 @@ test('published plan refuses absent approval, wrong wait, stale revision, unknow
 
 test('published plan aborted request cannot claim a lease or invent configuration', async () => {
   const h = await publishedContinuationHarness();
-  const { composePublishedOrderTaskContinuation } = require('../apps/api/src/modules/ai-native/runner/published-order-task-continuation.composition');
+  const { composePublishedOrderTaskContinuation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/published-order-task-continuation.composition');
   const controller = new AbortController(); controller.abort(); const before = clone(h.state.records);
   const out = await composePublishedOrderTaskContinuation(h.dependencies, { host: h.host, limits: h.limits })
     .continueConfirmation(h.command, controller.signal);
@@ -266,9 +267,9 @@ test('published plan aborted request cannot claim a lease or invent configuratio
 
 test('authorized original body read uses one complete before-after plan envelope', { timeout: 30000 }, async () => {
   const h = await publishedContinuationHarness();
-  const { composePublishedOrderTaskContinuation } = require('../apps/api/src/modules/ai-native/runner/published-order-task-continuation.composition');
-  const { PrismaTaskPlanInputSource } = require('../apps/api/src/modules/ai-native/runner/prisma-task-plan-input.source');
-  const { PrismaAuthorizedApprovedOrderInputSource } = require('../apps/api/src/modules/ai-native/approval-execution/prisma-authorized-approved-order-input.source');
+  const { composePublishedOrderTaskContinuation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/published-order-task-continuation.composition');
+  const { PrismaTaskPlanInputSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/prisma-task-plan-input.source');
+  const { PrismaAuthorizedApprovedOrderInputSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/prisma-authorized-approved-order-input.source');
   const authorize = PrismaTaskPlanInputSource.prototype.authorize;
   const read = PrismaAuthorizedApprovedOrderInputSource.prototype.readAuthorized;
   let planChecks = 0;
@@ -294,9 +295,9 @@ test('authorized original body read uses one complete before-after plan envelope
 });
 
 async function assertMalformedBodyEnvelopeRefused(mode) {
-  const { PrismaTaskPlanInputSource } = require('../apps/api/src/modules/ai-native/runner/prisma-task-plan-input.source');
-  const { composePublishedOrderTaskContinuation } = require('../apps/api/src/modules/ai-native/runner/published-order-task-continuation.composition');
-  const { orderContextHash } = require('../apps/api/src/modules/ai-native/approval-execution/prisma-approved-order.source');
+  const { PrismaTaskPlanInputSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/prisma-task-plan-input.source');
+  const { composePublishedOrderTaskContinuation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/published-order-task-continuation.composition');
+  const { orderContextHash } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/prisma-approved-order.source');
     const h = await publishedContinuationHarness();
     const envelope = PrismaTaskPlanInputSource.prototype.withAuthorizedOrderInput;
     const authorize = PrismaTaskPlanInputSource.prototype.authorizeOrderInput;
@@ -352,9 +353,9 @@ test('body envelope cannot swallow a repeated callback violation', { timeout: 30
 
 test('committed receipt replay keeps outer snapshot checks without regenerating them inside consumption', { timeout: 30000 }, async () => {
   const h = await publishedContinuationHarness();
-  const { composePublishedOrderTaskContinuation } = require('../apps/api/src/modules/ai-native/runner/published-order-task-continuation.composition');
-  const { PrismaApprovedOrderSnapshotSource } = require('../apps/api/src/modules/ai-native/approval-execution/prisma-approved-order-snapshot.source');
-  const { PrismaAiApprovalConsumptionRepository } = require('../apps/api/src/modules/ai-native/prisma-approval-consumption.repository');
+  const { composePublishedOrderTaskContinuation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/published-order-task-continuation.composition');
+  const { PrismaApprovedOrderSnapshotSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/prisma-approved-order-snapshot.source');
+  const { PrismaAiApprovalConsumptionRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/prisma-approval-consumption.repository');
   const read = PrismaApprovedOrderSnapshotSource.prototype.read;
   const create = PrismaAiApprovalConsumptionRepository.prototype.createOrderTransaction;
   let snapshots = 0;
@@ -386,8 +387,8 @@ test('committed receipt replay keeps outer snapshot checks without regenerating 
 
 test('original continuation retains measured unknown when result read throws after Core commit', { timeout: 30000 }, async () => {
   const h = await publishedContinuationHarness();
-  const { AiTaskRepositoryError } = require('../apps/api/src/modules/ai-native/ai-task.repository');
-  const { composePublishedOrderTaskContinuation } = require('../apps/api/src/modules/ai-native/runner/published-order-task-continuation.composition');
+  const { AiTaskRepositoryError } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task.repository');
+  const { composePublishedOrderTaskContinuation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/published-order-task-continuation.composition');
   const planHash = h.state.records.aiTaskRunPlan[0].planHash;
   let lostResult = false;
   h.state.onOperation = ({ model, op, records, inTransaction }) => {
@@ -427,11 +428,11 @@ test('original continuation retains measured unknown when result read throws aft
 });
 
 test('order host produces two measured phases and settles original charges through explicit approved continuation', async () => {
-  const { composeTaskOrderHost } = require('../apps/api/src/modules/ai-native/runner/order-task-host.composition');
+  const { composeTaskOrderHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/order-task-host.composition');
   const h = await controlledApprovedOrderHarness({ initializeOnly: true });
   const readQuote = h.dependencies.quoteFacts.findQuote.bind(h.dependencies.quoteFacts);
   h.dependencies.quoteFacts = { findQuote: async (...args) => {
-    const identity = require('../apps/api/src/common/request-identity').getRequestIdentity();
+    const identity = loadRental('@rental-os/platform-server/request-identity').getRequestIdentity();
     assert.equal(identity?.workspaceId, 'workspace-a', 'all preparation quote reads retain the original Guard-owned workspace');
     return readQuote(...args);
   } };
@@ -508,7 +509,7 @@ test('order host produces two measured phases and settles original charges throu
 });
 
 test('original confirmation resume rejects a rewritten lease deadline before further work and preserves its committed lineage', { timeout: 30000 }, async () => {
-  const { composeTaskOrderHost } = require('../apps/api/src/modules/ai-native/runner/order-task-host.composition');
+  const { composeTaskOrderHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/order-task-host.composition');
   for (const offset of [60000, -1000]) {
     const h = await controlledApprovedOrderHarness({ initializeOnly: true });
     Object.assign(h.state.records.aiTask[0], { status: 'QUEUED' });
@@ -570,7 +571,7 @@ test('original confirmation resume rejects a rewritten lease deadline before fur
 });
 
 test('order confirmation publishes its checkpoint when a human decision wins the pause race', async () => {
-  const { composeTaskOrderHost } = require('../apps/api/src/modules/ai-native/runner/order-task-host.composition');
+  const { composeTaskOrderHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/order-task-host.composition');
   for (const decision of ['approve', 'reject']) {
     const h = await controlledApprovedOrderHarness({ initializeOnly: true });
     Object.assign(h.state.records.aiTask[0], { status: 'QUEUED' });
@@ -614,7 +615,7 @@ test('order confirmation publishes its checkpoint when a human decision wins the
 });
 
 test('original confirmation-only phase permits plan change or expiry, never a later unknown phase', async () => {
-  const { composeTaskOrderHost } = require('../apps/api/src/modules/ai-native/runner/order-task-host.composition');
+  const { composeTaskOrderHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/order-task-host.composition');
   for (const expired of [false, true]) {
     const h = await controlledApprovedOrderHarness({ initializeOnly: true });
     Object.assign(h.state.records.aiTask[0], { status: 'QUEUED' });
@@ -644,7 +645,7 @@ test('original confirmation-only phase permits plan change or expiry, never a la
 });
 
 async function storedOrderPlanHarness() {
-  const { composeTaskOrderHost } = require('../apps/api/src/modules/ai-native/runner/order-task-host.composition');
+  const { composeTaskOrderHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/order-task-host.composition');
   const h = await controlledApprovedOrderHarness({ initializeOnly: true });
   const limits = { ...h.limits, maxOutputBytes: 8192 };
   await h.root.policy.put({ expectedRevision: 1, enabled: true, limits, expiresAt: '2099-01-01T00:00:00Z' });
@@ -761,7 +762,7 @@ for (const failure of ['rejected', 'unknown']) test(`stored order plan retains t
 });
 
 test('stored order plan cannot replace missing inputs, changed plans or an unavailable explicit selection', async () => {
-  const { composeTaskOrderHost } = require('../apps/api/src/modules/ai-native/runner/order-task-host.composition');
+  const { composeTaskOrderHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/order-task-host.composition');
   for (const variation of ['missing_plan', 'changed_plan', 'explicit_selection_unavailable']) {
     const h = await storedOrderPlanHarness();
     let root = h.root;

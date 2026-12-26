@@ -1,12 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-// apps/admin 的 package.json 声明 "type": "module"，ts-node 会按包边界把这些 .ts
-// 当成 ESM 拒绝 require()；用 moduleTypes 只把本目录强制按 CJS 加载，不改 admin 包配置。
-require('ts-node').register({
-  transpileOnly: true,
-  compilerOptions: { module: 'commonjs', moduleResolution: 'node', target: 'es2022' },
-  moduleTypes: { 'apps/admin/src/features/sound/**/*.ts': 'cjs' }
-});
+const path = require('node:path');
+const { createControllerSourceLoader } = require('../scripts/controller-sources.cjs');
+const loader = createControllerSourceLoader(path.resolve(__dirname, '..'));
+const loadSound = name => loader.load(path.resolve(__dirname, '../packages/platform-admin/src/features/sound', name + '.ts'));
 
 function storage() {
   const values = new Map();
@@ -45,11 +42,11 @@ class Audio {
   async resume() { if (this.fail) throw new Error('denied'); this.state = 'running'; }
 }
 win.AudioContext = Audio;
-const packs = require('../apps/admin/src/features/sound/soundPacks');
-const preferences = require('../apps/admin/src/features/sound/soundPreferences');
-const engine = require('../apps/admin/src/features/sound/soundEngine');
-const service = require('../apps/admin/src/features/sound/soundService');
-const { createMutationSoundCallbacks } = require('../apps/admin/src/features/sound/mutationSound');
+const packs = loadSound('soundPacks');
+const preferences = loadSound('soundPreferences');
+const engine = loadSound('soundEngine');
+const service = loadSound('soundService');
+const { createMutationSoundCallbacks } = loadSound('mutationSound');
 const sounds = [...packs.INTERACTION_SOUNDS, ...packs.NOTIFICATION_SOUNDS];
 const sourceCount = () => audio.nodes.filter(node => node.kind === 'oscillator' || node.kind === 'noise').length;
 

@@ -264,6 +264,9 @@ export function composeOpeningCalendarDraftSave(input: AiOriginalSceneDependenci
           operation: error.operation, replayed: true, task: 'original_unchanged' as const,
           approval: 'not_granted' as const, publication: 'not_attempted' as const });
         if (!(error instanceof AiTaskRepositoryError && error.code === 'AI_REVISION_CONFLICT')) throw error;
+        // Older callers have no review hash to bind a terminal rejection.
+        // Preserve the original conflict without claiming a receipt.
+        if (!found.operation.reviewHash) throw error;
         const rejection = await rejectChanged(found);
         if (!rejection) throw error;
         return freezeOriginalInput({ original: found.command.original, operation: rejection, replayed: false,

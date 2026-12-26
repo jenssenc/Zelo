@@ -1,9 +1,10 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { approvedOrderHarness } = require('./approved-order-composition.cjs');
-const { SubscriptionService } = require('../../../apps/api/src/modules/subscription/subscription.service');
-const { aiPersistenceScopeColumns } = require('../../../apps/api/src/modules/ai-native/persistence-scope');
-const { AI_TASK_DRAFT_VERSION } = require('../../../packages/shared/src/index.ts');
+const { SubscriptionService } = loadRental('@rental-os/platform-server/subscription');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
+const { AI_TASK_DRAFT_VERSION } = loadRental('@rental-os/shared');
 
 async function persistedApprovedOrderHarness() {
   const h = await approvedOrderHarness(), { state, dependencies: d } = h;
@@ -34,7 +35,7 @@ async function persistedApprovedOrderHarness() {
   d.db.$transaction = callback => active.getStore() ? callback(h.client(null, false)) : transaction(tx => active.run(true, () => callback(tx)));
   const policyDependencies = { db: d.db, auth: h.auth, credentials: d.credentials,
     subscriptions: new SubscriptionService(d.db), toolVersion: d.toolVersion, clock: d.clock };
-  const policy = () => new (require('../../../apps/api/src/modules/ai-native/approval-execution/persisted-approved-order-policy.authority').PersistedApprovedOrderPolicyAuthority)(policyDependencies);
+  const policy = () => new (loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/persisted-approved-order-policy.authority').PersistedApprovedOrderPolicyAuthority)(policyDependencies);
   return { ...h, policyDependencies, policy };
 }
 module.exports = { persistedApprovedOrderHarness };

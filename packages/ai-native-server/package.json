@@ -44,11 +44,8 @@
     "./runtime/public-approval-persistence": { "types": "./dist/runtime/public-approval-persistence.d.ts", "default": "./dist/runtime/public-approval-persistence.js" },
     "./runtime/public-rental-adapter-ports": { "types": "./dist/runtime/public-rental-adapter-ports.d.ts", "default": "./dist/runtime/public-rental-adapter-ports.js" },
     "./runtime/platform-retention-http": { "types": "./dist/runtime/platform-retention-http.d.ts", "default": "./dist/runtime/platform-retention-http.js" },
-    "./runtime/cross-core-candidate-link": { "types": "./dist/runtime/cross-core-candidate-link.d.ts", "default": "./dist/runtime/cross-core-candidate-link.js" },
-    "./runtime/plan-graph-replan": { "types": "./dist/runtime/plan-graph-replan.d.ts", "default": "./dist/runtime/plan-graph-replan.js" },
     "./runtime/gui-takeover-fence": { "types": "./dist/runtime/gui-takeover-fence.d.ts", "default": "./dist/runtime/gui-takeover-fence.js" },
     "./runtime/capability-execution-channel": { "types": "./dist/runtime/capability-execution-channel.d.ts", "default": "./dist/runtime/capability-execution-channel.js" },
-    "./runtime/goal-delivery-coordinator": { "types": "./dist/runtime/goal-delivery-coordinator.d.ts", "default": "./dist/runtime/goal-delivery-coordinator.js" },
     "./delegation": { "types": "./dist/delegation.d.ts", "default": "./dist/delegation.js" }
   },
   "typesVersions": { "*": {
@@ -89,11 +86,8 @@
     "runtime/public-approval-persistence": ["dist/runtime/public-approval-persistence.d.ts"],
     "runtime/public-rental-adapter-ports": ["dist/runtime/public-rental-adapter-ports.d.ts"],
     "runtime/platform-retention-http": ["dist/runtime/platform-retention-http.d.ts"],
-    "runtime/cross-core-candidate-link": ["dist/runtime/cross-core-candidate-link.d.ts"],
-    "runtime/plan-graph-replan": ["dist/runtime/plan-graph-replan.d.ts"],
     "runtime/gui-takeover-fence": ["dist/runtime/gui-takeover-fence.d.ts"],
     "runtime/capability-execution-channel": ["dist/runtime/capability-execution-channel.d.ts"],
-    "runtime/goal-delivery-coordinator": ["dist/runtime/goal-delivery-coordinator.d.ts"],
     "delegation": ["dist/delegation.d.ts"]
   } },
   "dependencies": {

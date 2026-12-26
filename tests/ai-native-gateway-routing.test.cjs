@@ -1,21 +1,22 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
 const base = require('./fixtures/ai-native/contract-consumer.cjs'); base.blockNetwork(test);
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', experimentalDecorators: true, emitDecoratorMetadata: true } });
-const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-const { AiOrderRouteContextAuthority } = require('../apps/api/src/modules/ai-native/order-route-context.authority');
-const { AiScopeRepository } = require('../apps/api/src/modules/ai-native/ai-scope.repository');
-const { aiPersistenceScopeColumns } = require('../apps/api/src/modules/ai-native/persistence-scope');
-const { TenantModelConfigService } = require('../apps/api/src/modules/ai-native/tenant-model-config.service');
-const { SecretBox } = require('../apps/api/src/common/secret-box');
-const { ProviderRouterService } = require('../apps/api/src/modules/ai-native/provider-router.service');
-const { ProviderCapabilityService } = require('../apps/api/src/modules/ai-native/provider-capability.service');
-const { capabilityProfileFingerprint } = require('../apps/api/src/modules/ai-native/capability-verification');
-const { AiGatewayRoutingService } = require('../apps/api/src/modules/ai-native/gateway-routing.service');
-const { UnifiedAiGatewayService } = require('../apps/api/src/modules/ai-native/unified-ai-gateway.service');
-const { PublicAiGatewayService } = require('../apps/api/src/modules/ai-native/public-ai-gateway.service');
-const { isGatewayResult } = require('../apps/api/src/modules/ai-native/gateway-contract-validation');
+
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { AiOrderRouteContextAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/order-route-context.authority');
+const { AiScopeRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-scope.repository');
+const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
+const { TenantModelConfigService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tenant-model-config.service');
+const { SecretBox } = loadRental('@rental-os/platform-server/secret-box');
+const { ProviderRouterService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/provider-router.service');
+const { ProviderCapabilityService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/provider-capability.service');
+const { capabilityProfileFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/capability-verification');
+const { AiGatewayRoutingService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/gateway-routing.service');
+const { UnifiedAiGatewayService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/unified-ai-gateway.service');
+const { PublicAiGatewayService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/public-ai-gateway.service');
+const { isGatewayResult } = loadRental('@rental-os/rental-legacy-ai-server/runtime/gateway-contract-validation');
 const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
 const ctx = { tenantId: 'tenant-a', workspaceId: 'workspace-a', actorId: 'operator-a' };
 const request = { callId: 'route-call', model: 'caller-cannot-pin-this', messages: [{ role: 'user', content: 'synthetic' }], maxOutputTokens: 10 };
@@ -23,12 +24,14 @@ const legacy = () => ({ tenantId: ctx.tenantId, revision: 1, credentialsEncrypte
   enabled: true, protocol: 'openai_chat_completions', baseUrl: 'https://synthetic.example.test/v1', model: 'tenant/model', timeoutMs: 30000, maxConcurrent: 2, maxOutputTokens: 100
 } });
 function setup(audience = 'operator') {
-  const now = new Date(), state = { user: user(), workspace: ctx.workspaceId, active: true, invokeAllowed: true, record: null,
+  const now = new Date(), state = { user: user(), workspace: ctx.workspaceId, active: true, invokeAllowed: true,
+    record: { tenantId: ctx.tenantId, mode: 'platform_managed', revision: 1, serviceEnabled: true },
     queries: [], configReads: [], actions: [], profileReads: [], evidenceAllowed: true, afterEvidence: null };
   const auth = new AuthService({ getAuthSession: async () => state.active ? { id: 'session-a', userId: state.user.id, audience, currentWorkspaceId: state.workspace } : undefined,
     findUserById: async () => state.user, findWorkspaceScopedUser: async () => state.user, listUserWorkspaces: async () => [] },
     { get: key => key === 'AUTH_TOKEN_SECRET' ? 'synthetic-auth-test-only' : undefined });
-  const credentials = { current: async () => ({ authorization: `Bearer ${auth.signAccessToken({ sub: state.user.id, tid: state.user.tenantId, sid: 'session-a', aud: audience, exp: Math.floor(Date.now() / 1000) + 600 })}`, requestId: 'request-a', audience }) };
+  const expires = Math.floor(Date.now() / 1000) + 600;
+  const credentials = { current: async () => ({ authorization: `Bearer ${auth.signAccessToken({ sub: state.user.id, tid: state.user.tenantId, sid: 'session-a', wid: ctx.workspaceId, aud: audience, exp: expires })}`, requestId: 'request-a', audience }) };
   const guard = new ApiAuthGuard(auth, undefined, undefined, undefined, { rentalOrder: { findFirst: async () => ({ id: 'order-a' }) } });
   const authority = new AiOrderRouteContextAuthority(guard, credentials, 'order-a');
   const rows = [
@@ -55,7 +58,7 @@ function setup(audience = 'operator') {
   }, upsert: async () => { throw Error('must not write'); } }, { allowMock: true });
   const router = new ProviderRouterService({ profiles: { list: async scope => {
     state.profileReads.push(structuredClone(scope)); return structuredClone(profiles.filter(p => p.scopeId === scope.id && p.scopeKind === scope.kind));
-  } }, capabilities });
+  }, get: async (scope, key) => structuredClone(profiles.find(p => p.scopeId === scope.id && p.scopeKind === scope.kind && p.profileKey === key) ?? null) }, capabilities });
   const routing = new AiGatewayRoutingService(scopes, configuration, router, 'knowledge');
   return { state, rows, profiles, scopes, configuration, router, routing, authority };
 }
@@ -80,7 +83,7 @@ test('public C03 bridge cannot substitute read permission for invocation permiss
   await assert.rejects(g.public.invoke(context, publicIntent())); assert.equal(g.dispatched.length, 0); assert.equal(g.reservations.length, 0);
 });
 test('real revocation after dispatch withholds the public result and leaves accounting terminal', async () => {
-  const f = setup(), context = await f.authority.resolve(), g = publicGateway(f); f.afterDispatch = () => { f.state.active = false; };
+  const f = setup(), context = await f.authority.resolve(), g = publicGateway(f); f.afterCompleted = () => { f.state.active = false; };
   await assert.rejects(g.public.invoke(context, publicIntent())); assert.equal(g.dispatched.length, 1);
   assert.ok(g.events.includes('completed')); assert.equal(g.events.includes('unknown'), false);
 });
@@ -89,9 +92,16 @@ for (const audience of ['operator','staff']) test(`actual ${audience} Guard, con
   const f = setup(audience), out = await f.routing.resolve(ctx, ['text']);
   assert.equal(out.context.audience, audience); assert.equal(out.consumerScope.id, 'consumer-workspace');
   assert.deepEqual(out.route.scope, { id: 'owner-platform', kind: 'PLATFORM' }); assert.equal(out.route.profile.model, 'platform/model');
-  assert.deepEqual(out.selection, { mode: 'platform_managed', revision: 0 }); assert.equal(out.scene, 'knowledge');
+  assert.deepEqual(out.selection, { mode: 'platform_managed', revision: 1 }); assert.equal(out.scene, 'knowledge');
   assert.ok(f.state.actions.every(action => action === 'invoke')); assert.ok(f.state.configReads.every(id => id === ctx.tenantId));
   assert.equal(JSON.stringify(out).includes('Bearer'), false); assert.equal(JSON.stringify(out).includes('synthetic-encryption'), false);
+});
+test('absent or stopped model settings refuse invocation before selecting a profile', async () => {
+  for (const record of [null, { tenantId: ctx.tenantId, revision: 1, mode: 'platform_managed', serviceEnabled: false }]) {
+    const f = setup(); f.state.record = record;
+    await assert.rejects(f.routing.resolve(ctx, ['text']), error => error.code === 'DISABLED');
+    assert.equal(f.state.profileReads.length, 0);
+  }
 });
 test('legacy tenant settings route to the tenant owner, not a workspace profile', async () => {
   const f = setup(); f.state.record = legacy(); const out = await f.routing.resolve(ctx, ['text']);
@@ -113,7 +123,7 @@ test('configuration read access alone is not model invocation permission', async
   await assert.rejects(f.routing.resolve(ctx, ['text']), denied); assert.equal(f.state.profileReads.length, 0);
 });
 test('the platform configuration facade preserves the distinct invocation authority', async () => {
-  const { PlatformModelConfigService } = require('../apps/api/src/modules/ai-native/platform-model-config.service');
+  const { PlatformModelConfigService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/platform-model-config.service');
   const actions = [], facade = new PlatformModelConfigService({ authorize: async (_context, action) => { actions.push(action); if (action === 'invoke') throw Error('invoke denied'); },
     repository: { read: async () => null, compareAndSwap: async () => false } }, new SecretBox({ get: () => 'synthetic-only' }));
   assert.equal((await facade.selection(ctx)).mode, 'platform_managed');
@@ -137,7 +147,7 @@ for (const change of [f => { f.state.active = false; }, f => { f.state.user.perm
   const f = setup(); f.state.afterEvidence = () => change(f);
   await assert.rejects(f.routing.resolve(ctx, ['text']), denied);
 });
-for (const change of [f => { f.state.record = { tenantId: ctx.tenantId, revision: 1, mode: 'platform_managed' }; }, f => { f.state.record = legacy(); },
+for (const change of [f => { f.state.record = { tenantId: ctx.tenantId, revision: 2, mode: 'platform_managed', serviceEnabled: true }; }, f => { f.state.record = legacy(); },
   f => { f.rows.find(r => r.kind === 'PLATFORM').id = 'replacement-owner'; }]) test('mode revision or canonical owner changing during lookup invalidates routing', async () => {
   const f = setup(); f.state.afterEvidence = () => change(f); await assert.rejects(f.routing.resolve(ctx, ['text']), denied);
 });
@@ -168,7 +178,7 @@ test('required capabilities and scope hints are snapshotted before async work', 
 function gateway(f) {
   const events = [], dispatched = [], reservations = [];
   const ports = { routing: f.routing,
-    admission: { admit: async input => { events.push('admitted'); return { ...input, id: 'admission', status: 'admitted' }; }, transition: async (_s,_c,_f,to) => { events.push(to); } },
+    admission: { admit: async input => { events.push('admitted'); return { ...input, id: 'admission', status: 'admitted' }; }, transition: async (_s,_c,_f,to) => { events.push(to); if (to === 'completed') f.afterCompleted?.(); } },
     usage: { reserve: async input => { reservations.push(structuredClone(input)); if (f.beforeDispatch) await f.beforeDispatch(); return { id: 'usage', scope: input.scope }; },
       settle: async () => { events.push('settled'); }, markUnknown: async (_s,_id,reason) => { events.push(reason); } }, audit: { append: async () => {} },
     transport: { invoke: async (context, input, route) => { dispatched.push({ context, input, route }); if (f.afterDispatch) await f.afterDispatch(); return { text: 'ok', usage: { inputTokens: 1, outputTokens: 2 } }; },
@@ -188,8 +198,14 @@ for (const change of [f => { f.state.active = false; }, f => { f.state.record = 
   await assert.rejects(g.service.invoke(ctx, request), denied); assert.equal(g.dispatched.length, 0);
   assert.deepEqual(g.events, ['admitted','DISPATCH_NOT_STARTED','cancelled']);
 });
-test('revoked result is withheld without rewriting completed accounting as unknown', async () => {
+test('revocation before the response is verified leaves the original dispatch unknown', async () => {
   const f = setup(), g = gateway(f); f.afterDispatch = () => { f.state.active = false; };
+  await assert.rejects(g.service.invoke(ctx, request), denied);
+  assert.equal(g.dispatched.length, 1);
+  assert.deepEqual(g.events, ['admitted', 'DISPATCH_UNKNOWN', 'unknown']);
+});
+test('revoked result is withheld without rewriting completed accounting as unknown', async () => {
+  const f = setup(), g = gateway(f); f.afterCompleted = () => { f.state.active = false; };
   await assert.rejects(g.service.invoke(ctx, request), denied); assert.deepEqual(g.events, ['admitted','settled','completed']);
 });
 test('stream checks current access before each buffered delta', async () => {

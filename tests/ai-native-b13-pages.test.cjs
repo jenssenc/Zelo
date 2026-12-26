@@ -28,7 +28,11 @@ for (const app of ['miniprogram', 'staff-miniprogram']) {
     assert.equal(page.data.aiNativeEntryVisible, false);
     assert.deepEqual(Array.from(page.data.aiNativeTasks), []);
     const probe = lifecycleProbe(page);
-    assert.deepEqual(probe.calls, ['hide', 'logout']);
+    assert.equal(probe.data.aiEntryActionsAvailable, false);
+    // 客户端隐藏时即释放任务，员工端还需撤下现场检查入口。
+    assert.deepEqual(probe.calls, app === 'miniprogram'
+      ? ['withdraw', 'logout', 'hide', 'withdraw', 'logout', 'logout']
+      : ['withdraw', 'hideInspection', 'hide', 'withdraw', 'detachInspection', 'logout']);
   });
 
   test(`${app} actual workbench remains inert without explicit host enablement`, async () => {
@@ -43,10 +47,15 @@ for (const app of ['miniprogram', 'staff-miniprogram']) {
   });
 }
 
-test('admin order detail has a real imported but default-off workbench entry', () => {
-  const source = read('apps/admin/src/features/rental-core/RentalOrderDetailPage.tsx');
-  assert.match(source, /from "@\/features\/ai-native\/AiTaskWorkbench"/);
-  assert.match(source, /const AI_NATIVE_ORDER_ENTRY_ENABLED = false/);
-  assert.match(source, /AI_NATIVE_ORDER_ENTRY_ENABLED \? <AiTaskWorkbench/);
-  assert.match(source, /enabled=\{false\}/);
+test('admin order detail mounts the workbench only after a permitted explicit read', () => {
+  const page = read('packages/rental-core/admin/orders/RentalOrderDetailPage.tsx');
+  const main = read('apps/rental-admin/src/main.tsx');
+  const entry = read('packages/rental-core/admin/ai/OrderFactsEntry.tsx');
+  assert.match(page, /<OrderFactsEntry key=[{]id[}] orderId=[{]id[}]/);
+  assert.ok(main.includes('from "@rental-os/rental-core/admin/ai/order-facts"'));
+  assert.ok(entry.includes("from '@rental-os/rental-legacy-ai-admin/workbench'"));
+  assert.ok(entry.includes("current.hasPermission('rental-os:order:view')"));
+  assert.ok(entry.includes('onAction={() => load(question)}'));
+  assert.ok(entry.includes('const packet = await host.read(question)'));
+  assert.match(entry, /packet && <AiTaskWorkbench/);
 });

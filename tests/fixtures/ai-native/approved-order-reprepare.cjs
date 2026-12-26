@@ -1,11 +1,12 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const assert = require('node:assert/strict');
 const { controlledApprovedOrderHarness } = require('./approved-order-controlled.cjs');
 const { clone } = require('./task-input-store.cjs');
-const { AI_TOOL_DRAFT_VERSION } = require('../../../packages/shared/src/index.ts');
-const { AI_APPROVAL_APPLICATION_DRAFT_VERSION } = require('../../../packages/shared/src/ai-approval-application-draft.ts');
-const { requestFingerprint } = require('../../../apps/api/src/modules/rental-core/rental-idempotency.repository');
-const { ApprovedOrderHumanAuthority } = require('../../../apps/api/src/modules/ai-native/approval-execution/approved-order-human.authority');
+const { AI_TOOL_DRAFT_VERSION } = loadRental('@rental-os/shared');
+const { AI_APPROVAL_APPLICATION_DRAFT_VERSION } = loadRental('@rental-os/shared');
+const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
+const { ApprovedOrderHumanAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/approved-order-human.authority');
 
 // Selection/lease ports and task hosting are test doubles, not validation of A's producer or the live runner.
 async function reprepareHarness(options = {}) {

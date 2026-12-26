@@ -1,11 +1,12 @@
 'use strict';
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
-require('ts-node').register({ transpileOnly: false, compilerOptions: { module: 'commonjs', moduleResolution: 'node', target: 'es2022', experimentalDecorators: true, emitDecoratorMetadata: true } });
+
 const { modelHostHarness } = require('./fixtures/ai-native/task-model-host.cjs');
-const { composeTaskModelHost } = require('../apps/api/src/modules/ai-native/runner/model-task-host.composition');
+const { composeTaskModelHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/model-task-host.composition');
 
 test('formal call task host assembles the original runner and persistent ledger without a default live configuration', async () => {
-  const { composePersistedTaskCallGateway, composePersistedCallTaskModelHost } = require('../apps/api/src/modules/ai-native/task-model-gateway.composition');
+  const { composePersistedTaskCallGateway, composePersistedCallTaskModelHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-model-gateway.composition');
   const { createTaskInputStore } = require('./fixtures/ai-native/task-input-store.cjs');
   const h = await modelHostHarness();
   // Database delegates only, not a substitute Gateway/authority/budget. The
@@ -37,7 +38,7 @@ test('formal call task host assembles the original runner and persistent ledger 
   assert.equal(h.state.aiGatewayAccountingReceipt.length, 0);
   assert.throws(() => composePersistedCallTaskModelHost({ ...config, gateway: { ...gateway, routeScene: 'reasoning' } }),
     error => error.code === 'CONFIG_INVALID');
-  const { PrismaTaskBudgetAuthorizationSource } = require('../apps/api/src/modules/ai-native/budget/prisma-task-budget-authorization.source');
+  const { PrismaTaskBudgetAuthorizationSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/budget/prisma-task-budget-authorization.source');
   const bound = new PrismaTaskBudgetAuthorizationSource(dependencies);
   const context = await bound.resolveContext();
   dependencies.taskId = 'task-b';
@@ -61,6 +62,16 @@ for (const mode of ['platform_managed', 'tenant_managed']) test(`explicit ${mode
   assert.deepEqual(h.state.aiBudgetPolicy, before);
 });
 
+// Preparation and orchestration time are separate from the original step charges.
+function checkSingleStepCharges(h, status, withCall = true) {
+  const { aiTaskExecutionCharge: charges, aiStep: steps } = h.state;
+  const step = charges.filter(c => c.stepId != null), timing = charges.filter(c => c.stepId == null);
+  assert.deepEqual(step.map(c => c.resource).sort(), ['ACTIVE_MS', ...(withCall ? ['CALLS'] : []), 'OUTPUT_BYTES', 'STEPS']);
+  assert.ok(step.every(c => c.status === status && c.stepId === steps[0].id));
+  assert.deepEqual(timing.map(c => c.evidenceRef.split(':')[0]).sort(), ['overhead', 'overhead', 'preparation']);
+  assert.ok(timing.every(c => c.resource === 'ACTIVE_MS' && c.status === 'RECORDED'));
+}
+
 test('image model host executes the original queued task with one invocation, original accounting and resource charges', async () => {
   const h = await modelHostHarness('image');
   const result = await h.root.application.start(h.query);
@@ -74,8 +85,7 @@ test('image model host executes the original queued task with one invocation, or
   assert.equal(h.state.aiGatewayAccountingReceipt.length, 1);
   assert.equal(h.state.aiBudgetReservation.length, 1);
   assert.equal(h.state.aiTaskExecutionBudget[0].consumedCalls, 1n);
-  assert.equal(h.state.aiTaskExecutionCharge.length, 4);
-  assert.ok(h.state.aiTaskExecutionCharge.every(c => c.status === 'RECORDED'));
+  checkSingleStepCharges(h, 'RECORDED');
   const revoked = await modelHostHarness('image'); revoked.modelControl.mediaActive = false;
   await assert.rejects(revoked.root.application.start(revoked.query), error => error.code === 'CAPABILITY_UNSUPPORTED');
   assert.equal(revoked.state.aiGatewayInvocation.length, 0);
@@ -108,7 +118,7 @@ test('model host starts queued task and run, publishes under one lease, then set
   assert.equal(h.state.aiStep[0].resultRef, h.state.aiTaskResultArtifact[0].id);
   assert.equal(h.state.aiTaskExecutionBudget[0].consumedSteps, 1n); assert.equal(h.state.aiTaskExecutionBudget[0].consumedCalls, 1n);
   assert.equal(h.state.aiTaskExecutionBudget[0].reservedSteps, 0n); assert.equal(h.state.aiTaskExecutionBudget[0].reservedCalls, 0n);
-  assert.equal(h.state.aiTaskExecutionCharge.length, 4); assert.ok(h.state.aiTaskExecutionCharge.every(c => c.status === 'RECORDED'));
+  checkSingleStepCharges(h, 'RECORDED');
   assert.equal(h.state.aiBudgetReservation.length, 1); assert.equal(h.state.aiGatewayAccountingReceipt.length, 1);
   assert.equal(h.state.aiGatewayAccountingReceipt[0].inputTokens, 1n); assert.equal(h.state.aiGatewayAccountingReceipt[0].outputTokens, 2n);
   const trace = h.trace.slice(start);
@@ -303,7 +313,7 @@ for (const pendingRegistration of [false, true]) test(`model clarification lost 
   const originalSuccessorInput = h.clone(h.state.aiTaskActionInput.filter(row => row.runId === successor.id));
   const originalSuccessorPlan = h.clone(h.state.aiTaskRunPlan.find(row => row.runId === successor.id));
   assert.equal(originalPreparation.planHash, originalSuccessorPlan.planHash);
-  const { parseTaskModelInput, continueTaskModelMaterial } = require('../apps/api/src/modules/ai-native/model-input/task-model-input');
+  const { parseTaskModelInput, continueTaskModelMaterial } = loadRental('@rental-os/rental-legacy-ai-server/runtime/model-input/task-model-input');
   const policy = { sceneCode: h.config.gatewayScene.sceneCode, maxOutputTokens: h.config.gatewayScene.maxOutputTokens };
   const previous = parseTaskModelInput(h.state.aiTaskActionInput.find(row => row.runId === h.query.runId).payload, policy);
   const expectedMaterial = continueTaskModelMaterial(previous,
@@ -334,7 +344,7 @@ for (const pendingRegistration of [false, true]) test(`model clarification lost 
   // proof. These are read-only fixture responses, never fabricated DB effects.
   if (pendingRegistration) {
     assert.deepEqual(h.state.aiTaskRunPlan.find(row => row.runId === successor.id), originalSuccessorPlan);
-    assert.equal(require('../apps/api/src/modules/rental-core/rental-idempotency.repository').requestFingerprint(originalSuccessorPlan.payload), originalPreparation.planHash);
+    assert.equal(loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository').requestFingerprint(originalSuccessorPlan.payload), originalPreparation.planHash);
   }
   for (const table of ['aiTaskExecutionCharge', 'aiGatewayInvocation', 'aiTaskExecutionPhaseStart', 'aiTaskResultArtifact']) {
     let observed = false;
@@ -358,7 +368,7 @@ for (const pendingRegistration of [false, true]) test(`model clarification lost 
     assert.equal(h.state.aiTaskExecutionBudget[0].reservedCalls, 0n);
   }
   const parentArtifact = h.state.aiTaskResultArtifact.find(row => row.runId === h.query.runId);
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
+  const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
   let parentChanged = false;
   const transaction = h.db.$transaction.bind(h.db), parentBefore = h.clone(parentArtifact);
   h.db.$transaction = (work, options) => transaction(async tx => {
@@ -460,7 +470,13 @@ test('model host leaves original publication after a lost acknowledgement withou
   const before = h.clone(h.state);
   assert.deepEqual(await h.root.application.start(h.query), { kind: 'not_started', reason: 'lease_held' });
   assert.deepEqual(h.state, before); assert.deepEqual(h.modelControl.sent, []);
-  const snapshot = await h.root.application.inspect(h.query); assert.equal(snapshot.plan, null); assert.equal(snapshot.resources, null);
+  const snapshot = await h.root.application.inspect(h.query); assert.equal(snapshot.plan, null);
+  assert.equal(snapshot.resources.policyVersion, 'saved-plan-resource-1');
+  for (const resource of ['active_ms', 'calls', 'output_bytes', 'steps']) {
+    assert.equal(snapshot.resources.counters[resource].consumed, '0');
+    assert.equal(snapshot.resources.counters[resource].reserved, '0');
+  }
+  assert.equal(h.state.aiTaskExecutionCharge.filter(row => row.stepId != null).length, 0);
 });
 
 test('model host refuses a changed route after durable step start but before invocation registration', async () => {
@@ -473,7 +489,7 @@ test('model host refuses a changed route after durable step start but before inv
   assert.equal(result.outcome.completedSteps, 0);
   assert.equal(changed, true); assert.equal(h.state.aiStep[0].status, 'UNKNOWN');
   assert.equal(h.state.aiTaskResultArtifact[0].completeMeasurement, false);
-  assert.ok(h.state.aiTaskExecutionCharge.every(charge => charge.status === 'UNKNOWN'));
+  checkSingleStepCharges(h, 'UNKNOWN', false);
   assert.equal(h.state.aiGatewayInvocation.length, 0); assert.deepEqual(h.modelControl.sent, []);
   assert.equal(h.state.aiTaskExecutionBudget[0].reservedSteps, 1n); assert.equal(h.state.aiTaskExecutionBudget[0].consumedSteps, 0n);
 });
@@ -484,7 +500,7 @@ test('model host keeps missing provider usage unknown and never settles it as ze
   assert.equal(result.outcome.status, 'unknown'); assert.equal(h.state.aiTask[0].status, 'WAITING_EXTERNAL');
   assert.equal(h.state.aiStep[0].status, 'UNKNOWN'); assert.equal(h.state.aiTaskResultArtifact[0].completeMeasurement, false);
   assert.equal(h.state.aiTaskExecutionBudget[0].consumedCalls, 0n); assert.equal(h.state.aiTaskExecutionBudget[0].reservedCalls, 1n);
-  assert.ok(h.state.aiTaskExecutionCharge.every(c => c.status === 'UNKNOWN'));
+  checkSingleStepCharges(h, 'UNKNOWN');
   assert.equal(h.modelControl.sent.length, 1); assert.equal(h.modelControl.events.includes('settle'), false);
 });
 
@@ -497,7 +513,7 @@ for (const complete of [true, false]) test(`model host recovery reads ${complete
   };
   await assert.rejects(h.root.application.start(h.query)); h.storeControl.beforeWrite = null;
   const artifacts = h.clone(h.state.aiTaskResultArtifact), invocation = h.clone(h.state.aiGatewayInvocation);
-  const charges = h.state.aiTaskExecutionCharge.map(c => c.chargeId), fence = h.state.aiRun[0].fencingToken.toFixed(0);
+  const charges = h.clone(h.state.aiTaskExecutionCharge), fence = h.state.aiRun[0].fencingToken.toFixed(0);
   let result;
   if (complete) result = await h.root.reconcileOriginal();
   else {
@@ -505,9 +521,39 @@ for (const complete of [true, false]) test(`model host recovery reads ${complete
     const rebuilt = composeTaskModelHost({ ...h.config, host: { holderId: 'recovery-host', leaseMs: 1000 } });
     result = await rebuilt.recoverOriginal();
   }
-  assert.equal(result.outcome.status, complete ? 'succeeded' : 'unknown');
+  // The interrupted active interval cannot be reconstructed from a model receipt.
+  // A completed step remains durable but cannot certify the aggregate as complete.
+  assert.equal(h.state.aiStep[0].status, complete ? 'SUCCEEDED' : 'UNKNOWN');
+  assert.equal(result.outcome.completedSteps, complete ? 1 : 0);
+  assert.equal(result.outcome.status, complete ? 'unavailable' : 'unknown');
+  if (complete) {
+    assert.equal(result.outcome.nextAction, 'manual_handoff');
+    assert.equal(h.state.aiStep[0].resultRef, artifacts[0].id);
+    assert.notEqual(h.state.aiTask[0].status, 'SUCCEEDED');
+  }
   assert.deepEqual(h.state.aiTaskResultArtifact, artifacts); assert.deepEqual(h.state.aiGatewayInvocation, invocation);
-  assert.deepEqual(h.state.aiTaskExecutionCharge.map(c => c.chargeId), charges);
+  const originals = h.state.aiTaskExecutionCharge.slice(0, charges.length);
+  assert.deepEqual(originals.map(c => c.chargeId), charges.map(c => c.chargeId));
+  assert.equal(originals.filter(c => c.stepId != null).length, 4);
+  for (const [index, current] of originals.entries()) {
+    const original = charges[index];
+    if (!complete || original.stepId == null) assert.deepEqual(current, original);
+    else {
+      assert.equal(original.status, 'UNKNOWN');
+      assert.equal(current.status, 'RECORDED');
+      assert.equal(current.stepId, original.stepId);
+      assert.equal(current.resource, original.resource);
+      assert.equal(current.gatewayInvocationId, original.gatewayInvocationId);
+      assert.equal(current.evidenceRef, artifacts[0].id + ':' + current.resource.toLowerCase());
+      assert.equal(current.revision, original.revision + 1);
+    }
+  }
+  const unresolved = charges.filter(row => row.stepId == null && row.status === 'UNKNOWN');
+  assert.equal(unresolved.length, 1); assert.equal(unresolved[0].resource, 'ACTIVE_MS');
+  const recoveryTime = h.state.aiTaskExecutionCharge.slice(charges.length);
+  assert.equal(recoveryTime.length, 2);
+  assert.ok(recoveryTime.every(c => c.resource === 'ACTIVE_MS' && c.stepId == null && c.status === 'RECORDED'
+    && c.evidenceRef.startsWith('overhead:') && c.gatewayInvocationId == null));
   assert.equal(h.state.aiRun[0].fencingToken.toFixed(0), complete ? fence : (BigInt(fence) + 1n).toString());
   assert.equal(h.state.aiRun[0].leaseOwnerId, null);
   assert.equal(h.state.aiTaskExecutionBudget[0].consumedCalls, complete ? 1n : 0n);

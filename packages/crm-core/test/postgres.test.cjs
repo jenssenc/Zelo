@@ -3,12 +3,11 @@
  * 双 Schema 仅验证本地组合，完整 Auth、独立角色/RPC、模型、渠道及浏览器另验。
  * 本测试只创建 zelo_pg_pm_crm_* 库和本树任务 Client，finally 全部清理，不启动应用或读取环境文件。 */
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const cp = require('node:child_process'), os = require('node:os'), { randomUUID, createHash } = require('node:crypto');
+const cp = require('node:child_process'), { randomUUID, createHash } = require('node:crypto');
 const root = path.resolve(__dirname, '../../..'), temporary = path.join(root, 'output/.tmp/pg-04-crm/service-test');
-const psql = process.env.CRM_PG_PSQL || 'psql', userName = os.userInfo().username, created = [], clients = [];
+const { startTestPostgres } = require('../../../tests/fixtures/isolated-pg17.cjs');
+const created = [], clients = [];
 let temporaryCreated = false, testFailure;
-const execute = (db, input) => cp.execFileSync(psql, ['-X','-w','-h','127.0.0.1','-p','5432','-U',userName,'-d',db,'-v','ON_ERROR_STOP=1','-At'],
-  { input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { PATH: process.env.PATH, PGCLIENTENCODING: 'UTF8', PGOPTIONS: '-c timezone=UTC' } });
 function generateClient() {
   fs.mkdirSync(path.dirname(temporary), { recursive: true });
   fs.mkdirSync(temporary); temporaryCreated = true;
@@ -23,6 +22,7 @@ function generateClient() {
   return require(path.join(temporary, 'client'));
 }
 (async () => {
+  const { sql: execute, url: databaseUrl, close } = startTestPostgres();
   try {
     const serverVersion = Number(execute('postgres', 'SHOW server_version_num;').trim());
     assert.equal(Math.floor(serverVersion / 10000), 17, '实库入口只接受 PostgreSQL 17');
@@ -55,9 +55,9 @@ function generateClient() {
       execute('postgres', 'CREATE DATABASE "' + name + '";'); created.push(name); execute(name, platform);
       execute('postgres', 'ALTER DATABASE "' + name + '" SET timezone = ' + "'Asia/Shanghai';");
       if (schema !== 'public') execute(name, 'CREATE SCHEMA "core_crm";'); execute(name, 'SET search_path = "' + schema + '";\n' + crm);
-      const url = 'postgresql://' + encodeURIComponent(userName) + '@127.0.0.1:5432/' + name;
-      const db = new PrismaClient({ datasources: { db: { url: url + '?schema=' + schema + '&connection_limit=4' } } });
-      const publicDb = new PrismaClient({ datasources: { db: { url: url + '?schema=public&connection_limit=2' } } }); clients.push(db, publicDb);
+      const url = databaseUrl(name);
+      const db = new PrismaClient({ datasources: { db: { url: url + '&schema=' + schema + '&connection_limit=4' } } });
+      const publicDb = new PrismaClient({ datasources: { db: { url: url + '&schema=public&connection_limit=2' } } }); clients.push(db, publicDb);
       const [{ schema: publicSchema }] = await publicDb.$queryRaw`SELECT current_schema() AS schema`;
       const quote = value => '"' + value.replaceAll('"','""') + '"';
       // 测试宿主按原公共连接元数据定位公共表，保留同一物理事务；Core SQL 始终使用自身固定 search_path。
@@ -266,6 +266,7 @@ function generateClient() {
         assert.equal(fs.existsSync(temporary), false); }
       catch (error) { errors.push(new Error('本次 Client 目录清理失败', { cause: error })); }
     }
+    try { close(); } catch (error) { errors.push(error); }
     console.log(JSON.stringify({ droppedDatabases: dropped, temporaryCreated, temporaryRemoved: !fs.existsSync(temporary), cleanupErrors: errors.length }));
     if (errors.length) throw new AggregateError(testFailure ? [testFailure, ...errors] : errors, 'CRM 实库自检未完整清理');
   }

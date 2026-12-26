@@ -60,7 +60,7 @@
         <view class="subtitle">企业续租批准</view>
         <view class="muted small">服务计划按 {{timeZone}} 填写，资格、费用与容量由原预览核验。</view>
         <view wx:if="{{serviceError}}" class="notice notice--warning">{{serviceError}}</view>
-        <view wx:for="{{serviceRows}}" wx:key="index" class="mt-12">
+        <view wx:for="{{serviceRows}}" wx:key="rowKey" class="mt-12">
           <picker mode="selector" range="{{serviceChoices}}" range-key="name" data-index="{{index}}" data-field="serviceId" bindchange="onServiceChange" disabled="{{submitting || enterprisePending}}"><view class="field__picker">新增服务 · {{item.name}}</view></picker>
           <view class="kv"><view class="kv__label">服务数量</view><input type="number" value="{{item.quantity}}" data-index="{{index}}" data-field="quantity" bindinput="onServiceChange" disabled="{{submitting || enterprisePending}}" /></view>
           <view class="muted small">独立服务开始</view>
@@ -72,8 +72,10 @@
         </view>
         <button class="btn btn--secondary btn--block mt-12" bindtap="onAddService" disabled="{{submitting || enterprisePending || serviceError || !serviceChoices.length || serviceRows.length >= 100}}">添加服务选择</button>
         <view class="notice notice--neutral mt-8">企业批准不下单、不预占库存或授信，也不确认到账。须本人核对原费用后明确提交；待补款不等于已延期。</view>
-        <textarea class="field__input mt-12" placeholder="用途及本次处理原因" maxlength="500" value="{{enterpriseReason}}" bindinput="onEnterpriseReason" disabled="{{submitting || (enterprisePending && !enterpriseCanClose)}}"></textarea>
-        <button wx:if="{{enterpriseRequired && preview && (!enterpriseApproval || (enterpriseApproval.state !== 'pending' && enterpriseApproval.state !== 'approved')) && !pending}}" class="btn btn--secondary btn--block mt-12" bindtap="onRequestEnterpriseExtension" disabled="{{submitting || enterprisePending || !enterpriseReason}}">申请续租批准</button>
+        <textarea class="field__input mt-12" placeholder="用途及本次处理原因" maxlength="500" value="{{enterpriseReason}}" bindinput="onEnterpriseReason" disabled="{{submitting || enterprisePending && !enterpriseCanClose}}"></textarea>
+        <block wx:if="{{enterpriseRequired && preview && !pending}}">
+          <button wx:if="{{!enterpriseApproval || enterpriseApproval.state !== 'pending' && enterpriseApproval.state !== 'approved'}}" class="btn btn--secondary btn--block mt-12" bindtap="onRequestEnterpriseExtension" disabled="{{submitting || enterprisePending || !enterpriseReason}}">申请续租批准</button>
+        </block>
         <block wx:if="{{enterpriseApproval}}">
           <view class="kv"><view class="kv__label">原申请</view><view class="kv__value">{{enterpriseApproval.id}}</view></view>
           <view class="kv"><view class="kv__label">状态</view><view class="kv__value">{{enterpriseApproval.state}}</view></view>

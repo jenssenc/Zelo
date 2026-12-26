@@ -1,13 +1,14 @@
 'use strict';
-require('./lane-b-functional.cjs');
-const { AuthService } = require('../../../apps/api/src/modules/auth/auth.service');
-const { ApiAuthGuard } = require('../../../apps/api/src/common/api-auth.guard');
+const { loadRental } = require('./rental-workspace-source.cjs');
+if (!process.env.AI_OFFLINE_AUDIT) require('./lane-b-functional.cjs');
+const { AuthService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
 const { user } = require('./authorization-baseline.cjs');
-const { composeInspectionAssist } = require('../../../apps/api/src/modules/ai-native/inspection-assist/inspection-assist.composition');
-const { Prisma } = require('../../../apps/api/node_modules/@prisma/client');
-const { RentalWorkspacePrincipalRepository } = require('@rental-os/rental-core/postgres-workspace-principal');
-const { RentalCoreFactRepository } = require('@rental-os/rental-core/postgres-core-facts');
-const { getRequestIdentity } = require('@rental-os/platform-server/request-identity');
+const { composeInspectionAssist } = loadRental('@rental-os/rental-legacy-ai-server/runtime/inspection-assist/inspection-assist.composition');
+const { prismaRuntime: Prisma } = loadRental('@rental-os/platform-server/prisma-runtime');
+const { RentalWorkspacePrincipalRepository } = loadRental('@rental-os/rental-core/postgres-workspace-principal');
+const { RentalCoreFactRepository } = loadRental('@rental-os/rental-core/postgres-core-facts');
+const { getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
 exports.target = { orderId: 'order-a', allocationId: 'allocation-a', templateId: 'template-a', stage: 'return' };
 exports.fixture = () => {
   const state = { user: user({ permissions: ['rental-os:order:view', 'rental-os:order:return'] }), active: true, workspace: 'workspace-a', reads: 0,

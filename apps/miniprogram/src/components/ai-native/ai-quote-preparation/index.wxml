@@ -34,13 +34,17 @@
       <view class="mt-8">服务地点：{{item.location.value}} · {{item.location.source}}</view>
     </view>
   </view>
-  <button wx:if="{{!bookingSubmitted && booking && !booking.readOnly && (booking.canChoose || booking.canHandoff || booking.handoff) && matchesInput}}"
-    class="btn btn--primary btn--block mt-16" bindtap="onContinue" loading="{{working}}" disabled="{{working || paused}}">确认草稿并继续预约</button>
+  <block wx:if="{{!bookingSubmitted && booking && !booking.readOnly && matchesInput}}">
+    <button wx:if="{{booking.canChoose || booking.canHandoff || booking.handoff}}"
+      class="btn btn--primary btn--block mt-16" bindtap="onContinue" loading="{{working}}" disabled="{{working || paused}}">确认草稿并继续预约</button>
+  </block>
   <button class="btn btn--block mt-16" bindtap="onRead" disabled="{{working || paused}}">核对原结果</button>
   <view wx:if="{{working}}" class="mt-16">正在处理所选预约…</view>
   <view wx:if="{{bookingSubmitted}}" class="notice mt-16" role="status" aria-live="polite">原预约请求已提交，业务结果待核对；付款、履约和资源状态以原业务收据为准。</view>
-  <view wx:if="{{!bookingSubmitted && (status === 'unknown' || booking.status === 'unknown' || booking.status === 'checking')}}" class="notice notice--warning mt-16" role="status" aria-live="polite">原结果待核对，不重复派发。</view>
-  <view wx:if="{{(readOnly && material) || (booking.readOnly && booking.observed)}}" class="notice mt-16">已找到原记录；当前仅可查看，不能继续办理。</view>
+  <block wx:if="{{!bookingSubmitted}}">
+    <view wx:if="{{status === 'unknown' || booking.status === 'unknown' || booking.status === 'checking'}}" class="notice notice--warning mt-16" role="status" aria-live="polite">原结果待核对，不重复派发。</view>
+  </block>
+  <view wx:if="{{readOnly && material || booking.readOnly && booking.observed}}" class="notice mt-16">已找到原记录；当前仅可查看，不能继续办理。</view>
   <view wx:if="{{!matchesInput}}" class="notice mt-16">所选条件已变化，原记录仅供核对。</view>
   <view wx:if="{{bookingNotSubmitted}}" class="mt-16" role="status">原预约草稿尚未提交预约请求；订单和资源状态以原业务收据为准。</view>
   <view wx:if="{{booking.draft && !bookingSubmitted && !bookingNotSubmitted && booking.status !== 'unknown' && booking.status !== 'checking'}}" class="mt-16" role="status">原草稿当前不可用于提交，请核对原记录或联系商户。</view>

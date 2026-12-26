@@ -1,15 +1,16 @@
 'use strict';
+const { loadRental } = require('./rental-workspace-source.cjs');
 const { authorizedRunnerHarness } = require('./task-authorized-runner.cjs');
-const { ApiAuthGuard } = require('../../../apps/api/src/common/api-auth.guard');
-const { RentalCoreService } = require('../../../apps/api/src/modules/rental-core/rental-core.service');
-const { RentalBusinessService } = require('../../../apps/api/src/modules/rental-core/rental-business.service');
-const { MembershipService } = require('../../../apps/api/src/modules/platform/membership.service');
-const { RentalWorkspaceReportRepository } = require('../../../apps/api/src/modules/rental-core/rental-workspace-report.repository');
-const { composeAiAuthorizedBusinessTools } = require('../../../apps/api/src/modules/ai-native/tools/business-tools.composition');
+const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+const { RentalCoreService } = loadRental('@rental-os/rental-core/postgres-core-runtime');
+const { RentalBusinessService } = loadRental('@rental-os/rental-core/postgres-business-runtime');
+const { MembershipService } = loadRental('@rental-os/rental-core/postgres-membership');
+const { RentalWorkspaceReportRepository } = loadRental('@rental-os/rental-core/postgres-reports');
+const { composeAiAuthorizedBusinessTools } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tools/business-tools.composition');
 const stores = require('../../helpers/absorbing-config-store.cjs');
-const { requestFingerprint } = require('../../../apps/api/src/modules/rental-core/rental-idempotency.repository');
+const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
 exports.setup = async (categoryCode = 'camera', withMembership = false) => {
-  const h = await authorizedRunnerHarness();
+  const h = await authorizedRunnerHarness({}, loadRental);
   h.identity.user.tenantId = 'tenant_001';
   h.identity.user.permissions.push('rental-core:catalog:view', 'rental-os:order:create', 'rental-os:report:view');
   const config = stores.createAbsorbingConfigStore();
@@ -65,7 +66,7 @@ exports.setup = async (categoryCode = 'camera', withMembership = false) => {
   config.readReadinessCoreFacts = async () => ({ tenantId: 'tenant_001', workspaceId: 'workspace-a', categoryCode,
     timeZone: 'Asia/Shanghai', enabledItemGroupCount: 1, serviceableLocationCount: 1,
     pricingGroups: [{ id: 'opening-pricing-sample', name: 'Synthetic pricing group' }] });
-  const { RENTAL_OPENING_TERMINOLOGY_FIELDS } = require('../../../apps/api/src/modules/rental-core/rental-core-config.repository');
+  const { RENTAL_OPENING_TERMINOLOGY_FIELDS } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-core-config.repository');
   const syntheticProfile = await core.getProfile('tenant_001'), syntheticSettings = await core.getBusinessSettings('tenant_001');
   const openingConfiguration = { tenantId: 'tenant_001', workspaceId: 'workspace-a', categoryCode,
     profile: { configVersion: syntheticProfile.configVersion, terminology: Object.fromEntries(RENTAL_OPENING_TERMINOLOGY_FIELDS.map(field => [field, syntheticProfile.terminology[field]])) },
@@ -104,7 +105,7 @@ exports.setup = async (categoryCode = 'camera', withMembership = false) => {
     guard: new ApiAuthGuard(h.authorization.auth, undefined, undefined, undefined, {}), credentials: h.authorization.credentials });
   require('../../helpers/fulfillment-admission-fixture.cjs').bindFulfillmentAdmission([core, business], 'tenant_001', 'workspace-a', {
     locations: core.listLocations('tenant_001'), operators: core.listOperators('tenant_001')
-  });
+  }, loadRental);
   const group = core.listItemGroups('tenant_001')[0], location = core.listLocations('tenant_001')[0];
   const rentalStart = Date.now() + 24 * 60 * 60 * 1000;
   const candidate = { customerType: 'personal', customerId: 'customer-a', items: [{ productName: group.name, quantity: 1 }],

@@ -3,7 +3,7 @@
 import { AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT,
   AI_TASK_TRANSITION_REASONS_DRAFT, AI_STEP_TRANSITION_REASONS_DRAFT } from './ai-task-draft';
 import type { AiSceneRequestReadDraft } from './ai-scene-request-draft';
-import { AI_TASK_METADATA_SCHEMAS } from '@rental-os/platform-contracts';
+import { AI_TASK_METADATA_SCHEMAS } from '@rental-os/platform-contracts/ai-task-metadata';
 import { leafClosed as object, leafEnum as choice, leafId as id, leafInt as integer,
   leafList as list, leafRef as ref, type AiLeafSchemaDraft } from './ai-gateway-draft-schemas';
 

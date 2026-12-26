@@ -34,7 +34,7 @@ function packReceipt(files, context) {
 }
 
 function preparedFixture({ platformSha = "a".repeat(40), rentalSha = "b".repeat(40), profile = "host", projected = "a".repeat(64),
-  dataVersion = "0.1.0", publicSql = "SELECT 0;", sql = "SELECT 1;", aiSql, aiSchema, extra = false, ai = false, aiRelease = "0.1.1", aiDataVersion,
+  dataVersion = "0.1.0", publicSql = "SELECT 0;", sql = "SELECT 1;", aiSql, aiSchema, aiCollaboration = true, collaborationSql, extra = false, ai = false, aiRelease = "0.1.1", aiDataVersion,
   mcp = false, mcpData = true, mcpRelease = "0.1.0", mcpDataVersion, provider = "postgresql", migrationProvider = provider } = {}) {
   const platformSource = { repository: "https://github.com/JinPen-G/Zelo", commit: platformSha };
   const rentalSource = { repository: "https://github.com/JinPen-G/nativark-rental-core", commit: rentalSha };
@@ -92,6 +92,11 @@ function preparedFixture({ platformSha = "a".repeat(40), rentalSha = "b".repeat(
     // 原生模式只读取本树已固定材料；JS/type 文本仍只是离线材料门禁夹具。
     const originalSql = aiSql ?? (postgres ? fs.readFileSync(path.join(ROOT, root, original), "utf8") : "SELECT 3;");
     addMigration({ owner: "ai-native", ...release }, data, id, original, `platform-capability.${id}`, originalSql, root);
+    if (postgres && aiCollaboration) {
+      const file = "prisma-public/20261220000000-pg-collaboration.sql", id = "ai-native.20261220000000-pg-collaboration";
+      addMigration({ owner: "ai-native", ...release }, data, id, file, 'platform-capability.' + id,
+        collaborationSql ?? fs.readFileSync(path.join(ROOT, root, file), "utf8"), root);
+    }
     if (!legacy) files.set(root + "prisma-public/provenance.json", postgres
       ? fs.readFileSync(path.join(ROOT, root, "prisma-public/provenance.json")) : json({ fixture: true }));
     lockDataPackage(release, root, legacy ? "prisma/schema.prisma" : "prisma-public/schema.prisma", legacy
@@ -175,9 +180,15 @@ function changeCapability(files, edit) {
 function verifyPostgresCapabilities() {
   const nativeAi = () => preparedFixture({ ai: true, aiRelease: "0.3.0" });
   const current = verifyFixture(nativeAi());
+  for (const mismatch of [{ aiCollaboration: false }, { collaborationSql: "SELECT 1;" }]) {
+    assert.throws(() => verifyFixture(preparedFixture({ ai: true, aiRelease: "0.3.0", ...mismatch })),
+      /公共 AI 数据包的新装迁移/u, "新 schema 不能缺少协作迁移或重签协作 SQL");
+  }
+  assert.throws(() => verifyFixture(changeCapability(nativeAi(), items => items[0].data.migrations.reverse())),
+    /公共 AI 数据包的新装迁移/u, "同版迁移不可乱序");
   assert.equal(current.migrations.data["ai-native"].version, "0.3.0");
   assert.deepEqual(current.migrations.entries.filter(item => item.owner === "ai-native").map(item => item.id),
-    ["ai-native.20261219000000-pg-initial"]);
+    ["ai-native.20261219000000-pg-initial", "ai-native.20261220000000-pg-collaboration"]);
   const mixed = verifyFixture(preparedFixture({ ai: true }));
   assert.equal(comparePreparedRental(mixed, current).requiresAiDataBridge, true);
   assert.equal(comparePreparedRental(current, mixed).requiresAiDataBridge, true);
@@ -205,7 +216,7 @@ function verifyPostgresCapabilities() {
   })), /MCP 数据包公共数据前置/u);
   assert.equal(verifyFixture(preparedFixture({ ai: true, mcp: true, mcpRelease: "0.1.6" })).migrations.data.mcp.version, "0.2.0",
     "旧发行保留原前置范围，不能借当前包范围放宽");
-  ok("PG 能力离线材料：公共 AI 0.3.0 的单条固定基线及 MCP 0.2.0 原五迁移；旧版、错前置和重签 SQL 拒绝");
+  ok("PG 能力离线材料：公共 AI 0.3.0 的固定基线和协作迁移及 MCP 0.2.0 原五迁移；旧版、错前置和重签 SQL 拒绝");
 }
 
 function fixedBuildFixture(edit = () => {}, { ai = false } = {}) {
@@ -398,7 +409,7 @@ function verifyImagePair(archive, candidate, initialPolicy, run, imageIds) {
   disk.set(indexPath, web);
   const directories = new Set();
   for (const file of disk.keys()) for (let dir = path.dirname(file); !directories.has(dir); dir = path.dirname(dir)) directories.add(dir);
-  const env = { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted", GITHUB_REPOSITORY: "JinPen-G/Zelo", GITHUB_REF: "refs/heads/main",
+  const env = { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted", GITHUB_REPOSITORY: "jenssenc/skylark-saas", GITHUB_REF: "refs/heads/main",
     GITHUB_EVENT_NAME: "push", GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2",
     GITHUB_SHA: candidate.identity.platform.commit, ZELO_COMMIT: candidate.identity.platform.commit, RENTAL_COMMIT: candidate.identity.rental.commit };
   const stored = new Map(), preflight = [];
@@ -406,7 +417,8 @@ function verifyImagePair(archive, candidate, initialPolicy, run, imageIds) {
   function simulate(command, args) {
     if (command === "git") {
       assert.deepEqual(args.slice(0, 3), ["ls-remote", "--exit-code", "--tags"]);
-      const role = args[3].endsWith("/Zelo.git") ? "platform" : "rental";
+      const role = args[3] === "https://github.com/jenssenc/skylark-saas.git" ? "platform" : "rental";
+      if (role === "rental") assert.equal(args[3], "https://github.com/jenssenc/Zelo-rental-core.git");
       assert.equal(args[4], `refs/tags/v${candidate.versions[role]}`);
       const commit = candidate.identity[role].commit;
       return `${"d".repeat(40)}\t${args[4]}\n${wrongTag ? "e".repeat(40) : commit}\t${args[5]}\n`;
@@ -439,6 +451,10 @@ function verifyImagePair(archive, candidate, initialPolicy, run, imageIds) {
     fs.readdirSync = dir => [...disk.keys(), ...directories].filter(file => file !== dir && path.dirname(file) === dir)
       .map(file => ({ name: path.basename(file), ...nodeType(file) }));
     const build = () => buildImagePair(root, hash(disk.get(manifestPath)), env, simulate);
+    for (const GITHUB_REPOSITORY of ["jenssenc/Zelo", "JinPen-G/Zelo", "other/skylark-saas"]) {
+      assert.throws(() => buildImagePair(root, hash(disk.get(manifestPath)), { ...env, GITHUB_REPOSITORY }, simulate),
+        /受管 CI/u, "历史收据来源和其他同名仓库均不能发起当前正式构建");
+    }
     assert.throws(() => buildImagePair(root, "0".repeat(64), env, simulate), /交接清单/u);
     disk.set(manifestPath, json({ ...manifest, format: "rental-development-build-1" }));
     assert.throws(build, /缺少正式宿主/u);

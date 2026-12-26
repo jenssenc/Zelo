@@ -26,6 +26,108 @@ env:
   BUILD_DIR: output/.tmp/rental-development-ci
 
 jobs:
+  ai-task-recovery-regression:
+    name: AI Native 原 Run 恢复与计时债务回归
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: 检出本次固定同仓源码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: 固定 Node 工具链
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.13.0
+      - name: 按原锁准备依赖及客户端消费的正式合同
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
+          npm run build -w @rental-os/core-contracts
+          npm run build -w @rental-os/shared
+      - name: 核当前 Rental 组件、操作反馈、原始文本和品牌
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-concurrency=2 tests/admin-branding.test.cjs \
+            tests/ai-native-b04-{cancel-recovery,human-confirm-shell,knowledge-sources,memory-preferences,missing-fields,model-text,proposal-preview,service-summary,task-views}.test.cjs \
+            tests/ai-native-b05-{event-reducer,ui-arc}.test.cjs tests/ai-native-b09-admin-{memory,source}-actions.test.cjs \
+            tests/ai-native-lane-b-render-security.test.cjs
+      - name: 取退役宿主的展示件和离线规则原件
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 322c9d43cce484296da025404b11e298525029cd
+          path: output/.tmp/ai-admin-history
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/admin/src/features/ai-native/ReadOnlyBoard.tsx
+            /apps/admin/src/features/ai-native/*Card.tsx
+            /apps/admin/src/features/ai-native/*-display.ts
+            /apps/admin/src/features/ai-native/submission-gate.ts
+            /apps/admin/src/features/ai-native/responsive.css
+            /apps/admin/src/features/ai-native/ResponsiveAiPanel.tsx
+            /apps/admin/src/features/ai-native/B07OfflineDemo.tsx
+            /apps/admin/src/features/copilot/archive/ai-side-panel/side-panel.css
+            /apps/admin/src/components/AppShell.tsx
+            /apps/admin/config/copilotArchiveStyles.ts
+            /apps/admin/vite.config.ts
+            /apps/api/src/modules/ai-native/evaluation/offline-threat-suite.cjs
+      - name: 仅取固定 C01 与 C02 合同原件
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 96f8cbbd3a5cd43163f08226b9a9fa70fe9d3f74
+          path: output/.tmp/ai-contract-history
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /packages/shared/src/ai-native.ts
+            /apps/api/src/contracts/ai-native-schemas.ts
+      - name: 核原 Run 恢复、计时、OpenAPI 与客户入口
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/output/.tmp"
+          test "$(realpath "$GITHUB_WORKSPACE/output/.tmp")" = "$GITHUB_WORKSPACE/output/.tmp"
+          task=$(mktemp -d "$GITHUB_WORKSPACE/output/.tmp/rental-ai-recovery.XXXXXXXX")
+          cleanup_ai_recovery() {
+            if [[ -f "$AI_OFFLINE_AUDIT" && ! -L "$AI_OFFLINE_AUDIT" ]]; then unlink "$AI_OFFLINE_AUDIT"; fi
+            rmdir "$task"
+          }
+          export DATABASE_URL='postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public'
+          export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/denied.log"
+          trap cleanup_ai_recovery EXIT
+          export TEMP="$task" TMP="$task" TMPDIR="$task" XDG_CACHE_HOME="$task"
+          export AI_ADMIN_HISTORY_ROOT="$GITHUB_WORKSPACE/output/.tmp/ai-admin-history"
+          test "$(git -C "$AI_ADMIN_HISTORY_ROOT" rev-parse HEAD)" = 322c9d43cce484296da025404b11e298525029cd
+          echo '历史展示件与当前出口兼容性，不作为当前实页验收'
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
+            tests/admin-copilot-style-boundary.test.cjs tests/ai-native-b04-{composition,responsive}.test.cjs \
+            tests/ai-native-b04-capability-usage.test.mjs tests/ai-native-b05-submission-gate.test.mjs \
+            tests/ai-native-b05-composition.test.cjs tests/ai-native-b07-w12-demo.test.cjs \
+            tests/ai-native-b16-{facts,inspection,scenarios}.test.cjs tests/ai-native-lane-b-threat-runner.test.cjs
+          export AI_CONTRACT_HISTORY_ROOT="$GITHUB_WORKSPACE/output/.tmp/ai-contract-history"
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=1 \
+            tests/ai-native-contract-consumer.test.cjs tests/ai-native-leaf-publication.test.cjs \
+            tests/ai-native-plan-input-source.test.cjs
+          test ! -e "$AI_OFFLINE_AUDIT"
+      - name: 清理本次固定历史检出
+        if: always()
+        shell: bash
+        run: |
+          cleanup_history() {
+            local dir="$GITHUB_WORKSPACE/output/.tmp/$1"
+            if [[ -d "$dir" ]]; then
+              test "$(realpath "$dir")" = "$dir"
+              test "$(git -C "$dir" rev-parse HEAD)" = "$2"
+              rm -rf -- "$dir"
+              test ! -e "$dir"
+            fi
+          }
+          cleanup_history ai-contract-history 96f8cbbd3a5cd43163f08226b9a9fa70fe9d3f74
+          cleanup_history ai-admin-history 322c9d43cce484296da025404b11e298525029cd
+
   workspace-evidence:
     name: 同仓三 Core PG17 迁移与真实宿主
     runs-on: ubuntu-24.04
@@ -51,6 +153,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: 固定 Node 工具链
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -62,7 +165,161 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
           npm run dev:check
+          node --test tests/rental-coupling.test.cjs
           npm run dev:prepare
+      - name: 核 Rental 资金、锁序、原收据与授权
+        env:
+          ZELO_SUBSCRIPTION_READ_BASELINE: '1'
+        run: |
+          node --test --test-concurrency=1 packages/rental-core/test/*.test.cjs \
+            tests/rental-return-charge-race.test.cjs tests/rental-cancel-lock-order.test.cjs \
+            tests/rental-order-transaction-order.test.cjs tests/rental-extension-funding.test.cjs \
+            tests/stripe-payment.test.cjs tests/payment-provider-currency.test.cjs tests/rental-fee-review-permission.test.cjs \
+            tests/rental-discount-selection.test.cjs tests/rental-service-catalog.test.cjs tests/rental-rule-version-chain.test.cjs \
+            tests/rental-business-v1.test.cjs tests/rental-quote-recovery-review.test.cjs tests/rental-order-exchange-controller.test.cjs \
+            tests/capability-hook-runtime.test.cjs tests/tenant-integration-default.test.cjs tests/tenant-integration-connectivity.test.cjs \
+            tests/tenant-admin-privilege-write.test.cjs tests/auth-login-lockout.test.cjs \
+            tests/access-page-mutations.test.cjs tests/tenant-access-admin.test.cjs \
+            tests/access-data-scope-regression.test.cjs tests/admin-session-recovery-review.test.cjs tests/admin-authorization-review.test.cjs \
+            tests/saas-subscription-calendar.test.cjs tests/saas-subscription-service.test.cjs \
+            tests/saas-subscription-admin.test.cjs tests/saas-subscription-framework.test.cjs
+      - name: 核 Rental 兼容运行时授权、原单恢复及小程序发布模式
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
+          mkdir -p output/.tmp
+          test "$(realpath output/.tmp)" = "$GITHUB_WORKSPACE/output/.tmp"
+          AI_OFFLINE_WRITE_ROOT=$(mktemp -d "$GITHUB_WORKSPACE/output/.tmp/rental-ai.XXXXXXXX")
+          export AI_OFFLINE_WRITE_ROOT AI_OFFLINE_AUDIT="$AI_OFFLINE_WRITE_ROOT/denied.log"
+          cleanup_rental_ai() {
+            if [[ -f "$AI_OFFLINE_AUDIT" && ! -L "$AI_OFFLINE_AUDIT" ]]; then unlink "$AI_OFFLINE_AUDIT"; fi
+            rmdir "$AI_OFFLINE_WRITE_ROOT"
+          }
+          trap cleanup_rental_ai EXIT
+          export TEMP="$AI_OFFLINE_WRITE_ROOT" TMP="$AI_OFFLINE_WRITE_ROOT" TMPDIR="$AI_OFFLINE_WRITE_ROOT"
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs <<'NODE'
+          const assert = require('node:assert/strict'), fs = require('node:fs'), ts = require('typescript');
+          const root = 'packages/ai-native-server/';
+          const { projectPublicAiServerSources, assemblePublicAiPackage } = require('./' + root + 'public-package.cjs');
+          const sources = new Map(require('./' + root + 'public-source-files.json').files.map(file => [file, fs.readFileSync(root + file)]));
+          const project = projectPublicAiServerSources(sources, ts);
+          const outputs = fs.readdirSync(root + 'dist', { recursive: true }).filter(file => file.endsWith('.js') || file.endsWith('.d.ts'));
+          const emitted = new Map(outputs.map(file => [file, fs.readFileSync(root + 'dist/' + file)]));
+          const assets = assemblePublicAiPackage('server', project, emitted, ts);
+          assert.deepEqual(JSON.parse(assets.get('package.json')), require('./' + root + 'package.json'));
+          const internal = /cross-core-candidate-link|goal-delivery-coordinator|plan-graph-replan|prisma-commit-operation/;
+          for (const files of [project, assets]) assert.deepEqual([...files.keys()].filter(file => internal.test(file)), []);
+          const delegation = require('@rental-os/ai-native-server/delegation');
+          // 只检查既有宿主依赖的合同。导出事件桥不会自动启用巡检。
+          for (const name of ['createDelegationMandateService', 'createPrismaDelegationMandateStore',
+            'createAiEventWakeupBridge', 'createPrismaDelegationWakeupStore']) assert.equal(typeof delegation[name], 'function', name);
+          assert.ok(project.has('src/delegation/event-wakeup-bridge.ts'));
+          assert.ok(assets.has('dist/delegation/event-wakeup-bridge.js'));
+          console.log('公共 AI 源码及独立组包核验通过', project.size, assets.size);
+          NODE
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
+            tests/ai-native-ain07-approval-consumption.test.cjs \
+            tests/ai-native-tenant-config-authority.test.cjs \
+            tests/ai-native-fact-baseline.test.cjs \
+            tests/ai-native-tool-baseline.test.cjs \
+            tests/ai-settings-recovery-review.test.cjs \
+            tests/ai-native-b13-pages.test.cjs \
+            tests/tenant-messaging.test.cjs \
+            tests/ai-native-authorization-baseline.test.cjs \
+            tests/ai-native-contracts.test.cjs \
+            tests/ai-native-events-contracts.test.cjs \
+            tests/ai-native-automation-policy-request-bound.test.cjs \
+            tests/ai-native-automation-request-bound.test.cjs \
+            tests/ai-native-knowledge-lane-b-context-package.test.cjs \
+            tests/ai-native-knowledge-lane-b-file-runtime.test.cjs \
+            tests/ai-native-knowledge-lane-b-formal-authorization.test.cjs \
+            tests/ai-native-knowledge-lane-b-formal-composition.test.cjs \
+            tests/ai-native-knowledge-lane-b-index-resume.test.cjs \
+            tests/ai-native-knowledge-lane-b-input-composition.test.cjs \
+            tests/ai-native-knowledge-lane-b-management.test.cjs \
+            tests/ai-native-knowledge-lane-b-preparation.test.cjs \
+            tests/ai-native-knowledge-lane-b-publication-readiness.test.cjs \
+            tests/ai-native-knowledge-lane-b-version-lifecycle.test.cjs \
+            tests/ai-native-knowledge-lane-b-versions.test.cjs \
+            tests/ai-native-knowledge-persistent-content.test.cjs \
+            tests/ai-native-memory-lane-b-change-preview.test.cjs \
+            tests/ai-native-memory-lane-b-operation-recovery.test.cjs \
+            tests/ai-native-memory-lane-b-preferences.test.cjs \
+            tests/ai-native-memory-lane-b-resume.test.cjs \
+            tests/ai-native-gateway-routing.test.cjs \
+            tests/ai-native-retention-pages.test.cjs \
+            tests/ai-native-b03-composition-factory.test.cjs \
+            tests/ai-native-budget-gateway-adapter.test.cjs \
+            tests/ai-native-c04-task-outcome-adapter.test.cjs \
+            tests/ai-native-composition.test.cjs \
+            tests/ai-native-confirmation-checkpoint.test.cjs \
+            tests/ai-native-gateway-budget-composition.test.cjs \
+            tests/ai-native-profile-storage-integration.test.cjs \
+            tests/ai-native-provider-profile.test.cjs \
+            tests/ai-native-scope-resolution.test.cjs \
+            tests/ai-native-task-list.test.cjs \
+            tests/ai-native-task-list-composition.test.cjs \
+            tests/ai-native-task-authorization-composition.test.cjs \
+            tests/file-storage-lifecycle.test.cjs \
+            tests/enterprise-workflows.test.cjs tests/enterprise-consumers.test.cjs \
+            tests/admin-sound.test.cjs \
+            tests/ai-native-b16-governance.test.cjs \
+            tests/ai-native-b16-readiness.test.cjs \
+            tests/ai-native-b10-workbench.test.cjs \
+            tests/admin-form-adapter.test.cjs tests/admin-rich-pagination.test.cjs tests/admin-theme-switch-motion.test.cjs \
+            tests/admin-list-interactions.test.cjs tests/admin-navigation-terminology.test.cjs tests/admin-branding.test.cjs \
+            tests/admin-appearance-settings.test.cjs \
+            tests/ai-native-b04-display-models.test.mjs \
+            tests/ai-native-b04-event-reducer.test.mjs \
+            tests/ai-native-b07-w02-ssrf.test.cjs \
+            tests/ai-native-b07-w13-polling.test.cjs \
+            tests/ai-native-b09-calendar-format.test.cjs \
+            tests/ai-native-b09-format.test.cjs \
+            tests/ai-native-b16-proposal.test.cjs \
+            tests/ai-native-history-context-baseline.test.cjs \
+            tests/ai-native-model-egress.test.cjs \
+            tests/ai-native-model-task-host.test.cjs \
+            tests/ai-native-outbound-differential.test.cjs \
+            tests/ai-native-response-memory.test.cjs \
+            tests/ai-native-stream-backpressure.test.cjs
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
+            tests/miniprogram-static.test.cjs tests/staff-miniprogram-static.test.cjs
+          test ! -e "$AI_OFFLINE_AUDIT"
+      - name: 核 CRM、多式联运包与独占 PG17 并发读取
+        env:
+          MM_POSTGRES_PLATFORM_SOURCE: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 与本作业同仓组合服务分开。只有明确的 PG17 工具可在本树创建一次性套接字集群。
+          if [[ ! -x /usr/lib/postgresql/17/bin/initdb ]]; then
+            # Ubuntu 24.04 默认源只有 16。仅在临时 runner 添加限定签名的 PGDG 源，禁止安装时自动建库。
+            test "$(. /etc/os-release && echo "$VERSION_CODENAME")" = noble
+            key=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+            if [[ ! -s "$key" ]]; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends postgresql-common
+            fi
+            test "$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1=="fpr" && !seen++ {print $10}')" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+            echo "deb [signed-by=$key] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/rcp-pgdg.list
+            echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-client-17
+          fi
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          npm --ignore-scripts run build -w @rental-os/crm-api
+          node packages/crm-core/test/settings.test.cjs
+          node packages/crm-core/test/postgres.test.cjs
+          node packages/multimodal-core/test/postgres-package.test.cjs
+          node packages/multimodal-core/test/postgres.test.cjs
+          node --test --test-concurrency=1 tests/demo-requests-db.test.cjs tests/saas-subscription-db.test.cjs
+          node tests/core-read-concurrency.test.cjs
+          node --test tests/core-split-db-fault-isolation.test.cjs
+      - name: 核正式发行来源、公共 AI 迁移和恢复约束
+        run: |
+          node --test tests/ops-release-gate.test.cjs tests/ops-release-postgres-composition.test.cjs \
+            tests/ops-platform-backup.test.cjs tests/ops-upgrade-drill.test.cjs
       - name: 在 PG17 独占临时库核 Outbox、物理结构与认证热路径
         env:
           ZELO_OUTBOX_PG_SMOKE: '1'
@@ -113,56 +370,19 @@ jobs:
             sleep 1
           done
           node - "$api_pid" <<'SMOKE'
-          const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-          const { createHash } = require('node:crypto'), { setTimeout: delay } = require('node:timers/promises');
-          const { PrismaClient } = require('./apps/rental-api/generated/client');
-          const origin = 'http://127.0.0.1:3092';
-          async function request(route, method = 'GET', value, token, status = 200) {
-            const response = await fetch(origin + route, { method, signal: AbortSignal.timeout(20000),
-              headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-              ...(value ? { body: JSON.stringify(value) } : {}) });
-            assert.equal(response.status, status, route);
-            const body = await response.json(); return body.data ?? body;
-          }
-          (async () => {
-            let healthy = false;
-            for (let attempt = 0; attempt < 240; attempt++) {
-              process.kill(Number(process.argv[2]), 0);
-              try { const response = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(1000) }); healthy = response.ok; }
-              catch {}
-              if (healthy) break;
-              await delay(1000);
-            }
-            assert(healthy, '当前三 Core 宿主须真实监听');
-            const session = await request('/api/auth/login', 'POST', { tenantCode: 'platform', account: 'admin',
-              password: process.env.SEED_PLATFORM_PASSWORD }, undefined, 201);
-            assert(session.accessToken);
-            const changed = await request('/api/auth/change-password', 'POST', { currentPassword: process.env.SEED_PLATFORM_PASSWORD,
-              newPassword: process.env.SEED_PLATFORM_PASSWORD + '-Changed8!' }, session.accessToken, 201);
-            assert(changed.accessToken);
-            await request('/api/auth/me', 'GET', undefined, changed.accessToken);
-            const lock = JSON.parse(fs.readFileSync('apps/rental-api/prisma-development/core.deployment.lock.json'));
-            assert.deepEqual(lock.cores.map(pin => pin.manifest.id).sort(), ['crm', 'multimodal', 'rental']);
-            const registered = await request('/api/platform/core-host/registered', 'GET', undefined, changed.accessToken);
-            assert.deepEqual(registered.map(core => core.id).sort(), lock.cores.map(pin => pin.manifest.id).sort());
-            const database = new PrismaClient();
-            try {
-              const rows = await database.$queryRawUnsafe('SELECT migration_name AS "name", checksum, finished_at AS "finishedAt", rolled_back_at AS "rolledBackAt" FROM _prisma_migrations ORDER BY started_at, id');
-              const directory = 'apps/rental-api/prisma-development/migrations';
-              const names = fs.readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-              assert.deepEqual(rows.map(row => row.name).sort(), names);
-              for (const row of rows) {
-                assert(row.finishedAt instanceof Date); assert.equal(row.rolledBackAt, null);
-                assert.equal(row.checksum, createHash('sha256').update(fs.readFileSync(path.join(directory, row.name, 'migration.sql'))).digest('hex'));
-              }
-              console.log(JSON.stringify({ source: process.env.GITHUB_SHA, cores: registered.map(core => core.id).sort(),
-                postgres: 17, migrations: rows.length, authenticated: true, deployment: 'ci-only' }));
-            } finally { await database.$disconnect(); }
-          })().catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
+          require('./tests/helpers/workspace-host-smoke.cjs')({ pid: Number(process.argv[2]), port: '3092',
+            password: process.env.SEED_PLATFORM_PASSWORD, database: process.env.DATABASE_URL
+          }).catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
           SMOKE
+      - name: 核五端、三组 PG17 恢复和同版 API 与 Web 镜像登录
+        env:
+          RENTAL_WORKSPACE_VERIFY_IMAGES: '1'
+        run: |
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          node --test tests/rental-workspace-clients.test.cjs
   development-evidence:
     name: 独立 Rental 固定来源复建
-    if: ${{ github.repository == 'jenssenc/Zelo' && github.event_name == 'workflow_dispatch' && inputs.independent_sources }}
+    if: ${{ github.repository == 'jenssenc/skylark-saas' && github.event_name == 'workflow_dispatch' && inputs.independent_sources }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -178,7 +398,7 @@ jobs:
       - name: 检出固定 Zelo 工具和输入
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: jenssenc/Zelo
+          repository: jenssenc/skylark-saas
           ref: ${{ env.ZELO_COMMIT }}
           path: ${{ env.BUILD_DIR }}/zelo
           persist-credentials: false

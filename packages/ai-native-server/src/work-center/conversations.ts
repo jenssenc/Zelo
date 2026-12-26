@@ -90,7 +90,7 @@ export class WorkCenterConversations {
       throw error;
     }
   }
-  async row(db: ConversationReaders, scope: Owner, ref: Ref) {
+  async row(db: ConversationReaders, scope: Owner, ref: Ref): Promise<AiConversation> {
     const row = await db.aiConversation.findFirst({ where: { ...scoped(scope), id: ref.conversationId, capabilityCode: SCENE, deletedAt: null } });
     if (!row || row.id !== ref.conversationId || row.scopeId !== scope.scopeId || row.ownerId !== scope.ownerId
       || row.capabilityCode !== SCENE || row.deletedAt !== null || !['active', 'archived'].includes(row.status)) throw unavailable();
@@ -125,7 +125,10 @@ export class WorkCenterConversations {
       || contentHash(row, parsed.data) !== row.contentHash) throw unavailable();
     return { row, payload: { ...parsed.data, configuration: parsed.data.configuration } };
   }
-  async originalForTurn(ref: TurnRef) {
+  async originalForTurn(ref: TurnRef): Promise<{
+    scope: Owner; head: AiConversation; turn: Awaited<ReturnType<WorkCenterConversations['turn']>>;
+    row: AiTaskOriginalRequest; payload: SceneInput;
+  }> {
     const scope = await this.current(), head = await this.row(this.db, scope, ref);
     const row = await this.db.aiConversationTurn.findFirst({ where: { ...scoped(scope), conversationId: head.id, admissionKey: ref.admissionKey } });
     if (!row || row.admissionKey !== ref.admissionKey) throw unavailable();
@@ -168,7 +171,7 @@ export class WorkCenterConversations {
       contentHash: row.contentHash, creationClosedAt: null, creationCloseKey: null, erasedAt: null },
     data: { creationClosedAt: this.clock(), creationCloseKey: operationKey } })).count !== 1) throw conflict();
   }
-  private async turn(db: ConversationReaders, scope: Owner, head: AiConversation, row: AiConversationTurn) {
+  protected async turn(db: ConversationReaders, scope: Owner, head: AiConversation, row: AiConversationTurn) {
     if (row.scopeId !== scope.scopeId || row.ownerId !== scope.ownerId || row.conversationId !== head.id || row.capabilityCode !== SCENE
       || row.capabilityVersion !== SCENE_VERSION || head.capabilityVersion !== null && row.capabilityVersion !== head.capabilityVersion
       || row.inputHash !== hash(inputRequest) || row.admissionRevision >= head.revision) throw unavailable();

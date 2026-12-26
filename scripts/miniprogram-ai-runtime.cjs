@@ -97,10 +97,10 @@ async function buildNativeContractRuntime(appRoot, kind) {
     ['@rental-os/rental-core/enterprise-order-delegation', declaredSource(projectRoot, '@rental-os/rental-core/enterprise-order-delegation', true)]
   ]);
   // Shared re-exports the original AI leaf contracts from their public owner.
-  // Follow only these two declared entries and their pure relative closure;
+  // Follow only these three declared entries and their pure relative closure;
   // admitting the whole platform package would also expose unrelated code.
   const platformRoot = fs.realpathSync(path.join(projectRoot, 'packages/platform-contracts/src'));
-  const platformExports = new Map(['ai-gateway', 'ai-task'].map(name => {
+  const platformExports = new Map(['ai-gateway', 'ai-task', 'ai-task-metadata'].map(name => {
     const specifier = '@rental-os/platform-contracts/' + name;
     return [specifier, fs.realpathSync(declaredSource(projectRoot, specifier, true))];
   }));

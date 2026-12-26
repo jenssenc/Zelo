@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY" = jenssenc/Zelo
+          test "$GITHUB_REPOSITORY" = jenssenc/skylark-saas
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_SHA" = "$ZELO_COMMIT"
           [[ "$ZELO_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_COMMIT" =~ ^[a-f0-9]{40}$ ]]
@@ -126,7 +126,7 @@ jobs:
           const rental = require('./' + env.TASK_DIR + '/rental/package.json').version;
           assert.equal(env.ZELO_TAG, 'v' + platform);
           assert.equal(env.RENTAL_TAG, 'v' + rental);
-          requireReleaseTag({ repository: 'https://github.com/jenssenc/Zelo', commit: env.ZELO_COMMIT }, platform, 'platform');
+          requireReleaseTag({ repository: 'https://github.com/jenssenc/skylark-saas', commit: env.ZELO_COMMIT }, platform, 'platform');
           requireReleaseTag({ repository: 'https://github.com/jenssenc/Zelo-rental-core', commit: env.RENTAL_COMMIT }, rental, 'rental');
           NODE
           git fetch --no-tags --depth=1 origin "refs/tags/$ZELO_TAG:refs/tags/$ZELO_TAG"
@@ -135,7 +135,7 @@ jobs:
           test "$(git -C "$task/rental" rev-parse "refs/tags/$RENTAL_TAG^{commit}")" = "$RENTAL_COMMIT"
           mkdir "$task/pair"
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 134217728 \
-            "https://github.com/jenssenc/Zelo/releases/download/$ZELO_TAG/platform-source-${ZELO_TAG#v}.tgz" -o "$task/pair/platform.tgz"
+            "https://github.com/jenssenc/skylark-saas/releases/download/$ZELO_TAG/platform-source-${ZELO_TAG#v}.tgz" -o "$task/pair/platform.tgz"
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 134217728 \
             "https://github.com/jenssenc/Zelo-rental-core/releases/download/$RENTAL_TAG/rental-${RENTAL_TAG#v}.tgz" -o "$task/pair/rental.tgz"
           (cd "$task/pair"; printf '%s  platform.tgz\n%s  rental.tgz\n' "$PLATFORM_DIGEST" "$RENTAL_DIGEST" | sha256sum --check --status)
@@ -162,7 +162,7 @@ jobs:
             { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
           const platformSource = JSON.parse(entry(platform, 'platform.source.json')).source;
           const rentalSource = JSON.parse(entry(rental, 'core.manifest.json')).source;
-          assert.ok(['https://github.com/jenssenc/Zelo', 'https://github.com/JinPen-G/Nativark', 'https://github.com/JinPen-G/Zelo'].includes(platformSource.repository));
+          assert.ok(['https://github.com/jenssenc/skylark-saas', 'https://github.com/jenssenc/Zelo', 'https://github.com/JinPen-G/Nativark', 'https://github.com/JinPen-G/Zelo'].includes(platformSource.repository));
           assert.ok(['https://github.com/jenssenc/Zelo-rental-core', 'https://github.com/JinPen-G/nativark-rental-core', 'https://github.com/JinPen-G/Zelo-rental-core'].includes(rentalSource.repository));
           assert.equal(platformSource.commit, env.ZELO_COMMIT);
           assert.equal(rentalSource.commit, env.RENTAL_COMMIT);
@@ -179,7 +179,7 @@ jobs:
           assert.equal(coreCommit, rentalSource.commit);
           const git = (args, input) => execFileSync('git', ['--no-replace-objects', '--no-lazy-fetch', ...args],
             { input, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout: 120000 }).trim();
-          assert.match(git(['remote', 'get-url', '--all', 'origin']), /^https:\/\/github\.com\/(?:jenssenc|JinPen-G)\/Zelo(?:\.git)?$/u);
+          assert.match(git(['remote', 'get-url', '--all', 'origin']), /^https:\/\/github\.com\/jenssenc\/skylark-saas(?:\.git)?$/u);
           git(['fetch', '--no-tags', '--depth=1', 'origin', commit]);
           assert.equal(git(['rev-parse', '--verify', 'FETCH_HEAD^{commit}']), commit);
           const version = JSON.parse(git(['show', `${commit}:package.json`])).version;
