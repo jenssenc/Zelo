@@ -726,7 +726,7 @@ export function PortalDirectoryPage({
                     </Button>
                   )}
 
-                  {content.serviceRequest && (
+                  {content.serviceRequest && !content.archived && (
                     <Button
                       type="button"
                       variant="primary"
@@ -788,7 +788,7 @@ export function PortalDirectoryPage({
                         type="button"
                         variant="secondary"
                         size="sm"
-                        onClick={() => host.enterClient({ routeId: "portal-comments", params: { id: content.id } })}
+                        onClick={() => host.enterClient({ routeId: "portal-comments", params: { id: content.id, revision: String(content.revision) } })}
                       >
                         登录后参与讨论
                       </Button>
@@ -811,7 +811,7 @@ export function PortalDirectoryPage({
                                 className="mm-text-link"
                                 onClick={() => host.enterClient({
                                   routeId: "portal-comment",
-                                  params: { id: content.id, commentId: comment.id },
+                                  params: { id: content.id, commentId: comment.id, revision: String(content.revision) },
                                 })}
                               >
                                 <Flag size={12} /> 登录后举报

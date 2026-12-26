@@ -1,4 +1,6 @@
 /** 货主中心全页面专用业务视图：按需求 Q02/Q10-Q14/Q16 及各子路由业务语义，采用 UIArc Switch / Stepper / Timeline / SegmentedControl / Badge / Button 与交互选择卡构建完整产品级界面。 */
+import { PORTAL_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-portal";
+import { PUBLISHING_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-publishing";
 import { useState, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -119,10 +121,10 @@ export function isInlineFormRoute(shortRouteId: string, actionCount: number, ite
     shortRouteId.endsWith("-reply") ||
     shortRouteId.endsWith("-close") ||
     shortRouteId.endsWith("-reopen") ||
-    shortRouteId === "message-news-subscriptions" ||
-    shortRouteId === "portal-preferences" ||
+    shortRouteId === PUBLISHING_CLIENT_ROUTES.news ||
+    shortRouteId === PORTAL_CLIENT_ROUTES.preferences ||
     shortRouteId === "profile-customer-certify" ||
-    shortRouteId === "portal-application" ||
+    shortRouteId === PORTAL_CLIENT_ROUTES.application ||
     shortRouteId === "transport-booking-request" ||
     shortRouteId === "transport-demand-addresses" ||
     shortRouteId === "transport-demand-lines" ||
@@ -1078,7 +1080,7 @@ function emptyIconFor(shortRouteId: string) {
   if (shortRouteId.includes("booking")) return <CalendarClock size={22} />;
   if (shortRouteId.includes("recurring")) return <Repeat size={22} />;
   if (shortRouteId.includes("address")) return <MapPin size={22} />;
-  if (shortRouteId.includes("portal-applications")) return <Handshake size={22} />;
+  if (shortRouteId === PORTAL_CLIENT_ROUTES.applications) return <Handshake size={22} />;
   return <Package size={22} />;
 }
 
@@ -1171,10 +1173,10 @@ export function ShipperRouteBody({
     (shortRouteId === "transport-draft" ||
       shortRouteId === "service-draft" ||
       shortRouteId === "transport-demand-addresses" ||
-      shortRouteId === "message-news-subscriptions" ||
-      shortRouteId === "portal-preferences")
+      shortRouteId === PUBLISHING_CLIENT_ROUTES.news ||
+      shortRouteId === PORTAL_CLIENT_ROUTES.preferences)
   ) {
-    const facts = items.filter(item => item.id === "inquiry-enterprise" || item.id === "service-content-source"
+    const facts = items.filter(item => item.id === "state" || item.id === "scope" || item.id === "current" || item.id === "inquiry-enterprise" || item.id === "service-content-source"
       || item.id.startsWith("address-") || item.id === "address-original-demand");
     if (!facts.length) return null;
     items = facts;
@@ -1217,7 +1219,7 @@ export function ShipperRouteBody({
           浏览公开班期并申请订舱 <DiagonalArrowIcon size={14} />
         </Button>
       );
-    } else if (shortRouteId === "portal-applications" && onOpenPublicOpportunities) {
+    } else if (shortRouteId === PORTAL_CLIENT_ROUTES.applications && onOpenPublicOpportunities) {
       fallbackAction = (
         <Button type="button" variant="primary" size="sm" onClick={onOpenPublicOpportunities}>
           浏览公开合作机会 <DiagonalArrowIcon size={14} />

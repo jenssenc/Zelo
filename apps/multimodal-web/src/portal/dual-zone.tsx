@@ -47,7 +47,7 @@ const CORE_PATH = "/api/cores/multimodal";
 type ExtendedPublicRoute =
   | { kind: "home" }
   | { kind: "tracking"; orderNo?: string; code?: string }
-  | { kind: "quick_sign"; deliveryCode?: string }
+  | { kind: "quick_sign" }
   | { kind: "register" }
   | PortalPublicRoute;
 
@@ -63,21 +63,8 @@ function readExtendedRoute(
   if (pathname === "/" || pathname === "") {
     return { kind: "home" };
   }
-  if (pathname === `${BASE_PATH}/tracking`) {
-    const params = new URLSearchParams(search);
-    return {
-      kind: "tracking",
-      orderNo: params.get("orderNo") ?? undefined,
-      code: params.get("code") ?? undefined,
-    };
-  }
-  if (pathname === `${BASE_PATH}/quick-sign`) {
-    const params = new URLSearchParams(search);
-    return {
-      kind: "quick_sign",
-      deliveryCode: params.get("code") ?? undefined,
-    };
-  }
+  if (pathname === BASE_PATH + "/tracking") return { kind: "tracking" };
+  if (pathname === BASE_PATH + "/quick-sign") return { kind: "quick_sign" };
   if (pathname === `${BASE_PATH}/register`) {
     return { kind: "register" };
   }
@@ -207,6 +194,13 @@ function WebsiteBody({
   }, [theme]);
 
   useEffect(() => {
+    // 旧的分享地址不触发查询，也不把单号或核验信息继续带进导航历史。
+    if ((route?.kind === "tracking" || route?.kind === "quick_sign") && window.location.search && zone === "public") {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [route, zone]);
+
+  useEffect(() => {
     activeRef.current = true;
     const syncFromWindow = () => {
       mountEpoch.current += 1;
@@ -244,12 +238,12 @@ function WebsiteBody({
     [resolvedOrigin],
   );
 
-  const navigatePublic = (path: string) => {
+  const navigatePublic = (path: string, next?: ExtendedPublicRoute) => {
     mountEpoch.current += 1;
     window.history.pushState(null, "", path);
     setZone("public");
     const parsed = new URL(path, resolvedOrigin);
-    setRoute(readExtendedRoute(urls, parsed.pathname, parsed.search));
+    setRoute(next ?? readExtendedRoute(urls, parsed.pathname, parsed.search));
     window.scrollTo({ top: 0, behavior: "instant" });
   };
 
@@ -257,18 +251,10 @@ function WebsiteBody({
     navigatePublic(urls.href(location));
   };
 
-  const navigateTracking = (initial?: { orderNo?: string; code?: string }) => {
-    const query = new URLSearchParams();
-    if (initial?.orderNo) query.set("orderNo", initial.orderNo);
-    if (initial?.code) query.set("code", initial.code);
-    const suffix = query.toString();
-    navigatePublic(`${BASE_PATH}/tracking${suffix ? `?${suffix}` : ""}`);
-  };
+  const navigateTracking = (initial?: { orderNo?: string; code?: string }) =>
+    navigatePublic(BASE_PATH + "/tracking", { kind: "tracking", orderNo: initial?.orderNo, code: initial?.code });
 
-  const navigateQuickSign = (deliveryCode?: string) => {
-    const suffix = deliveryCode ? `?code=${encodeURIComponent(deliveryCode)}` : "";
-    navigatePublic(`${BASE_PATH}/quick-sign${suffix}`);
-  };
+  const navigateQuickSign = () => navigatePublic(BASE_PATH + "/quick-sign");
 
   const enterClient = (destination?: ClientDestination) => {
     mountEpoch.current += 1;
@@ -526,6 +512,7 @@ function WebsiteBody({
           />
         ) : route?.kind === "tracking" ? (
           <PortalTrackingPage
+            key={currentEpoch}
             initialOrderNo={route.orderNo}
             initialCode={route.code}
             onBackHome={returnToHome}
@@ -534,7 +521,6 @@ function WebsiteBody({
           />
         ) : route?.kind === "quick_sign" ? (
           <PortalQuickSignPage
-            initialDeliveryCode={route.deliveryCode}
             onBackHome={returnToHome}
             onEnterClient={() => enterClient({ routeId: "multimodal.transport-exception-orders" })}
           />

@@ -10,7 +10,11 @@
 
 [host.ts](host.ts) 的 `createPortalPublicHost` 将这些端口交原 `MultimodalPublicPortal`，导航只把已生成路径交宿主。客户目的地转换只接受原合作、评论、订阅、兴趣、需求及班期入口，在原唯一官网实际登记的 `multimodal.*` 集合中查找；缺项拒绝，原参数与版本保持，登录、准入及后续业务仍交原客户区。二维码必须注入真实 `renderQr`，只编码本源原版本／目标入口，无占位二维码。
 
-[双区装配](dual-zone.tsx) 用已锁定的 `QRCodeCanvas` 在本机编码该地址，二维码与复制按钮共用原发布版本 URL。[货主工作台](shipper-workspace.tsx) 复用 Core 的 `PORTAL_CLIENT_ROUTES`，合作申请、评论、举报和资讯偏好各沿其原路由办理，详情返回所属列表。
+[双区装配](dual-zone.tsx) 用已锁定的 `QRCodeCanvas` 在本机编码该地址，二维码与复制按钮共用原发布版本 URL。[货主工作台](shipper-workspace.tsx) 复用 Core 的 `PORTAL_CLIENT_ROUTES`，合作申请、评论、举报和资讯偏好各沿其原路由办理，详情返回所属列表。服务需求携带原企业和发布版本，评论及回复按打开正文时的版本复核。合作机会按原材料清单填写，补件和任务更新沿本人申请的修订办理。明确拒绝可以核对后修改，响应不确定时只读原操作。
+
+[资讯与合作表单](portal-fields.tsx) 从本次本人授权页读取原兴趣、方案和交付依据。新闻订阅须主动选定范围，指定分类按编号提交，分类目录不可读时仅沿原端口停用已启用的订阅。兴趣排序和新闻订阅分别保存。
+
+[物流查询](tracking-page.tsx) 按现有匿名接口用合同内部单号或运单号及收货手机后四位读取脱敏摘要。首页只在该次页面切换时传入查询条件，浏览器地址与分享链接不携带核验信息。更换条件立即清除旧结果并取消尚未结束的读取。查无匹配、限流和服务不可用分开展示。
 
 宿主还须接公开干净路径的首次解析、push/pop 导航、卸载及站点变更寿命；不能用会随客户会话清 hash 的 `bindClientBrowser` 顶替。原 `PortalPublicRoute` 的 `target` 路径为 `/portal/download|external_link/<id>/versions/<revision>/target`，必须由宿主登记并在每次进入／返回时用同一公开 HTTP 复核后沿受控目标映射处理；本目录不另建目标页或 Router。`media` 路径准确指向原公开媒体端点，只由宿主匿名 Guard、只读事务及受控文件流返回，禁止公开 `internalFilePath`。站点租户绑定、公开限流与真实媒体流仍需根装配。
 
@@ -28,7 +32,7 @@
 
 首页、栏目页和登录页使用本地 WebP 照片，来源为 [集装箱码头](https://unsplash.com/photos/cargo-ship-loaded-with-colorful-containers-at-a-busy-port-4ZornyPnGlA)、[铁路与田野](https://unsplash.com/photos/an-aerial-view-of-a-train-on-the-tracks-cMGuoMtCdw8)、[货运列车](https://unsplash.com/photos/a-freight-train-travels-through-a-dry-rural-landscape-q2QWsSe26mA)、[公路运输](https://unsplash.com/photos/trucks-drive-on-a-highway-at-sunset-qms-kprAgJM)、[海上货轮](https://unsplash.com/photos/an-aerial-view-of-a-cargo-ship-in-the-ocean-0A7YwYhZhWw)。使用与分发遵循 [Unsplash 许可](https://unsplash.com/license)。
 
-[申请开户](register-page.tsx) 先选货主或物流企业，货主再选企业或个人。登录客户和站点申请人各沿原身份读取自己的申请。重复递件返回 existing 时切回原提交编号，补件沿原申请号和修订。身份未核实或服务未开放时只显示材料说明，不能查询他人申请或创建本地成功记录。
+[申请开户](register-page.tsx) 先选货主或物流企业，货主再选企业或个人。登录客户和站点申请人各沿原身份读取自己的申请。重复递件返回 existing 时切回原提交编号，补件沿原申请号和修订。提交前保存本次操作号，结果未知时保留查询入口并锁定重提，重新进入后仍从同一申请人分区读取。身份未核实或服务未开放时只显示材料说明，不能查询他人申请或创建本地成功记录。
 
 [登录页](login-page.tsx) 使用原客户密码会话及改密动作。短信登录和找回密码显示底座身份接点待接通，账号问题可联系本站客服。[现场签收](quick-sign-page.tsx) 引导货主登录原客户中心，从本人原交付批次核对数量、办理签收和读取回执。短信身份核验及免登录签收仍待正式宿主接入。
 

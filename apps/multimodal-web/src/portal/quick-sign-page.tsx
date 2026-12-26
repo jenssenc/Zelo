@@ -7,12 +7,11 @@ import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import { QUICK_SIGN_AVAILABILITY_MESSAGE } from "./reserved-api";
 
 export interface PortalQuickSignPageProps {
-  initialDeliveryCode?: string;
   onBackHome?: () => void;
   onEnterClient: () => void;
 }
 
-export function PortalQuickSignPage({ initialDeliveryCode, onBackHome, onEnterClient }: PortalQuickSignPageProps) {
+export function PortalQuickSignPage({ onBackHome, onEnterClient }: PortalQuickSignPageProps) {
   return (
     <div>
       <section className="mm-page-banner" data-section="signature">
@@ -30,7 +29,6 @@ export function PortalQuickSignPage({ initialDeliveryCode, onBackHome, onEnterCl
         <div className="mm-container" style={{ maxWidth: 860 }}>
           <div className="mm-surface-card" style={{ display: "grid", gap: 18 }}>
             <Alert tone="info" title="短信快捷签收待接通">{QUICK_SIGN_AVAILABILITY_MESSAGE}</Alert>
-            {initialDeliveryCode && <p className="mm-tabular">交接批次码 {initialDeliveryCode}</p>}
             <div>
               <Button type="button" variant="primary" size="md" onClick={onEnterClient}>
                 <ClipboardCheck size={16} /> 选择合同与签收批次 <MoveRightIcon size={16} />

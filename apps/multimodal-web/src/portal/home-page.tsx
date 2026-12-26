@@ -174,7 +174,7 @@ const WORKFLOW_STAGES = [
     id: "track",
     tabLabel: "03 在途运踪与签收",
     title: "核对在途动态与原批次签收",
-    desc: "凭单号与查询码核对公开运踪，登录货主中心查看本人待签收批次和原签收回执。",
+    desc: "凭合同号或运单号和收货手机后四位核对公开运踪，登录货主中心查看本人待签收批次和原签收回执。",
     ctaLabel: "前往物流查询",
     action: "tracking" as const,
   },
@@ -259,7 +259,7 @@ export function PortalHomePage({
     event.preventDefault();
     const trimmedOrder = orderNo.trim();
     const trimmedCode = code.trim();
-    if (trimmedOrder.length < 3 || trimmedCode.length < 4) {
+    if (trimmedOrder.length < 3 || trimmedOrder.length > 80 || !/^\d{4}$/u.test(trimmedCode)) {
       setShowErrors(true);
       return;
     }
@@ -293,18 +293,18 @@ export function PortalHomePage({
               <p>查询发运、中转和到货记录。</p>
               <form className="mm-form-stack" onSubmit={handleQuickTrack}>
                 <Input
-                  label="联运项目号 / 主订单号"
+                  label="合同内部单号 / 运单号" maxLength={80}
                   placeholder="例如：MM-2026-0001"
                   value={orderNo}
-                  error={showErrors && orderNo.trim().length < 3 ? "请输入至少 3 位项目号或主订单号" : undefined}
+                  error={showErrors && orderNo.trim().length < 3 ? "请输入至少 3 位合同内部单号或运单号" : undefined}
                   onChange={event => setOrderNo(event.target.value)}
                 />
                 <Input
-                  label="查询验证码 / 收货手机后 4 位"
-                  placeholder="请输入 4 位及以上验证码"
+                  label="收货手机后 4 位" inputMode="numeric" maxLength={4} autoComplete="off"
+                  placeholder="请输入 4 位数字"
                   value={code}
                   onChange={event => setCode(event.target.value)}
-                  error={showErrors && code.trim().length < 4 ? "请输入查询验证码或收货手机后 4 位" : undefined}
+                  error={showErrors && !/^\d{4}$/u.test(code.trim()) ? "请输入收货手机后 4 位数字" : undefined}
                 />
                 <div className="mm-hero-track-actions">
                   <Button type="submit" variant="primary" size="md" style={{ width: "100%" }}>

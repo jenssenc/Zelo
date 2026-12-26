@@ -6,7 +6,7 @@ import { MapPin, Plus, Trash2 } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
-import { ChipGroup } from "@/registry/components/chip-group/chip-group";
+import { CooperationMaterials, NewsSubscriptionFields, PortalPreferencesFields } from "./portal-fields";
 import { Input } from "@/registry/components/input/input";
 import SegmentedControl from "@/registry/components/segmented-control/segmented-control";
 import { Select } from "@/registry/components/select/select";
@@ -722,146 +722,6 @@ function AddressGroupSection({
   );
 }
 
-function NewsSubscriptionFields({
-  draft,
-  disabled,
-  pageItems,
-  onUpdate,
-}: {
-  draft: Readonly<Record<string, string>>;
-  disabled: boolean;
-  pageItems: readonly ClientItem[];
-  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit?: boolean) => void;
-}) {
-  const enabledVal = draft.enabled || "订阅";
-  const categoryItems = pageItems.filter(
-    i => !["state", "categories", "scope", "empty"].includes(i.id) && !i.destination && i.detail,
-  );
-  const selectedIds = (draft.categoryIds ?? "")
-    .split(/[,，]+/u)
-    .map(s => s.trim())
-    .filter(Boolean);
-  const isAll = draft.categoryIds?.trim() === "全部";
-
-  useEffect(() => {
-    if (!draft.enabled) {
-      onUpdate({ enabled: "订阅", categoryMode: "名称", categoryIds: "全部" }, undefined, true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <div>
-        <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>新闻分类订阅状态</div>
-        <SegmentedControl
-          value={enabledVal}
-          onValueChange={val => onUpdate({ enabled: val })}
-          options={[
-            { value: "订阅", label: "开启新闻订阅" },
-            { value: "停用", label: "暂停新闻订阅" },
-          ]}
-        />
-      </div>
-
-      {enabledVal === "订阅" && (
-        <div className="mm-ws-subform-block">
-          <div className="mm-ws-subform-head">
-            <div>
-              <h3>订阅范围设置</h3>
-              <p>可订阅全部分类，或按需勾选关注的行业资讯分类。</p>
-            </div>
-            <SegmentedControl
-              value={isAll ? "all" : "custom"}
-              onValueChange={val => {
-                if (val === "all") onUpdate({ categoryMode: "名称", categoryIds: "全部" });
-                else onUpdate({ categoryMode: "名称", categoryIds: "" });
-              }}
-              options={[
-                { value: "all", label: "全部分类" },
-                { value: "custom", label: "指定分类" },
-              ]}
-            />
-          </div>
-
-          {!isAll &&
-            (categoryItems.length > 0 ? (
-              <ChipGroup
-                label="选择订阅的新闻分类"
-                options={categoryItems.map(c => ({ value: c.title, label: c.title }))}
-                value={selectedIds}
-                onValueChange={vals => onUpdate({ categoryMode: "名称", categoryIds: vals.join("，") })}
-              />
-            ) : (
-              <Input
-                label="指定订阅分类名称（多个分类用逗号分隔）"
-                placeholder="例如：政策动态，班列资讯"
-                value={draft.categoryIds ?? ""}
-                disabled={disabled}
-                onChange={e => onUpdate({ categoryMode: "名称", categoryIds: e.target.value })}
-              />
-            ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function PortalPreferencesFields({
-  draft,
-  pageItems,
-  onUpdate,
-}: {
-  draft: Readonly<Record<string, string>>;
-  pageItems: readonly ClientItem[];
-  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit?: boolean) => void;
-}) {
-  const enabledVal = draft.enabled || "是";
-  const categoryOptions = pageItems.filter(i => i.id !== "current" && i.detail);
-  const selectedIds = (draft.categoryIds ?? "")
-    .split(/\r?\n/u)
-    .map(s => s.trim())
-    .filter(Boolean);
-
-  useEffect(() => {
-    if (!draft.enabled) onUpdate({ enabled: "是" }, undefined, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <div>
-        <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>资讯推荐排序方式</div>
-        <SegmentedControl
-          value={enabledVal}
-          onValueChange={val => onUpdate({ enabled: val })}
-          options={[
-            { value: "是", label: "启用兴趣优先排序" },
-            { value: "否", label: "恢复平台综合排序" },
-          ]}
-        />
-      </div>
-
-      {enabledVal === "是" && categoryOptions.length > 0 && (
-        <div className="mm-ws-subform-block">
-          <div className="mm-ws-subform-head">
-            <div>
-              <h3>关注的资讯分类</h3>
-              <p>勾选您希望优先展示的公开资讯栏目。</p>
-            </div>
-          </div>
-          <ChipGroup
-            label="关注分类"
-            options={categoryOptions.map(c => ({ value: c.id, label: c.title }))}
-            value={selectedIds}
-            onValueChange={vals => onUpdate({ categoryIds: vals.join("\n") })}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function ShipperStructuredFields({
   shortRouteId,
   action,
@@ -1058,7 +918,7 @@ export function ShipperStructuredFields({
       <NewsSubscriptionFields
         draft={draft}
         disabled={disabled || busy}
-        pageItems={pageItems}
+        context={context}
         onUpdate={onUpdate}
       />
     );
@@ -1066,7 +926,7 @@ export function ShipperStructuredFields({
 
   // 4. 资讯兴趣偏好
   if (action.id === "save-preferences") {
-    return <PortalPreferencesFields draft={draft} pageItems={pageItems} onUpdate={onUpdate} />;
+    return <PortalPreferencesFields draft={draft} context={context} disabled={disabled || busy} onUpdate={onUpdate} />;
   }
 
   // 5. 新增 / 编辑收发地址簿记录
@@ -1246,6 +1106,9 @@ export function ShipperStructuredFields({
         if (action.id === "decide-statement-lines" && field.name === "lines") {
           return <AmountFields key={field.name} context={fieldContext} update={onUpdate} />;
         }
+        if (field.name === "materials" && ["submit-cooperation", "supplement-cooperation"].includes(action.id)) {
+          return <CooperationMaterials key={field.name} draft={draft} context={context} disabled={disabled || busy} onUpdate={onUpdate} />;
+        }
         const custom = renderField?.(fieldContext);
         if (custom !== undefined) {
           return (
@@ -1324,7 +1187,7 @@ export function ShipperStructuredFields({
             <Select
               key={field.name}
               label="任务执行状态"
-              value={draft.state || "working"}
+              value={draft.state ?? ""} placeholder="请选择本次进度" required
               disabled={disabled || busy}
               onValueChange={val => onUpdate({ state: val })}
               options={[
@@ -1335,7 +1198,8 @@ export function ShipperStructuredFields({
           );
         }
 
-        const required = field.required || (action.id === "save-recurring-template" && !context.request.params.id && ["title", "batchCount"].includes(field.name))
+        const required = field.required || (action.id === "progress-cooperation" && field.name === "completionEvidence" && draft.state === "completed")
+          || (action.id === "save-recurring-template" && !context.request.params.id && ["title", "batchCount"].includes(field.name))
           || (action.id === "grant-receipt-authority" && field.name.startsWith("pickup"));
         const niceLabel = cleanFieldLabel(field.label[locale], required);
         return (

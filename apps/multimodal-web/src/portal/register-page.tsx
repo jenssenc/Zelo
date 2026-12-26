@@ -88,7 +88,7 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin,applicant }: Porta
   },[attempt,applicant]);
   if(typeof access==="object")return <ApplicationForm key={access.partition} applicant={applicant}
     savedKey={"multimodal:portal:account-application:"+access.partition} onBackHome={onBackHome}
-    onEnterLogin={onEnterLogin} initialType={type} canSubmit={access.submit} stop={()=>setAccess("unavailable")}/>;
+    onEnterLogin={onEnterLogin} initialType={type} canSubmit={access.submit} stop={()=>setAccess("identity")}/>;
   return <>
     <ApplicationHeader onBackHome={onBackHome} />
     <section className="mm-section"><div className="mm-container mm-apply-entry">
@@ -176,7 +176,7 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
     if (error) setError(undefined);
   };
 
-  const refresh = async (key: string) => {
+  const refresh = async (key: string, selected?: NonNullable<typeof list>["rows"][number]) => {
     if (!key || pending.current || previous || editing || (operationId && key !== operationId)) return;
     showVersion(undefined);
     pending.current = true;
@@ -191,6 +191,11 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
         return;
       }
       if (res.status === "recorded") {
+        if (selected && (selected.operationId !== key || selected.applicationNo !== res.value.applicationNo
+          || selected.applicantType !== res.value.applicantType || selected.revision > res.value.revision)) {
+          setError("清单与申请进度不一致，请刷新我的申请后再查看。");
+          return;
+        }
         if (key === operationId && result?.status === "recorded" &&
           (result.value.applicationNo !== res.value.applicationNo || result.value.applicantType !== res.value.applicantType
             || res.value.revision < result.value.revision)) throw new Error("申请进度不一致");
@@ -203,8 +208,8 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
       }
       if (res.status === "recorded" || result?.status !== "recorded") setResult(res);
       else setError("未取得最新进度，页面保留上次核实的结果。请稍后再查。");
-    } catch { setError("请核对原提交编号。"); }
-    finally { pending.current = false; setSubmitting(false); }
+    } catch { if (active.current) setError("请核对原提交编号和申请身份，暂勿重复提交。"); }
+    finally { pending.current = false; if (active.current) setSubmitting(false); }
   };
   const recorded = result?.status === "recorded" ? result.value : undefined;
   const readVersion=async(revision:number,amend=false)=>{
@@ -246,10 +251,15 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
     setError(undefined);
     pending.current = true;
     setSubmitting(true);
+    let submitted: string | undefined;
     try {
+      // 先持久化提交定位。补件一经发出即离开可写表单，只有明确拒绝才可改回原申请继续填写。
       const op = crypto.randomUUID();
       sessionStorage.setItem(savedKey,op);
+      submitted = op;
       setOperationId(op);
+      setPrevious(undefined);
+      setResult(null);
       const res = await submitShipperAccountApplication(parsed.data,op,previous,life.current.signal,applicant);
       if(!active.current)return;
       if(res.status==="unverified"){stop();return;}
@@ -263,12 +273,14 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
         if (previous) sessionStorage.setItem(savedKey,operationId);
         else sessionStorage.removeItem(savedKey);
         setOperationId(operationId);
-      } else {
-        setPrevious(undefined);
+        setPrevious(previous);
       }
       setResult(res);
-    } catch { setError("请检查会话存储，并核对原提交状态。"); }
-    finally { pending.current = false; setSubmitting(false); }
+    } catch {
+      if (!active.current) return;
+      if (submitted) setResult({ status: "unknown", message: "未核实提交结果，请保留本次提交编号并查询进度，暂勿重复提交。" });
+      else setError("无法保存本次提交编号，未发出申请。请检查会话存储后重试。");
+    } finally { pending.current = false; if (active.current) setSubmitting(false); }
   };
 
   return (
@@ -285,7 +297,7 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
                 </Button>
                 {list && !list.rows.length && <p>当前账号还没有提交过申请。</p>}
                 {list?.rows.map(row=><Button key={row.applicationNo} type="button" variant="ghost" disabled={submitting}
-                  onClick={()=>refresh(row.operationId)}>
+                  onClick={()=>refresh(row.operationId,row)}>
                   {labels[row.applicantType]} · {progressLabel[row.state]} ·
                   {new Date(row.updatedAt).toLocaleDateString("zh-CN")} · 尾号 {row.applicationNo.slice(-6)}
                 </Button>)}

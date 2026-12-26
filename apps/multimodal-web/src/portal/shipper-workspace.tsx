@@ -1,3 +1,4 @@
+import { portalInitialValues } from "./portal-fields";
 import { ShippingPrompt } from "./shipping-assistant";
 import { amountSource } from "../finance/amount-fields";
 import { AssistantGuide } from "./assistant-guide";
@@ -30,6 +31,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  Newspaper,
   MessageSquareWarning,
   Package,
   RefreshCw,
@@ -72,6 +74,7 @@ import {
   type ClientView,
 } from "@rental-os/platform-client-contracts";
 import { bindClientBrowser, clientHash } from "@rental-os/platform-client-web";
+import { PUBLISHING_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-publishing";
 import { PORTAL_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-portal";
 import type {
   ClientActionFieldContext,
@@ -208,10 +211,16 @@ const NAV_GROUPS: NavGroupSpec[] = [
         matchPrefixes: ["profile-address", "transport-address"],
       },
       {
+        shortId: PORTAL_CLIENT_ROUTES.content,
+        label: "资讯与互动",
+        icon: <Newspaper size={16} />,
+        matchPrefixes: ["portal-article", "portal-comment", "portal-own-comment"],
+      },
+      {
         shortId: PORTAL_CLIENT_ROUTES.applications,
         label: "合作申请",
         icon: <Handshake size={16} />,
-        matchPrefixes: ["portal-"],
+        matchPrefixes: ["portal-cooperation"],
       },
     ],
   },
@@ -220,23 +229,29 @@ const NAV_GROUPS: NavGroupSpec[] = [
 const SECONDARY_SUB_TABS: Record<string, { shortId: string; label: string }[]> = {
   "customer-communications-subscriptions": [
     { shortId: "customer-communications-subscriptions", label: "业务事件通知" },
-    { shortId: "message-report-subscriptions", label: "周期报告订阅" },
-    { shortId: "message-news-subscriptions", label: "新闻分类订阅" },
+    { shortId: PUBLISHING_CLIENT_ROUTES.reports, label: "周期报告订阅" },
+    { shortId: PUBLISHING_CLIENT_ROUTES.news, label: "新闻分类订阅" },
   ],
-  [PORTAL_CLIENT_ROUTES.applications]: [
-    { shortId: PORTAL_CLIENT_ROUTES.applications, label: "合作申请" },
+  [PORTAL_CLIENT_ROUTES.content]: [
+    { shortId: PORTAL_CLIENT_ROUTES.content, label: "新闻与资讯" },
     { shortId: PORTAL_CLIENT_ROUTES.myComments, label: "我的评论" },
     { shortId: PORTAL_CLIENT_ROUTES.reports, label: "我的举报" },
     { shortId: PORTAL_CLIENT_ROUTES.preferences, label: "资讯偏好" },
   ],
 };
 const PORTAL_PARENT_ROUTES: Readonly<Record<string, string>> = {
-  [PORTAL_CLIENT_ROUTES.comments]: PORTAL_CLIENT_ROUTES.myComments,
-  [PORTAL_CLIENT_ROUTES.comment]: PORTAL_CLIENT_ROUTES.myComments,
+  [PORTAL_CLIENT_ROUTES.article]: PORTAL_CLIENT_ROUTES.content,
+  [PORTAL_CLIENT_ROUTES.comments]: PORTAL_CLIENT_ROUTES.content,
+  [PORTAL_CLIENT_ROUTES.comment]: PORTAL_CLIENT_ROUTES.content,
   [PORTAL_CLIENT_ROUTES.ownComment]: PORTAL_CLIENT_ROUTES.myComments,
   [PORTAL_CLIENT_ROUTES.application]: PORTAL_CLIENT_ROUTES.applications,
   [PORTAL_CLIENT_ROUTES.cooperation]: PORTAL_CLIENT_ROUTES.applications,
   [PORTAL_CLIENT_ROUTES.task]: PORTAL_CLIENT_ROUTES.applications,
+  [PUBLISHING_CLIENT_ROUTES.report]: PUBLISHING_CLIENT_ROUTES.reports,
+  [PUBLISHING_CLIENT_ROUTES.reportControls]: PUBLISHING_CLIENT_ROUTES.reports,
+  [PUBLISHING_CLIENT_ROUTES.reportControl]: PUBLISHING_CLIENT_ROUTES.reports,
+  [PUBLISHING_CLIENT_ROUTES.reportDeliveries]: PUBLISHING_CLIENT_ROUTES.reports,
+  [PUBLISHING_CLIENT_ROUTES.createReport]: PUBLISHING_CLIENT_ROUTES.reports,
 };
 
 function stripNamespace(routeId: string | undefined): string {
@@ -330,7 +345,10 @@ function ActionFormSurface({
   const missingCharges = (action.id === "decide-statement-lines" || action.id === "submit-invoice")
     && !amountSource(action.id, context.page, context.request);
   const overlayProps = useWebsiteOverlayProps();
-  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState(() => portalInitialValues(action.id, context));
+  const needsSelection = (action.id === "save-news-subscription" && !(
+    draft.enabled === "停用" || draft.enabled === "订阅" && draft.categoryIds)) ||
+    (action.id === "save-preferences" && !draft.enabled) || (action.id === "progress-cooperation" && !draft.state);
   const [activity, setActivity] = useState<ClientEditorActivity>({ dirty: false, busy: false });
   const fields = useRef(new Map<string, ClientEditorActivity>());
   const alive = useRef(true);
@@ -419,7 +437,7 @@ function ActionFormSurface({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
-      !currentEditor() || missingCharges ||
+      !currentEditor() || missingCharges || needsSelection ||
       contextRef.current.disabled ||
       blocked() ||
       submitting.current ||
@@ -496,7 +514,7 @@ function ActionFormSurface({
             取消
           </Button>
         )}
-        <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy || missingCharges}>
+        <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy || missingCharges || needsSelection}>
           {action.label[locale]}
         </Button>
       </div>
@@ -1120,6 +1138,11 @@ export function MultimodalShipperWorkspace({
                         onClick={() => goShort(parentNavItem.shortId)}
                       >
                         <MoveLeftIcon size={15} /> 返回{parentNavLabel}
+                      </Button>
+                    )}
+                    {currentShortId === PORTAL_CLIENT_ROUTES.applications && onOpenPublicOpportunities && (
+                      <Button type="button" variant="secondary" size="sm" onClick={() => { if (canLeave()) onOpenPublicOpportunities(); }}>
+                        浏览合作机会 <DiagonalArrowIcon size={14} />
                       </Button>
                     )}
                     <h1 style={{ margin: 0, fontSize: "clamp(20px, 2.4vw, 26px)", fontWeight: 650, letterSpacing: "-0.02em" }}>

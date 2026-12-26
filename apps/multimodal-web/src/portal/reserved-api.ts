@@ -3,8 +3,8 @@ import { z } from "zod";
 import {lostApplicant,type ApplicantSession} from "./applicant-session";
 
 export const PublicTrackingQuerySchema = z.object({
-  orderNo: z.string().trim().min(3, "请输入联运项目号或主订单号").max(80),
-  verificationCode: z.string().trim().min(4, "请输入委托查询验证码或收货手机后 4 位").max(32),
+  orderNo: z.string().trim().min(3, "请输入合同内部单号或运单号").max(80),
+  verificationCode: z.string().trim().regex(/^\d{4}$/u, "请输入收货手机后 4 位数字"),
 });
 
 export type PublicTrackingQuery = z.infer<typeof PublicTrackingQuerySchema>;
@@ -30,76 +30,40 @@ export const PublicTrackingResultSchema = z.object({
   etaLabel: z.string().optional(),
   etaStatus: z.string().optional(),
   updatedAt: z.string().optional(),
-  nodes: z.array(PublicTrackingNodeSchema),
-});
+  nodes: z.array(PublicTrackingNodeSchema.strict()).max(100),
+}).strict();
 
 export type PublicTrackingResult = z.infer<typeof PublicTrackingResultSchema>;
 
 export type PublicTrackingFetchState =
   | { status: "found"; data: PublicTrackingResult }
   | { status: "not_found"; message: string }
-  | { status: "endpoint_reserved"; endpoint: string; message: string };
+  | { status: "unavailable" | "limited"; message: string };
 
-/**
- * 预留接口：Q01 公开匿名运踪查询
- * 目标契约：GET /api/cores/multimodal/public/portal/tracking?orderNo=...&code=...
- */
-export async function fetchPublicTracking(
-  query: PublicTrackingQuery,
-  signal?: AbortSignal,
-): Promise<PublicTrackingFetchState> {
+/** 同源匿名查询只使用官网的脱敏投影。限流、未装配及断线都不能作为单号不存在的依据。 */
+export async function fetchPublicTracking(query: PublicTrackingQuery, signal?: AbortSignal): Promise<PublicTrackingFetchState> {
   const parsed = PublicTrackingQuerySchema.parse(query);
-  const endpoint = `/api/cores/multimodal/public/portal/tracking?orderNo=${encodeURIComponent(parsed.orderNo)}&code=${encodeURIComponent(parsed.verificationCode)}`;
+  const params = new URLSearchParams({ orderNo: parsed.orderNo, code: parsed.verificationCode });
+  const unavailable = { status: "unavailable", message: "暂时无法核对公开运踪，请稍后重试或登录货主中心查看。" } as const;
   try {
-    const response = await fetch(endpoint, {
-      method: "GET",
-      credentials: "omit",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-      signal,
+    const response = await fetch("/api/cores/multimodal/public/portal/tracking?" + params, {
+      method: "GET", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+      headers: { Accept: "application/json" }, signal,
     });
-    if (response.status === 404 || response.status === 501) {
-      let payload: { message?: unknown; code?: unknown } | null = null;
-      try {
-        payload = (await response.json()) as { message?: unknown; code?: unknown };
-      } catch {
-        payload = null;
+    if (response.status === 429) return { status: "limited", message: "查询过于频繁，请稍后手动重试。" };
+    if (response.status === 404) {
+      const body = await response.json();
+      if (body?.code === "not_found" || body?.message === "未查询到匹配的公开运踪记录") {
+        return { status: "not_found", message: "请核对合同内部单号或运单号，以及收货手机后 4 位。" };
       }
-      const message = typeof payload?.message === "string" ? payload.message : "";
-      if (response.status === 404 && payload && (payload.code === "not_found" || (message.length > 0 && !message.startsWith("Cannot ")))) {
-        return {
-          status: "not_found",
-          message: message || "未查询到匹配的运踪记录，或当前查询码未获授权，请核对单号与验证码后重试。",
-        };
-      }
-      return {
-        status: "endpoint_reserved",
-        endpoint: "GET /api/cores/multimodal/public/portal/tracking",
-        message: "公开快捷查单服务正在开通中，已为您保留查询条件；已登录货主可前往货主中心查看完整联运进度。",
-      };
     }
-    if (!response.ok) {
-      return {
-        status: "not_found",
-        message: "未查询到匹配的运踪记录，或当前查询码未获授权，请核对单号与验证码后重试。",
-      };
-    }
-    const body = (await response.json()) as { data?: unknown };
+    if (!response.ok) return unavailable;
+    const body = await response.json();
     const validated = PublicTrackingResultSchema.safeParse(body?.data ?? body);
-    if (!validated.success) {
-      return {
-        status: "not_found",
-        message: "暂未读取到有效的公开运踪摘要，请稍后重试或登录货主中心查看。",
-      };
-    }
-    return { status: "found", data: validated.data };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
-    return {
-      status: "endpoint_reserved",
-      endpoint: "GET /api/cores/multimodal/public/portal/tracking",
-      message: "公开快捷查单服务暂未连通，已保留您输入的单号与验证码；如需查看完整订单进度请登录货主中心。",
-    };
+    return validated.success ? { status: "found", data: validated.data } : unavailable;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return unavailable;
   }
 }
 
@@ -192,7 +156,7 @@ async function authenticatedRequest(applicant:ApplicantSession,operationId:strin
 }
 async function applicationRequest(url: string, options: RequestInit): Promise<ShipperApplicationResult> {
   try {
-    const response = await fetch(url, { ...options, credentials: "same-origin", cache: "no-store",
+    const response = await fetch(url, { ...options, credentials: "same-origin", cache: "no-store", redirect: "error",
       headers: { "Content-Type": "application/json", Accept: "application/json" } });
     if (response.status===401 || response.status===403)
       return {status:"unverified",message:"请重新核验申请人身份。"};
@@ -219,7 +183,8 @@ export async function submitShipperAccountApplication(input: ShipperAccountAppli
   const result=applicant ? await authenticatedRequest(applicant,operationId,signal,body)
     : await applicationRequest(path,{method:"POST",signal,body:JSON.stringify(body)});
   if(result.status==="recorded" && result.existingOperation && result.value.applicantType===input.applicantType
-    && result.value.state!=="rejected" && result.existingOperation!==operationId)return result;
+    && result.value.state!=="rejected" && result.existingOperation!==operationId
+    && (!previous || result.value.applicationNo === previous.applicationNo && result.value.revision >= previous.revision)) return result;
   if (result.status==="recorded" && (result.existingOperation || result.value.applicantType!==input.applicantType
     || result.value.revision!==(previous?.revision??0)+1 || previous && result.value.applicationNo!==previous.applicationNo))
     return {status:"unknown", message:"回执与原申请不一致，请按本次提交编号核对，暂勿重复提交。"} as const;

@@ -1,5 +1,5 @@
-/** Q01 物流查询公开页：支持单号 + 委托查询码 / 收货手机后 4 位受限查询，展示脱敏时间线并衔接货主中心与现场快捷签收。 */
-import { useEffect, useState, type FormEvent } from "react";
+/** Q01 物流查询公开页：支持合同内部单号或运单号及收货手机后 4 位受限查询，展示脱敏时间线并衔接货主中心与现场快捷签收。 */
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ClipboardCheck, MapPin, PackageSearch, Truck } from "lucide-react";
 import { PortalEnterIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
@@ -9,7 +9,7 @@ import { EmptyState } from "@/registry/components/empty-state/empty-state";
 import { Input } from "@/registry/components/input/input";
 import { Timeline, type TimelineEvent } from "@/registry/components/timeline/timeline";
 import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
-import { fetchPublicTracking, type PublicTrackingFetchState } from "./reserved-api";
+import { fetchPublicTracking, PublicTrackingQuerySchema, type PublicTrackingFetchState } from "./reserved-api";
 
 export interface PortalTrackingPageProps {
   initialOrderNo?: string;
@@ -32,27 +32,36 @@ export function PortalTrackingPage({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<PublicTrackingFetchState | null>(null);
 
+  const pending = useRef<AbortController | undefined>(undefined);
+  const clearQuery = () => {
+    pending.current?.abort();
+    setLoading(false);
+    setResult(null);
+    setFieldError(undefined);
+  };
   const runQuery = async (targetOrderNo: string, targetCode: string) => {
-    const cleanOrder = targetOrderNo.trim();
-    const cleanCode = targetCode.trim();
-    if (cleanOrder.length < 3 || cleanCode.length < 4) {
-      setFieldError("请输入联运项目号／主订单号（至少 3 位）及查询验证码／收货手机后 4 位。");
+    clearQuery();
+    const query = PublicTrackingQuerySchema.safeParse({ orderNo: targetOrderNo, verificationCode: targetCode });
+    if (!query.success) {
+      setFieldError("请填写 3 至 80 位合同内部单号或运单号，以及收货手机后 4 位数字。");
       return;
     }
-    setFieldError(undefined);
+    const controller = new AbortController();
+    pending.current = controller;
     setLoading(true);
     try {
-      const res = await fetchPublicTracking({ orderNo: cleanOrder, verificationCode: cleanCode });
-      setResult(res);
+      const res = await fetchPublicTracking(query.data, controller.signal);
+      if (!controller.signal.aborted) setResult(res);
+    } catch {
+      if (!controller.signal.aborted) setFieldError("暂时无法读取运踪，请稍后重试。");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (initialOrderNo.trim().length >= 3 && initialCode.trim().length >= 4) {
-      void runQuery(initialOrderNo, initialCode);
-    }
+    if (initialOrderNo && initialCode) void runQuery(initialOrderNo, initialCode);
+    return () => pending.current?.abort();
   }, [initialOrderNo, initialCode]);
 
   const handleSubmit = (event: FormEvent) => {
@@ -91,7 +100,7 @@ export function PortalTrackingPage({
           )}
           <h1>货物运踪与节点时间线</h1>
           <p>
-            输入联运项目号或主订单号及查询验证码，即可查看发运、换装、中转与到达动态。
+            输入合同内部单号或运单号与收货手机后 4 位，查看公开运踪摘要。完整进度请登录货主中心查看。
           </p>
         </div>
       </section>
@@ -102,23 +111,23 @@ export function PortalTrackingPage({
             <form className="mm-form-row" onSubmit={handleSubmit}>
               <div style={{ flex: "1 1 260px" }}>
                 <Input
-                  label="联运项目号 / 主订单号"
+                  label="合同内部单号 / 运单号" maxLength={80}
                   placeholder="例如：MM-2026-0001"
                   value={orderNo}
                   onChange={event => {
                     setOrderNo(event.target.value);
-                    if (fieldError) setFieldError(undefined);
+                    clearQuery();
                   }}
                 />
               </div>
               <div style={{ flex: "1 1 240px" }}>
                 <Input
-                  label="委托查询验证码 / 收货手机后 4 位"
-                  placeholder="请输入 4 位及以上验证码"
+                  label="收货手机后 4 位" inputMode="numeric" maxLength={4} autoComplete="off"
+                  placeholder="请输入 4 位数字"
                   value={code}
                   onChange={event => {
                     setCode(event.target.value);
-                    if (fieldError) setFieldError(undefined);
+                    clearQuery();
                   }}
                 />
               </div>
@@ -183,10 +192,10 @@ export function PortalTrackingPage({
             />
           )}
 
-          {result?.status === "endpoint_reserved" && (
+          {(result?.status === "unavailable" || result?.status === "limited") && (
             <EmptyState
               icon={<Truck size={22} />}
-              title="公开快捷查单服务正在开通中"
+              title={result.status === "limited" ? "请稍后再查询" : "公开运踪暂不可用"}
               description={result.message}
               action={<Button type="button" variant="primary" size="sm" onClick={onEnterClientTracking}>进入货主中心查看</Button>}
             />
