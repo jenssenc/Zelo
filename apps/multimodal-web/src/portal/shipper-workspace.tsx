@@ -1,4 +1,5 @@
 import { ShippingPrompt } from "./shipping-assistant";
+import { amountSource } from "../finance/amount-fields";
 import { AssistantGuide } from "./assistant-guide";
 import { WebsiteMark, useWebsiteChannel, useWebsiteOverlayProps } from "./channel";
 /** 多式联运认证货主中心工作台：基于 UIArc 组件体系重构侧栏导航、工作台概览、结构化记录卡片与抽屉式业务表单，完整保留 ClientView 会话与原操作幂等寿命。 */
@@ -17,6 +18,7 @@ import {
 import {
   Bell,
   CalendarClock,
+  ClipboardCheck,
   ChevronRight,
   Compass,
   CreditCard,
@@ -114,6 +116,14 @@ const NAV_GROUPS: NavGroupSpec[] = [
         matchPrefixes: ["transport-order", "service-delivery", "order-", "delivery-", "exception", "claim-", "waybill-", "tracking"],
       },
       {
+        shortId: "transport-exception-orders",
+        label: "签收与售后",
+        icon: <ClipboardCheck size={16} />,
+        matchPrefixes: ["transport-exception", "transport-fulfillment", "transport-delivery-", "transport-receipt-",
+          "transport-incident-", "transport-change-", "transport-claim-", "transport-insurance-", "transport-emergency-",
+          "transport-origin-return", "transport-reverse-return", "transport-disposition-", "customer-service-evaluation"],
+      },
+      {
         shortId: "transport-demands",
         label: "我的需求",
         icon: <FileText size={16} />,
@@ -183,7 +193,13 @@ const NAV_GROUPS: NavGroupSpec[] = [
         shortId: "profile-account",
         label: "账户资料",
         icon: <UserCheck size={16} />,
-        matchPrefixes: ["profile-account-", "profile-customer-"],
+        matchPrefixes: ["profile-account-"],
+      },
+      {
+        shortId: "profile-customer-relationships",
+        label: "我的货主身份",
+        icon: <UserCheck size={16} />,
+        matchPrefixes: ["profile-customer-"],
       },
       {
         shortId: "profile-address-books",
@@ -252,7 +268,7 @@ function splitDetailSegments(detail: string | undefined): string[] {
 }
 
 /** 只复述当前受权页面的原核对项，勾选不替代服务端的版本、范围及成交校验。 */
-function TransportReview({ actionId, page, disabled }: { actionId: string; page: ClientPageData; disabled: boolean }) {
+function ActionReview({ actionId, page, disabled }: { actionId: string; page: ClientPageData; disabled: boolean }) {
   if (actionId === "configure-single-lead" || actionId === "configure-multi-direct") {
     const single = actionId === "configure-single-lead";
     return <Alert tone="info" title={single ? "单主承运 · 全程一份主合同" : "多直接合同 · 逐段签约"}>
@@ -261,12 +277,16 @@ function TransportReview({ actionId, page, disabled }: { actionId: string; page:
     </Alert>;
   }
   const quote = actionId === "accept-quote";
-  if (!quote && actionId !== "submit-demand") return null;
+  const payment = actionId === "confirm-payment";
+  const reward = actionId === "claim-coupon" || actionId === "exchange-points";
+  if (!quote && !payment && !reward && actionId !== "submit-demand") return null;
+  const facts = page.items.filter(item => payment ? !item.destination || item.destination.routeId.endsWith(".finance-business")
+    : reward ? item.id === "points" || (item.id.startsWith("offer-") && item.status === "已选中") : !item.destination);
   return <section className="mm-ws-line-card">
-    <strong>{quote ? "本次仅接受所选报价" : "核对本次询价"}</strong>
+    <strong>{quote ? "本次仅接受所选报价" : payment ? "核对各收款企业和金额" : reward ? "本次所选优惠" : "核对本次询价"}</strong>
     {page.description && <p>{page.description}</p>}
     <dl className="mm-ws-kv-grid">
-      {page.items.filter(item => !item.destination).map(item => (
+      {facts.map(item => (
         <div className="mm-ws-kv-cell" key={item.id}>
           <dt className="mm-ws-kv-label">{item.title}</dt>
           <dd className="mm-ws-kv-value mm-tabular">{[item.status, item.detail].filter(Boolean).join(" · ")}</dd>
@@ -275,6 +295,8 @@ function TransportReview({ actionId, page, disabled }: { actionId: string; page:
     </dl>
     <label><input type="checkbox" required disabled={disabled} /> {quote
       ? "我已核对签约双方、服务范围、数量、价税和生效条件，确认接受本版报价。其他合同须分别确认。"
+      : payment ? "已核对各项收款人和金额。本次只确认付款方案，实际付款和到账另行核实。"
+      : reward ? "已核对所选规则、有效期与使用条件，确认本次办理。"
       : "我已核对需求内容和询价对象，同意提交本次询价。"}</label>
   </section>;
 }
@@ -305,6 +327,8 @@ function ActionFormSurface({
   blocked(): boolean;
 }) {
   const { view, locale, disabled, generation, routeId } = context;
+  const missingCharges = (action.id === "decide-statement-lines" || action.id === "submit-invoice")
+    && !amountSource(action.id, context.page, context.request);
   const overlayProps = useWebsiteOverlayProps();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [activity, setActivity] = useState<ClientEditorActivity>({ dirty: false, busy: false });
@@ -395,7 +419,7 @@ function ActionFormSurface({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
-      !currentEditor() ||
+      !currentEditor() || missingCharges ||
       contextRef.current.disabled ||
       blocked() ||
       submitting.current ||
@@ -432,13 +456,14 @@ function ActionFormSurface({
 
   const formInner = (
     <form className="mm-form-stack" aria-busy={activity.busy} onSubmit={handleSubmit} style={{ paddingTop: inline ? 0 : 8 }}>
-      {(!action.fields || action.fields.length === 0) && (
+      {(!action.fields || action.fields.length === 0) && !["claim-coupon", "exchange-points"].includes(action.id) && (
         <Alert tone="info" title="确认执行本次操作">
-          该操作无需额外填写文本字段，点击下方「确认提交」即可对当前业务对象执行。
+          请核对当前对象及操作内容，确认后再办理。
         </Alert>
       )}
 
-        <TransportReview actionId={action.id} page={context.page} disabled={disabled || activity.busy} />
+        {missingCharges && <Alert tone="warning" title="暂不能核对选中的原费用">请关闭表单并刷新后重新选择费用。</Alert>}
+        <ActionReview actionId={action.id} page={context.page} disabled={disabled || activity.busy} />
         <ShipperStructuredFields
           shortRouteId={shortRouteId}
           action={action}
@@ -471,7 +496,7 @@ function ActionFormSurface({
             取消
           </Button>
         )}
-        <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy}>
+        <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy || missingCharges}>
           {action.label[locale]}
         </Button>
       </div>
@@ -799,6 +824,7 @@ export function MultimodalShipperWorkspace({
   );
 
   const activeAction = pageActions.find(a => a.id === activeActionId);
+  const pendingTopic = state.pending.some(ref => ref.actionId === "toggle-topic");
 
   return (
     <ShippingPrompt.Provider value={currentShortId==="transport-draft" && prompt?.generation===state.generation?prompt.text:""}>
@@ -1246,7 +1272,8 @@ export function MultimodalShipperWorkspace({
                     busy={activity().busy}
                     onNavigate={go}
                     onNavigateShort={goShort}
-                    onExecuteAction={(actionId, values) => view.execute(actionId, values)}
+                    onExecuteAction={view.writable && !state.receiptError && !pendingTopic
+                      ? (actionId, values) => view.execute(actionId, values) : undefined}
                     headerShortcuts={headerShortcuts}
                     onOpenPublicSchedules={onOpenPublicSchedules}
                     onOpenPublicOpportunities={onOpenPublicOpportunities}

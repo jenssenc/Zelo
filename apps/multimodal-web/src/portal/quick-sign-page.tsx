@@ -23,7 +23,7 @@ export function PortalQuickSignPage({ initialDeliveryCode, onBackHome, onEnterCl
             </div>
           )}
           <h1>收货人现场签收</h1>
-          <p>登录货主中心打开本人待签收批次，逐行核对实收、拒收和损坏数量，办理后读取原签收回执。</p>
+          <p>登录后选择运输合同，打开交付批次，逐行核对实收、拒收、短少和破损数量。办理后可查看原签收回执。</p>
         </div>
       </section>
       <section className="mm-section">
@@ -33,7 +33,7 @@ export function PortalQuickSignPage({ initialDeliveryCode, onBackHome, onEnterCl
             {initialDeliveryCode && <p className="mm-tabular">交接批次码 {initialDeliveryCode}</p>}
             <div>
               <Button type="button" variant="primary" size="md" onClick={onEnterClient}>
-                <ClipboardCheck size={16} /> 进入货主中心办理签收 <MoveRightIcon size={16} />
+                <ClipboardCheck size={16} /> 选择合同与签收批次 <MoveRightIcon size={16} />
               </Button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 /** 货主中心结构化业务表单渲染器：将底层协议扁平字符串字段映射为真实的 UIArc 分组表单（货物明细行编辑器、地址簿/手填切换、本地日期时间选择器、下拉选择与多选分类标签），保持原提交协议 100% 兼容。 */
 import { ShippingAssistant } from "./shipping-assistant";
+import { AmountFields } from "../finance/amount-fields";
 import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { MapPin, Plus, Trash2 } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
@@ -51,21 +52,24 @@ const DATETIME_FIELD_NAMES = new Set([
   "validUntil",
   "signedAt",
   "occurredAt",
+  "customerSignedAt",
+  "measuredAt",
+  "issuedAt",
   "expiresAt",
 ]);
 
-const CLEAN_DATETIME_LABELS: Record<string, string> = {
-  readyFrom: "最早备货时间",
-  readyUntil: "最晚提货时间",
-  requestedArrivalAt: "期望送达时间",
-  serviceFrom: "服务开始时间",
-  serviceUntil: "服务截止时间",
-  validFrom: "授权生效时间",
-  validUntil: "授权截止时间",
-  signedAt: "实际签署时间",
-  occurredAt: "银行转账发生时间",
-  expiresAt: "付款方案有效期至",
-};
+function transportChoices(action: string, field: string) {
+  if (action === "grant-receipt-authority") {
+    if (field === "signerMode") return { label: "后续签收入口", values: ["本人", "线下"] };
+    if (field === "basis") return { label: "授权依据", values: ["合同收货人", "客户代签"] };
+    if (field === "pickupCredentialType") return { label: "提货人证件类型", values: ["身份证", "驾驶证", "护照"] };
+  }
+  if (action === "save-transport-change" && field === "kind") return { label: "申请类型",
+    values: ["改线", "改派", "调整分批", "调整交付时间", "变更货物", "取消或终止", "退回"] };
+  if (field === "category" && ["report-transport-incident", "save-transport-incident-draft"].includes(action)) {
+    return { label: "异常类别", values: ["拒收", "短少", "破损", "延误", "损失待核", "退回", "其他"] };
+  }
+}
 
 /** 将 ISO-8601 带时区时间转为 input[type=datetime-local] 的 YYYY-MM-DDTHH:mm 本地值。 */
 function isoToLocalInput(iso: string | undefined): string {
@@ -1236,6 +1240,12 @@ export function ShipperStructuredFields({
           setFields: onUpdate,
           onActivityChange: next => onFieldActivity(field.name, next),
         };
+        if (action.id === "submit-invoice" && ["lineAmounts", "net", "tax", "gross"].includes(field.name)) {
+          return field.name === "lineAmounts" ? <AmountFields key={field.name} context={fieldContext} update={onUpdate} /> : null;
+        }
+        if (action.id === "decide-statement-lines" && field.name === "lines") {
+          return <AmountFields key={field.name} context={fieldContext} update={onUpdate} />;
+        }
         const custom = renderField?.(fieldContext);
         if (custom !== undefined) {
           return (
@@ -1250,11 +1260,20 @@ export function ShipperStructuredFields({
             disabled={disabled || busy} onChange={schedule => onUpdate({ schedule })} />;
         }
 
+        if (action.id === "grant-receipt-authority" && field.name.startsWith("pickup") && !pageItems.some(item => item.id === "pickup")) return null;
+        const choices = transportChoices(action.id, field.name);
+        if (choices) {
+          return <Select key={field.name} label={choices.label} placeholder="请选择" value={draft[field.name] ?? ""}
+            disabled={disabled || busy} required={field.required || field.name === "pickupCredentialType"}
+            options={choices.values.map(value => ({ value, label: value }))}
+            onValueChange={value => onUpdate({ [field.name]: value })} />;
+        }
+
         if (DATETIME_FIELD_NAMES.has(field.name)) {
           return (
             <DateTimeField
               key={field.name}
-              label={CLEAN_DATETIME_LABELS[field.name] ?? cleanFieldLabel(field.label[locale], field.required)}
+              label={cleanFieldLabel(field.label[locale], field.required).replace(/（含时区，如[^）]+）/u, "")}
               value={draft[field.name] ?? ""}
               required={field.required}
               disabled={disabled || busy}
@@ -1316,7 +1335,8 @@ export function ShipperStructuredFields({
           );
         }
 
-        const required = field.required || (action.id === "save-recurring-template" && !context.request.params.id && ["title", "batchCount"].includes(field.name));
+        const required = field.required || (action.id === "save-recurring-template" && !context.request.params.id && ["title", "batchCount"].includes(field.name))
+          || (action.id === "grant-receipt-authority" && field.name.startsWith("pickup"));
         const niceLabel = cleanFieldLabel(field.label[locale], required);
         return (
           <Fragment key={field.name}>

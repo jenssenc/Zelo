@@ -529,14 +529,14 @@ function WebsiteBody({
             initialOrderNo={route.orderNo}
             initialCode={route.code}
             onBackHome={returnToHome}
-            onEnterClientTracking={() => enterClient()}
+            onEnterClientTracking={() => enterClient({ routeId: "multimodal.transport-orders" })}
             onOpenQuickSign={() => navigateQuickSign()}
           />
         ) : route?.kind === "quick_sign" ? (
           <PortalQuickSignPage
             initialDeliveryCode={route.deliveryCode}
             onBackHome={returnToHome}
-            onEnterClient={() => enterClient()}
+            onEnterClient={() => enterClient({ routeId: "multimodal.transport-exception-orders" })}
           />
         ) : route?.kind === "register" ? (
           <PortalRegisterPage key={owner??snapshot.session.status} applicant={applicant}

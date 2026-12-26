@@ -35,7 +35,11 @@ export function financeClientRoutes(port: MultimodalFinanceClientPort): ClientCo
         field("expiresAt", "方案有效期截止（含时区）", "Plan expires at with timezone", "text", 40), evidence
       ], port.preparePayment, port.readPaymentReceipt)
     ]),
-    route(FINANCE_CLIENT_ROUTES.paymentOrder, text("核对付款明细", "Review payment items"), port.paymentOrder, [
+    route(FINANCE_CLIENT_ROUTES.paymentOrder, text("核对付款明细", "Review payment items"), async (...args) => {
+      const page = await port.paymentOrder(...args);
+      // 原付款端口只为可确认的当前方案提供依据。没有依据时仍展示实际付款与核销进度。
+      return page.actionBasis ? page : { ...page, availableActionIds: [] };
+    }, [
       action(FINANCE_CLIENT_ROUTES.paymentOrder, "confirm-payment", text("确认逐项收款人与金额", "Confirm payees and amounts"), [evidence], port.preparePaymentConfirmation, port.readPaymentReceipt)
     ]),
     route(FINANCE_CLIENT_ROUTES.statement, text("核对账单", "Review statement"), port.statement, [
@@ -56,7 +60,13 @@ export function financeClientRoutes(port: MultimodalFinanceClientPort): ClientCo
         field("reason", "退款原因", "Refund reason", "textarea", 300), evidence
       ], port.prepareRefundDraft, port.readSettlementReceipt)
     ]),
-    route(FINANCE_CLIENT_ROUTES.benefits, text("我的优惠与积分", "My coupons and points"), port.benefits, [
+    route(FINANCE_CLIENT_ROUTES.benefits, text("我的优惠与积分", "My coupons and points"), async (request, scope, life) => {
+      const page = await port.benefits(request, scope, life);
+      // 原端口按企业、客户、券规则和积分规则匹配后才会给出所选方案。
+      const action = request.params.offerKind === "claim" ? "claim-coupon"
+        : request.params.offerKind === "exchange" ? "exchange-points" : undefined;
+      return { ...page, availableActionIds: page.actionBasis && action && page.availableActionIds?.includes(action) !== false ? [action] : [] };
+    }, [
       action(FINANCE_CLIENT_ROUTES.benefits, "claim-coupon", text("领取所选优惠券", "Claim selected coupon"), [], port.prepareCouponClaim, port.readBenefitsReceipt),
       action(FINANCE_CLIENT_ROUTES.benefits, "exchange-points", text("积分兑换所选优惠券", "Exchange points for selected coupon"), [], port.preparePointsExchange, port.readBenefitsReceipt)
     ])

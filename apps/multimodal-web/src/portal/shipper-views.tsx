@@ -57,14 +57,14 @@ export interface ShipperViewRenderProps {
 }
 
 export function statusBadgeTone(status: string): "success" | "warning" | "danger" | "info" | "neutral" {
-  if (/(已确认|已完成|已签收|已生效|已付|已结清|已开票|已通过|正常|启用|已订妥|已核实|已验证|原接口已提供|可用|可维护|默认|接收|实际接通)/.test(status)) {
-    return "success";
-  }
   if (/(异常|拒绝|驳回|争议|异议|失败|逾期|退回|取消拒绝|受损|已撤回|已失效|已停用)/.test(status)) {
     return "danger";
   }
-  if (/(待|草稿|审核中|处理中|部分|未知|暂停|核实中|未取得|未接入)/.test(status)) {
+  if (/(待|草稿|审核中|处理中|部分|未知|暂停|核实中|未取得|未接入|不可用|未接通|未确认)/.test(status)) {
     return "warning";
+  }
+  if (/(已确认|已完成|已签收|已生效|已付|已结清|已开票|已通过|正常|已启用|已订妥|已核实|已验证|原接口已提供|可用|可维护|默认|接收|实际接通)/.test(status)) {
+    return "success";
   }
   if (/(在途|执行中|已提交|已发运|未读|当前)/.test(status)) {
     return "info";
@@ -199,7 +199,7 @@ function ProfileAccountView({ items, busy, onNavigate }: Pick<ShipperViewRenderP
         <dl className="mm-ws-kv-grid">
           {basicFields.map(field => {
             const labelStatus = formatProfileStatus(field.status);
-            const valueText = field.detail === "原接口未提供" ? "暂未填写" : field.detail || "—";
+            const valueText = field.detail || "原接口未提供";
             return (
               <div key={field.id} className="mm-ws-kv-cell">
                 <dt className="mm-ws-kv-label">
@@ -293,7 +293,6 @@ function SubscriptionsView({
   onExecuteAction?: (actionId: string, values: Readonly<Record<string, string>>) => Promise<void>;
 }) {
   const [togglingTopic, setTogglingTopic] = useState<string | null>(null);
-  const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
 
   const channels = items.filter(i => i.id.startsWith("channel-"));
   const topics = items.filter(i => !i.id.startsWith("channel-"));
@@ -306,11 +305,7 @@ function SubscriptionsView({
   };
 
   const handleToggle = async (topic: ClientItem, nextChecked: boolean) => {
-    if (!onExecuteAction) {
-      if (topic.destination) onNavigate(topic.destination);
-      return;
-    }
-    setOptimistic(prev => ({ ...prev, [topic.id]: nextChecked }));
+    if (!onExecuteAction || busy || togglingTopic) return;
     setTogglingTopic(topic.id);
     try {
       await onExecuteAction("toggle-topic", {
@@ -319,11 +314,6 @@ function SubscriptionsView({
       });
     } finally {
       setTogglingTopic(null);
-      setOptimistic(prev => {
-        const copy = { ...prev };
-        delete copy[topic.id];
-        return copy;
-      });
     }
   };
 
@@ -356,15 +346,13 @@ function SubscriptionsView({
       <section className="mm-ws-section-card">
         <div className="mm-ws-section-head">
           <h2>业务事件通知开关</h2>
-          <p>直接拨动右侧开关即可开启或关闭对应业务环节的站内消息提醒，实时保存生效。</p>
+          <p>{onExecuteAction ? "保存后显示当前订阅结果。可查看各项的默认规则和保存时间。" : "暂不能修改。请先核对原操作结果和当前权限。"}</p>
         </div>
         {topics.length > 0 ? (
           <div className="mm-ws-switch-grid">
             {topics.map(topic => {
-              const serverChecked = topic.status !== "已停用";
-              const isChecked = optimistic[topic.id] ?? serverChecked;
+              const isChecked = topic.status === "接收" || topic.status === "默认接收";
               const meta = TOPIC_META[topic.id];
-              const isRowBusy = Boolean(busy && togglingTopic === topic.id);
               return (
                 <div key={topic.id} className="mm-ws-switch-card">
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 12, minWidth: 0 }}>
@@ -378,11 +366,13 @@ function SubscriptionsView({
                       <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.5, marginTop: 2 }}>
                         {meta?.desc ?? "开启后在业务状态更新时发送站内消息提醒"}
                       </div>
+                      {topic.destination && <Button type="button" variant="ghost" size="sm" disabled={Boolean(busy || !onExecuteAction)}
+                        onClick={() => onNavigate(topic.destination!)}>{topic.status} · 查看设置</Button>}
                     </div>
                   </div>
                   <Switch
                     checked={isChecked}
-                    disabled={Boolean(busy) || isRowBusy}
+                    disabled={!onExecuteAction || Boolean(busy || togglingTopic) || (!isChecked && topic.status !== "已停用")}
                     aria-label={`${topic.title}通知开关`}
                     onCheckedChange={next => void handleToggle(topic, next)}
                   />
@@ -547,7 +537,7 @@ function SupportDetailView({
 
   return (
     <div style={{ display: "grid", gap: 20 }}>
-      {summaryFacts.length > 0 && (
+      {(summaryFacts.length > 0 || linkedJumpItems.length > 0) && (
         <section className="mm-ws-section-card">
           <div className="mm-ws-section-head">
             <h2>工单受理概况</h2>
@@ -570,8 +560,8 @@ function SupportDetailView({
           {linkedJumpItems.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, paddingTop: 4 }}>
               {linkedJumpItems.map(link => (
+                <div key={link.id}>
                 <Button
-                  key={link.id}
                   type="button"
                   variant="secondary"
                   size="sm"
@@ -579,6 +569,8 @@ function SupportDetailView({
                 >
                   {link.title} <DiagonalArrowIcon size={13} />
                 </Button>
+                {link.detail && <p className="mm-ws-settings-desc">{link.detail}</p>}
+                </div>
               ))}
             </div>
           )}
@@ -609,6 +601,7 @@ function MessageDetailView({
   const receivedItem = items.find(i => i.id === "received");
   const occurredItem = items.find(i => i.id === "occurred");
   const sourceLink = items.find(i => i.id === "source" && i.destination);
+  const notices = items.filter(i => i.id === "delivery" || i.id === "source-unavailable");
 
   return (
     <article className="mm-ws-section-card" style={{ gap: 18 }}>
@@ -627,6 +620,7 @@ function MessageDetailView({
         {contentItem?.detail ?? "请进入关联业务对象核对最新状态。"}
       </div>
 
+      {notices.map(item => <p key={item.id} className="mm-ws-section-note">{item.title} · {item.detail}</p>)}
       {sourceLink?.destination && (
         <div style={{ paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
           <Button type="button" variant="primary" size="sm" onClick={() => onNavigate(sourceLink.destination!)}>
@@ -1013,7 +1007,10 @@ function FinanceHubView({
     }
     const [, orderId, kind] = match;
     const existing = groups.get(orderId) ?? { orderNo: item.title.split(" · ")[0] ?? orderId };
-    if (kind === "order") existing.order = item;
+    if (kind === "order") {
+      existing.order = item;
+      if (item.detail) existing.seller = item.detail;
+    }
     if (kind === "finance") {
       existing.finance = item;
       if (item.detail) existing.seller = item.detail;
@@ -1022,7 +1019,7 @@ function FinanceHubView({
     groups.set(orderId, existing);
   }
 
-  const list = [...groups.values()];
+  const list = [...groups.entries()];
   if (list.length === 0 && loose.length === 0) {
     return (
       <EmptyState
@@ -1042,11 +1039,15 @@ function FinanceHubView({
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
-      {list.map(group => (
-        <div key={group.orderNo} className="mm-ws-record-card">
+      {loose.map(item => item.destination
+        ? <div key={item.id}><Button type="button" variant="secondary" size="sm"
+            onClick={() => onNavigate(item.destination!)}>{item.title}</Button></div>
+        : <p key={item.id} role="status">{item.title}{item.detail && " · " + item.detail}</p>)}
+      {list.map(([orderId, group]) => (
+        <div key={orderId} className="mm-ws-record-card">
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="mm-ws-record-title mm-tabular">{group.orderNo}</div>
-            {group.seller && <div className="mm-ws-record-detail">签约收款企业：{group.seller}</div>}
+            {group.seller && <div className="mm-ws-record-detail">签约企业 {group.seller}</div>}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             {group.finance?.destination && (

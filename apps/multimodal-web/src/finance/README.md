@@ -1,5 +1,7 @@
 # 客户财务贡献
 
+[账单反馈和申请开票](amount-fields.tsx)按当前账单行或已选费用逐项录入。只在原企业、客户和费用顺序可核对时提交，单笔与合票沿用原价税输入格式。争议额度要求明确金额时，须填写该行三项金额。付款只在原方案提供确认依据时可确认，到账、核销和退款沿原款项回查。
+
 [集中装配](contribution.ts)返回结算、权益和票据的原客户端路由，宿主加入既有 `ClientContribution.routes`。消费公共 `ClientAction`、操作存储、寿命与确认流程，不建立第二会话、HTTP客户端或页面外壳。
 
 领域适配分别来自 `packages/multimodal-core/src/settlements/client.ts` 的 `createSettlementsClientPort(http)`、`src/benefits/client.ts` 的 `createBenefitsClientPort(http)`、`src/invoices/client.ts` 的 `createInvoicesClientPort(http, files)`。中心登记正式包窄出口后，通过同一已绑定公共请求端口实例化：
