@@ -36,7 +36,7 @@ export async function readRenewalUsageOn(tx: Tx, root: Root, tenantId: string, p
   const usage = await readAiCollaborationResourceBreakdown(tx, root, participants, limits);
   const ids = participants.flatMap(member => member.taskId ? [member.taskId] : []);
   const modelUsage = ids.includes(root.rootTaskId) ? await readAiCollaborationModelUsage(tx, root, ids, tenantId, limits.model) : null;
-  return { modelUsage, resourceUsage: usage?.total ?? null, supplementsPerRole: limits.supplementsPerRole,
+  return { modelUsage, resourceUsage: usage?.total ?? null, supplementsPerRole: limits.supplementsPerRole, maxQueueMs: limits.maxQueueMs,
     roleUsage: usage ? { roles: usage.roles, professional: usage.professional } : undefined };
 }
 

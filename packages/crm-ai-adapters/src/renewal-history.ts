@@ -17,6 +17,7 @@ import { authorizePublicKnowledgeReadOn, createPublicAiKnowledgeSourceReader, Kn
 import { createAiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 import { createPrismaGuiFenceStore } from '@rental-os/ai-native-server/runtime/gui-takeover-fence';
 import { createPublicAiCollaborationPersistence, observeAiCollaborationSessionOn } from '@rental-os/ai-native-server/collaboration-persistence';
+import { collaborationQueueDeadline } from '@rental-os/ai-native-server/collaboration-policy';
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
   CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, CrmRenewalParticipantResultSchema, crmRenewalProgressBlocker,
@@ -768,6 +769,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           || root.templateId !== scene.code || String(root.templateVersion) !== scene.version || root.creationKey !== rootTask.creationKey
           || root.confirmedInputHash !== rootTask.inputHash) throw denied();
         const participants: CrmRenewalTaskRecord['participants'] = [];
+        const queued = new Map<string, Date>();
         let incomplete = false;
         const tasksToVerify = new Set([rootId]);
         let role: CrmRenewalTaskRecord['role'] | undefined = rootId === taskId ? 'coordinator' : undefined;
@@ -802,7 +804,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
               select: { id: true, revision: true, actorKind: true, actorId: true, sequence: true, status: true, fencingToken: true,
                 leaseOwnerId: true, leaseExpiresAt: true,
                 steps: { orderBy: { sequence: 'desc' }, take: 3, select: { id: true, status: true, effect: true,
-                  sequence: true, toolCode: true, toolVersion: true, resultRef: true } } } }) : [];
+                  sequence: true, toolCode: true, toolVersion: true, resultRef: true, errorCode: true } } } }) : [];
             const [run] = runs;
             const verified = runs.length === 1 && run.actorKind === 'USER' && run.actorId === root.ownerId && run.sequence === 1 && run.steps.length <= 2;
             const held = !!run?.leaseOwnerId && !!run.leaseExpiresAt && run.leaseExpiresAt > now;
@@ -829,8 +831,13 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
               || !held && item.status === 'QUEUED' && (run.status !== 'QUEUED' || !run.fencingToken.isZero() || !!last)
               || run.steps.some(step => step.status === 'UNKNOWN' || !held && (step.status === 'RUNNING' || step.effect === 'POSSIBLE'))
               || !held && (item.status === 'RUNNING' && node.role !== 'coordinator' || !!run.leaseOwnerId || !!run.leaseExpiresAt));
+            if (item?.status === 'QUEUED' && dispatch && !needsReconciliation && !inProgress) queued.set(item.id, dispatch.createdAt);
+            // 只传达本人可读的原失败码，未知码及供应商原文不进入任务页。
+            const failure = verified && last?.status === 'FAILED' && last.resultRef
+              ? CrmRenewalTaskRecordSchema.shape.participants.element.shape.failureCode.safeParse(last.errorCode) : undefined;
             participants.push({ role: node.role, roleVersion: node.roleVersion, generation: node.generation, required: node.required,
               dispatched: !!dispatch,
+              ...(failure?.success && { failureCode: failure.data }),
               ...(item && { taskId: item.id, needsReconciliation, inProgress, interruptedStop }),
               ...(interruptedApproval && { interruptedApprovalRunRevision: run.revision }),
               ...(item && verified && interrupted && dispatch && dispatch.leaseExpiresAt <= now
@@ -882,6 +889,10 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           }
         }
         const { modelUsage, resourceUsage } = usage ?? { modelUsage: null, resourceUsage: null };
+        if (usage) for (const item of participants) {
+          const registered = item.taskId && queued.get(item.taskId);
+          if (registered) item.queueDeadline = collaborationQueueDeadline(registered, usage.maxQueueMs).toISOString();
+        }
         if (taskId === rootId && control.state === 'taken_over_by_human' && !control.manualSaved && !root.cancelRequestedAt) {
           // 接管只拦新派发。待办录入前，按与人工提交相同的原运行和占用检查核实是否还有在途工作。
           const budget = crmRenewalBudgetBlocker({ modelUsage, resourceUsage }, false);

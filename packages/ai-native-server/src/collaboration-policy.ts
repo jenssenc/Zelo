@@ -80,6 +80,11 @@ export function readAiCollaborationOriginalPolicy(root: Readonly<Root>) {
   try { return parseAiCollaborationPolicy(root.policySnapshot); } catch { throw unavailable(); }
 }
 
+/** 首次领取按原派发登记时刻计时，边界毫秒仍可领取。换会话和租约不重置排队时间。 */
+export function collaborationQueueDeadline(createdAt: Date, maxQueueMs: number) {
+  return new Date(createdAt.getTime() + maxQueueMs);
+}
+
 export function assertAiCollaborationPolicyPlan(policy: AiCollaborationPolicyConfiguration, plan: AiCollaborationPlan) {
   if (plan.templateId !== template.id || plan.templateVersion !== template.version
     || plan.nodes.some(node => !policy.roles[node.role]?.enabled

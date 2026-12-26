@@ -17,7 +17,7 @@ import type { AiTaskCreationAuthority } from './task-persistence';
 import type { AiApprovalRecord } from './runtime/approval-persistence.repository';
 import { aiTaskHasUnresolvedEffects, aiTaskHasUnsettledExecution, canSettlePendingCancellation } from './runtime/task-unresolved-effects';
 import { createGuiTakeoverFenceCoordinator, createPrismaGuiFenceStore, type GuiBusinessObjectFingerprint } from './runtime/gui-takeover-fence';
-import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy, assertAiCollaborationPolicyPlan } from './collaboration-policy';
+import { parseAiCollaborationPolicy, readAiCollaborationOriginalPolicy, assertAiCollaborationPolicyPlan, collaborationQueueDeadline } from './collaboration-policy';
 import { isStoppedRunAccountedOn } from './collaboration-resource-budget';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary, type AiTaskTransactionReference } from './task-transactions';
 
@@ -895,13 +895,14 @@ export function createPublicAiCollaborationPersistence(input: {
         const policy = readAiCollaborationOriginalPolicy(row);
         const now = clock(), until = command.leaseExpiresAt;
         if (until <= now || until.getTime() - now.getTime() > policy.maxLeaseMs) throw denied();
+        const queueDeadline = purpose === 'new_work' && !expected && collaborationQueueDeadline(original.createdAt, policy.maxQueueMs);
+        if (queueDeadline && now > queueDeadline) throw denied();
         let grantId = original.grantId;
         if (purpose === 'new_work') {
           const grant = await currentGrant(tx, row);
           grantId = grant.id;
           if (until > grant.expiresAt || until > row.expiresAt) throw denied();
           await verifyDispatchInput(tx, row, node, original);
-          if (!expected && now.getTime() - original.createdAt.getTime() > policy.maxQueueMs) throw denied();
         } else await authority.actionOn(tx, original.taskId, 'read_step_terminal');
         const nextFence = BigInt(command.expectedFence) + 1n;
         const receipt = (replayed: boolean) => {
@@ -935,7 +936,9 @@ export function createPublicAiCollaborationPersistence(input: {
           }
           if ((await currentGrant(tx, row)).id !== grantId || until <= clock()) throw denied();
         }
-        if (approvalDeadline && approvalDeadline <= clock()) throw denied();
+        // 等待并发锁或复权期间也可能跨过排队、派发或批准期限。
+        const claimedAt = clock();
+        if (until <= claimedAt || approvalDeadline && approvalDeadline <= claimedAt || queueDeadline && claimedAt > queueDeadline) throw denied();
         const changed = await tx.aiCollaborationDispatch.updateMany({ where: { scopeId: row.scopeId,
           collaborationId: row.id, nodeId: original.nodeId, fence: original.fence, holderId: original.holderId,
           leaseExpiresAt: original.leaseExpiresAt }, data: { fence: nextFence, holderId: command.holderId, leaseExpiresAt: until, grantId } });

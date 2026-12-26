@@ -1,6 +1,6 @@
 /** CRM 研究与续租任务合同。交办登记、人工决定和已核实的 CRM 业务收据分别投影。 */
 import { z } from "zod";
-import { AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
+import { AI_ERROR_CODES, AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
 import { AI_TASK_DELIVERY_KINDS, type AiTaskAttentionKind } from "@rental-os/platform-contracts";
 import { isAiTaskPlanObservation, type AiTaskPlanObservationDraft } from "@rental-os/platform-contracts/ai-task-plan";
 import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from "@rental-os/platform-contracts/ai-goal-verification";
@@ -262,6 +262,7 @@ export const CrmRenewalTaskRecordSchema = z.object({
     generation: z.union([z.literal(1), z.literal(2)]),
     taskId: CrmIdSchema.optional(), runId: CrmIdSchema.optional(), stepId: CrmIdSchema.optional(),
     dispatched: z.boolean().optional(), inProgress: z.boolean().optional(), needsReconciliation: z.boolean().optional(),
+    queueDeadline: timestamp.optional(), failureCode: z.enum(AI_ERROR_CODES).optional(),
     reconcileRevision: CrmRevisionSchema.optional(),
     interruptedApprovalRunRevision: CrmRevisionSchema.optional(),
     interruptedStop: interruptedStop.optional(),
@@ -327,7 +328,7 @@ type UsageReview = Pick<CrmRenewalTaskRecord, "modelUsage" | "resourceUsage" | "
   participants?: readonly Pick<CrmRenewalTaskRecord["participants"][number], "role" | "required" | "status">[];
 };
 type BudgetBlocker = "unverified" | "pending" | "reserved" | "exhausted";
-export type CrmRenewalProgressBlocker = BudgetBlocker | "expired" | "ended" | "working" | "specialist" | "grantUnavailable" | "reauthorize";
+export type CrmRenewalProgressBlocker = BudgetBlocker | "expired" | "queueExpired" | "ended" | "working" | "specialist" | "grantUnavailable" | "reauthorize";
 
 /** 两类用量各按原单位核对。跟进待办消耗任务资源，分析完成后无需再留一次模型调用。 */
 export function crmRenewalBudgetBlocker({ modelUsage, resourceUsage: total, roleUsage, participants }: UsageReview,
@@ -373,6 +374,8 @@ export function crmRenewalProgressBlocker(task: CrmRenewalTaskRecord): CrmRenewa
   if (["failed", "partially_succeeded", "succeeded"].includes(task.status)) return "ended";
   if (task.expiresAt <= task.checkedAt || task.approval && task.approval.expiresAt <= task.checkedAt) return "expired";
   if (task.participants.some(item => item.inProgress)) return "working";
+  if (task.participants.some(item => item.required && item.status === "queued"
+    && item.queueDeadline && item.queueDeadline < task.checkedAt)) return "queueExpired";
   if (task.participants.some(item => item.role !== "coordinator" && item.required && item.status !== "succeeded"
     && !(task.status === "queued" && (item.status === null || item.status === "queued")))) return "specialist";
   if (task.grantState === "unavailable") return "grantUnavailable";

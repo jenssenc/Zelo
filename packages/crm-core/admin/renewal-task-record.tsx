@@ -33,6 +33,14 @@ const decisions = {
   pending: ["待审批", "Pending"], approved: ["已批准", "Approved"], rejected: ["已拒绝", "Rejected"],
   expired: ["已到期", "Expired"], closed: ["已关闭", "Closed"],
 };
+const stepFailures = {
+  AI_DISABLED: ["能力已停用", "Capability disabled"], AI_PROVIDER_UNAVAILABLE: ["模型服务不可用", "Model unavailable"],
+  AI_BUDGET_EXCEEDED: ["额度不足", "Budget exhausted"], AI_TOOL_UNAVAILABLE: ["工具不可用", "Tool unavailable"],
+  AI_SCOPE_CHANGED: ["办理范围已变化", "Scope changed"], AI_APPROVAL_EXPIRED: ["审批已过期", "Approval expired"],
+  AI_PROPOSAL_STALE: ["提案已失效", "Proposal stale"], AI_RESULT_UNKNOWN: ["结果待核实", "Check original result"],
+  AI_INVALID_INPUT: ["请核对输入资料", "Check the inputs"], AI_UNSUPPORTED_VERSION: ["版本不兼容", "Version unsupported"],
+  AI_ACCESS_DENIED: ["请核对当前权限", "Check access"], AI_BUSINESS_REJECTED: ["原业务拒绝办理", "Business action declined"],
+};
 const progressMessages: Record<CrmRenewalProgressBlocker, [string, string]> = {
   working: ["岗位正在办理，请稍后核对原任务。", "Work is in progress. Check the original task again shortly."],
   pending: ["原运行或用量尚待核实，请查看分工进度和用量记录。", "Check the original run and usage records before continuing."],
@@ -41,6 +49,7 @@ const progressMessages: Record<CrmRenewalProgressBlocker, [string, string]> = {
   exhausted: ["剩余额度不足，请核对模型预算与任务资源。", "Check the remaining model and task limits."],
   ended: ["运行已结束，尚无已核实的待办创建收据。请核对分工进度和原成果。", "The run ended without a verified follow-up receipt. Check the roles and original results."],
   expired: ["交办或审批已到期，请核对原任务和待办收据。", "The assignment or approval expired. Check the task and receipt."],
+  queueExpired: ["岗位排队已超时，请核对分工进度。可按权限人工接管或停止任务。", "A role exceeded the queue limit. Check role progress for takeover or cancellation."],
   reauthorize: ["请先打开「核对原目标与预算」，用当前会话重新授权本次交办。", "Open the original goal and limits to renew this assignment for your current session."],
   grantUnavailable: ["原交办授权无法核实，请核对原记录。", "Assignment authorization is unavailable. Check the original records."],
   specialist: ["必要的专业分析未完成，请查看分工进度。", "Review incomplete specialist tasks before continuing."],
@@ -534,8 +543,12 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
       const started = performance.now();
       const data = CrmRenewalTaskRecordSchema.parse(await request("/agent/renewals/" + encodeURIComponent(CrmIdSchema.parse(taskId)), { signal }));
       // 交办可以早于材料读取权到期。届时撤下旧操作，按原任务重新核权。
-      const expiresAt = Math.min(...[data.expiresAt, data.approval?.expiresAt]
-        .filter((time): time is string => !!time && time > data.checkedAt).map(time => Date.parse(time)));
+      const deadlines = [Date.parse(data.expiresAt)];
+      if (data.approval) deadlines.push(Date.parse(data.approval.expiresAt));
+      for (const role of data.participants) {
+        if (role.queueDeadline) deadlines.push(Date.parse(role.queueDeadline) + 1);
+      }
+      const expiresAt = Math.min(...deadlines.filter(time => time > Date.parse(data.checkedAt)));
       const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS,
         Math.min(Date.parse(data.visibleUntil), expiresAt) - Date.parse(data.checkedAt));
       if (!current() || data.taskId !== taskId || !(until > performance.now())) throw Error("AI_SCOPE_CHANGED");
@@ -729,6 +742,9 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
               { title: text("要求", "Requirement"), render: (_, row) => row.required ? text("必需", "Required") : text("可选", "Optional") },
               { title: text("状态", "Status"), render: (_, row) => {
                 if (!row.needsReconciliation) {
+                  if (row.queueDeadline && row.status === "queued") return (row.queueDeadline < task.checkedAt
+                    ? text("排队已超时", "Queue expired") : text("排队截止", "Queue deadline")) + " · " + at(row.queueDeadline);
+                  if (row.failureCode && row.status === "failed") return statuses.failed[index] + " · " + stepFailures[row.failureCode][index];
                   if (task.role === "coordinator" && row.role !== "coordinator" && row.status === "succeeded"
                     && row.taskId && row.runId && row.stepId) return <Button disabled={progress.busy} onClick={() => selectParticipant(row)}>
                     {text("查看已完成分析", "View completed analysis")}</Button>;
