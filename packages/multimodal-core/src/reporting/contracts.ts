@@ -10,7 +10,11 @@ export const ReportMode = z.enum(["road", "rail", "water", "air", "transfer"]);
 export const ReportWindow = z.object({ from: z.string().datetime(), until: z.string().datetime(), timeZone: z.string().min(1).max(80) }).strict();
 export type ReportWindow = z.infer<typeof ReportWindow>;
 export const ReportFilter = z.object({ customerId: ReportingId.optional(), routeId: ReportingId.optional(), mode: ReportMode.optional(), region: z.string().max(160).optional() }).strict();
-export const ReportQuery = ReportWindow.extend({ cutoff: z.string().datetime(), filter: ReportFilter, comparison: ReportWindow.nullable() }).strict();
+const revenueGrouping = {
+  revenueShareBy: z.enum(["customer", "route", "region"]).optional(),
+  revenueInterval: z.enum(["day", "month"]).optional()
+};
+export const ReportQuery = ReportWindow.extend({ cutoff: z.string().datetime(), filter: ReportFilter, comparison: ReportWindow.nullable(), ...revenueGrouping }).strict();
 export type ReportQuery = z.infer<typeof ReportQuery>;
 export const ReportReference = z.object({ enterpriseId: ReportingId, kind: z.enum(["order", "waybill", "trip", "freight", "capacity", "transfer", "performance", "charge", "revenue", "allocation", "cost", "invoice", "period"]),
   id: z.string().min(1).max(191), version: z.string().min(1).max(191) }).strict();
@@ -34,6 +38,7 @@ export const ReportMetric = z.object({ id: MetricId, label: z.string(), unit: z.
   status: z.enum(["ready", "incomplete", "unavailable"]), missing: z.array(z.string()), rows: z.array(ReportRow) }).strict();
 export type ReportMetric = z.infer<typeof ReportMetric>;
 export const ReportAggregate = z.object({ metricId: MetricId, key: z.string().max(300), label: z.string().max(300), unit: z.string(),
+  revenueNet: SignedSettlementMoney.nullable().optional(),
   value: z.string().nullable(), samples: z.number().int().min(0), references: z.array(ReportReference), missing: z.array(z.string()) }).strict();
 export const ReportOrderComposition = z.object({ effective: z.number().int().min(0).nullable(), effectiveGross: BillingMoney.nullable(),
   projectCount: z.number().int().min(0).nullable().default(null), contractCount: z.number().int().min(0).nullable().default(null),
@@ -74,6 +79,9 @@ export const ReportPerformanceSummary = z.object({ enterpriseId: ReportingId, po
 export const ReportOutputSchema = z.object({ query: ReportQuery, generatedAt: z.string().datetime(), definitionVersion: z.literal("multimodal-v0.2"),
   scope: z.object({ tenantId: PlatformId, enterpriseIds: z.array(ReportingId).min(1), audience: z.literal("operator"), supervision: z.boolean() }).strict(),
   metrics: z.array(ReportMetric), financial: CoreFinancialSummary, capacities: z.array(ReportCapacitySummary), performance: z.array(ReportPerformanceSummary),
+  // 只随本次计算保存。历史快照缺项不能用当前账或已舍入的百分比倒推。
+  financialBasis: z.object({ grossProfit: SignedSettlementMoney.nullable(), comparisonRevenue: SignedSettlementMoney.nullable(),
+    samePeriodLastYear: z.boolean() }).strict().optional(),
   modeRows: z.array(ReportRow), transferRows: z.array(ReportRow), stationGroups: z.array(ReportStationGroup).optional(),
   aggregates: z.array(ReportAggregate), orderComposition: ReportOrderComposition,
   trips: z.array(ReportTripSummary), missing: z.array(z.string()) }).strict();
@@ -152,6 +160,7 @@ export const SupervisionRequirements = z.object({ purpose: z.string().trim().min
   materials: z.string().trim().min(1).max(2000) }).strict();
 // 责任企业只收到核查口径。其他企业、筛选原值、汇总金额与逐单组成不随签发材料外发。
 export const SupervisionMetricBasis = ReportWindow.extend({ cutoff: ReportQuery.shape.cutoff, comparison: ReportQuery.shape.comparison,
+  ...revenueGrouping,
   definitionVersion: ReportOutputSchema.shape.definitionVersion, ...SupervisionMetricSummary.shape,
   unit: ReportMetric.shape.unit, timeBasis: ReportMetric.shape.timeBasis, status: ReportMetric.shape.status,
   filteredBy: z.array(ReportFilter.keyof()), origin: z.enum(["supervision", "enterprise", "report"]),

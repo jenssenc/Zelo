@@ -28,6 +28,7 @@ export function RevenueReversalReview({ source }: { source: ReturnType<typeof re
       { key: "revenue", label: "原收入确认", value: source.original.id },
       { key: "amount", label: "原确认净额", value: `CNY ${source.original.amountNet}` },
       { key: "at", label: "原确认日期", value: at(source.original.recognizedAt) },
+      { key: "regions", label: "原地区净额", value: source.original.regions?.map(line => line.region + " " + line.amountNet + " 元").join("、") ?? "未归属", wide: true },
       { key: "performance", label: "原履约节点", value: source.original.performanceId },
       { key: "fulfilled", label: "原履约完成依据", value: basis
         ? `${at(basis.source.completedAt)} · 节点修订 ${basis.source.revision} · ${basis.contract.kind === "commission" ? "原接受委托" : "原成交报价"} ${basis.contract.id}`
@@ -36,6 +37,7 @@ export function RevenueReversalReview({ source }: { source: ReturnType<typeof re
     ]} />
     <Table rowKey="id" pagination={false} dataSource={source.reversals} columns={[
       { title: "已记录冲减", dataIndex: "id" }, { title: "净额", dataIndex: "amountNet", render: value => `CNY ${value}` },
+      { title: "各地冲减净额", key: "regions", render: (_, row) => row.regions?.map(line => line.region + " " + line.amountNet + " 元").join("、") ?? "未归属" },
       { title: "冲减日期", dataIndex: "recognizedAt", render: at }, { title: "原依据", dataIndex: "evidence" }
     ]} />
     <Alert type="info" title="填写本次有依据的收入冲减" description="保存追加原收入的反向记录；实际应收调整、退款及红冲仍分别办理。原服务核累计冲减上限，不改变已经保存的历史收入。" />

@@ -90,14 +90,16 @@ const DeductibleInvoiceReferences = z.array(DeductibleInvoiceReference).min(1).m
 export const DeductibleInvoiceBasis = z.object({ references: DeductibleInvoiceReferences, matchedTaxLimit: BillingMoney }).strict();
 export const SetDeductibleTax = z.object({ operationId: SettlementId, expectedRevision: Revision, deductibleTax: BillingMoney,
   evidence: BillingEvidence, invoiceEvidence: DeductibleInvoiceReferences.optional() }).strict();
+// 归属随本次收入净额和确认依据留存。早期记录没有分摊，不能从运输起讫地补造。
+const RevenueRegions = z.array(z.object({ region: z.string().trim().min(1).max(160), amountNet: BillingMoney }).strict()).min(1).max(100);
 export const RevenueRecognitionSchema = z.object({ ...stamp, chargeId: SettlementId, kind: z.enum(["recognize", "reverse"]),
   originalId: SettlementId.nullable(), performanceId: SettlementId, amountNet: BillingMoney, recognizedAt: z.string().datetime(), evidence: BillingEvidence,
-  performanceBasis: RevenuePerformanceBasis.optional() }).strict();
+  performanceBasis: RevenuePerformanceBasis.optional(), regions: RevenueRegions.optional() }).strict();
 export type RevenueRecognition = z.infer<typeof RevenueRecognitionSchema>;
 export const RecognizeRevenue = z.object({ operationId: SettlementId, chargeId: SettlementId, performanceId: SettlementId,
-  amountNet: BillingMoney, recognizedAt: z.string().datetime(), evidence: BillingEvidence }).strict();
+  amountNet: BillingMoney, recognizedAt: z.string().datetime(), evidence: BillingEvidence, regions: RevenueRegions.optional() }).strict();
 export const ReverseRevenue = z.object({ operationId: SettlementId, originalId: SettlementId, amountNet: BillingMoney,
-  recognizedAt: z.string().datetime(), evidence: BillingEvidence }).strict();
+  recognizedAt: z.string().datetime(), evidence: BillingEvidence, regions: RevenueRegions.optional() }).strict();
 
 export const MoneyMovementFields = z.object({ counterpartyId: SettlementId, business: BusinessReference.nullable(), kind: z.enum(["receipt", "payment"]),
   claim: z.object({ id: SettlementId, revision: Revision }).strict().optional(),

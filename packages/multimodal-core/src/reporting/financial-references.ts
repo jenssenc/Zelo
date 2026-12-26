@@ -71,7 +71,9 @@ export function createFinancialReferenceReader(settlements: SettlementContextRun
         const value = await repository.revenue(enterpriseId, id);
         if (!value || !matches(value)) return;
         await assertSettlementReceiptAuthority(context, settlements.sources, { kind, value });
-        return detail({ 原费用: value.chargeId, 类型: value.kind === "reverse" ? "冲回" : "确认", 未税金额: value.amountNet, 确认时间: value.recognizedAt });
+        return detail({ 原费用: value.chargeId, 类型: value.kind === "reverse" ? "冲回" : "确认", 未税金额: value.amountNet, 确认时间: value.recognizedAt,
+          原收入确认: value.originalId ?? value.id, 履约节点: value.performanceId, 归属依据: value.evidence,
+          地区净额: value.regions?.map(line => line.region + " " + line.amountNet + " CNY").join("、") ?? "未归属" });
       }
       case "allocation": {
         const value = await repository.allocation(enterpriseId, id);

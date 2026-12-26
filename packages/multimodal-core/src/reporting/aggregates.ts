@@ -21,18 +21,30 @@ function sum(values: Array<string | null>, scale: number, monetary = false) {
 export function reportAggregates(metrics: ReportMetric[], query: ReportQuery): ReportOutput["aggregates"] {
   const output: ReportOutput["aggregates"] = [], date = new Intl.DateTimeFormat("en-CA", { timeZone: query.timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   const revenue = metrics.find(value => value.id === "revenue");
+  const regionalRevenue = metrics.find(value => value.id === "regional_revenue");
   for (const metric of metrics) {
     const trend = ["duration_trend", "orders_trend", "revenue_trend"].includes(metric.id), regional = ["region_ranking", "regional_weight", "regional_revenue"].includes(metric.id);
     if (!trend && !regional && metric.id !== "revenue_share") continue;
-    const grouped = new Map<string, ReportRow[]>();
-    const sourceRows = metric.id === "revenue_share" ? revenue?.rows ?? [] : metric.rows;
+    const share = metric.id === "revenue_share", byRegion = share && query.revenueShareBy === "region";
+    const field = query.revenueShareBy === "route" ? "线路" : "客户";
+    const grouped = new Map<string | null, ReportRow[]>();
+    const sourceRows = share ? (byRegion ? regionalRevenue : revenue)?.rows ?? [] : metric.rows;
     for (const row of sourceRows) {
-      const key = trend ? row.at ? date.format(new Date(row.at)) : "时间待核" : regional ? row.region ?? "区域待核" : row.facts.find(fact => fact.label === "客户")?.value ?? "客户待核";
+      let key: string | null;
+      if (trend) {
+        key = row.at ? date.format(new Date(row.at)) : null;
+        if (key && metric.id === "revenue_trend" && query.revenueInterval === "month") key = key.slice(0, 7);
+      } else if (regional || byRegion) key = row.region;
+      else key = row.facts.find(fact => fact.label === field)?.value ?? null;
       const group = grouped.get(key);
       if (group) group.push(row);
       else grouped.set(key, [row]);
     }
-    for (const [key, rows] of grouped) {
+    for (const [group, rows] of grouped) {
+      const unassigned = metric.id === "regional_revenue" || byRegion;
+      const label = group ?? (unassigned ? "未归属" : trend ? "时间待核" : regional ? "区域待核" : field + "待核");
+      // 自由填写的地区名与未归属分组不能共用键。
+      const key = unassigned ? (group === null ? "unassigned" : "region:" + group) : label;
       const values = rows.map(row => row.value), scale = metric.unit === "吨" ? 6 : 2,
         total = metric.id === "duration_trend" ? null : sum(values, scale, metric.unit === "CNY" || metric.id === "revenue_share");
       const durations = metric.id === "duration_trend" ? rows.map(row => transportDurationMs(row.facts.find(fact => fact.label === "原出发时间")?.value ?? null, row.at)) : [];
@@ -41,8 +53,9 @@ export function reportAggregates(metrics: ReportMetric[], query: ReportQuery): R
         : signedFixed(exact(durations.reduce<bigint>((elapsed, value) => elapsed + value!, 0n), BigInt(rows.length) * 3600000n))
         : metric.id === "revenue_share" ? total !== null && revenue?.value != null ? percent(signedCents(total), signedCents(revenue.value)) : null
           : metric.unit === "单" ? String(rows.length) : total;
-      output.push(ReportAggregate.parse({ metricId: metric.id, key, label: key, unit: metric.unit, value: amount, samples: rows.length,
-        references: references(rows.flatMap(row => row.references)), missing: [...metric.missing, ...(key.endsWith("待核") ? [key] : []),
+      output.push(ReportAggregate.parse({ metricId: metric.id, key, label, unit: metric.unit, value: amount, samples: rows.length,
+        ...(share ? { revenueNet: total } : {}),
+        references: references(rows.flatMap(row => row.references)), missing: [...metric.missing, ...(group === null ? [label] : []),
           ...(values.includes(null) ? ["组成金额或数量尚有未知值"] : []), ...(durationMissing ? ["原出发或完成时间缺失，不能平均已舍入时长"] : [])] }));
     }
   }

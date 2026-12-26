@@ -74,7 +74,8 @@ const checkpointExtensionModules = [
 ];
 const checkpointExtensionAdminAssets = [
   "admin/customer-applications.tsx", "admin/invoices/payable-trace.tsx", "admin/member-stations.tsx",
-  "admin/reporting/period-import.ts", "admin/reporting/period-history.tsx", "admin/reporting/station-activity.tsx", "admin/reporting/operations-records.tsx",
+  "admin/reporting/period-import.ts", "admin/reporting/period-history.tsx", "admin/reporting/financial-dashboard.tsx",
+  "admin/reporting/station-activity.tsx", "admin/reporting/operations-records.tsx",
   "admin/reporting/operations-assignees.tsx", "admin/reporting/reply-work.tsx", "admin/reporting/reply-correction.tsx",
   "admin/settlements/allocation-correction.tsx", "admin/settlements/cost-periods.tsx",
   "admin/settlements/deductible-evidence.tsx", "admin/settlements/movement-select.tsx", "admin/settlements/movement-verification.tsx",

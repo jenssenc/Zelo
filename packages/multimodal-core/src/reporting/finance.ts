@@ -3,15 +3,23 @@ import { createHash } from "node:crypto";
 import { InvoiceBookSourceMissingError, invoiceBookDocumentSource, invoiceBookMatchAt } from "../invoices/documents";
 import { invoiceReportVersion } from "./financial-references";
 import { readChargeDue } from "../settlements/charge-due";
-import { activeDirectCosts, chargeAmounts, moneyCents, netAllocated, settlementConflict, signedMoney } from "../settlements/ledger";
-import type { Charge, ChargeAdjustment, CostAllocation } from "../settlements/contracts";
+import { activeDirectCosts, assertRevenueRegions, chargeAmounts, moneyCents, netAllocated, settlementConflict, signedMoney } from "../settlements/ledger";
+import type { Charge, ChargeAdjustment, CostAllocation, RevenueRecognition } from "../settlements/contracts";
 import { CostTaxBasisSchema, type CostTaxBasis } from "../settlements/charge-history";
 import { CostPeriodProjection } from "../settlements/cost-periods/contracts";
 import { CoreFinancialSummary, type CoreFinancialSummary as FinancialSummary, type ReportQuery, type ReportReference, type ReportRow } from "./contracts";
 import type { ReportingBusinessFact, ReportingDataset } from "./sources";
 import type { ReportingStore } from "./ports";
 import { businessKey, coverageMissing, inside, knownBy, matchesBusiness, reportReference, reportRow } from "./rules";
-export interface FinancialData { summary: FinancialSummary; revenueRows: ReportRow[]; receivableRows: ReportRow[]; costRows: ReportRow[]; invoiceRows: ReportRow[] }
+export interface FinancialData { summary: FinancialSummary; revenueRows: ReportRow[]; regionalRows: ReportRow[]; receivableRows: ReportRow[]; costRows: ReportRow[]; invoiceRows: ReportRow[] }
+
+// 趋势和客户统计每次确认只记一笔。地区统计按已核净额拆行，冲减沿原地区减记。
+function regionalRevenue(entry: RevenueRecognition, row: ReportRow): ReportRow[] {
+  assertRevenueRegions(entry);
+  if (!entry.regions) return [{ ...row, region: null }];
+  return entry.regions.map((line, index) => ({ ...row, key: entry.id + ":" + index, region: line.region,
+    value: entry.kind === "reverse" ? "-" + line.amountNet : line.amountNet }));
+}
 async function* financialPages<T extends { id: string; tenantId: string; enterpriseId: string }>(tenantId: string, enterpriseId: string,
   read: (offset: number, limit: number) => Promise<{ rows: T[]; total: number }>) {
   const limit = 100, seen = new Set<string>();
@@ -57,7 +65,7 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
   readCostTaxBasis?: (charge: Charge, adjustments: readonly ChargeAdjustment[]) => Promise<CostTaxBasis>,
   readCostPeriods?: (charge: Charge, adjustments: readonly ChargeAdjustment[]) => Promise<CostPeriodProjection | undefined>): Promise<FinancialData> {
   const businesses = new Map(dataset.businesses.map(value => [businessKey(value.enterpriseId, value.business), value])), revenueRows: ReportRow[] = [], receivableRows: ReportRow[] = [],
-    costRows: ReportRow[] = [], invoiceRows: ReportRow[] = [], missing = coverageMissing(dataset, "businesses"), fingerprints: unknown[] = [];
+    regionalRows: ReportRow[] = [], costRows: ReportRow[] = [], invoiceRows: ReportRow[] = [], missing = coverageMissing(dataset, "businesses"), fingerprints: unknown[] = [];
   let revenue = 0n, cost = 0n, outstanding = 0n, tax = 0n, estimated = 0n;
   let revenueComplete = dataset.coverage.businesses === "complete", receivableComplete = revenueComplete,
     costComplete = revenueComplete, taxComplete = revenueComplete, costHistoryComplete = revenueComplete;
@@ -131,8 +139,13 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
           for (const entry of revenues) {
             const amount = moneyCents(entry.amountNet) * (entry.kind === "reverse" ? -1n : 1n); revenue += amount;
             fingerprints.push(["revenue", enterpriseId, entry]);
-            revenueRows.push(reportRow(entry.id, charge.chargeName, signedMoney(amount), "CNY", reportReference(enterpriseId, "revenue", entry.id, entry.revision), entry.recognizedAt, business?.originRegion ?? null,
-              [{ label: "客户", value: charge.counterpartyId }, { label: "线路", value: business?.routeId ?? null }, { label: "原费用", value: charge.id }]));
+            const row = reportRow(entry.id, charge.chargeName, signedMoney(amount), "CNY", reportReference(enterpriseId, "revenue", entry.id, entry.revision), entry.recognizedAt,
+              entry.regions?.length === 1 ? entry.regions[0].region : null,
+              [{ label: "客户", value: charge.counterpartyId }, { label: "线路", value: business?.routeId ?? null }, { label: "原费用", value: charge.id },
+                { label: "收入方向", value: entry.kind === "reverse" ? "冲减" : "确认" },
+                { label: "地区归属", value: entry.regions ? entry.regions.length + " 个已确认地区" : "未归属" }]);
+            revenueRows.push(row);
+            regionalRows.push(...regionalRevenue(entry, row));
             costCompleteness(business);
           }
           const allocations = chargeRecords(charge, await repository.allocations(enterpriseId, { chargeId: charge.id })).filter(value => knownBy(value.createdAt, query.cutoff));
@@ -222,5 +235,5 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
   // 不完整的已知明细仍供下钻；总额必须有完整范围，空明细不能替代未知金额。
   return { summary: CoreFinancialSummary.parse({ revenueNet: revenueComplete ? signedMoney(revenue) : null, cost: costComplete ? signedMoney(cost) : null,
     receivableGross: receivableComplete ? signedMoney(outstanding) : null, invoiceTax: taxComplete ? signedMoney(tax) : null,
-    estimatedCost: costHistoryComplete ? signedMoney(estimated) : null, missing: uniqueMissing, fingerprint }), revenueRows, receivableRows, costRows, invoiceRows };
+    estimatedCost: costHistoryComplete ? signedMoney(estimated) : null, missing: uniqueMissing, fingerprint }), revenueRows, regionalRows, receivableRows, costRows, invoiceRows };
 }

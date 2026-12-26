@@ -12,7 +12,7 @@ import { FinancialProjectSnapshot } from "./contracts";
 import { BusinessReference, ChargeAdjustmentCommand, ChargeAdjustmentSchema, ChargeDetailSchema, ChargeSchema, DecideCharge, FeeSourceReference, LegalPartySnapshot, PrepareCharge, RecognizeRevenue, RefreshCharge, ReverseRevenue,
   ChargeDueSchema, RevenueRecognitionSchema, SetDeductibleTax, SettlementQuery, TradeLinkSchema, type Charge } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
-import { chargeAmounts, chargeBalance, isNoReceivableCharge, moneyCents, requireBalancedAmounts, requirePositiveAmount, revenueNet, settlementConflict } from "./ledger";
+import { assertRevenueRegions, chargeAmounts, chargeBalance, isNoReceivableCharge, moneyCents, requireBalancedAmounts, requirePositiveAmount, revenueNet, reversalRegions, settlementConflict } from "./ledger";
 import type { SettlementAdjustmentFact, SettlementFeeFact } from "./ports";
 import { ChargePreparation } from "./charge-import/contracts";
 import { assertChargeDetailRead } from "./read-authority";
@@ -366,6 +366,7 @@ export class SettlementChargeService {
     const parsed = RecognizeRevenue.parse(input);
     return this.runner.change(principal, enterpriseId, "settlements:revenue", "revenue-recognize", parsed, async context => {
       const charge = await this.findForChange(context, parsed.chargeId); requirePositiveAmount(parsed.amountNet);
+      assertRevenueRegions(parsed);
       if (Date.parse(parsed.recognizedAt) > this.runner.clock().getTime()) settlementConflict("不能提前确认未来收入");
       if (charge.state !== "confirmed" || charge.direction !== "receivable") settlementConflict("收入确认须关联已确认对客服务费用");
       if (!this.runner.sources.performance) settlementConflict("尚未接入实际履约节点，不能凭收款或发票确认收入");
@@ -387,6 +388,7 @@ export class SettlementChargeService {
       if (total > moneyCents(amounts.net) || stage > moneyCents(fact!.maximumRecognizableNet)) settlementConflict("累计收入超过实际服务净额或本履约节点可确认净额");
       const value = RevenueRecognitionSchema.parse({ ...this.runner.stamp(context), chargeId: charge.id, kind: "recognize", originalId: null,
         performanceId: parsed.performanceId, amountNet: parsed.amountNet, recognizedAt: parsed.recognizedAt, evidence: parsed.evidence,
+        ...(parsed.regions ? { regions: parsed.regions } : {}),
         ...(performanceBasis ? { performanceBasis } : {}) });
       await context.store.settlements.appendRevenue(value); return { kind: "revenue", value };
     });
@@ -400,8 +402,10 @@ export class SettlementChargeService {
       if (Date.parse(parsed.recognizedAt) > this.runner.clock().getTime() || Date.parse(parsed.recognizedAt) < Date.parse(original!.recognizedAt)) settlementConflict("收入冲减日期须在原确认之后且不晚于当前时间");
       const reversals = (await context.store.settlements.revenues(enterpriseId, original!.chargeId)).filter(value => value.originalId === parsed.originalId);
       if (reversals.reduce((sum, value) => sum + moneyCents(value.amountNet), 0n) + moneyCents(parsed.amountNet) > moneyCents(original!.amountNet)) settlementConflict("冲减超过原收入剩余确认净额");
+      const regions = reversalRegions(original!, reversals, parsed);
       const value = RevenueRecognitionSchema.parse({ ...this.runner.stamp(context), chargeId: original!.chargeId, kind: "reverse", originalId: original!.id,
         performanceId: original!.performanceId, amountNet: parsed.amountNet, recognizedAt: parsed.recognizedAt, evidence: parsed.evidence,
+        ...(regions ? { regions } : {}),
         ...(original!.performanceBasis ? { performanceBasis: original!.performanceBasis } : {}) });
       await context.store.settlements.appendRevenue(value); return { kind: "revenue", value };
     });

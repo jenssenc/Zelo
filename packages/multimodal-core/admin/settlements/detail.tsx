@@ -263,6 +263,7 @@ function SettlementDetail() {
         <ListSection title="履约收入确认"><Table rowKey="id" pagination={false} dataSource={value.data.revenues} columns={[
           { title: "收入记录", dataIndex: "id" }, { title: "方向", dataIndex: "kind", render: state => state === "recognize" ? "确认" : "冲减" },
           { title: "净额", key: "amount", render: (_, row) => money(row.amountNet) }, { title: "确认日期", dataIndex: "recognizedAt", render: at },
+          { title: "地区归属", key: "regions", render: (_, row) => row.regions?.map(line => line.region + " " + money(line.amountNet)).join("、") ?? "未归属" },
           { title: "依据", dataIndex: "evidence" }, { title: "操作", key: "action", render: (_, row) => row.kind === "recognize" ? <Button disabled={!revenueReversalReady}
             onClick={() => {
               if (!revenueReversalReady || !session.isCurrent("multimodal") || !can("settlements:read") || !can("settlements:revenue") || value.kind !== "charges"

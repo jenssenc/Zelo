@@ -45,7 +45,7 @@ function SettlementsHome() {
     /></CorePage>
   </EnterpriseBusinessEntry>;
 }
-function SettlementsWorkspace({ direct, focus }: { direct?: string; focus?: "charges" | "movements" } = {}) {
+function SettlementsWorkspace({ direct, focus }: { direct?: string; focus?: "charges" | "movements" | "costs" } = {}) {
   const { request, queryKey } = useCoreRequest(), { params, navigate } = useSettlementNavigation(), enterpriseId = direct ?? params.enterpriseId;
   const [saved, remember] = useMultimodalListState<SettlementTab>([...queryKey, enterpriseId], "finance-tab", "charges");
   const [opened, select] = useState<SettlementTab | undefined>(focus);
@@ -196,6 +196,7 @@ export function settlementPages(): CoreAdminContribution<ComponentType>["pages"]
     ...settlementPaymentPages(),
     { id: "settlements", path: "/settlements", title: "业务财务", menu: { order: 5 }, permissions: permit("settlements:read"), component: SettlementsHome },
     { id: "workplace-charges", path: "/enterprises/:enterpriseId/workplace/charges", title: "实际费用", parent: "settlements", permissions: permit("settlements:read"), component: () => <SettlementsWorkspace focus="charges" /> },
+    { id: "workplace-costs", path: "/enterprises/:enterpriseId/workplace/costs", title: "自营成本", parent: "settlements", permissions: permit("settlements:read"), component: () => <SettlementsWorkspace focus="costs" /> },
     { id: "workplace-movements", path: "/enterprises/:enterpriseId/workplace/movements", title: "收付款", parent: "settlements", permissions: permit("settlements:read"), component: () => <SettlementsWorkspace focus="movements" /> },
     { id: "settlements-enterprise", path: "/enterprises/:enterpriseId/settlements", title: "实际账务", parent: "settlements", permissions: permit("settlements:read"), component: SettlementsWorkspace },
     { id: "statement-charge-source", path: "/enterprises/:enterpriseId/settlements/statements/:sourceStatementId/charges/:recordId", title: "账单费用来源", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementDetailPage },

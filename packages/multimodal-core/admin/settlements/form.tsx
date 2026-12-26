@@ -309,6 +309,7 @@ function SettlementForm({ scopedCloseout = false, fromCloseoutFee = false }: { s
         throw new Error("当前原费用或核准权限已变化，请重新核对");
       if (kind === "create-closeout" && changedAttachmentScope) throw new Error("原结单业务已变化，请按当前业务重新选入附件");
       const fields = normalizeAmounts({ ...form.getFieldsValue(true), ...values }) as Values;
+      if (Array.isArray(fields.regions) && fields.regions.length === 0) delete fields.regions;
       if (fromCloseoutFee) {
         if (!closeoutFee?.canPrepare || !sameCloseoutFeeSource(FeeSourceReference.parse(fields.source), closeoutFee.row.source))
           throw new Error("本次费用须沿已核对的原结单收费行准备");
@@ -738,6 +739,20 @@ function SettlementForm({ scopedCloseout = false, fromCloseoutFee = false }: { s
         </> : business()}<Form.Item name="confirmFinancialSettlement" label="报告处理" rules={[{ required: true }]}><Select disabled={locked} options={[{ value: false, label: "保存阶段报告" }, { value: true, label: "确认财务结清，未完开票义务保留", disabled: !closeoutCanConfirm }]} /></Form.Item></>}
         {evidence}
       </FormSection>
+      {(kind === "recognize-revenue" || kind === "reverse-revenue" && (!fromRevenue || query.data?.revenueReversal?.original.regions)) &&
+        <Form.List name="regions">{(fields, { add, remove }) => <FormSection title={kind === "recognize-revenue" ? "收入归属地区" : "冲减归属地区"}>
+          <Alert type="info" title={kind === "recognize-revenue" ? "按本次确认依据填写，留空列为未归属" : "跨地区部分冲减须注明各地金额"}
+            description={kind === "recognize-revenue" ? "单一地区填全额。跨地区逐行分摊，合计须等于本次未税收入。" : "只冲减原确认的可用份额。全额冲减或仅剩一个地区时可留空。"} />
+          {fields.map(item => <FormSection key={item.key} title={"地区 " + (item.name + 1)}>
+            <Form.Item name={[item.name, "region"]} label="归属地区" rules={[{ required: true, whitespace: true }]}>
+              {kind === "reverse-revenue" && fromRevenue ? <Select disabled={locked} options={query.data?.revenueReversal?.original.regions?.map(line => ({ value: line.region, label: line.region }))} />
+                : <Input maxLength={160} disabled={locked} />}
+            </Form.Item>
+            {amount([item.name, "amountNet"], "地区未税净额（元）")}
+            <Button disabled={locked} onClick={() => remove(item.name)}>移除地区</Button>
+          </FormSection>)}
+          <Button disabled={locked || fields.length >= 100} onClick={() => add()}>添加归属地区</Button>
+        </FormSection>}</Form.List>}
       {kind === "allocate-money" && query.data?.movementFunding && <FormSection title="原款项当前资金上限">
         <SettlementMovementFundingPanel {...query.data.movementFunding} disabled={unavailable || changed || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle"} />
       </FormSection>}

@@ -10,6 +10,8 @@ import { ReportingDataset } from "./sources";
 import type { ReportingAccess, ReportingContext as Context, ReportingEnterpriseReader, ReportingExecution, ReportingSources, ReportingStore,
   ReportingStoredReceipt, SupervisionStepIndex } from "./ports";
 import { collectFinancial } from "./finance";
+import { samePeriodLastYear } from "./time-window";
+import { signedMoney } from "../settlements/ledger";
 import type { Charge, ChargeAdjustment } from "../settlements/contracts";
 import { financialPagesIn } from "./financial-pages";
 import { activePeriods, businessKey, confirmedPeriodAmounts, coverageMissing, knownBy, operationalMetrics, percent, periodProfit, reportReference, reportRow, reportingConflict, resourceReports, signedCents, validateQuery, validateWindow } from "./rules";
@@ -183,31 +185,51 @@ export class MultimodalReportingService {
     const profit = periodProfit(periods[0], summary, query);
     const metric = (id: ReportMetric["id"], label: string, unit: string, value: string | null, timeBasis: string, rows: ReportMetric["rows"], missing: string[] = []): ReportMetric =>
       ({ id, label, unit, value, timeBasis, rows, missing, status: missing.length || value === null ? "incomplete" : "ready" });
-    let yearOverYear: string | null = null; const comparisonMissing: string[] = [];
+    const revenueNet = summary.revenueNet === null ? null : signedCents(summary.revenueNet);
+    const gross = revenueNet === null || summary.cost === null ? null : revenueNet - signedCents(summary.cost);
+    const grossMargin = gross !== null && revenueNet !== null ? percent(gross, revenueNet) : null;
+    const noDenominator = revenueNet !== null && revenueNet <= 0n ? ["本期未税收入为零或负值，保留原金额，不计算百分比"] : [];
+    const revenueMissing = revenueNet === null ? summary.missing : [];
+    const regionalMissing = financial.regionalRows.some(row => row.region === null) ? ["部分收入未确认归属地区，已单列未归属金额"] : [];
+    const shareBy = query.revenueShareBy ?? "customer";
+    const shareRows = shareBy === "region" ? financial.regionalRows : financial.revenueRows;
+    const dimension = { customer: "客户", route: "线路", region: "归属地区" }[shareBy];
+    const comparisonMissing: string[] = [];
+    let yearOverYear: string | null = null, comparisonRevenue: string | null = null;
+    const comparable = query.comparison !== null && samePeriodLastYear(query, query.comparison);
+    const comparisonRows = financial.revenueRows.map(row => ({ ...row, label: "本期 · " + row.label }));
     if (query.comparison) {
       const comparisonQuery = { ...query, ...query.comparison, comparison: null }, comparisonData = await this.dataset(context, enterpriseIds, comparisonQuery);
       const prior = await collectFinancial(financialPagesIn(context, enterpriseIds), enterpriseIds, comparisonQuery, comparisonData,
         this.costTaxBasis(context, comparisonQuery), this.costPeriods(context, comparisonQuery));
-      if (prior.summary.revenueNet !== null && summary.revenueNet !== null && !prior.summary.missing.length && !summary.missing.length) yearOverYear = percent(signedCents(summary.revenueNet) - signedCents(prior.summary.revenueNet), signedCents(prior.summary.revenueNet));
-      if (yearOverYear === null) comparisonMissing.push("同口径历史收入不完整或基期为零，无可比数据");
+      comparisonRevenue = prior.summary.revenueNet;
+      for (const row of prior.revenueRows) comparisonRows.push({ ...row, key: "prior:" + row.key, label: "基期 · " + row.label });
+      if (!comparable) comparisonMissing.push("对比期间与上年同期的业务起止时间不一致，保留两期金额");
+      if (comparisonRevenue === null || revenueNet === null) comparisonMissing.push("本期或基期确认收入不完整，无可比数据");
+      else if (signedCents(comparisonRevenue) <= 0n) comparisonMissing.push("基期收入为零或负值，不计算增长率");
+      else if (comparable) yearOverYear = percent(revenueNet - signedCents(comparisonRevenue), signedCents(comparisonRevenue));
     } else comparisonMissing.push("未指定同口径历史期间，无可比数据");
     const categoryLabels = { external_revenue: "外部收入", external_cost: "外部成本", period_expense: "期间费用", tax_paid: "实际已缴税费", other_gain: "其他收益", other_loss: "其他损失" };
     const periodRows = periods.flatMap(value => value.items.map(item => ({ ...reportRow(`${value.id}:${item.sourceReference}`, categoryLabels[item.category], item.amount, "CNY",
       reportReference(value.enterpriseId, "period", value.id, value.revision), value.confirmedAt,
       null, [{ label: "原确认来源", value: item.sourceReference }, { label: "排除Core重复", value: item.coreExclusionConfirmed ? "已核实" : "待核实" }]), category: item.category })));
-    metrics.push(metric("revenue", "已确认未税收入", "CNY", summary.revenueNet, "原收入确认及反向流水发生期间", financial.revenueRows, summary.missing),
-      metric("receivables", "截止时待收余额", "CNY", summary.receivableGross, "截止时净应收减原正反核销；负值保留", financial.receivableRows, summary.missing),
-      metric("gross_margin", "业务毛利率", "%", !summary.missing.length && summary.revenueNet !== null && summary.cost !== null
-        ? percent(signedCents(summary.revenueNet) - signedCents(summary.cost), signedCents(summary.revenueNet)) : null, "同期间已确认收入减齐全且同口径成本", [...financial.revenueRows, ...financial.costRows], summary.missing),
+    metrics.push(metric("revenue", "已确认未税收入", "CNY", summary.revenueNet, "原收入确认及反向流水发生期间", financial.revenueRows, revenueMissing),
+      metric("receivables", "截止时待收余额", "CNY", summary.receivableGross, "截止时净应收减原正反核销；负值保留", financial.receivableRows, summary.receivableGross === null ? summary.missing : []),
+      metric("gross_margin", "业务毛利率", "%", grossMargin, "同期间业务毛利除以已确认未税收入", [...financial.revenueRows, ...financial.costRows],
+        [...(gross === null ? summary.missing : []), ...noDenominator]),
       metric("net_profit", "企业完整期间净利润", "CNY", profit.value, "企业完整期间确认及Core原账核对", [...financial.revenueRows, ...financial.costRows, ...periodRows.map(({ category: _category, ...row }) => row)], profit.missing),
-      metric("revenue_share", "收入占比", "%", summary.revenueNet !== null && signedCents(summary.revenueNet) > 0n ? "100.00" : null, "同期间客户、线路、区域的原收入组成", financial.revenueRows.map(row => ({ ...row, unit: "%", value: row.value !== null && summary.revenueNet !== null ? percent(signedCents(row.value), signedCents(summary.revenueNet)) : null })), summary.missing),
-      metric("year_over_year", "收入同比", "%", yearOverYear, "同口径历史期间对比；不以不完整历史作零", financial.revenueRows, comparisonMissing),
+      metric("revenue_share", "收入占比", "%", revenueNet !== null && revenueNet > 0n ? "100.00" : null, "按" + dimension + "分组，分母为同范围已确认未税收入",
+        shareRows.map(row => ({ ...row, unit: "%", value: row.value !== null && revenueNet !== null ? percent(signedCents(row.value), revenueNet) : null,
+          facts: [...row.facts, { label: "未税净额（元）", value: row.value }] })), [...revenueMissing, ...noDenominator, ...(shareBy === "region" ? regionalMissing : [])]),
+      metric("year_over_year", "收入同比", "%", yearOverYear, "本期与上年同期按相同筛选和币种核对确认收入", comparisonRows, comparisonMissing),
       metric("taxes", "票据税额与实际税费", "CNY", profit.taxes, "原票开具时间；实际税费单独来自已确认期间资料", [...financial.invoiceRows, ...periodRows.filter(row => row.category === "tax_paid").map(({ category: _category, ...row }) => row)],
         [...(profit.taxes === null ? ["同口径实际已缴税费尚未核实完整，票面税额不等于已缴税费"] : []), ...(summary.invoiceTax === null ? ["票据税额来源尚未完整核实"] : [])]),
-      metric("revenue_trend", "收入趋势", "CNY", summary.revenueNet, "收入确认时间按业务时区分组", financial.revenueRows, summary.missing),
-      metric("regional_revenue", "区域收入", "CNY", summary.revenueNet, "收入确认时间、原业务区域", financial.revenueRows, [...summary.missing, ...(financial.revenueRows.some(row => row.region === null) ? ["部分业务区域缺失"] : [])]));
+      metric("revenue_trend", "收入趋势", "CNY", summary.revenueNet, "收入确认时间按业务时区分" + (query.revenueInterval === "month" ? "月" : "日"), financial.revenueRows, revenueMissing),
+      metric("regional_revenue", "区域收入", "CNY", summary.revenueNet, "按确认时间和财务登记的归属净额汇总，冲减扣回原地区", financial.regionalRows,
+        [...revenueMissing, ...regionalMissing]));
     const output = ReportOutputSchema.parse({ query, generatedAt: this.clock().toISOString(), definitionVersion: "multimodal-v0.2",
       scope: { tenantId: context.access.tenantId, enterpriseIds, audience: "operator", supervision }, metrics, financial: summary,
+      financialBasis: { grossProfit: gross === null ? null : signedMoney(gross), comparisonRevenue, samePeriodLastYear: comparable },
       ...resourceReports(data, query, policies), aggregates: reportAggregates(metrics, query), orderComposition: orderComposition(data, query), trips: tripReports(data, query),
       missing: [...new Set([...data.missing, ...summary.missing, ...Object.keys(data.coverage).flatMap(key => coverageMissing(data, key as keyof typeof data.coverage))])] });
     if (!supervision) return output;

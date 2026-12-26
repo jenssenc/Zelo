@@ -6,6 +6,7 @@ import type { ReportOutput } from "../../src/reporting/contracts";
 import { reportTime, sourceNames, useOpenMetricSource, useReportingNavigation } from "./shared";
 import { ReportingChart } from "./charts";
 import { StationActivity } from "./station-activity";
+import { FinancialDashboard } from "./financial-dashboard";
 import styles from "../list-ui.module.css";
 const displayTerms = new Map(Object.entries({ road: "公路", rail: "铁路", air: "航空", water: "水运", transfer: "中转", active: "已生效",
   driver: "司机", carrier: "承运商", confirmed: "已确认", cancelled: "已取消", signed: "已签收", completed: "已完成", in_transit: "运输中", delivered: "已交付" }));
@@ -23,9 +24,11 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
       { key: "enterprises", label: "企业范围", value: value.scope.enterpriseIds.length > 1 ? "共 " + value.scope.enterpriseIds.length + " 家" : value.scope.enterpriseIds[0], wide: true }]} />
       {value.missing.length > 0 && <Alert type="warning" title="数据尚不完整" description={value.missing.join("；")} />}</ListSection>
     <Tabs className="uxd-section-tabs" activeKey={display.group} onChange={group => change({ ...display, group })} items={[
-      { key: "metrics", label: "业务指标" }, { key: "orders", label: "项目与合同" }, { key: "capacity", label: "运力" },
+      { key: "metrics", label: "业务指标" }, { key: "financial", label: "财务看板" },
+      { key: "orders", label: "项目与合同" }, { key: "capacity", label: "运力" },
       { key: "trips", label: "趟次消耗" }, { key: "modes", label: "分段与中转" }, { key: "performance", label: "运输绩效" }
     ]} />
+    {display.group === "financial" && <FinancialDashboard value={value} />}
     {display.group === "orders" && <ListSection title="项目、对客合同与实际联运"><RecordFacts items={[
       { key: "projects", label: "期间生效合同涉及的去重项目", value: value.orderComposition.projectCount ?? "待核" },
       { key: "contracts", label: "期间生效且当前有效对客合同", value: value.orderComposition.contractCount ?? "待核" },

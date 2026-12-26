@@ -10,7 +10,7 @@ import { ChargeAdjustmentSchema, ChargeDueSchema, ChargeSchema, CloseoutSchema, 
   type BusinessReference, type Charge, type ChargeAdjustment, type ChargeDue, type Closeout, type CostAllocation, type FeeSourceReference,
   type MoneyMovement, type ReconciliationDraft, type Refund, type RevenueRecognition, type SettlementAllocation, type SettlementQuery, type Statement, type StatementRepositoryQuery, type TradeLink } from "./contracts";
 import type { SettlementRepository } from "./ports";
-import { isNoReceivableCharge, requireBalancedAmounts, requirePositiveAmount, settlementConflict } from "./ledger";
+import { assertRevenueRegions, isNoReceivableCharge, requireBalancedAmounts, requirePositiveAmount, settlementConflict } from "./ledger";
 import { assertChargeDue } from "./charge-due";
 import { validRetainedFixedTotals } from "./charge-quantity-changes";
 import { PostgresPaymentOrderRepository } from "./payment-orders/postgres";
@@ -184,6 +184,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
   revenue(enterpriseId: string, id: string) { return this.find("revenue", RevenueRecognitionSchema, enterpriseId, sql`id=${id}`); }
   appendRevenue(value: RevenueRecognition) {
     RevenueRecognitionSchema.parse(value); requirePositiveAmount(value.amountNet);
+    assertRevenueRegions(value);
     return this.save("revenue", value, 0, [[sql`charge_id`, value.chargeId], [sql`performance_id`, value.performanceId], [sql`original_id`, value.originalId], [sql`kind`, value.kind], [sql`recognized_at`, new Date(value.recognizedAt)]]);
   }
   movements(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {

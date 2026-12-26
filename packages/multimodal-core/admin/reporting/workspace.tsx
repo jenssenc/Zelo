@@ -10,7 +10,8 @@ import { businessWeekWindow } from "../../src/reporting/time-window";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { ReportingOutput } from "./view";
 import { destination, permit, reportPath, ReportOrigin, useReportingNavigation, ReportQueryFields, type ReportingAdminContext } from "./shared";
-type Values = { from: string; until: string; timeZone: string; cutoff: string; scope: "enterprise" | "supervision"; customerId?: string; routeId?: string; mode?: string; region?: string; comparisonFrom?: string; comparisonUntil?: string };
+type Values = { from: string; until: string; timeZone: string; cutoff: string; scope: "enterprise" | "supervision"; customerId?: string; routeId?: string; mode?: string; region?: string;
+  comparisonFrom?: string; comparisonUntil?: string; revenueShareBy?: ReportQuery["revenueShareBy"]; revenueInterval?: ReportQuery["revenueInterval"] };
 export function ReportingWorkspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
   const { params } = useReportingNavigation(), { queryKey } = useCoreRequest(); return <Workspace key={JSON.stringify([queryKey, params, direct])} context={context} direct={direct} />;
 }
@@ -18,10 +19,12 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
   const { params, can, observer } = useReportingNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
   const [target, setTarget] = useState<{ query: z.infer<typeof ReportQuery>; scope: Values["scope"]; attempt: number }>();
   const city = can("supervision:read") && !can("platform-operations:read");
-  const initial = context ? { ...businessWeekWindow(new Date(), context.timeZone), cutoff: new Date().toISOString(), scope: city ? "supervision" as const : "enterprise" as const } : undefined;
+  const initial: Values | undefined = context ? { ...businessWeekWindow(new Date(), context.timeZone), cutoff: new Date().toISOString(),
+    scope: city ? "supervision" : "enterprise", revenueShareBy: "customer", revenueInterval: "day" } : undefined;
   const editor = useCoreForm({ form, permissions: permit("reporting:read"), disabled: !context, onSave: async values => {
     const filter = Object.fromEntries(["customerId", "routeId", "mode", "region"].filter(key => values[key as keyof Values]).map(key => [key, values[key as keyof Values]]));
     const query = ReportQuery.parse({ from: values.from, until: values.until, timeZone: values.timeZone, cutoff: values.cutoff, filter,
+      revenueShareBy: values.revenueShareBy, revenueInterval: values.revenueInterval,
       comparison: values.comparisonFrom || values.comparisonUntil ? { from: values.comparisonFrom, until: values.comparisonUntil, timeZone: values.timeZone } : null });
     // 每次人工核对都读取原来源；同一查询参数不能只重用上次缓存。
     setTarget(previous => ({ query, scope: values.scope, attempt: (previous?.attempt ?? 0) + 1 }));
@@ -60,6 +63,9 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
       {receipt && <Alert type="success" title="已保存原周期报告" description={receipt.operationId} />}
       <FormSection title="统计口径"><Form.Item name="scope" label="当前读取范围" rules={[{ required: true }]}><Select options={[{ value: "enterprise", label: observer ? "所选物流企业" : "本企业" }, ...(can("supervision:read") ? [{ value: "supervision", label: "全市监管统计" }] : [])]} /></Form.Item>
         <ReportQueryFields allowCustomer={!can("supervision:read") || can("orders:read")} />
+        <Form.Item name="revenueShareBy" label="收入占比分组"><Select options={[{ value: "customer", label: "按客户" },
+          { value: "route", label: "按线路" }, { value: "region", label: "按归属地区" }]} /></Form.Item>
+        <Form.Item name="revenueInterval" label="收入趋势粒度"><Select options={[{ value: "day", label: "按业务日" }, { value: "month", label: "按业务月" }]} /></Form.Item>
         <Form.Item name="mode" label="运输方式"><Select allowClear options={[{ value: "road", label: "公路" }, { value: "rail", label: "铁路" }, { value: "water", label: "水运" }, { value: "air", label: "航空" }, { value: "transfer", label: "中转" }]} /></Form.Item>
       </FormSection>
       {target && (query.error as {response?: {status?: number}} | null)?.response?.status === 403 ? <Alert type="info" title="当前授权不包含本次指标所需的原业务数据" description="已授权的企业统计范围仍可查阅。" /> : target &&

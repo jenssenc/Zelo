@@ -67,6 +67,57 @@ export function allocationRefundHeld(id: string, refunds: Refund[], excludingId?
   return refunds.filter(value => activeRefund(value) && value.id !== excludingId).flatMap(value => value.allocations)
     .filter(value => value.allocationId === id).reduce((sum, value) => sum + moneyCents(value.amount), 0n);
 }
+type RevenueAmount = Pick<RevenueRecognition, "amountNet" | "regions">;
+
+export function assertRevenueRegions({ amountNet, regions }: RevenueAmount) {
+  if (!regions) return;
+  const seen = new Set<string>();
+  let total = 0n;
+  for (const line of regions) {
+    if (seen.has(line.region)) settlementConflict("同一笔收入的同一归属地区只能列一次");
+    seen.add(line.region);
+    requirePositiveAmount(line.amountNet);
+    total += moneyCents(line.amountNet);
+  }
+  if (total !== moneyCents(amountNet)) settlementConflict("归属地区的未税金额合计须等于本次收入净额");
+}
+
+// 冲减只消耗原确认未冲完的地区份额。多地区部分冲减的分配须由财务明确。
+export function reversalRegions(original: RevenueRecognition, reversals: RevenueRecognition[], input: RevenueAmount) {
+  if (!original.regions) {
+    if (input.regions || reversals.some(row => row.regions)) settlementConflict("原收入未确认地区归属，冲减不能另行指定地区");
+    return;
+  }
+  assertRevenueRegions(original);
+  const remaining = new Map(original.regions.map(line => [line.region, moneyCents(line.amountNet)]));
+  const deduct = (row: RevenueAmount) => {
+    if (!row.regions) return settlementConflict("原收入已确认地区，冲减须有对应的归属金额");
+    assertRevenueRegions(row);
+    for (const line of row.regions) {
+      const balance = (remaining.get(line.region) ?? 0n) - moneyCents(line.amountNet);
+      if (balance < 0n) settlementConflict("冲减地区或金额超出原收入在该地区的剩余净额");
+      if (balance === 0n) remaining.delete(line.region);
+      else remaining.set(line.region, balance);
+    }
+  };
+  for (const row of reversals) {
+    if (row.kind !== "reverse" || row.originalId !== original.id || row.performanceId !== original.performanceId
+      || row.chargeId !== original.chargeId || row.enterpriseId !== original.enterpriseId || row.tenantId !== original.tenantId)
+      settlementConflict("地区冲减记录与原收入不一致");
+    deduct(row);
+  }
+  if (input.regions) {
+    deduct(input);
+    return input.regions;
+  }
+  const available = [...remaining.entries()];
+  if (available.length === 1 && moneyCents(input.amountNet) <= available[0][1])
+    return [{ region: available[0][0], amountNet: input.amountNet }];
+  if (available.reduce((sum, [, amount]) => sum + amount, 0n) !== moneyCents(input.amountNet))
+    settlementConflict("跨地区收入部分冲减须逐项填写本次冲减地区和净额");
+  return available.map(([region, amount]) => ({ region, amountNet: positiveMoney(amount) }));
+}
+
 export function revenueNet(revenues: RevenueRecognition[]) {
   const sum = revenues.reduce((total, value) => total + (value.kind === "recognize" ? 1n : -1n) * moneyCents(value.amountNet), 0n);
   if (sum < 0n) settlementConflict("收入冲减超过原确认净额"); return sum;
