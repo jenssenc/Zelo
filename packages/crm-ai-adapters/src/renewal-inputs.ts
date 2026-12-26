@@ -33,6 +33,10 @@ export const CrmRenewalSourceManifestSchema = z.object({ contractVersion: z.lite
   inputRevision: z.number().int().min(1).max(4294967294), goalHash: digest,
   sources: z.unknown(), parents: z.array(parentSchema).max(6) }).strict();
 export type CrmRenewalSourceManifest = z.infer<typeof CrmRenewalSourceManifestSchema>;
+export function renewalFollowupSourcesHash(resultId: string, contentHash: string, source: CrmRenewalSourceManifest,
+  assignment: z.infer<typeof configuration>) {
+  return hash({ resultId, contentHash, manifestHash: hash(source), assignment });
+}
 type SourceSnapshot = Awaited<ReturnType<ReturnType<typeof createCrmRenewalSources>['readOn']>>;
 type Analyses = z.infer<typeof CrmRenewalResultSchema>['analyses'];
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
@@ -222,7 +226,7 @@ export function createCrmRenewalInputParticipant(input: {
     if (assignment.templateVersion !== CRM_FOLLOWUP_PRESET.templateVersion) throw denied();
     const prepared = prepareCrmRenewalAiAction({ contractVersion: 'crm-renewal-task-action-v1', tenantId: basis.tenantId,
       ownerId: basis.ownerId, collaborationId: taskId, planRevision: basis.planRevision, planHash: basis.planHash,
-      goalHash: basis.goalHash, sourcesHash: hash({ resultId, contentHash, manifestHash: hash(basis), assignment }),
+      goalHash: basis.goalHash, sourcesHash: renewalFollowupSourcesHash(resultId, contentHash, basis, assignment),
       resultId, customerId, customerRevision: revision, command });
     return { ...prepared, contentHash, review: { customerName: objects.target.fields.name, recommendation, analyses, actualModel,
       visibleUntil: new Date(readUntil).toISOString(),

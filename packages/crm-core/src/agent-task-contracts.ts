@@ -256,6 +256,13 @@ export const CrmRenewalTaskRecordSchema = z.object({
 }).strict();
 export type CrmRenewalTaskRecord = z.infer<typeof CrmRenewalTaskRecordSchema>;
 
+/** 已提交版本的只读核对。审批有效期与当前正文可见期各自独立。 */
+export const CrmRenewalApprovalSnapshotQuerySchema = proposal;
+export const CrmRenewalApprovalSnapshotSchema = CrmRenewalApprovalReviewSchema.pick({
+  taskId: true, ownerId: true, planRevision: true, resultId: true, customerName: true, command: true,
+  drafts: true, checkedAt: true, visibleUntil: true,
+}).extend({ approval: CrmRenewalTaskRecordSchema.shape.approval.unwrap() });
+
 // 只对照两份已登记的本人交办。运行、审批和原收据各自展示，缺证的时间和用量保留为空。
 const elapsed = z.number().int().safe().nonnegative().nullable();
 const comparisonItem = CrmRenewalTaskRecordSchema.pick({ taskId: true, revision: true, mode: true, status: true,
@@ -298,7 +305,7 @@ type UsageReview = Pick<CrmRenewalTaskRecord, "modelUsage" | "resourceUsage" | "
   participants?: readonly Pick<CrmRenewalTaskRecord["participants"][number], "role" | "required" | "status">[];
 };
 type BudgetBlocker = "unverified" | "pending" | "reserved" | "exhausted";
-export type CrmRenewalProgressBlocker = BudgetBlocker | "expired" | "working" | "specialist" | "grantUnavailable" | "reauthorize";
+export type CrmRenewalProgressBlocker = BudgetBlocker | "expired" | "ended" | "working" | "specialist" | "grantUnavailable" | "reauthorize";
 
 /** 两类用量各按原单位核对。跟进待办消耗任务资源，分析完成后无需再留一次模型调用。 */
 export function crmRenewalBudgetBlocker({ modelUsage, resourceUsage: total, roleUsage, participants }: UsageReview,
@@ -339,7 +346,9 @@ export function crmRenewalBudgetBlocker({ modelUsage, resourceUsage: total, role
 export function crmRenewalProgressBlocker(task: CrmRenewalTaskRecord): CrmRenewalProgressBlocker | null {
   if (task.business.state === "unknown" || task.settlement === "pending" || task.status === "waiting_external"
     || task.status === "cancel_requested" || task.participants.some(item => item.needsReconciliation)) return "pending";
-  if (task.business.state === "recorded" || task.cancellationRequested || task.control.manualSaved) return null;
+  if (task.business.state === "recorded" || task.cancellationRequested || task.control.manualSaved || task.status === "cancelled") return null;
+  // 终态与交付分开。缺少原收据时只提示核对已完成的部分，不能再给出执行或续签入口。
+  if (["failed", "partially_succeeded", "succeeded"].includes(task.status)) return "ended";
   if (task.expiresAt <= task.checkedAt || task.approval && task.approval.expiresAt <= task.checkedAt) return "expired";
   if (task.participants.some(item => item.inProgress)) return "working";
   if (task.participants.some(item => item.role !== "coordinator" && item.required && item.status !== "succeeded"

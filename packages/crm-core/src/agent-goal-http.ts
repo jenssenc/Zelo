@@ -12,6 +12,7 @@ import { CrmRenewalPreparationSchema, CrmRenewalPreparationReviewSchema, CrmRene
   CrmRenewalControlSchema, CrmRenewalControlReceiptSchema, CrmRenewalManualSchema, CrmRenewalManualReceiptSchema,
   CrmRenewalTaskRecordSchema, CrmRenewalBasisSchema, CrmRenewalStopSchema, CrmRenewalStopReceiptSchema, CrmRenewalApprovalReviewSchema, CrmRenewalDecisionSchema,
   CrmRenewalDecisionReceiptSchema, CrmRenewalKnowledgeQuerySchema, CrmRenewalKnowledgeCatalogSchema,
+  CrmRenewalApprovalSnapshotQuerySchema, CrmRenewalApprovalSnapshotSchema,
   CrmRenewalMandateQuerySchema, CrmRenewalMandatePageSchema, CrmCreateRenewalMandateSchema, CrmCreateRenewalMandateReceiptSchema,
   CrmRenewalMandateCreationLookupSchema, CrmRenewalMandateTransitionSchema, CrmRenewalMandateOutcomeSchema,
   CrmRenewalWakeupReceiptSchema, CrmRenewalWakeupQuerySchema, CrmRenewalWakeupPageSchema } from "./agent-task-contracts";
@@ -90,6 +91,8 @@ export const CRM_AGENT_GOAL_HTTP = {
     params: renewal, response: CrmRenewalTaskRecordSchema, summary: "核对本人续租协作进度、批准决定和 CRM 原收据" },
   renewalObservation: { ...read, method: "GET", path: "agent/renewals/:taskId/observation", params: renewal, purpose: "original_receipt",
     response: CrmRenewalObservationSchema, summary: "核对当前续租任务的待办事项与可读成果种类" },
+  renewalApprovalSnapshot: { ...read, method: "POST", path: "agent/renewals/:taskId/approval-snapshot", params: renewal,
+    body: CrmRenewalApprovalSnapshotQuerySchema, response: CrmRenewalApprovalSnapshotSchema, summary: "核对本人原审批版本的跟进安排" },
   renewalApprovalReview: { ...read, permission: "run", method: "GET", path: "agent/renewals/:taskId/review", params: renewal,
     response: CrmRenewalApprovalReviewSchema, summary: "复核本人续租原提案与当前可见依据" },
   renewalApprovalDecision: { ...read, permission: "run", method: "POST", path: "agent/renewals/:taskId/decision", params: renewal,

@@ -44,6 +44,24 @@ const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const options = { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 } as const;
 
+/** 仅还原原 Step 冻结的单一提案。读取方须核正文读权，办理方另核执行策略、有效期与当前状态。 */
+export async function readFrozenRenewalProposalOn(tx: Tx, scopeId: string, taskId: string) {
+  const [step, extra] = await tx.aiStep.findMany({ where: { scopeId, taskId, toolCode: tool.code }, take: 2 });
+  if (!step?.inputRef || extra || step.sequence !== 2 || step.toolVersion !== tool.version) throw denied();
+  const row = await tx.aiTaskActionInput.findUnique({ where: { scopeId_taskId_runId_registrationRef: {
+    scopeId, taskId, runId: step.runId, registrationRef } } });
+  if (!row || row.id !== step.inputRef || row.toolCode !== tool.code || row.toolVersion !== tool.version
+    || row.fingerprint !== step.requestFingerprint || hash(row.payload) !== row.fingerprint) throw denied();
+  const value = CrmRenewalAiActionSchema.parse(row.payload);
+  if (!value.resultId || value.collaborationId !== taskId) throw denied();
+  const prepared = prepareCrmRenewalAiAction(value);
+  if (step.actionId !== prepared.proposalAction.actionId || row.fingerprint !== prepared.fingerprint) throw conflict();
+  const payload: AiProposalPayloadDraft<string, string> = { contractVersion: AI_PROPOSAL_DRAFT_VERSION,
+    proposalId: step.id, taskId, revision: 1, audience: 'operator', scope: { kind: 'tenant', tenantId: value.tenantId },
+    actions: [prepared.proposalAction], atomicity: 'single_action', failurePolicy: 'stop_and_reconcile', expiresAt: row.expiresAt.toISOString() };
+  return { scopeId, taskId, step, value, payload, policyRevision: row.policyRevision, expiresAt: row.expiresAt };
+}
+
 export function createCrmRenewalFollowup(input: Options) {
   const { db, bodyDatabase = db, authority, collaboration, approval } = input;
   const { transactions, clock = () => new Date() } = approval;
@@ -96,27 +114,15 @@ export function createCrmRenewalFollowup(input: Options) {
   async function registered(native: Tx, taskId: string, status: 'PENDING' | 'RUNNING') {
     const root = await collaboration.assertCoordinatorOn(native, taskId), { scopeId } = root;
     const tx = bindAiBodyStorageTransaction(bodyDatabase, native);
-    const steps = await tx.aiStep.findMany({ where: { scopeId, taskId, toolCode: tool.code }, take: 2 });
-    const step = steps[0];
-    if (steps.length !== 1 || !step.inputRef || step.toolVersion !== tool.version || step.status !== status
-      || step.resultRef || status === 'PENDING' && step.effect !== 'NONE') throw denied();
-    const row = await tx.aiTaskActionInput.findUnique({ where: { scopeId_taskId_runId_registrationRef: {
-      scopeId, taskId, runId: step.runId, registrationRef } } });
+    const record = await readFrozenRenewalProposalOn(tx, scopeId, taskId);
+    const { step, value, expiresAt, policyRevision } = record;
+    if (step.status !== status || step.resultRef || status === 'PENDING' && step.effect !== 'NONE') throw denied();
     const policy = await tx.aiTaskActionPolicy.findUnique({ where: { scopeId_taskId_operation: {
       scopeId, taskId, operation: 'transition_task' } } });
-    if (!row || row.id !== step.inputRef || row.toolCode !== tool.code || row.toolVersion !== tool.version
-      || !policy || row.policyRevision !== policy.revision || row.expiresAt > policy.expiresAt || row.expiresAt > root.expiresAt
-      || row.expiresAt <= clock() || row.fingerprint !== step.requestFingerprint || hash(row.payload) !== row.fingerprint) throw denied();
-    const value = CrmRenewalAiActionSchema.parse(row.payload);
-    if (!value.resultId || value.ownerId !== root.ownerId || value.collaborationId !== taskId
+    if (!policy || policyRevision !== policy.revision || expiresAt > policy.expiresAt || expiresAt > root.expiresAt
+      || expiresAt <= clock() || value.ownerId !== root.ownerId
       || value.planHash !== root.planHash || value.planRevision !== root.planRevision || value.goalHash !== root.goalHash) throw denied();
-    const prepared = prepareCrmRenewalAiAction(value);
-    if (step.actionId !== prepared.proposalAction.actionId || row.fingerprint !== prepared.fingerprint) throw conflict();
-    // 原 Step 是唯一的提案定位。重试只读同一版，不能换号重新提审。
-    const payload: AiProposalPayloadDraft<string, string> = { contractVersion: AI_PROPOSAL_DRAFT_VERSION,
-      proposalId: step.id, taskId, revision: 1, audience: 'operator', scope: { kind: 'tenant', tenantId: value.tenantId },
-      actions: [prepared.proposalAction], atomicity: 'single_action', failurePolicy: 'stop_and_reconcile', expiresAt: row.expiresAt.toISOString() };
-    return { scopeId, taskId, step, value, payload, payloadHash: binding.fingerprintAiProposalDraft(payload) };
+    return { ...record, payloadHash: binding.fingerprintAiProposalDraft(record.payload) };
   }
   type Registered = Awaited<ReturnType<typeof registered>>;
   async function verifyProposal(tx: Tx, record: Registered) {

@@ -184,7 +184,7 @@ export function createRenewalAssignments(input: {
         entitlementRevision: payload.entitlementRevision, model: payload.organizationModel, configuration: command.configuration,
         goal: command.goal, sourceHash: original.hash });
       return { basis, original, root, principal, context, limits, inputRef, inputRevision: task.inputRevision, comparisonKey,
-        entitlementRevision: payload.entitlementRevision };
+        configuration: command.configuration, entitlementRevision: payload.entitlementRevision };
   }
   async function basisOn(tx: Tx, authority: Authority, taskId: string, resume = false) {
     return (await originalOn(tx, authority, taskId, resume)).basis;

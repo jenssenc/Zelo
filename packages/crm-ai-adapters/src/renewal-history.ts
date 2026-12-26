@@ -25,8 +25,8 @@ import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
 import { createCrmAgentGoalAuthority, createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
 import { CRM_RENEWAL_AI_TOOL as tool, CRM_RENEWAL_AI_ACTION_ID, renewalActionId, renewalOperationId } from './renewal-task';
-import { createCrmRenewalInputParticipant } from './renewal-inputs';
-import { createCrmRenewalFollowup } from './renewal-followup';
+import { createCrmRenewalInputParticipant, renewalFollowupSourcesHash } from './renewal-inputs';
+import { createCrmRenewalFollowup, readFrozenRenewalProposalOn } from './renewal-followup';
 import { readRenewalDraftChangesOn, readRenewalDraftsOn } from './renewal-drafts';
 import { createRenewalAssignments, renewalInputRef, type RenewalSubscriptions } from './renewal-assignment';
 import { advanceRenewal, childReference } from './renewal-progress';
@@ -120,6 +120,8 @@ async function readEffect(tx: Tx, principal: Principal, taskId: string, scopeId:
   const payload = version.payload as unknown as AiProposalPayloadDraft<string, string>;
   if (proposals.fingerprintAiProposalDraft(payload) !== version.payloadHash || payload.taskId !== taskId
     || payload.proposalId !== record.proposalId || payload.revision !== record.proposalRevision
+    || version.revision !== payload.revision || head.id !== payload.proposalId
+    || step.actionId !== CRM_RENEWAL_AI_ACTION_ID && (payload.proposalId !== step.id || payload.revision !== 1)
     || payload.scope.kind !== 'tenant' || payload.scope.tenantId !== principal.tenantId || payload.audience !== 'operator'
     || payload.actions.length !== 1 || payload.atomicity !== 'single_action' || new Date(payload.expiresAt).getTime() !== version.expiresAt.getTime()
     || version.approvals.length > 1 || record.consumptions.length > 1) throw conflict();
@@ -490,6 +492,30 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           selection: basis.selection, analyses: result.analyses, actualModel: result.actualModel,
           knowledge: basis.knowledge ?? [],
           customerName: basis.customerName, ...await validity() });
+      }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
+    },
+    approvalSnapshot(request, principal, taskId, query) {
+      return withMember(request, principal, bound => db.$transaction(async tx => {
+        const checked = await assignments.originalOn(tx, bound, taskId);
+        const { basis, result, readDrafts, validity } = await analysisOn(tx, bound, principal, taskId, checked);
+        const { scopeId } = checked.root;
+        const { approval } = await readEffect(tx, principal, taskId, scopeId, tasks, clock(), {
+          runId: result.runId, stepId: query.proposalId });
+        if (!approval || approval.proposalId !== query.proposalId || approval.revision !== query.proposalRevision
+          || approval.payloadHash !== query.reviewedPayloadHash) throw conflict();
+        // 即便提审前没有保存草稿，也要先核本人客户与待办的正文读权。原审批到期仅结束执行资格。
+        const { drafts } = await readDrafts();
+        const { value, payload, step } = await readFrozenRenewalProposalOn(bindAiBodyStorageTransaction(bodyDatabase, tx), scopeId, taskId);
+        const { operationId, ...fields } = value.command;
+        if (step.runId !== result.runId || proposals.fingerprintAiProposalDraft(payload) !== approval.payloadHash
+          || value.tenantId !== principal.tenantId || value.ownerId !== principal.subjectId || value.resultId !== result.resultId
+          || value.customerId !== basis.orders.customerId || value.customerRevision !== String(basis.orders.revision)
+          || value.planHash !== result.manifest.planHash || value.planRevision !== result.manifest.planRevision
+          || value.goalHash !== result.manifest.goalHash || operationId !== basis.operationId
+          || value.sourcesHash !== renewalFollowupSourcesHash(result.resultId, result.contentHash, result.manifest, checked.configuration)
+          || drafts.length && hash(drafts[0].fields) !== hash(fields)) throw conflict();
+        return { taskId, approval, ownerId: value.ownerId, planRevision: value.planRevision, resultId: result.resultId,
+          command: value.command, customerName: basis.customerName, drafts, ...await validity() };
       }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 }));
     },
     compare(request, principal, taskId, query) {

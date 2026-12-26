@@ -89,6 +89,8 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
     list(request: IncomingMessage, principal: CorePrincipal, query: z.infer<typeof CRM_HTTP.renewalTaskList.body>["filter"]): Promise<z.infer<typeof CRM_HTTP.renewalTaskList.response>>;
     read(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalTaskRecord.response>>;
     observe(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalObservation.response>>;
+    approvalSnapshot(request: IncomingMessage, principal: CorePrincipal, taskId: string,
+      query: z.infer<typeof CRM_HTTP.renewalApprovalSnapshot.body>): Promise<z.infer<typeof CRM_HTTP.renewalApprovalSnapshot.response>>;
     review(request: IncomingMessage, principal: CorePrincipal, taskId: string): Promise<z.infer<typeof CRM_HTTP.renewalApprovalReview.response>>;
     decide(request: IncomingMessage, principal: CorePrincipal, taskId: string,
       command: z.infer<typeof CRM_HTTP.renewalApprovalDecision.body>): Promise<z.infer<typeof CRM_HTTP.renewalApprovalDecision.response>>;
@@ -448,6 +450,18 @@ export class CrmController {
       const route = CRM_HTTP.renewalObservation, { taskId } = route.params.parse(params);
       const result = route.response.safeParse(await this.renewalRuntime().observe(request, who, taskId));
       if (!result.success || result.data.taskId !== taskId) throw new ServiceUnavailableException("原任务事项暂时无法核实");
+      return result.data;
+    });
+  }
+  @Post(CRM_HTTP.renewalApprovalSnapshot.path) @HttpCode(200)
+  renewalApprovalSnapshot(@Req() request: IncomingMessage, @Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalApprovalSnapshot, { taskId } = route.params.parse(params), query = route.body.parse(body);
+      const result = route.response.safeParse(await this.renewalRuntime().approvalSnapshot(request, who, taskId, query));
+      if (!result.success || result.data.taskId !== taskId || result.data.ownerId !== who.subjectId
+        || result.data.approval.proposalId !== query.proposalId || result.data.approval.revision !== query.proposalRevision
+        || result.data.approval.payloadHash !== query.reviewedPayloadHash || result.data.visibleUntil <= result.data.checkedAt)
+        throw new ServiceUnavailableException("请刷新原任务后核对提审记录");
       return result.data;
     });
   }

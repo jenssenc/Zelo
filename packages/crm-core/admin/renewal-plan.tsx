@@ -22,6 +22,7 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   const running = useRef(false);
   const authorized = task?.role === "coordinator" && task.business.state === "unconfirmed" && !task.cancellationRequested
+    && ["queued", "running", "waiting_input", "waiting_confirmation"].includes(task.status)
     && !task.control.manualSaved && Date.parse(task.expiresAt) > Date.parse(task.checkedAt)
     && host.canAccess(CRM_CORE_ID, [{ resource: "agent", action: "run" }, { resource: "customer", action: "read" },
       { resource: "customer-field-name", action: "read" }, { resource: "task", action: "read" },
