@@ -5,7 +5,7 @@ import { calculateBillingLine } from "../billing/calculation";
 import { ContractLinePricing } from "../billing/contract-line-pricing";
 import { BillingDecimal } from "../billing/contracts";
 import { add, compare, decimal, divide, exact, fixed } from "../billing/decimal";
-import { effectiveOrderAllocations } from "../orders/contract-obligations";
+import { effectiveOrderAllocations, reduceOrderAllocationLines } from "../orders/contract-obligations";
 import type { OrderContractAdjustment } from "../orders/contract-adjustment-contracts";
 import type { Order } from "../orders/contracts";
 import type { OrdersStore } from "../orders/ports";
@@ -48,8 +48,20 @@ export function contractReductionBenefitLines(before: Order, after: Order, adjus
     || !same(original, after.benefitReservation)
     || !same([...(before.contractAdjustments ?? []), adjustment], after.contractAdjustments))
     return conflict("优惠减量须对应原合同连续版本及同一成交快照");
-  const prior = effectiveOrderAllocations(before), next = effectiveOrderAllocations(after), snapshot = original.snapshot;
-  const affected = new Set(adjustment.lines.filter(line => compare(decimal(line.quantity), decimal(line.previousQuantity)) < 0).map(line => line.lineId));
+  const prior = effectiveOrderAllocations(before), next = effectiveOrderAllocations(after);
+  return reductionAmounts(before, adjustment.lines, prior, next);
+}
+
+/** 办理前仅检查原价格约定能否确定差额。写入时仍须按已实施的连续合同修订重核。 */
+export function previewReductionBenefits(order: Order, changes: OrderContractAdjustment["lines"]) {
+  const prior = effectiveOrderAllocations(order);
+  return reductionAmounts(order, changes, prior, reduceOrderAllocationLines(prior, changes));
+}
+
+function reductionAmounts(before: Order, changes: OrderContractAdjustment["lines"], prior: Order["allocations"], next: Order["allocations"]) {
+  const quote = before.acceptedQuote, snapshot = before.benefitReservation?.snapshot;
+  if (!quote || !snapshot) return conflict("原合同缺少成交报价或优惠依据");
+  const affected = new Set(changes.filter(line => compare(decimal(line.quantity), decimal(line.previousQuantity)) < 0).map(line => line.lineId));
   const weight = (allocations: typeof prior, ids: Set<string>) => {
     const rows = allocations.filter(line => ids.has(line.lineId));
     if (rows.length !== ids.size) return conflict("原费用未完整对应合同货物行");

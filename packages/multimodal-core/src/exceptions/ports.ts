@@ -37,6 +37,8 @@ export interface ExceptionEvent { tenantId: string; enterpriseId: string; actorE
   record: ExceptionsReceipt["records"][number]; occurredAt: string; evidence: string }
 export interface ExceptionsDependencies {
   orders?: Pick<MultimodalOrdersService, "assertReadIn" | "workflow" | "projects" | "contractAdjustments">;
+  /** 减量须先存原实施收据再返还权益，两者参加同一写事务。 */
+  reductionBenefits?: Pick<ReturnType<typeof import("../benefits/contract-reduction").createContractReductionBenefitParticipant>, "preview" | "afterReceiptIn">;
   waybills?: Pick<WaybillsWorkflow, "readBasisIn">;
   /** 原计划服务及真实执行观察；取消调用绑定同一Native，仍保存原计划操作并要求其当前权限。 */
   transportPlans?: Pick<MultimodalTransportPlansService, "workflow"> & Partial<Pick<MultimodalTransportPlansService, "reverseExecution">>;

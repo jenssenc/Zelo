@@ -6,10 +6,14 @@ import { createBenefitOrderSources } from "./benefits/order-sources";
 import { createTrunkFailureBenefitCancellationSource } from "./benefits/trunk-failure-source";
 import type { MultimodalOrdersService } from "./orders/service";
 
-export function createMultimodalBenefitSources(getOrders: () => MultimodalOrdersService): BenefitsSources {
+export function createMultimodalBenefitSources(getOrders: () => MultimodalOrdersService, reduction: BenefitsSources["cancellation"]): BenefitsSources {
+  const trunkFailure = createTrunkFailureBenefitCancellationSource(getOrders);
   return {
     ...createBenefitOrderSources(getOrders),
-    cancellation: createTrunkFailureBenefitCancellationSource(getOrders),
+    async cancellation(store, access, enterpriseId, sourceId) {
+      // 原操作号在订单与异常之间唯一。只有缺少匹配的解除来源时才查减量，核验错误直接回滚。
+      return await trunkFailure(store, access, enterpriseId, sourceId) ?? reduction(store, access, enterpriseId, sourceId);
+    },
     async eligibleRoute(store, access, enterpriseId, routeId) {
       const current = store as MultimodalRepository, value = await current.transportResources.get(routeId);
       if (!value || value.tenantId !== access.tenantId || value.enterpriseId !== enterpriseId || value.kind !== "service_route" || !value.publishedVersion) return false;

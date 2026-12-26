@@ -393,7 +393,19 @@ export class ExceptionsWorkflow {
     if (prior.status === "recorded") return prior.receipt;
     const receipt = await work(context);
     await context.store.exceptions.saveReceipt({ ...receipt, actorId: context.access.userId,
-      fingerprint: this.fingerprint(context.principal, actorEnterpriseId, permission, action, target, input) }); return receipt;
+      fingerprint: this.fingerprint(context.principal, actorEnterpriseId, permission, action, target, input) });
+    // 实退只终止交付义务。普通减量须在本次收据可回查后核原成交优惠，原号重放已在上方返回。
+    if (receipt.action === "apply_change_contract" && !receipt.contractAdjustment?.returnedDelivery) {
+      const result = receipt.contractAdjustment;
+      if (!result) return planConflict("原合同调整收据缺少实施结果");
+      const order = await context.store.orders.version("order", result.orderId, result.orderRevision);
+      if (!order) return planConflict("无法核对减量后的原合同权益");
+      if (order.benefitReservation) {
+        if (!this.dependencies.reductionBenefits) return planConflict("原成交优惠返还尚未接通，无法实施合同减量");
+        await this.dependencies.reductionBenefits.afterReceiptIn(context, receipt);
+      }
+    }
+    return receipt;
   }
   private fingerprint(principal: CorePrincipal, actorEnterpriseId: string | null, permission: ExceptionPermission | "orders:self",
     action: ExceptionsReceipt["action"], target: string | null, input: { operationId: string }) {

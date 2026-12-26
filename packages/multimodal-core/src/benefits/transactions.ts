@@ -147,7 +147,8 @@ export class BenefitsTransactions {
     if (access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业占用、核销或返还权益");
     const current = await readBenefitReservationIn(context, this.sources, reservationId), { reservation } = current;
     if (reservation.state !== "consumed" || reservation.orderId === null || reservation.orderKind === null) benefitConflict("须引用原订单已成交权益");
-    if (access.benefitsPermissions?.includes("benefits:preview")) await authorizeBenefits(context, "benefits:preview");
+    if (access.principal?.audience === "operator" || access.benefitsPermissions?.includes("benefits:preview"))
+      await authorizeBenefits(context, "benefits:preview");
     else await authorizeBenefitCustomer(context, reservation.customerId, false);
     await benefitCustomer(context, reservation.customerId, undefined, false);
     return current;

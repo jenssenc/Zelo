@@ -39,11 +39,25 @@ export class TransportChangeContractExecution {
       catch (error) { if (error instanceof MultimodalError && error.code === "state_conflict") { supported = false; projectReason = error.message; } else throw error; }
       if (!agreement.contractExecution) try { await confirmedTransportChangeBasisIn(this.requests, context, confirmation); basisAccepted = true; }
       catch (error) { if (error instanceof MultimodalError && error.code === "state_conflict") changedReason = error.message; else throw error; }
+      const benefits = this.workflow.dependencies.reductionBenefits;
+      const checkBenefits = !returned && order.benefitReservation && !agreement.contractExecution && supported && basisAccepted;
+      let benefitReason: string | undefined;
+      if (checkBenefits && !benefits) benefitReason = "原成交优惠返还尚未接通，无法实施合同减量。";
+      if (checkBenefits && benefits) try {
+        const reductions = benefits.preview(order, agreement.obligations.map(line => ({ lineId: line.lineId, unit: line.unit,
+          previousQuantity: line.currentContracted, quantity: line.remainingContracted, receivedQuantity: line.alreadyReceived })));
+        benefitReason = reductions.length ? "按原计价约定核减成交优惠。部分减量保留已用券，退款须另行核准。" : "本次减量按原计价约定保留成交优惠。";
+      } catch (error) {
+        if (!(error instanceof MultimodalError) || error.code !== "state_conflict") throw error;
+        supported = false;
+        benefitReason = error.message;
+      }
       return TransportChangeContractPreparation.parse({ request, current, basisAccepted, availability: agreement.contractExecution ? "already_applied"
-        : !supported ? "unsupported" : !this.workflow.dependencies.orders?.contractAdjustments?.connected
+        : !supported ? "unsupported" : checkBenefits && !benefits || !this.workflow.dependencies.orders?.contractAdjustments?.connected
           || !returned && order.projectScope && !this.workflow.dependencies.orders.contractAdjustments.projectReleaseConnected ? "not_connected" : basisAccepted ? "available" : "source_changed",
         reasons: [returned ? "仅终止已实际退回的本批未履行交付；不改已实收量、已完成运输及合同其他批次。" : "本动作只形成未履行量的原合同调整，已实收量和履行责任保留。",
           "原签约快照、成交父份额和账票不覆盖；计划后继、外部取消、卸回或逆向、费用/退款/红冲仍分别办理。",
+          ...(benefitReason ? [benefitReason] : []),
           ...(agreement.contractExecution ? ["本方案已有原合同调整，核对原号及结果，不再生成第二次调整。"] : []),
           ...(!supported ? [returned ? "缺少准确退回或原双方确认，暂不能实施本批交付终止。" : "本入口仅实施已确认的减量；改线、增量、主体/时限或实物退回仍须各自正式实施。"] : []),
           ...(!returned && order.projectScope ? ["多直接合同只重订双方已确认减少的未接量。已实收的货物保留原合同保管；本企业公路首段已装未发的货物须实际卸回原位置，取消原运单，核货物预留和所属运力已释放。已发运、已交接或仍有未决占用须另行处置。重订后须逐方确认共同计划后继。"] : []),

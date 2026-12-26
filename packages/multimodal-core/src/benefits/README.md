@@ -42,9 +42,7 @@
 
 取消返还在入口、原号历史返回前及保存后，均沿同Native核原成交占用、当前订单读取权和企业／客户成员；保留原业务岗位与本人客户的办理路径。重取的券及已撤回建议奖励须与成交快照的租户、企业、客户、获券人、规则及原来源一致。结束复权失败由原确认动作回滚本次写入；历史回读只核当前读取范围，不再调用取消事实源或重算返还金额。
 
-原接点仍为`transactions.returnForCancellation(store, access, enterpriseId, reservationId, sourceId)`，参加原订单确认取消/减量的写事务。返回原`BenefitReturn`；没有新增HTTP、权限、表或操作账。中心还须将[订单来源](../orders/sources.ts)补入已确认`BenefitCancellationFacts`，把[订单参加者合同](../orders/ports.ts)的benefits接点接到原确认动作，并把返还引用随该动作原收据保存；当前只有quote/acceptance来源及reserve/accept/release消费者，尚不能声称取消链已贯通。原金额必须是成交快照对应费用行的本次取消原含税额，不能把折后退款额再次当原取消额传入。
-
-必要检查为本组服务/纯计算入口noEmit和stdin短冒烟，覆盖逐券比例、累计守恒、旧历史保留、异常历史拒绝，以及原`returnForCancellation`方法的券预算/建议奖励待追回额/原号重放/监管写拒绝。没有运行数据库或浏览器；中心须将新纯计算文件纳入原包清单后核完整订单取消入口。
+[领域来源](../business-sources.ts)按原操作号查[成团失败解除](trunk-failure-source.ts)或[已确认的合同减量](contract-reduction.ts)。[原返还服务](transactions.ts)在同一事务按本次减少的原含税额计算，按原占用与实施操作号保存唯一记录。企业经办人须具备本企业权益读取与试算权限。客户经[本人返还明细](customer-returns/service.ts)查看逐行退费基数和当次返券情况，实际退款另查原资金记录。
 
 ## 本人积分流水
 
@@ -66,7 +64,7 @@
 
 [占用详情](service.ts)经[read-authority.ts](read-authority.ts)复核占用、原快照、原报价、已成交订单和每笔返还的准确租户／企业／客户及对象关系。历史授权不要求订单仍可新增业务，不取当前计价结果，不把后续报价修订、订单取消或企业暂停写回原优惠和返还金额。原关联或当前读取授权不符则拒绝整份详情。
 
-中心接线需在原`createMultimodalBenefitSources`保留线路与建议来源，将其中的旧`orderBenefitSources`替换为`createBenefitOrderSources(() => this.orders)`提供的`quote`、`acceptance`、`reservation`三接点。该工厂只在请求时取得已构造的订单服务，适应原先创建benefits、随后创建orders并注入权益参加者的顺序；不能另建订单执行器或以补造principal代替当前Native。新接点已经由[模块入口](index.ts)导出，中心仍须固定[ports.ts](ports.ts)、[order-sources.ts](order-sources.ts)、[read-authority.ts](read-authority.ts)、[service.ts](service.ts)、[index.ts](index.ts)及本说明这六文件，并将新增源码／声明纳入原包清单。没有新增HTTP、权限、表或收据类型。
+[Core 服务](../service.ts)在请求时取得已装配的订单、异常和权益服务。报价、成交、返还和原占用查询复用当前主体与原事务仓储。
 
 必要stdin冒烟已通过真实订单授权与权益服务的预览→正式占用→客户接受→历史读取：原100元费用在订单取消、企业暂停、当前报价计算缺失及修订变化后仍按原快照返回；数据范围、订单权限、企业／客户成员撤销、未发布客户报价及原订单／返还归属异常均拒绝，未调用新计费或嵌套执行器。中心附件接线提交后回读原noEmit结果，依赖图仍有`attachments/application.ts`与`attachments/ports.ts`的`observeUpload`合同三项诊断；本组文件无诊断，但整体编译未通过。后台原收据恢复修改后的服务根检查结果相同。未运行真实SQL、HTTP或页面；中心三接点替换和上述取消来源／消费者仍待集成。
 
@@ -91,6 +89,8 @@
 [原发券表单](../../admin/benefits/actions.tsx)的指定成员沿原客户成员接口读取，逐行核对企业和客户；只有当前查询成功、非占位且未刷新时才可指定当前有效成员。刷新、暂停、失败或失权停止提供旧选项，已填成员保留待核；清空仍表示原客户共用券，不自动换客户或获券人。发券仍由原服务核当前成员、规则与发行预算，目录结果不替代保存授权。
 
 ## 已实施减量与按实优惠
+
+[合同调整准备页](../exceptions/change-contract-execution.ts)先按双方确认的剩余量检查原计价条款。整行解除缺少最低收费或取消金额依据时提示待核。[原异常事务](../exceptions/context.ts)在新实施收据落库后核对该版本的成交权益，返还失败时合同、重订份额及收据一起回滚。实退批次仅终止交付义务，沿其独立处置。
 
 [createContractReductionBenefitParticipant](contract-reduction.ts)提供 `cancellation` 及 `afterReceiptIn(context, receipt)`。中心在原异常 `apply_change_contract` 根收据保存后、同一写Native提交前调用后者，并将前者与原整单解除来源组合到既有 `BenefitsSources.cancellation`；该参加者没有新执行器、操作号、HTTP或账表。[合同快照读取](order-snapshot.ts)核原成交权益、双方已实施减量、连续订单版本及原含税计价差额；仅已约定首接净重的非零剩余费用可直接处理。包干保持总价时没有减价；包干须复核价、估价、整行取消的最低收费或减量后阶梯涨价仍需各自正式金额依据。
 

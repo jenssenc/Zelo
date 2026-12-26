@@ -84,6 +84,7 @@ import { MultimodalBenefitsService } from "./benefits/service";
 import type { BenefitsPermission } from "./benefits/contracts";
 import type { BenefitsRepository } from "./benefits/ports";
 import { createMultimodalBenefitSources } from "./business-sources";
+import { createContractReductionBenefitParticipant } from "./benefits/contract-reduction";
 import { MultimodalOrdersService } from "./orders/service";
 import { CustomerOrderTransportService } from "./orders/customer-transport/service";
 import { CustomerProjectTransportService } from "./orders/customer-transport/project-progress";
@@ -619,7 +620,10 @@ export class MultimodalService {
     };
     const invoiceAuthority = new InvoiceContextRunner(execution, visible, financeSources.invoices, clock);
     this.billing = new MultimodalBillingService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), clock);
-    const benefitSources = createMultimodalBenefitSources(() => this.orders);
+    const reductionBenefits = createContractReductionBenefitParticipant({
+      orders: () => this.orders, exceptions: () => this.exceptions, transactions: () => this.benefits.transactions
+    });
+    const benefitSources = createMultimodalBenefitSources(() => this.orders, reductionBenefits.cancellation);
     const subdomains: MultimodalSubdomainServices = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources, orders: () => this.orders,
       settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
       invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices, billing: this.billing,
@@ -897,6 +901,7 @@ export class MultimodalService {
       orders: this.orders, containerEvents: this.containers.workflow.dependencies.events! }).deliveredUnpacking;
     this.exceptions = createExceptionsServices({ execution, clock, dependencies: {
       orders: this.orders, waybills: this.waybills.workflow, transportPlans: this.transportPlans,
+      reductionBenefits,
       originReturnCargo: createOriginReturnCargoParticipant(context => ({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess })),
       reverseTransport: createReverseTransportArrangementsSource(() => this.exceptions.reverseArrangements),
       events: { appendIn: (context, event) => this.communications.appendIn({ store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, exceptionCommunicationEvent(event)) }
