@@ -312,7 +312,7 @@ jobs:
           node --test --test-concurrency=1 tests/demo-requests-db.test.cjs tests/saas-subscription-db.test.cjs
           node tests/core-read-concurrency.test.cjs
           node --test tests/core-split-db-fault-isolation.test.cjs
-          node --test tests/pg17-workspace-restore.test.cjs
+          npm run test:saas-foundation
       - name: 核正式发行来源、公共 AI 迁移和恢复约束
         run: |
           node --test tests/ops-release-gate.test.cjs tests/ops-release-postgres-composition.test.cjs \

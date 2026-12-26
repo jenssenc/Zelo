@@ -133,7 +133,7 @@
     "ops:postgres:backup": "powershell -ExecutionPolicy Bypass -File scripts/backup-postgres.ps1",
     "ops:postgres:restore": "powershell -ExecutionPolicy Bypass -File scripts/restore-postgres.ps1",
     "test:admin": "node scripts/validate-react-admin.cjs --source-root . --mode public --admin-root packages/platform-admin/src --host-root apps/platform-admin --server-root packages/platform-server/src --manifest package.json --manifest package-lock.json --manifest apps/platform-admin/package.json",
-    "test:saas-foundation": "node scripts/ops/legacy-checkout.cjs",
+    "test:saas-foundation": "node --test tests/pg17-workspace-restore.test.cjs",
     "test:saas-subscription-db": "node --test tests/saas-subscription-db.test.cjs",
     "test:saas-subscription": "node --test tests/saas-subscription-calendar.test.cjs tests/saas-subscription-service.test.cjs tests/saas-subscription-admin.test.cjs tests/saas-subscription-framework.test.cjs",
     "test:saas-subscription:public": "npm run build -w @rental-os/platform-server && node --test tests/saas-subscription-calendar.test.cjs tests/saas-subscription-service.test.cjs tests/saas-subscription-admin.test.cjs",

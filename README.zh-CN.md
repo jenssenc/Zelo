@@ -111,7 +111,9 @@ npm run dev                    # Web: http://127.0.0.1:5175 | API: http://127.0.
 
 前端页面经 Vite HMR 热更新；契约、后端源码或迁移变更经编译与包边界校验后自动重启。从 GitHub（`zelo-core` 标签）安装的第三方 Core 按 `<Core ID>-<版本>-<SHA256>` 隔离落盘并通过部署锁装配，不覆盖 `packages/` 源码。完整环境变量与宿主说明见 [apps/platform-api](apps/platform-api/README.md)。
 
-完成同仓 `npm run dev:prepare` 后，`npm run test:payment-provider-currency`、`npm run test:tenant-integration-default`、`npm run test:integration-connectivity` 和 `npm run test:saas-subscription` 分别核对收单币种、原商户与文件依赖、离线探针和订阅。`node --test tests/rental-coupling.test.cjs` 需要首父提交，用来核对 Rental 公共表静态访问和旧 AI 兼容导入的增量。具备本机 PG17 工具时，`node --test tests/pg17-workspace-restore.test.cjs` 会自行新建和清理独占集群，核对三种组合的迁移、恢复和合成在途样本。它不读取业务库，也不验证真实支付和旧发行版迁入。
+完成同仓 `npm run dev:prepare` 后，`npm run test:payment-provider-currency`、`npm run test:tenant-integration-default`、`npm run test:integration-connectivity` 和 `npm run test:saas-subscription` 分别核对收单币种、原商户与文件依赖、离线探针和订阅。`node --test tests/rental-coupling.test.cjs` 需要首父提交，用来核对 Rental 公共表静态访问和旧 AI 兼容导入的增量。
+
+具备本机 PG17 工具时，`npm run test:saas-foundation` 运行[同仓恢复与租户回归](tests/pg17-workspace-restore.test.cjs)。它自行新建和清理独占集群，核对零 Core、Rental、三 Core 的迁移、恢复和合成在途样本。单 Rental 还原后通过[真实宿主](tests/fixtures/rental-access.cjs)检查开户、首次改密、撤销空间授权、重置管理员密码和冻结租户。该命令已取代旧内存租户入口，不读取业务库，不验证真实支付和旧发行版迁入。
 
 `node --test tests/core-split-db-fault-isolation.test.cjs` 依赖 PATH 中的 PG17 工具和同仓构建。它在单个临时集群中分库应用平台、CRM 和多式联运的迁移，验证 CRM 故障期间的隔离、恢复后附件撤权及平台不可用时的拒绝行为。缺少工具会报错，演练不使用外部数据库连接。
 

@@ -29,6 +29,10 @@ module.exports = async function verifyTenantAccess({ db, origin, platformToken, 
   const tenant = await post('/platform/tenant-bootstrap', { tenantCode, tenantName: '摄影回归', categoryCode: 'camera',
     adminAccount: account, adminDisplayName: '摄影管理员' }, platformToken);
   const tenantId = tenant.tenant.tenantId;
+  assert.equal(tenant.tenant.categoryCode, 'camera');
+  assert.equal(tenant.adminUser.isPlatformAdmin, true);
+  assert.equal(tenant.adminUser.isSaasAdmin, false);
+  assert.equal(tenant.adminUser.mustChangePassword, true);
   const assign = userId => db.$executeRaw`INSERT INTO platform_member_core_assignments (tenant_id,core_id,user_id,state,revision,operation_id)
     VALUES (${tenantId},${coreId},${userId},'assigned',1,${randomUUID()})`;
   async function bind(id) {
@@ -46,9 +50,21 @@ module.exports = async function verifyTenantAccess({ db, origin, platformToken, 
   const first = await db.businessWorkspace.findFirstOrThrow({ where: { tenantId, isDefault: true } });
   await bind(first.id);
   const login = await post('/auth/login', { tenantCode, account, password: tenant.temporaryPassword });
+  assert.equal(login.user.mustChangePassword, true);
+  assert.equal(login.needsTenantOnboarding, true);
+  assert.equal((await request('GET', '/platform/workspaces', undefined, login.accessToken)).status, 403);
   const admin = await post('/auth/change-password', { currentPassword: tenant.temporaryPassword,
     newPassword: 'Local9-' + randomBytes(18).toString('hex') }, login.accessToken);
   const adminToken = admin.accessToken;
+  assert.equal(admin.user.mustChangePassword, false);
+  assert.equal(admin.needsTenantOnboarding, false);
+  assert.equal((await request('GET', '/auth/me', undefined, login.accessToken)).status, 401);
+  const context = await request('GET', '/auth/session-context', undefined, adminToken);
+  assert.equal(context.status, 200);
+  assert.equal(data(context).currentWorkspaceId, first.id);
+  assert.equal(data(context).tenant.categoryCode, 'camera');
+  assert.deepEqual(data(context).tenant.capabilities, admin.tenant.capabilities);
+  if (!admin.tenant.capabilities.length) assert.equal(data(context).capabilityProductionReady, false);
   const second = await post('/platform/workspaces', { code: 'studio2', name: '摄影二店', categoryCode: 'camera' }, adminToken);
   assert.ok(second.id && second.id !== first.id);
   await bind(second.id);
@@ -60,4 +76,29 @@ module.exports = async function verifyTenantAccess({ db, origin, platformToken, 
     currentLocation: locations[0].id, otherLocation: locations[1].id };
   await require('./tenant-access-atomic.cjs')(helpers);
   await require('./tenant-access-db.cjs')(helpers);
+
+  // 同一真实租户的撤销动作放在最后，不能靠预置失效会话使负例通过。
+  const resetRoute = '/platform/tenants/' + tenantId + '/admin/reset-password';
+  const statusRoute = '/platform/tenants/' + tenantId + '/status';
+  const freeze = { status: 'frozen', reason: '隔离库租户停用回归' };
+  const sessionStatus = async token => (await request('GET', '/auth/me', undefined, token)).status;
+  assert.equal((await request('POST', resetRoute, {}, adminToken)).status, 403);
+  assert.equal((await request('PUT', statusRoute, freeze, adminToken)).status, 403);
+  assert.equal(await sessionStatus(adminToken), 200);
+  const reset = await post(resetRoute, {}, platformToken);
+  assert.equal(reset.account, account);
+  assert.equal(reset.userId, tenant.adminUser.id);
+  assert.equal(await sessionStatus(adminToken), 401);
+  const reentry = await post('/auth/login', { tenantCode, account, password: reset.temporaryPassword });
+  assert.equal(reentry.user.mustChangePassword, true);
+  assert.equal((await request('GET', '/platform/workspaces', undefined, reentry.accessToken)).status, 403);
+  const password = 'Local9-' + randomBytes(18).toString('hex');
+  const current = await post('/auth/change-password', { currentPassword: reset.temporaryPassword, newPassword: password }, reentry.accessToken);
+  assert.equal(await sessionStatus(reentry.accessToken), 401);
+  assert.equal(await sessionStatus(current.accessToken), 200);
+  assert.equal((await request('PUT', statusRoute, freeze, platformToken)).status, 200);
+  assert.equal(await sessionStatus(current.accessToken), 401);
+  assert.equal((await request('POST', '/auth/login', { tenantCode, account, password })).status, 401);
+  assert.equal(await sessionStatus(platformToken), 200);
+  console.log('  PASS 租户开业、改密、角色边界、重置和冻结后的原会话撤销');
 };
