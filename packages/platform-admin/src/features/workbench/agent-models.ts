@@ -1,6 +1,6 @@
 /** Common model catalogue and preference lifecycle. No provider, credential,
  * budget or admission logic. A Core only reads its authorized catalogue. */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { aiGatewayModelSelectionKey, isAiGatewayModelSelection, isAiGatewayModelCatalogue, type AiGatewayModelCandidateDraft, type AiGatewayModelCatalogueDraft,
   type AiGatewayModelSelectionDraft } from '@rental-os/platform-contracts/ai-gateway';
 import type { PlatformAgentChatProps } from '../../application-context';
@@ -17,7 +17,9 @@ export type AgentModelSource = {
 type State = { key: string; preferenceKey: string; catalogue: AiGatewayModelCatalogueDraft | null; choice: AiGatewayModelSelectionDraft | null;
   reading: boolean; failure: 'denied' | 'read' | null };
 const emptyState = (key: string, preferenceKey: string): State => ({ key, preferenceKey, catalogue: null, choice: null, reading: false, failure: null });
-const presentationChoice = (value: unknown) => value === null || isAiGatewayModelSelection(value) ? value : undefined;
+// Only an absent choice can take the default. A stale or unreadable choice
+// needs an explicit replacement, including after an older client hands it off.
+const presentationChoice = (value: unknown) => value === undefined || isAiGatewayModelSelection(value) ? value : null;
 const sameChoice = (first: AiGatewayModelSelectionDraft, second: AiGatewayModelSelectionDraft) =>
   aiGatewayModelSelectionKey(first) === aiGatewayModelSelectionKey(second);
 const allowedChoice = (candidates: readonly AiGatewayModelCandidateDraft[], choice: AiGatewayModelSelectionDraft | null | undefined) =>
@@ -40,10 +42,10 @@ export function useAgentModels(input: AgentModelSource) {
   const [state, setState] = useState<State>(() => emptyState(key, preferenceKey));
   const stateRef = useRef(state);
   const publish = useCallback((next: State) => { stateRef.current = next; setState(next); }, []);
-  const current = () => { try { return refs.current.input.locationVerified && refs.current.input.current(); } catch { return false; } };
+  const current = () => { try { return !document.hidden && refs.current.input.locationVerified && refs.current.input.current(); } catch { return false; } };
   const read = useCallback(async () => {
     const { input: start, key: startKey, preferenceKey: startPreference } = refs.current;
-    if (!mounted.current || !start.preset || !start.scene || !start.sceneVersion || start.busy || !current()) throw Error('AI_SCOPE_CHANGED');
+    if (!mounted.current || startKey !== key || !start.preset || !start.scene || !start.sceneVersion || start.busy || !current()) throw Error('AI_SCOPE_CHANGED');
     const prior = request.current;
     if (prior?.key === startKey && !prior.controller.signal.aborted) throw Error('AI_BUSY');
     prior?.controller.abort();
@@ -51,11 +53,10 @@ export function useAgentModels(input: AgentModelSource) {
     const selected = () => mounted.current && !controller.signal.aborted && request.current === pending
       && refs.current.key === startKey;
     const base = emptyState(startKey, startPreference);
-    const previous = stateRef.current;
-    publish({ ...(previous.key === startKey ? previous : base), reading: true, failure: null });
+    publish({ ...base, reading: true });
     try {
       const result = await start.readCatalogue(controller.signal);
-      if (!selected() || !current()) throw Error('AI_SCOPE_CHANGED');
+      if (!selected() || !current() || refs.current.input.busy) throw Error('AI_SCOPE_CHANGED');
       const saved = presentationChoice(start.presentation?.read()?.modelSelection);
       let choice = saved !== undefined ? saved : preferences.current.get(startPreference);
       if (!isAiGatewayModelCatalogue(result)) throw Error('AI_INVALID_MODEL_CATALOGUE');
@@ -76,7 +77,7 @@ export function useAgentModels(input: AgentModelSource) {
         const denied = start.accessDenied(failure);
         if (denied) {
           preferences.current.set(startPreference, null);
-          writeChoice(start.presentation, null);
+          if (current()) writeChoice(start.presentation, null);
         }
         publish({ ...base, failure: denied ? 'denied' : 'read' });
       }
@@ -84,15 +85,30 @@ export function useAgentModels(input: AgentModelSource) {
     } finally {
       if (request.current === pending) request.current = null;
     }
-  }, [publish]);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; request.current?.controller.abort(); request.current = null; }; }, []);
+  }, [key, publish]);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const withdraw = () => {
+      request.current?.controller.abort(); request.current = null;
+      publish(emptyState(key, preferenceKey));
+    };
+    // The same chat can lose and regain its original location. A previous
+    // catalogue must never become usable again while the next read is pending.
+    if (!input.locationVerified || !input.busy || stateRef.current.key !== key) withdraw();
+    const onVisibility = () => {
+      if (document.hidden) withdraw();
+      else if (required && input.locationVerified && !input.busy) void read().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      mounted.current = false; request.current?.controller.abort(); request.current = null;
+    };
+  }, [key, preferenceKey, required, input.locationVerified, input.busy, publish, read]);
   useEffect(() => {
     if (!required || !input.locationVerified || input.busy) return;
     const frame = requestAnimationFrame(() => { void read().catch(() => undefined); });
-    return () => {
-      cancelAnimationFrame(frame);
-      if (request.current?.key === key) request.current.controller.abort();
-    };
+    return () => cancelAnimationFrame(frame);
   }, [key, required, input.locationVerified, input.busy, read]);
   const view = state.key === key && current() ? state : emptyState(key, preferenceKey);
   const catalogue = view.catalogue?.status === 'available' ? view.catalogue : undefined;
@@ -102,7 +118,7 @@ export function useAgentModels(input: AgentModelSource) {
     : view.catalogue?.status === 'available' ? chosen ? 'ready' : 'invalid' : required ? 'loading' : 'unavailable';
   const choose = (id: string): boolean => {
     const latest = stateRef.current;
-    if (!mounted.current || key !== refs.current.key || latest.key !== key || latest.reading || request.current || refs.current.input.busy
+    if (!mounted.current || latest !== state || key !== refs.current.key || latest.key !== key || latest.reading || request.current || refs.current.input.busy
       || !current() || latest.catalogue?.status !== 'available') return false;
     const candidate = latest.catalogue.candidates.find(item => aiGatewayModelSelectionKey(item.selection) === id);
     if (!candidate) return false;
@@ -126,7 +142,7 @@ export function useAgentModels(input: AgentModelSource) {
     reason: view.catalogue?.status === 'unavailable' ? view.catalogue.reason : null,
     canSend: () => {
       const latest = stateRef.current;
-      return mounted.current && !refs.current.input.busy && current() && key === refs.current.key && latest.key === key && !latest.reading && !request.current
+      return mounted.current && latest === state && !refs.current.input.busy && current() && key === refs.current.key && latest.key === key && !latest.reading && !request.current
         && latest.catalogue?.status === 'available' && Boolean(allowedChoice(latest.catalogue.candidates, latest.choice));
     } };
 }
