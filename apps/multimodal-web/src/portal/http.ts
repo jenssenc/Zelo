@@ -6,7 +6,7 @@ import type { PortalPublicHttp } from "./public";
 import { portalPublicCorePath, portalPublicRevision, portalPublicSiteOrigin } from "./urls";
 
 const pageQuery = PortalPageQuery.omit({ state: true }).extend({ sort: PortalPageQuery.shape.sort.removeDefault().exclude(["interest"]).default("public") });
-const schedulesQuery = PortalPageQuery.pick({ offset: true, limit: true, search: true }).extend({
+const schedulesQuery = PortalPageQuery.pick({ offset: true, limit: true, search: true, enterpriseId: true }).extend({
   mode: PublicPortalSchedule.shape.mode.optional(), fromNodeId: PortalReference.shape.id.optional(), toNodeId: PortalReference.shape.id.optional(),
   fromTime: PortalPageQuery.shape.from, toTime: PortalPageQuery.shape.until, sort: z.literal("departure_asc").default("departure_asc")
 });
@@ -57,6 +57,9 @@ export function createPortalPublicHttp(input: {
     } else if (path === "/public/portal/schedules") {
       params = schedulesQuery.parse(query); parse = value => { const page = PublicPortalSchedules.parse(value);
         if (page.rows.length > Number(params.limit) || page.rows.some(row => params.mode && row.mode !== params.mode
+          || params.enterpriseId && row.enterpriseId !== params.enterpriseId
+          || typeof params.fromTime === "string" && Date.parse(row.departureAt) < Date.parse(params.fromTime)
+          || typeof params.toTime === "string" && Date.parse(row.departureAt) > Date.parse(params.toTime)
           || params.fromNodeId && row.from.id !== params.fromNodeId || params.toNodeId && row.to.id !== params.toNodeId
           || row.booking.params.id !== row.id || row.booking.params.version !== String(row.version))) throw new Error("公开班期范围已变化");
         return page; };

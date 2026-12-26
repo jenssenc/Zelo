@@ -1,4 +1,5 @@
 /** 无身份的只读官网内容贡献。Shell/路由/主题、公共HTTP和二维码由真实宿主注入；客户写入进入CustomerWebsite。 */
+import { isoToLocalInput } from "./shipping-time";
 import { createElement, useEffect, useState, type ReactNode } from "react";
 import type { ClientDestination } from "@rental-os/platform-client-contracts";
 import { ContentKind, PortalPageQuery, PortalReference, PublicPortalCategory, PublicPortalCategoryPage, PublicPortalComments, PublicPortalContent, PublicPortalPage, PublicPortalSchedule, PublicPortalSchedules } from "@rental-os/multimodal-core/portal-contracts";
@@ -53,7 +54,7 @@ function PortalView({ host }: { host: PortalPublicHost }) {
     if (!visible) return () => controller.abort();
     const run = async () => {
       if (location.section === "schedules") {
-        const data = await host.http.get("/public/portal/schedules", { offset: location.offset ?? 0, limit: 20, mode: location.mode, search: location.search, fromNodeId: location.fromNodeId, toNodeId: location.toNodeId, fromTime: location.fromTime, toTime: location.toTime, sort: "departure_asc" }, controller.signal);
+        const data = await host.http.get("/public/portal/schedules", { offset: location.offset ?? 0, limit: 20, enterpriseId: location.enterpriseId, mode: location.mode, search: location.search, fromNodeId: location.fromNodeId, toNodeId: location.toNodeId, fromTime: location.fromTime, toTime: location.toTime, sort: "departure_asc" }, controller.signal);
         const parsed = PublicPortalSchedules.parse(data); if (!controller.signal.aborted) setSchedules(parsed);
       } else if (location.id) {
         const id = PortalReference.shape.id.parse(location.id), data = PublicPortalContent.parse(await host.http.get(`/public/portal/content/${id}`, { archive: location.archive ?? false, revision: location.revision }, controller.signal));
@@ -91,7 +92,7 @@ function PortalView({ host }: { host: PortalPublicHost }) {
 function Filters({ location, categories, navigate }: { location: PortalPublicLocation; categories: PublicCategory[]; navigate(location: PortalPublicLocation): void }) {
   return <div className="zc-tools"><form onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget), optional = (name: string) => String(values.get(name) ?? "").trim() || undefined;
     const common = { section: location.section, search: optional("search") };
-    if (location.section === "schedules") navigate({ ...common, mode: optional("mode"), fromNodeId: optional("fromNodeId"), toNodeId: optional("toNodeId"),
+    if (location.section === "schedules") navigate({ ...common, enterpriseId: location.enterpriseId, mode: optional("mode"), fromNodeId: optional("fromNodeId"), toNodeId: optional("toNodeId"),
       fromTime: optional("fromTime") ? new Date(optional("fromTime")!).toISOString() : undefined, toTime: optional("toTime") ? new Date(optional("toTime")!).toISOString() : undefined });
     else navigate({ ...common, categoryId: optional("categoryId"), sort: optional("sort") as PortalPublicLocation["sort"], windowDays: optional("windowDays") as "7" | "30",
       archive: values.get("archive") === "yes", year: optional("year") ? Number(optional("year")) : undefined, month: optional("month") ? Number(optional("month")) : undefined, enterpriseId: location.enterpriseId, cooperationType: optional("cooperationType"), serviceType: optional("serviceType"),
@@ -99,7 +100,7 @@ function Filters({ location, categories, navigate }: { location: PortalPublicLoc
     <label>关键词<input name="search" defaultValue={location.search} maxLength={160} /></label>
     {location.section === "schedules" ? <><label>运输方式<select name="mode" defaultValue={location.mode ?? ""}><option value="">全部</option><option value="road">公路</option><option value="rail">铁路</option><option value="water">水运</option><option value="air">航空</option></select></label>
       <label>始发节点标识<input name="fromNodeId" defaultValue={location.fromNodeId} /></label><label>到达节点标识<input name="toNodeId" defaultValue={location.toNodeId} /></label>
-      <label>出发不早于<input name="fromTime" type="datetime-local" /></label><label>出发不晚于<input name="toTime" type="datetime-local" /></label></>
+      <label>出发不早于<input name="fromTime" type="datetime-local" defaultValue={isoToLocalInput(location.fromTime)} /></label><label>出发不晚于<input name="toTime" type="datetime-local" defaultValue={isoToLocalInput(location.toTime)} /></label></>
       : <><label>分类<select name="categoryId" defaultValue={location.categoryId ?? ""}><option value="">全部分类</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         {location.section === "opportunity" && <label>合作类型<select name="cooperationType" defaultValue={location.cooperationType ?? ""}><option value="">全部合作</option><option value="logistics">物流</option><option value="technology">技术</option><option value="storage">仓储</option><option value="other">其他</option></select></label>}
         {location.section === "service" && <label>服务类型<select name="serviceType" defaultValue={location.serviceType ?? ""}><option value="">全部服务</option>{Object.entries({ transport: "运输", storage: "仓储", insurance: "保险", tracking: "跟踪", consulting: "咨询", customs: "报关", handling: "装卸", other: "其他" }).map(([value, title]) => <option key={value} value={value}>{title}</option>)}</select></label>}
@@ -123,7 +124,7 @@ function Article({ content, comments, host }: { content: PublicContent; comments
         targetEnterpriseId: content.serviceRequest!.enterpriseId, contentId: content.id, contentRevision: String(content.revision),
       } })}>填写服务需求</button>}
       {content.contentKind === "enterprise" && content.enterpriseId && <button onClick={() => host.navigate({ section: "service", search: undefined, enterpriseId: content.enterpriseId! })}>查看该企业已发布服务</button>}
-      <button onClick={() => host.enterClient({ routeId: "message-news-subscription", params: { categoryId: content.categoryId } })}>分类订阅与渠道状态</button>
+      {content.contentKind === "news" && !content.archived && <button onClick={() => host.enterClient({ routeId: "message-news-subscription", params: { categoryId: content.categoryId } })}>分类订阅与渠道状态</button>}
       <button onClick={() => host.enterClient({ routeId: "portal-preferences" })}>管理兴趣与公共排序</button>
     </div>
     {content.commentsEnabled && <section><h2>评论与回复</h2><ul className="zc-items">{comments.filter(c => c.state === "approved").map(comment => <li key={comment.id}><div><h3>{comment.parentId ? "回复" : "评论"} · {comment.author}</h3><p>{comment.body}</p><p>{comment.createdAt}</p><button onClick={() => host.enterClient({ routeId: "portal-comment", params: { id: content.id, commentId: comment.id, revision: String(content.revision) } })}>登录后回复或举报</button></div></li>)}</ul><button onClick={() => host.enterClient({ routeId: "portal-comments", params: { id: content.id, revision: String(content.revision) } })}>登录后参与评论</button></section>}
@@ -133,5 +134,6 @@ function ScheduleList({ rows, enterClient }: { rows: PublicSchedule[]; enterClie
   return <ul className="zc-items">{rows.map(row => <li key={`${row.id}:${row.version}`}><div><h2>{row.title} · {row.code}</h2><p>承接企业：{row.enterpriseName}</p><p>{row.from.title} → {row.to.title}</p><p>出发 {row.departureAt} · 到达 {row.arrivalAt} · 截单 {row.cutoffAt ?? "未提供"}</p>
     <p>时刻为来源提供的 UTC 时间；原资料尚未提供当地时区、实际离到和动态剩余配额。</p><details><summary>货物限制及配额口径</summary><p>{row.cargo} · 温控 {row.temperatureRequirements || "待核"} · 箱型 {row.containerTypes.join("、") || "待核"}</p><p>限重 {row.maximumWeightTonnes ?? "待核"} 吨 · 限容 {row.maximumVolumeM3 ?? "待核"} 立方米 · 危险品 {row.dangerousGoods === "not_supported" ? "不支持" : row.dangerousGoods === "supported" ? "已有支持依据" : "须专项核实"}</p><p>能力来源 {row.capacityBasis === "confirmed_share" ? "企业已确认采购份额" : row.capacityBasis === "owned_total" ? "企业自有总量" : "外部申报能力"}</p></details>
     <p>{row.capacities.map(c => `${c.unit}：申报 ${c.declared ?? "未知"}，确认 ${c.confirmed ?? "未知"}`).join("；")}。当前可供量由受理企业核实。</p><p>来源 {row.source.provider} · {row.source.observedAt} · 版本 {row.version} · {row.source.connectionStatus === "not_connected" ? "外部未接入" : row.source.connectionStatus}</p>
-    <button disabled={!row.bookingAvailable} onClick={() => enterClient(row.booking)}>申请此班期</button></div><span className="zc-item-status">{row.movementState === "cancelled" ? "已取消" : row.movementState === "delayed" ? "已知晚点" : "计划班期"}</span></li>)}</ul>;
+    <button disabled={!row.bookingAvailable || row.movementState === "cancelled" || Date.parse(row.cutoffAt ?? row.departureAt) <= Date.now()}
+      onClick={() => { if (Date.parse(row.cutoffAt ?? row.departureAt) > Date.now()) enterClient(row.booking); }}>申请此班期</button></div><span className="zc-item-status">{row.movementState === "cancelled" ? "已取消" : row.movementState === "delayed" ? "已知晚点" : "计划班期"}</span></li>)}</ul>;
 }

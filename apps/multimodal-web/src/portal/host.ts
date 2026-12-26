@@ -4,6 +4,7 @@ import { ClientError, type ClientDestination, type ClientRoute } from "@rental-o
 import { PortalReference, PublicPortalSchedule } from "@rental-os/multimodal-core/portal-contracts";
 import { PORTAL_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-portal";
 import { PUBLISHING_CLIENT_ROUTES } from "@rental-os/multimodal-core/client-publishing";
+import { CUSTOMER_COMMUNICATION_ROUTES } from "@rental-os/multimodal-core/client-communications";
 import { TRANSPORT_CLIENT_ROUTES } from "../transport";
 import type { PortalPublicHost, PortalPublicLocation } from "./public";
 import { normalizePortalPublicLocation, portalPublicRevision, type PortalPublicUrls } from "./urls";
@@ -21,6 +22,7 @@ const clientParams = {
   [TRANSPORT_CLIENT_ROUTES.transportDraft]: draftParams,
   [TRANSPORT_CLIENT_ROUTES.serviceDraft]: draftParams,
   [PUBLISHING_CLIENT_ROUTES.news]: z.object({ categoryId: id }).strict(),
+  [CUSTOMER_COMMUNICATION_ROUTES.subscriptions]: noParams,
   "transport-booking-request": z.object({ id, version: version.pipe(PublicPortalSchedule.shape.version) }).strict()
 };
 /** registeredRoutes 必须是原唯一官网装配实际登记后的集合；缺项保持 route_missing。 */

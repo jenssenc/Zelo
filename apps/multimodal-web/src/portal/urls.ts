@@ -7,7 +7,7 @@ const publicSort = PortalPageQuery.shape.sort.removeDefault().exclude(["interest
 const contentLocation = PortalPageQuery.omit({ contentKind: true, state: true, limit: true }).extend({
   section: ContentKind, id: PortalReference.shape.id.optional(), revision: PortalRevision.optional(), sort: publicSort
 });
-const scheduleLocation = PortalPageQuery.pick({ offset: true, search: true }).extend({
+const scheduleLocation = PortalPageQuery.pick({ offset: true, search: true, enterpriseId: true }).extend({
   section: z.literal("schedules"), mode: PublicPortalSchedule.shape.mode.optional(),
   fromNodeId: PortalReference.shape.id.optional(), toNodeId: PortalReference.shape.id.optional(),
   fromTime: PortalPageQuery.shape.from, toTime: PortalPageQuery.shape.until

@@ -23,6 +23,7 @@ import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
 import { ThemeSwitch, type Theme } from "@/registry/components/theme-switch/theme-switch";
 import type { ClientDestination, ClientRoute, ClientView } from "@rental-os/platform-client-contracts";
+import { PublicPortalContent } from "@rental-os/multimodal-core/portal-contracts";
 import { clientScopeKey } from "@rental-os/platform-client-contracts";
 import { clientHash, readClientHash } from "@rental-os/platform-client-web";
 import type { ClientShellProps } from "@rental-os/platform-client-web/customer";
@@ -81,12 +82,19 @@ function PublicTargetView({
   http: ReturnType<typeof createPortalPublicHttp>;
   onBack(): void;
 }) {
+  const [generation, reload] = useState(0);
   const [state, setState] = useState<{ status: "loading" } | { status: "available"; url: string; provider: string } | { status: "unavailable" }>({ status: "loading" });
 
   useEffect(() => {
     const controller = new AbortController();
     setState({ status: "loading" });
-    void http.readTarget({ id: target.id, revision: target.revision }, controller.signal).then(result => {
+    // 目标回读只返回原号与版本，须先核这一版正文的发布类型，避免把外链当作安装包。
+    void http.get(`/public/portal/content/${target.id}`, { archive: false, revision: target.revision }, controller.signal).then(value => {
+      const content = PublicPortalContent.parse(value);
+      if (content.archived || !content.targetAvailable || content.contentKind !== target.kind || content.target !== target.kind)
+        throw new Error("原版本目标不可用");
+      return http.readTarget({ id: target.id, revision: target.revision }, controller.signal);
+    }).then(result => {
       if (controller.signal.aborted) return;
       const record = result as { status?: string; url?: string; provider?: string };
       if (record.status === "available" && typeof record.url === "string" && typeof record.provider === "string") {
@@ -98,7 +106,7 @@ function PublicTargetView({
       if (!controller.signal.aborted) setState({ status: "unavailable" });
     });
     return () => controller.abort();
-  }, [http, target.id, target.revision]);
+  }, [http, target.id, target.revision, target.kind, generation]);
 
   return (
     <section className="mm-section">
@@ -107,19 +115,20 @@ function PublicTargetView({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
             <div>
               <Badge tone="neutral">版本 {target.revision}</Badge>
-              <h1 style={{ margin: "8px 0 0", fontSize: 22 }}>{target.kind === "download" ? "版本下载核对" : "已核准外部服务"}</h1>
+              <h1 style={{ margin: "8px 0 0", fontSize: 22 }}>{target.kind === "download" ? "版本下载核对" : "外部服务核对"}</h1>
             </div>
             <Button type="button" variant="secondary" size="sm" onClick={onBack}>返回官网首页</Button>
           </div>
           {state.status === "loading" && <p role="status" style={{ margin: 0, color: "var(--text-secondary)" }}>正在核对当前发布状态…</p>}
           {state.status === "unavailable" && (
             <Alert tone="warning" title="当前链接暂不可用">
-              该资源已下架或链接已过期，请返回首页选择其他服务。
+              暂时无法核实原发布版本及目标地址。可重试，或返回官网查看其他版本。
+              <Button type="button" variant="secondary" size="sm" onClick={() => reload(current => current + 1)}>重新核对</Button>
             </Alert>
           )}
           {state.status === "available" && (
             <div style={{ display: "grid", gap: 12 }}>
-              <p style={{ margin: 0, color: "var(--text-secondary)" }}>提供方：{state.provider}</p>
+              <p style={{ margin: 0, color: "var(--text-secondary)" }}>提供方：{state.provider} · 即将访问 {new URL(state.url).hostname}</p>
               <div>
                 <a className="mm-primary-link-btn" href={state.url} referrerPolicy="no-referrer" rel="noreferrer">
                   {target.kind === "download" ? "继续下载" : "继续访问"}
@@ -534,12 +543,13 @@ function WebsiteBody({
             onBackHome={returnToHome} onEnterLogin={() => {returnToApplication.current=!owner;enterClient();}} />
         ) : publicHost ? (
           <PortalDirectoryPage
+            key={currentEpoch}
             host={publicHost}
             onBackHome={returnToHome}
             onOpenQuickSign={() => navigateQuickSign()}
           />
         ) : route?.kind === "target" ? (
-          <PublicTargetView target={route.target} http={publicHttp} onBack={returnToHome} />
+          <PublicTargetView key={currentEpoch} target={route.target} http={publicHttp} onBack={returnToHome} />
         ) : (
           <section className="mm-section">
             <div className="mm-container" style={{ maxWidth: 680 }}>

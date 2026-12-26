@@ -1,3 +1,5 @@
+import { ScheduleSearch } from "./schedule-search";
+import { CUSTOMER_COMMUNICATION_ROUTES } from "@rental-os/multimodal-core/client-communications";
 import { ChannelName, useWebsiteOverlayProps } from "./channel";
 /** UIArc 风格公开门户栏目页：完整承载 Q03/Q04 新闻公告及年月归档、Q05 企业合作、Q06 业务服务、Q07-Q09 空水铁班期及详情抽屉、Q15 客户端下载、Q32 企业展示与 Q33 外部服务。 */
 import { createElement, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -25,7 +27,6 @@ import { CopyButton } from "@/registry/components/copy-button/copy-button";
 import { Dialog, DialogContent } from "@/registry/components/dialog/dialog";
 import { Drawer, DrawerContent } from "@/registry/components/drawer/drawer";
 import { EmptyState } from "@/registry/components/empty-state/empty-state";
-import { Input } from "@/registry/components/input/input";
 import { Pagination } from "@/registry/components/pagination/pagination";
 import { SearchField } from "@/registry/components/search-field/search-field";
 import SegmentedControl from "@/registry/components/segmented-control/segmented-control";
@@ -55,6 +56,10 @@ type PublicCategory = ReturnType<typeof PublicPortalCategory.parse>;
 type PublicSchedule = ReturnType<typeof PublicPortalSchedule.parse>;
 
 const PAGE_LIMIT = 20;
+function archiveYears(selected?: number) {
+  const last = Math.min(2200, Math.max(new Date().getFullYear(), selected ?? 2000));
+  return Array.from({ length: last - 1999 }, (_, i) => ({ value: String(last - i), label: (last - i) + " 年" }));
+}
 
 const SECTION_META: Record<PortalSection, { badge: string; title: string; subtitle: string }> = {
   news: {
@@ -100,17 +105,16 @@ const SECTION_META: Record<PortalSection, { badge: string; title: string; subtit
 };
 
 const SOURCE_STATUS_LABELS: Record<string, string> = {
-  not_connected: "企业人工登记",
-  connected: "渠道实时同步",
-  active: "渠道实时同步",
-  degraded: "同步延迟（显示最近有效记录）",
-  paused: "同步暂停",
+  not_connected: "外部未接入", connected: "已连接", active: "已启用", degraded: "同步延迟", paused: "同步暂停",
 };
-
+const UNIT_LABELS: Record<string, string> = { tonne: "吨", m3: "立方米", teu: "标准箱", wagon: "车皮", kg: "千克", piece: "件", vehicle: "辆" };
 function formatSourceStatus(raw: string): string {
-  return SOURCE_STATUS_LABELS[raw] ?? "企业核准登记";
+  return Object.hasOwn(SOURCE_STATUS_LABELS, raw) ? SOURCE_STATUS_LABELS[raw] : "连接状态待核";
 }
-
+function capacityText(row: PublicSchedule) {
+  return row.capacities.map(c => (Object.hasOwn(UNIT_LABELS,c.unit) ? UNIT_LABELS[c.unit] : c.unit)
+    + "：申报 " + (c.declared ?? "待核") + " / 确认 " + (c.confirmed ?? "待核")).join("；") || "运力待承接企业核实";
+}
 const localPath = (value: string) => {
   if (!/^\/(?!\/)/.test(value) || /[\u0000-\u0020\u007f\\]/.test(value)) throw new Error("当前站点路径不可用");
   return value;
@@ -157,27 +161,23 @@ export function PortalDirectoryPage({
   const [page, setPage] = useState<PublicPage | undefined>();
   const [schedules, setSchedules] = useState<PublicSchedules | undefined>();
   const [content, setContent] = useState<PublicContent | undefined>();
-  const [comments, setComments] = useState<PublicComments>([]);
+  const [comments, setComments] = useState<PublicComments | undefined>();
   const [categories, setCategories] = useState<PublicCategory[]>([]);
 
   const [searchDraft, setSearchDraft] = useState(location.search ?? "");
-  const [fromNodeDraft, setFromNodeDraft] = useState(location.fromNodeId ?? "");
-  const [toNodeDraft, setToNodeDraft] = useState(location.toNodeId ?? "");
 
   const [qrOpen, setQrOpen] = useState(false);
 
   useEffect(() => {
     setSearchDraft(location.search ?? "");
-    setFromNodeDraft(location.fromNodeId ?? "");
-    setToNodeDraft(location.toNodeId ?? "");
-  }, [location.search, location.fromNodeId, location.toNodeId, location.section]);
+  }, [location.search, location.section]);
 
   useEffect(() => {
     const controller = new AbortController();
     setContent(undefined);
     setPage(undefined);
     setSchedules(undefined);
-    setComments([]);
+    setComments(undefined);
     setError(undefined);
     setLoading(true);
 
@@ -190,6 +190,7 @@ export function PortalDirectoryPage({
             limit: PAGE_LIMIT,
             mode: location.mode,
             search: location.search,
+            enterpriseId: location.enterpriseId,
             fromNodeId: location.fromNodeId,
             toNodeId: location.toNodeId,
             fromTime: location.fromTime,
@@ -208,9 +209,13 @@ export function PortalDirectoryPage({
         if (data.id !== id || data.contentKind !== location.section || (location.revision !== undefined && data.revision !== location.revision)) {
           throw new Error("内容范围已变化");
         }
-        let nextComments: PublicComments = [];
-        if (data.commentsEnabled) {
-          nextComments = PublicPortalComments.parse(await host.http.get(`/public/portal/content/${id}/comments`, {}, controller.signal));
+        let nextComments: PublicComments | undefined;
+        if (data.commentsEnabled && !data.archived) {
+          try {
+            nextComments = PublicPortalComments.parse(await host.http.get(`/public/portal/content/${id}/comments`, {}, controller.signal));
+          } catch {
+            // 评论有独立读取范围。失败时仍展示原正文，不能把未读取当作没有评论。
+          }
         }
         if (!controller.signal.aborted) {
           setContent(data);
@@ -266,17 +271,7 @@ export function PortalDirectoryPage({
 
   const handleSearchSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (location.section === "schedules") {
-      host.navigate({
-        ...location,
-        offset: 0,
-        search: searchDraft.trim() || undefined,
-        fromNodeId: fromNodeDraft.trim() || undefined,
-        toNodeId: toNodeDraft.trim() || undefined,
-      });
-    } else {
-      host.navigate({ ...location, offset: 0, search: searchDraft.trim() || undefined });
-    }
+    if (searchDraft.trim().length <= 160) host.navigate({ ...location, offset: 0, search: searchDraft.trim() || undefined });
   };
 
   const sectionIcon = () => {
@@ -350,6 +345,8 @@ export function PortalDirectoryPage({
                   </div>
                 ) : (
                   <div className="mm-pill-row">
+                    {location.section === "news" && <button type="button" className="mm-pill"
+                      onClick={() => host.enterClient({ routeId: "portal-preferences" })}>管理兴趣推荐</button>}
                     {(["public", "latest", "popular"] as const).map(sortKey => (
                       <button
                         key={sortKey}
@@ -370,7 +367,7 @@ export function PortalDirectoryPage({
                           ...location,
                           offset: 0,
                           archive: !location.archive,
-                          year: !location.archive ? location.year ?? 2026 : undefined,
+                          year: !location.archive ? location.year : undefined,
                           month: !location.archive ? location.month : undefined,
                         })
                       }
@@ -390,61 +387,15 @@ export function PortalDirectoryPage({
                         onValueChange={setSearchDraft}
                       />
                     </div>
-                    <Button type="submit" variant="primary" size="md">
+                    {searchDraft.trim().length > 160 && <span role="alert">关键词请控制在 160 字内。</span>}
+                    <Button type="submit" variant="primary" size="md" disabled={searchDraft.trim().length > 160}>
                       <Search size={14} /> 查询
                     </Button>
                   </form>
                 )}
               </div>
 
-              {location.section === "schedules" && (
-                <form className="mm-form-row" onSubmit={handleSearchSubmit}>
-                  <div style={{ flex: "1 1 180px" }}>
-                    <Input
-                      label="起运地 / 始发港站"
-                      placeholder="例如：内陆铁路场站 / 始发港"
-                      value={fromNodeDraft}
-                      onChange={e => setFromNodeDraft(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ flex: "1 1 180px" }}>
-                    <Input
-                      label="目的地 / 到达港站"
-                      placeholder="例如：宁波港 / 汉堡 / 法兰克福"
-                      value={toNodeDraft}
-                      onChange={e => setToNodeDraft(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ flex: "1.3 1 220px" }}>
-                    <SearchField
-                      label="班号 / 航次 / 承运企业"
-                      placeholder="输入班列号、船名航次或航班号"
-                      value={searchDraft}
-                      onValueChange={setSearchDraft}
-                    />
-                  </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <Button type="submit" variant="primary" size="md">
-                      <Search size={14} /> 检索班期
-                    </Button>
-                    {(location.fromNodeId || location.toNodeId || location.search || location.mode) && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="md"
-                        onClick={() => {
-                          setFromNodeDraft("");
-                          setToNodeDraft("");
-                          setSearchDraft("");
-                          host.navigate({ section: "schedules" });
-                        }}
-                      >
-                        重置
-                      </Button>
-                    )}
-                  </div>
-                </form>
-              )}
+              {location.section === "schedules" && <ScheduleSearch host={host} rows={schedules?.rows ?? []} />}
 
               {location.section !== "schedules" && (location.sort === "popular" || location.archive) && (
                 <div className="mm-form-row">
@@ -466,13 +417,9 @@ export function PortalDirectoryPage({
                       <div style={{ width: 160 }}>
                         <Select
                           label="归档年份"
-                          value={String(location.year ?? 2026)}
-                          onValueChange={val => host.navigate({ ...location, offset: 0, year: Number(val) })}
-                          options={[
-                            { value: "2026", label: "2026 年" },
-                            { value: "2025", label: "2025 年" },
-                            { value: "2024", label: "2024 年" },
-                          ]}
+                          value={location.year ? String(location.year) : "all"}
+                          onValueChange={val => host.navigate({ ...location, offset: 0, year: val === "all" ? undefined : Number(val) })}
+                          options={[{ value: "all", label: "全部年份" }, ...archiveYears(location.year)]}
                         />
                       </div>
                       <div style={{ width: 160 }}>
@@ -496,6 +443,9 @@ export function PortalDirectoryPage({
                 </div>
               )}
 
+              {location.section !== "schedules" && location.enterpriseId && <div className="mm-guide-actions"><span>仅看所选企业的发布内容</span>
+                <Button type="button" variant="ghost" size="sm" onClick={() => host.navigate({ ...location, offset: 0, enterpriseId: undefined })}>查看全部企业</Button>
+              </div>}
               {location.section === "service" && (
                 <div className="mm-pill-row">
                   {[
@@ -506,6 +456,8 @@ export function PortalDirectoryPage({
                     ["tracking", "货物跟踪"],
                     ["customs", "报关通关"],
                     ["consulting", "业务咨询"],
+                    ["handling", "装卸服务"],
+                    ["other", "其他服务"],
                   ].map(([val, label]) => (
                     <button
                       key={val || "all"}
@@ -634,13 +586,15 @@ export function PortalDirectoryPage({
 
           {!loading && !error && content && (() => {
             const shareUrl = canonicalUrl(host.siteOrigin, host.href({ kind: "share", id: content.id, revision: content.revision }));
-            const approvedComments = comments.filter(c => c.state === "approved");
+            const approvedComments = (comments ?? []).filter(c => c.state === "approved");
             return (
               <article className="mm-surface-card mm-detail-article">
                 <div className="mm-meta-row">
                   <Badge tone="neutral">{content.categoryName}</Badge>
                   <span>发布方：{content.sourceName}</span>
                   <span className="mm-tabular">发布时间：{content.publishedAt}</span>
+                  <span className="mm-tabular">来源更新：{content.sourceObservedAt} · 第 {content.revision} 版</span>
+                  {content.expiresAt && <span className="mm-tabular">有效至 {content.expiresAt}</span>}
                   {content.archived && <Badge tone="warning" size="sm">历史归档</Badge>}
                 </div>
 
@@ -699,7 +653,10 @@ export function PortalDirectoryPage({
                     <QrCode size={14} /> 二维码分享
                   </Button>
 
-                  {content.target && content.targetAvailable && (
+                  {content.target && (!content.targetAvailable || content.archived) && <span role="status">
+                    {content.archived ? "已归档，仅供查阅" : content.target === "download" ? "该版本暂无可核实的下载地址" : "当前未提供可用的外部服务地址"}
+                  </span>}
+                  {content.target && content.targetAvailable && !content.archived && (
                     <Button
                       type="button"
                       variant="primary"
@@ -739,7 +696,7 @@ export function PortalDirectoryPage({
                     </Button>
                   )}
 
-                  {content.contentKind === "enterprise" && content.enterpriseId && (
+                  {content.contentKind === "enterprise" && content.enterpriseId && !content.archived && (<>
                     <Button
                       type="button"
                       variant="secondary"
@@ -748,23 +705,23 @@ export function PortalDirectoryPage({
                     >
                       查看该企业服务目录
                     </Button>
-                  )}
+                    <Button type="button" variant="secondary" size="sm"
+                      onClick={() => host.navigate({ section: "schedules", enterpriseId: content.enterpriseId! })}>查看该企业公开班期</Button>
+                    <Button type="button" variant="secondary" size="sm"
+                      onClick={() => host.enterClient({ routeId: "transport-draft", params: { enterpriseId: content.enterpriseId! } })}>向该企业询价</Button>
+                  </>)}
 
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => host.enterClient({ routeId: "message-news-subscription", params: { categoryId: content.categoryId } })}
-                  >
-                    <Bell size={14} /> 订阅该分类
-                  </Button>
+                  {content.contentKind === "news" && !content.archived && <Button type="button" variant="ghost" size="sm"
+                    onClick={() => host.enterClient({ routeId: "message-news-subscription", params: { categoryId: content.categoryId } })}>
+                    <Bell size={14} /> 订阅该新闻分类
+                  </Button>}
                 </div>
 
                 <Dialog open={qrOpen} onOpenChange={setQrOpen}>
                   <DialogContent
                     {...overlayProps}
-                    title={content.target === "download" ? "扫码下载官方发布版本" : "扫码在手机端阅读或分享"}
-                    description="二维码与复制链接指向同一已发布公开版本。"
+                    title={content.target === "download" ? "扫码查看版本及下载状态" : "扫码在手机端阅读或分享"}
+                    description="二维码与复制链接指向本页发布版本。打开后将重新核对是否仍可访问。"
                   >
                     <div style={{ display: "grid", gap: 14, paddingTop: 8 }}>
                       <div className="mm-notice-box" style={{ textAlign: "center" }}>
@@ -780,10 +737,10 @@ export function PortalDirectoryPage({
                   </DialogContent>
                 </Dialog>
 
-                {content.commentsEnabled && (
+                {content.commentsEnabled && !content.archived && (
                   <div style={{ marginTop: 24, paddingTop: 20, borderTop: "1px solid var(--border)" }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, gap: 12, flexWrap: "wrap" }}>
-                      <h3 style={{ margin: 0, fontSize: 16 }}>读者评论（{approvedComments.length}）</h3>
+                      <h3 style={{ margin: 0, fontSize: 16 }}>读者评论{comments && "（" + approvedComments.length + "）"}</h3>
                       <Button
                         type="button"
                         variant="secondary"
@@ -793,7 +750,9 @@ export function PortalDirectoryPage({
                         登录后参与讨论
                       </Button>
                     </div>
-                    {approvedComments.length === 0 ? (
+                    {!comments ? <div className="mm-guide-actions" role="status">
+                      <span>暂时无法读取公开评论。</span><Button type="button" size="sm" variant="ghost" onClick={retry}>重新读取</Button>
+                    </div> : approvedComments.length === 0 ? (
                       <p style={{ margin: 0, fontSize: 13.5, color: "var(--text-secondary)" }}>
                         暂无公开评论，登录货主中心后可发表评论或参与回复。
                       </p>
@@ -830,7 +789,7 @@ export function PortalDirectoryPage({
           })()}
 
           {!loading && !error && schedules && (
-            <ScheduleCards rows={schedules.rows} enterClient={host.enterClient} />
+            <ScheduleCards rows={schedules.rows} host={host} retry={retry} />
           )}
 
           {!loading && !error && page && (
@@ -843,7 +802,9 @@ export function PortalDirectoryPage({
                       <div key={os} className="mm-surface-card">
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
                           <h3 style={{ margin: 0, fontSize: 18 }}>{os === "android" ? "Android 客户端" : "iOS 客户端"}</h3>
-                          <Badge tone={matched ? "success" : "neutral"}>{matched ? "已发布" : "尚未提供"}</Badge>
+                          <Badge tone={matched?.targetAvailable && !matched.archived ? "success" : "neutral"}>
+                            {!matched ? "本页无匹配版本" : matched.archived ? "已归档" : matched.targetAvailable ? "有发布地址" : "下载暂不可用"}
+                          </Badge>
                         </div>
                         {matched ? (
                           <>
@@ -854,7 +815,7 @@ export function PortalDirectoryPage({
                           </>
                         ) : (
                           <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)" }}>
-                            {os === "android" ? "Android" : "iOS"} 原生安装包暂未发布，您可通过手机浏览器进入货主中心查运及办理签收。
+                            {os === "android" ? "Android" : "iOS"} 版本未出现在当前结果，可调整筛选条件或翻页查找。
                           </p>
                         )}
                       </div>
@@ -893,10 +854,13 @@ export function PortalDirectoryPage({
                         )}
                         <div className="mm-meta-row">
                           <Badge tone="neutral" size="sm">{row.categoryName}</Badge>
-                          {row.priority > 0 && <Badge tone="info" size="sm">置顶</Badge>}
+                          {row.priority > 0 && page.ordering === "public" && <Badge tone="info" size="sm">置顶</Badge>}
                           <span className="mm-tabular">{row.publishedAt}</span>
+                          {row.archived && <Badge tone="warning" size="sm">历史归档</Badge>}
+                          {row.expiresAt && <span className="mm-tabular">有效至 {row.expiresAt}</span>}
                         </div>
                         <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: "var(--foreground)" }}>{row.title}</h3>
+                        {row.recommendation && <small>{row.recommendation}</small>}
                         <p style={{ margin: 0, fontSize: 14, color: "var(--text-secondary)", lineHeight: 1.6 }}>{row.summary}</p>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -938,7 +902,21 @@ export function PortalDirectoryPage({
   );
 }
 
-function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterClient: PortalPublicHost["enterClient"] }) {
+function ScheduleCards({ rows, host, retry }: { rows: PublicSchedule[]; host: PortalPublicHost; retry(): void }) {
+  // 客户端只能收紧当前版本的受理提示。是否可申请仍以原班期与订舱端口复核为准。
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const next = Math.min(...rows.filter(row => row.bookingAvailable).map(row => Date.parse(row.cutoffAt ?? row.departureAt)).filter(time => time > now));
+    const refresh = () => tick(Date.now());
+    const timer = Number.isFinite(next) ? window.setTimeout(refresh, Math.min(2147483647, Math.max(0, next - Date.now()))) : undefined;
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [rows, now]);
+  const openAt = (row: PublicSchedule, at: number) => row.bookingAvailable && row.movementState !== "cancelled" && Date.parse(row.cutoffAt ?? row.departureAt) > at;
+  const request = (row: PublicSchedule) => {
+    if (openAt(row, Date.now())) host.enterClient(row.booking);
+    else tick(Date.now());
+  };
   const [selected, setSelected] = useState<PublicSchedule | null>(null);
   const overlayProps = useWebsiteOverlayProps();
 
@@ -954,6 +932,10 @@ function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterCli
 
   return (
     <>
+      <div className="mm-guide-actions" style={{ marginBottom: 14 }}>
+        <span>时刻按原记录显示，Z 表示 UTC。节点当地时区与实时剩余舱位待承接方核实。</span>
+        <Button type="button" variant="secondary" size="sm" onClick={retry}>更新班期</Button>
+      </div>
       <div className="mm-grid-2">
         {rows.map(row => (
           <article
@@ -963,7 +945,7 @@ function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterCli
           >
             <div>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
-                <Badge tone="neutral" size="sm">{row.code}</Badge>
+                <Badge tone="neutral" size="sm">{{ air: "空运", water: "水运", rail: "铁路", road: "公路" }[row.mode]} · {row.code}</Badge>
                 <Badge tone={row.movementState === "cancelled" ? "danger" : row.movementState === "delayed" ? "warning" : "success"} size="sm">
                   {row.movementState === "cancelled" ? "已取消" : row.movementState === "delayed" ? "已知晚点" : "计划运行"}
                 </Badge>
@@ -979,7 +961,7 @@ function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterCli
                 <span>截单：{row.cutoffAt ?? "待承接方确认"}</span>
               </div>
               <div className="mm-notice-box mm-tabular" style={{ marginTop: 12 }}>
-                {row.capacities.map(c => `${c.unit}：申报 ${c.declared ?? "待核"} / 已核 ${c.confirmed ?? "待核"}`).join("；") || "剩余可申请舱位由承接企业实时核定"}
+                {capacityText(row)}
                 <div style={{ marginTop: 4, fontSize: 12 }}>
                   数据来源：{row.source.provider} · 更新于 {row.source.observedAt} · {formatSourceStatus(row.source.connectionStatus)}
                 </div>
@@ -989,8 +971,8 @@ function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterCli
               <Button type="button" variant="ghost" size="sm" onClick={() => setSelected(row)}>
                 班期详情与规则
               </Button>
-              <Button type="button" variant="primary" size="sm" disabled={!row.bookingAvailable} onClick={() => enterClient(row.booking)}>
-                {row.bookingAvailable ? "申请预订舱位" : "当前停止受理"}
+              <Button type="button" variant="primary" size="sm" disabled={!openAt(row, now)} onClick={() => request(row)}>
+                {openAt(row, now) ? "申请预订舱位" : "当前停止受理"}
               </Button>
             </div>
           </article>
@@ -1034,18 +1016,26 @@ function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterCli
               </div>
 
               <div className="mm-detail-kv mm-tabular">
-                <div className="mm-detail-kv-label">已知舱位 / 车皮 / 箱位配额</div>
+                <div className="mm-detail-kv-label">已公布的班次运力</div>
                 <div className="mm-detail-kv-value">
-                  {selected.capacities.length > 0
-                    ? selected.capacities.map(c => `${c.unit}：申报 ${c.declared ?? "待核"}，已核可售 ${c.confirmed ?? "待核"}`).join("；")
-                    : "当前未公布固定余量，提交申请后由企业订舱岗核定"}
+                  {capacityText(selected)}
+                  <div>{selected.capacityBasis === "confirmed_share" ? "企业已确认采购份额" : selected.capacityBasis === "owned_total" ? "企业自有总量" : selected.capacityBasis === "reported" ? "申报运力" : "来源待核"}，当前可申请量请向企业确认。</div>
                 </div>
               </div>
 
+              <div className="mm-detail-kv">
+                <div className="mm-detail-kv-label">货物与装载限制</div>
+                <div className="mm-detail-kv-value">
+                  <div>货类：{selected.cargo || "待核"} · 温控要求：{selected.temperatureRequirements || "待核"}</div>
+                  <div>箱型：{selected.containerTypes.join("、") || "待核"} · 危险品：{selected.dangerousGoods === "not_supported" ? "不支持" : selected.dangerousGoods === "supported" ? "已声明支持，需核实申报条件" : "须专项核实"}</div>
+                  <div>限重：{selected.maximumWeightTonnes === null ? "待核" : selected.maximumWeightTonnes + " 吨"} · 限容：{selected.maximumVolumeM3 === null ? "待核" : selected.maximumVolumeM3 + " 立方米"}</div>
+                </div>
+              </div>
               <div className="mm-detail-kv mm-tabular">
                 <div className="mm-detail-kv-label">数据提供方与同步状态</div>
                 <div className="mm-detail-kv-value">
                   {selected.source.provider}（{formatSourceStatus(selected.source.connectionStatus)}，更新于 {selected.source.observedAt}）
+                  <div>{selected.source.confirmation === "confirmed" ? "来源已确认" : selected.source.confirmation === "unconfirmed" ? "来源未确认" : "来源确认状态未知"}。班次动态不能证明货物已装载。</div>
                 </div>
               </div>
 
@@ -1058,27 +1048,19 @@ function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterCli
                   type="button"
                   variant="primary"
                   size="md"
-                  disabled={!selected.bookingAvailable}
-                  onClick={() => {
-                    const dest = selected.booking;
-                    setSelected(null);
-                    enterClient(dest);
-                  }}
+                  disabled={!openAt(selected, now)}
+                  onClick={() => request(selected)}
                 >
-                  {selected.bookingAvailable ? "登录并申请此班期" : "当前不可申请"}
+                  {openAt(selected, now) ? "申请此班期" : "当前不可申请"}
                 </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  onClick={() => {
-                    const dest = selected.booking;
-                    setSelected(null);
-                    enterClient(dest);
-                  }}
-                >
-                  <Bell size={14} /> 登录关注班次动态
+                <Button type="button" variant="secondary" size="md" onClick={retry}>重查当前班期</Button>
+                <Button type="button" variant="secondary" size="md"
+                  onClick={() => host.navigate({ section: "service", enterpriseId: selected.enterpriseId })}>查看承接企业服务</Button>
+                <Button type="button" variant="secondary" size="md"
+                  onClick={() => host.enterClient({ routeId: CUSTOMER_COMMUNICATION_ROUTES.subscriptions })}>
+                  <Bell size={14} /> 管理业务通知
                 </Button>
+                <small>可设置本人订单的发运、延误、到达等通知。单个公开班次的动态订阅暂未接通。</small>
               </div>
             </div>
           )}
