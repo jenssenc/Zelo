@@ -66,6 +66,7 @@ export function AutomationRuleForm({ rule, catalog, navigation, onSaved, onViewR
   const activeSection = useRef(editing);
   const values: FormValue = Form.useWatch([], { form, preserve: true }) ?? defaults;
   const draft = editing?.before ?? values;
+  const previewDays = draft.schedule?.monthDays?.length ? 62 : 7;
   const inFlight = useRef<Promise<unknown> | null>(null);
   const mounted = useRef(true), draftChanged = useRef(false), currentCatalog = useRef(catalog);
   const suggestionRead = useRef<AbortController | null>(null);
@@ -158,7 +159,7 @@ export function AutomationRuleForm({ rule, catalog, navigation, onSaved, onViewR
   const previewSchedule = () => run(async () => {
     const schedule = AutomationScheduleSchema.parse(form.getFieldValue("schedule"));
     const now = Date.now();
-    const after = new Date(now).toISOString(), through = new Date(now + 7 * 86400000).toISOString();
+    const after = new Date(now).toISOString(), through = new Date(now + previewDays * 86400000).toISOString();
     const result = await api.preview(schedule, after, through);
     if (current()) {
       setPreview({ ...result, after, through });
@@ -201,7 +202,7 @@ export function AutomationRuleForm({ rule, catalog, navigation, onSaved, onViewR
       {narrow && navigation}
       <div className={styles.editorActions}>
         {!narrow && navigation}
-        {scheduled && <ActionButton variant="secondary" icon={<CalendarClock size={16} />} label={text("预览未来七天", "Preview next seven days")}
+        {scheduled && <ActionButton variant="secondary" icon={<CalendarClock size={16} />} label={text(`预览未来 ${previewDays} 天`, `Preview next ${previewDays} days`)}
           disabled={pending || Boolean(editing)} onAction={previewSchedule} />}
         <SaveButton form={form} label={text("保存草稿", "Save draft")} pending={pending} focusFirstError
           disabled={uncertain || Boolean(editing)} onSave={save} />
@@ -248,16 +249,18 @@ export function AutomationRuleForm({ rule, catalog, navigation, onSaved, onViewR
             {preview && <Button type="link" onClick={() => setPreviewOpen(true)}>{text("查看全部", "View all")}</Button>}
           </div>
           {next ? <div className={styles.nextTime}><time dateTime={next.at}>{next.localTime}</time>{next.localDate}</div>
-            : <p className={styles.note}>{preview ? text("七天内没有计划时刻", "No upcoming occurrences in seven days")
-              : text("预览未来七天，核对下一次计划时刻。", "Preview the next seven days to check upcoming times.")}</p>}
-          <div className={styles.week}>{[1, 2, 3, 4, 5, 6, 0].map(day => {
-            const active = draft.schedule.weekdays.includes(day);
-            return <div key={day}>
-              <span data-active={active}>{text("日一二三四五六"[day], ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day])}</span>
-              <small>{active ? draft.schedule.localTime : "—"}</small>
-            </div>;
-          })}</div>
-          <span className={styles.note}>{draft.schedule.timeZone}</span>
+            : <p className={styles.note}>{preview ? text("预览期内没有计划时刻", "No occurrences in the preview period")
+              : text("预览并核对下一次计划时刻。", "Preview the schedule to check upcoming times.")}</p>}
+          {draft.schedule.monthDays?.length ? <span className={styles.note}>{scheduleLabel(draft.schedule, text)}</span> : <>
+            <div className={styles.week}>{[1, 2, 3, 4, 5, 6, 0].map(day => {
+              const active = draft.schedule.weekdays.includes(day);
+              return <div key={day}>
+                <span data-active={active}>{text("日一二三四五六"[day], ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day])}</span>
+                <small>{active ? draft.schedule.localTime : "—"}</small>
+              </div>;
+            })}</div>
+            <span className={styles.note}>{draft.schedule.timeZone}</span>
+          </>}
         </div>}
         {notify ? <div className={styles.stack}>
           <span className={styles.note}>{text("站内通知预览", "Notification preview")}</span>
@@ -299,6 +302,10 @@ export function AutomationRuleForm({ rule, catalog, navigation, onSaved, onViewR
           <Form.Item name={["schedule", "localTime"]} label={text("当地时间", "Local time")} rules={required}><TimeInput /></Form.Item>
           <Form.Item className={styles.full} name={["schedule", "weekdays"]} label={text("每周日期", "Weekdays")} rules={required}>
             <Select mode="multiple" showSearch={false} options={[text("周日", "Sunday"), text("周一", "Monday"), text("周二", "Tuesday"), text("周三", "Wednesday"), text("周四", "Thursday"), text("周五", "Friday"), text("周六", "Saturday")].map((label, value) => ({ label, value }))} />
+          </Form.Item>
+          <Form.Item className={styles.full} name={["schedule", "monthDays"]} label={text("月内日期（可选）", "Days of month (optional)")}
+            normalize={days => days?.length ? days : undefined} extra={text("仅在同时符合星期和日期的当天触发，短月缺少的日期跳过。", "Both filters must match. Missing dates are skipped.")}>
+            <Select mode="multiple" allowClear placeholder={text("不限日期", "Any date")} options={Array.from({ length: 31 }, (_, i) => ({ label: String(i + 1), value: i + 1 }))} />
           </Form.Item>
           <Form.Item name={["schedule", "startsAt"]} label={text("开始（本机时区）", "Start (browser time zone)")} rules={required}
             getValueProps={value => ({ value: value ? dayjs(value) : null })} normalize={value => value?.toISOString()}><DatePicker showTime /></Form.Item>

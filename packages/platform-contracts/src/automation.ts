@@ -23,7 +23,7 @@ export interface AutomationPublicationLabel {
   name: string;
   trigger: "event" | "platform_event" | "schedule";
   eventTitle?: string;
-  schedule?: { localTime: string; timeZone: string; weekdays: number[] };
+  schedule?: { localTime: string; timeZone: string; weekdays: number[]; monthDays?: number[] };
   conditionCount: number;
   action: "core" | "notification";
   actionTitle?: string;

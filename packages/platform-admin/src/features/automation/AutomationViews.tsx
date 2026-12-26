@@ -28,12 +28,15 @@ function triggerLabel(info: Publication, text: ReturnType<typeof useAutomationTe
   if (!info.schedule) return info.eventTitle || text("业务事件", "Business event");
   return scheduleLabel(info.schedule, text);
 }
-export function scheduleLabel({ weekdays, localTime, timeZone }: NonNullable<AutomationPublicationLabel["schedule"]>, text: ReturnType<typeof useAutomationText>) {
+export function scheduleLabel({ weekdays, monthDays, localTime, timeZone }: NonNullable<AutomationPublicationLabel["schedule"]>, text: ReturnType<typeof useAutomationText>) {
   const days = text("日一二三四五六", "Sun Mon Tue Wed Thu Fri Sat");
   const labels = days.includes(" ") ? days.split(" ") : Array.from(days, day => `周${day}`);
   const daysKey = [...new Set(weekdays)].sort().join("");
   const interval = daysKey === "0123456" ? text("每天", "Daily") : daysKey === "12345" ? text("周一至周五", "Mon–Fri") : weekdays.map(day => labels[day]).join(" ");
-  return `${interval} ${localTime} · ${timeZone}`;
+  if (!monthDays?.length) return `${interval} ${localTime} · ${timeZone}`;
+  const dates = [...monthDays].sort((a, b) => a - b);
+  const monthly = text(`每月 ${dates.join("、")} 日`, `Monthly on ${dates.join(", ")}`);
+  return [monthly, daysKey === "0123456" ? null : interval, localTime, timeZone].filter(Boolean).join(" · ");
 }
 export function SchedulePreviewDrawer({ preview, timeZone, open, close }: {
   preview: AutomationSchedulePreview & { after: string; through: string }; timeZone: string; open: boolean; close: () => void;

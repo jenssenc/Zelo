@@ -58,7 +58,8 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
       const { name, trigger, action, conditions } = definition;
       const eventTitle = trigger.kind !== "schedule" ? this.events.resolve(automationTriggerSourceKey(trigger)!, trigger.type, trigger.version)?.title : undefined;
       const actionTitle = action.kind === "core" ? this.actions.resolve(action.coreId, action.id, action.version)?.title : undefined;
-      const schedule = trigger.kind === "schedule" ? { localTime: trigger.schedule.localTime, weekdays: trigger.schedule.weekdays, timeZone: trigger.schedule.timeZone } : undefined;
+      const schedule = trigger.kind === "schedule" ? { localTime: trigger.schedule.localTime, weekdays: trigger.schedule.weekdays,
+        timeZone: trigger.schedule.timeZone, monthDays: trigger.schedule.monthDays } : undefined;
       return { name, trigger: trigger.kind, eventTitle, schedule, conditionCount: conditions.length, action: action.kind, actionTitle };
     } catch { return undefined; }
   }

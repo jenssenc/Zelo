@@ -46,6 +46,7 @@ export function automationOpenApiSchema(schema: z.ZodTypeAny): Record<string, un
       required: entries.filter(([, value]) => !(value instanceof z.ZodOptional)).map(([key]) => key), additionalProperties: false };
   }
   if (schema instanceof z.ZodArray) return { type: "array", items: automationOpenApiSchema(schema.element),
+    ...(schema === AutomationScheduleSchema.shape.monthDays.unwrap() ? { uniqueItems: true } : {}),
     ...(schema._def.minLength ? { minItems: schema._def.minLength.value } : {}),
     ...(schema._def.maxLength ? { maxItems: schema._def.maxLength.value } : {}) };
   if (schema instanceof z.ZodDiscriminatedUnion) return { oneOf: schema.options.map((value: z.ZodTypeAny) => automationOpenApiSchema(value)),

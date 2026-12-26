@@ -1,4 +1,4 @@
-/** 有界日历计算；预览与调度共用同一算法。只接受明确 IANA 时区与每日/每周时刻，不解释 cron 或脚本。 */
+/** 有界日历计算。预览与调度按同一 IANA 当地日期核对星期和可选月内日期。 */
 import { AutomationScheduleSchema, type AutomationSchedule } from "@rental-os/core-contracts/automation";
 import type { AutomationScheduleOccurrence, AutomationSchedulePreview } from "@rental-os/platform-contracts/automation";
 
@@ -14,6 +14,8 @@ export function parseAutomationSchedule(input: unknown): AutomationSchedule {
   if (schedule.timeZone !== "UTC")
     schedule.timeZone = new Intl.DateTimeFormat("en-CA", { timeZone: schedule.timeZone }).resolvedOptions().timeZone;
   if (new Set(schedule.weekdays).size !== schedule.weekdays.length) throw new Error("automation_schedule_weekday_duplicate");
+  if (schedule.monthDays && new Set(schedule.monthDays).size !== schedule.monthDays.length)
+    throw new Error("automation_schedule_month_day_duplicate");
   const starts = isoTime(schedule.startsAt);
   if (schedule.endsAt !== null && isoTime(schedule.endsAt) <= starts) throw new Error("automation_schedule_end_invalid");
   return schedule;
@@ -63,7 +65,8 @@ function preview(schedule: AutomationSchedule, from: number, until: number, limi
   const lastDay = Math.min(until, ends) + DAY;
   for (let day = firstDay; day <= lastDay; day += DAY) {
     const date = new Date(day);
-    if (!schedule.weekdays.includes(date.getUTCDay())) continue;
+    // 这里的 UTC 字段表示目标时区的日历日。短月缺少的日期自然跳过。
+    if (!schedule.weekdays.includes(date.getUTCDay()) || (schedule.monthDays && !schedule.monthDays.includes(date.getUTCDate()))) continue;
     const desired = day + hour * 3_600_000 + minute * MINUTE;
     const candidates = candidatesAt(desired);
     const localDate = date.toISOString().slice(0, 10);

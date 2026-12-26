@@ -71,7 +71,7 @@ Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留
 
 ## 计划、领取和恢复
 
-计划为每日/指定星期和分钟，保存IANA时区与起止时间。不存在时刻跳过，重复时刻显式选earlier/later；补跑为skip（最近60秒）、latest或bounded（最多24次/168小时），重叠为skip或queue_one。政策必填，[预览/计算](schedule.ts)共用；游标和实例同事务提交。
+计划保存 IANA 时区、起止时间、星期和当地时刻。[计划合同](../../../../core-contracts/src/automation.ts)中的可选 `monthDays` 指定当月 1～31 日中的若干天，日期须唯一。按当地时间与星期取交集，短月缺少的日期跳过。省略该字段时沿用日、周计划。不存在时刻跳过，重复时刻显式选earlier/later，补跑为skip（最近60秒）、latest或bounded（最多24次/168小时），重叠为skip或queue_one。政策必填，[预览和调度](schedule.ts)共用同一算法，游标和实例同事务提交。
 
 | 边界 | 限值 |
 | --- | --- |
