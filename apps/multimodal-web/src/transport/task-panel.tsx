@@ -33,34 +33,14 @@ function orderBasis(page:ClientPageData, id:string) {
   } catch { return; }
 }
 
-/** 工作台选择只定位合同。重新读取原详情并取得修订，再使用详情的任务、结果和原号。 */
-export function WorkspaceTracking({view,item}:{view:ClientView;item:ClientItem}) {
-  const flow=useContext(CustomerTaskContext);
-  const {generation,session}=view.getSnapshot();
-  const id=item.destination?.params?.id, routeId=item.destination?.routeId;
-  const [detail,setDetail]=useState<ClientPageData|null>();
-  const owner=session.status==="authenticated" ? clientScopeKey(session.scope) : "";
-  useEffect(()=>{
-    if(!flow || !id || !routeId || !owner || local(routeId)!==TRANSPORT_CLIENT_ROUTES.order) return;
-    const source=view.runtime.routes.find(r=>r.id===routeId);
-    if(!source) return;
-    const slot="workspace-contract:"+generation;
-    const request={params:{id},search:""};
-    let active=true;
-    const current=()=>{
-      const now=view.getSnapshot();
-      return active && now.generation===generation && !now.sessionBusy && now.session.status==="authenticated"
-        && now.session.scope.principal.audience==="client" && clientScopeKey(now.session.scope)===owner;
-    };
-    const stop=view.subscribe(()=>{if(!current()){active=false;view.runtime.cancel(slot);setDetail(null);}});
-    void view.runtime.withAccess(routeId,"page",slot,(scope,life)=>source.load(request,scope,life),undefined,{request})
-      .then(page=>{if(current())setDetail(page);},()=>{if(current())setDetail(null);});
-    return ()=>{active=false;stop();view.runtime.cancel(slot);};
-  },[flow,view,generation,owner,routeId,id]);
-  if(!flow || !id || !routeId || !owner) return null;
-  if(detail===undefined)return <p role="status">正在核对合同…</p>;
-  const order=detail && orderBasis(detail,id);
-  if(!detail || !order)return <p role="status">该合同暂时无法查询运踪，请核对合同详情。</p>;
+/** 复用工作台当次授权的合同详情。任务读写仍按原合同、会话和修订重新核权。 */
+export function WorkspaceTracking({ view, item, detail }: { view: ClientView; item: ClientItem; detail: ClientPageData }) {
+  const flow = useContext(CustomerTaskContext);
+  const { generation } = view.getSnapshot();
+  const id = item.destination?.params?.id, routeId = item.destination?.routeId;
+  if (!flow || !id || !routeId || local(routeId) !== TRANSPORT_CLIENT_ROUTES.order) return null;
+  const order = orderBasis(detail, id);
+  if (!order) return null;
   return <TransportTaskPanel workspace order={order} flow={flow}
     context={{view,routeId,generation,disabled:false,page:detail,locale:"zh-CN"}}/>;
 }

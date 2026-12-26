@@ -58,10 +58,10 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
     return { routeId: fileId ? ATTACHMENT_CLIENT_ROUTES.file : ATTACHMENT_CLIENT_ROUTES.list, params };
   };
   return { coreId: "multimodal", version: "0.1.0", audience: "client", routes: [
+    ...createCustomerProfileContribution(http, session, { verification: attachments?.verification }).routes,
     ...createCustomerMessagesConsumer(createCustomerCommunicationClientRoutes(http, supportNavigation), session).contribution.routes,
     ...createMessagesPublishingContribution(http).routes,
     ...portalClientRoutes(createPortalClientPort(http)),
-    ...createCustomerProfileContribution(http, session, { verification: attachments?.verification }).routes,
     ...(attachments ? attachmentClientRoutes(attachments, attachments.bridge) : []),
     ...transportClientRoutes({ ...orders, quote: withQuoteNegotiationEntry(orders.quote) }), quoteNegotiationClientRoute(createQuoteNegotiationClientPort(http)),
     ...transportTrackingClientRoutes(createCustomerWaybillTrackingPort(http)), ...bookingClientRoutes(bookings),

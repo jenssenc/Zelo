@@ -1,3 +1,4 @@
+import { SHIPPER_OVERVIEW } from "../profile";
 import { portalInitialValues } from "./portal-fields";
 import { ShippingPrompt } from "./shipping-assistant";
 import { amountSource } from "../finance/amount-fields";
@@ -563,11 +564,7 @@ export function MultimodalShipperWorkspace({
   const overlayProps = useWebsiteOverlayProps();
   const state = useSyncExternalStore(view.subscribe, view.getSnapshot, view.getSnapshot);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [showOverview, setShowOverview] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    const h = window.location.hash;
-    return !h || h === "#" || h === "#/";
-  });
+  const showOverview = !state.destination || (stripNamespace(state.destination.routeId) === SHIPPER_OVERVIEW && state.page.status !== "error");
   const [prompt,setPrompt]=useState<{generation:number; text:string}>();
   useEffect(()=>{setPrompt(old=>old?.generation===state.generation?old:undefined);},[state.generation]);
   const [searchDraft, setSearchDraft] = useState(state.request.search ?? "");
@@ -639,12 +636,6 @@ export function MultimodalShipperWorkspace({
         window.history.replaceState(null, "", dest ? clientHash(dest) : "#/");
         return;
       }
-      const nextHash = window.location.hash;
-      if (!nextHash || nextHash === "#" || nextHash === "#/") {
-        setShowOverview(true);
-      } else {
-        setShowOverview(false);
-      }
     };
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       const val = activityRef.current();
@@ -667,11 +658,10 @@ export function MultimodalShipperWorkspace({
     if (!canLeave()) return;
     setMobileNavOpen(false);
     if (!destination) {
-      setShowOverview(true);
-      window.history.replaceState(null, "", "#/");
-      return;
+      const routeId = toFullRouteId(SHIPPER_OVERVIEW, view.runtime.routes);
+      if (!routeId) return;
+      destination = { routeId };
     }
-    setShowOverview(false);
     const hash = clientHash(destination);
     // 与对话发货共用一次导航。写 hash 再手动 navigate 会触发第二次读取并清空刚打开的编辑器。
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
@@ -1000,8 +990,12 @@ export function MultimodalShipperWorkspace({
                     <h1 style={{ margin: "0 0 8px", fontSize: "clamp(22px, 2.6vw, 28px)", fontWeight: 650, letterSpacing: "-0.02em" }}>
                       欢迎回来，{displayName}
                     </h1>
+                    <p className="mm-guide-scope">{[tenantName, workspaceName, session.status === "authenticated" && session.locationName].filter(Boolean).join(" · ")}</p>
                   </div>
-                  <div>
+                  <div className="mm-guide-actions">
+                    <Button type="button" variant="secondary" size="md" onClick={() => goShort("profile-customer-relationships")}>
+                      <UserCheck size={15} /> 查看货主身份与权限
+                    </Button>
                     <Button type="button" variant="secondary" size="md" onClick={onOpenPublicSchedules}>
                       <Compass size={15} /> 检索公开班期
                     </Button>
@@ -1013,7 +1007,6 @@ export function MultimodalShipperWorkspace({
                     if (!routeId || !canLeave() || state.sessionBusy || view.getSnapshot().generation!==state.generation) return;
                     // 一次导航只交给紧接着的草稿，发货资料不进 URL、历史记录或本地存储。
                     window.history.pushState(null,"",clientHash({routeId}));
-                    setShowOverview(false);
                     setPrompt({text,generation:state.generation+1});
                     view.navigate({routeId});
                   }}}

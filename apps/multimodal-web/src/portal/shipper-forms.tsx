@@ -1,5 +1,6 @@
 /** 货主中心结构化业务表单渲染器：将底层协议扁平字符串字段映射为真实的 UIArc 分组表单（货物明细行编辑器、地址簿/手填切换、本地日期时间选择器、下拉选择与多选分类标签），保持原提交协议 100% 兼容。 */
-import { ShippingAssistant } from "./shipping-assistant";
+import { ShippingAssistant, type ShippingValues } from "./shipping-assistant";
+import { isoToLocalInput, localInputToIso } from "./shipping-time";
 import { AmountFields } from "../finance/amount-fields";
 import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { MapPin, Plus, Trash2 } from "lucide-react";
@@ -71,24 +72,6 @@ function transportChoices(action: string, field: string) {
   }
 }
 
-/** 将 ISO-8601 带时区时间转为 input[type=datetime-local] 的 YYYY-MM-DDTHH:mm 本地值。 */
-function isoToLocalInput(iso: string | undefined): string {
-  if (!iso) return "";
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-/** 按设备时区录入，交原合同统一的 UTC 时间；不接受夏令时切换时不存在的时刻。 */
-function localInputToIso(localVal: string): string {
-  if (!localVal) return "";
-  const d = new Date(localVal);
-  if (!Number.isFinite(d.getTime())) return "";
-  const iso = d.toISOString();
-  return isoToLocalInput(iso) === localVal ? iso : "";
-}
 
 function cleanFieldLabel(raw: string, required?: boolean): string {
   const cleaned = raw
@@ -213,7 +196,7 @@ const EMPTY_SERVICE_ROW: ServiceDraftRow = {
 };
 
 function DemandLinesEditor({
-  fillRegions,
+  fillShipment,
   kind,
   actionBasis,
   disabled,
@@ -223,7 +206,7 @@ function DemandLinesEditor({
   actionBasis?: string;
   disabled: boolean;
   onSerialize: (serialized: string, silentInit?: boolean) => void;
-  fillRegions?: (origin:string,destination:string) => string[];
+  fillShipment?: (values: ShippingValues) => string[];
 }) {
   const parsedBasis = useMemo(() => {
     if (!actionBasis) return null;
@@ -425,15 +408,14 @@ function DemandLinesEditor({
 
   return (
     <div className="mm-ws-subform-block">
-      {fillRegions && !parsedBasis && <ShippingAssistant disabled={disabled} apply={v => {
+      {fillShipment && !parsedBasis && <ShippingAssistant disabled={disabled} apply={v => {
         if (disabled) return "当前草稿不可编辑。";
-        const filled = fillRegions(v.origin,v.destination);
+        const filled = fillShipment(v);
         if (!cargoTouched && cargoRows.length === 1) {
-          syncCargo([{...cargoRows[0],title:v.title,category:"",quantity:v.quantity,unit:v.unit,
-            dangerousGoods:"unknown",coldChain:"unknown",oversize:"unknown"}]);
-          filled.push("货名及数量");
+          syncCargo([{ ...cargoRows[0], ...v.cargo }]);
+          filled.push("货物明细");
         }
-        return filled.length ? "已填入"+filled.join("、")+"。请核对品类和运输条件，草稿尚未保存。" : "已保留原有明细与地址，未替换任何内容。";
+        return filled.length ? "已填入"+filled.join("、")+"。请核对品类和运输条件，草稿尚未保存。" : "已有明细、地址和时窗均保留。请在原表单逐项修改。";
       }} />}
       <div className="mm-ws-subform-head">
         <div>
@@ -581,7 +563,8 @@ function DemandLinesEditor({
                 onChange={e => patchRow({ cargoSaleValue: e.target.value })}
               />
               <Input
-                label="装卸与包装特殊要求（选填）"
+                label="装卸、包装与特殊运输要求（危险品、冷链或超限时必填）"
+                required={[row.dangerousGoods, row.coldChain, row.oversize].includes("yes")}
                 placeholder="例如：防潮苫盖、指定吊装方式或箱型要求"
                 value={row.specialRequirements}
                 disabled={disabled}
@@ -755,15 +738,21 @@ export function ShipperStructuredFields({
           <DemandLinesEditor
             key={context.generation}
             kind={isTransport ? "transport" : "service"}
-            fillRegions={isTransport ? (origin,destination) => {
+            fillShipment={isTransport ? ({origin, destination, schedule}) => {
               const patch: Record<string,string> = {};
               for (const [prefix,region] of Object.entries({origin,destination})) {
                 if (draft[prefix+"Region"] || draft[prefix+"Address"] || draft[prefix+"Mode"] === "已选"
                   || pageItems.some(item=>item.id==="selected-"+prefix)) continue;
                 patch[prefix+"Mode"]="手填"; patch[prefix+"Region"]=region;
               }
+              const filled = [...(patch.originRegion ? ["发货地"] : []), ...(patch.destinationRegion ? ["收货地"] : [])];
+              for (const key of ["readyFrom", "readyUntil", "requestedArrivalAt"] as const) {
+                if (!schedule[key] || draft[key]) continue;
+                patch[key] = schedule[key];
+                filled.push({readyFrom:"最早备货时间", readyUntil:"最晚提货时间", requestedArrivalAt:"期望送达时间"}[key]);
+              }
               if (Object.keys(patch).length) onUpdate(patch);
-              return [...(patch.originRegion ? ["发货地"] : []),...(patch.destinationRegion ? ["收货地"] : [])];
+              return filled;
             } : undefined}
             actionBasis={context.page.actionBasis}
             disabled={disabled || busy}
@@ -832,6 +821,7 @@ export function ShipperStructuredFields({
               />
               <DateTimeField
                 label="最晚提货时间"
+                min={draft.readyFrom && new Date(Date.parse(draft.readyFrom) + 60000).toISOString()}
                 value={draft.readyUntil ?? ""}
                 required
                 disabled={disabled || busy}
@@ -839,6 +829,7 @@ export function ShipperStructuredFields({
               />
               <DateTimeField
                 label="期望送达时间"
+                min={draft.readyFrom && new Date(Date.parse(draft.readyFrom) + 60000).toISOString()}
                 value={draft.requestedArrivalAt ?? ""}
                 required
                 disabled={disabled || busy}

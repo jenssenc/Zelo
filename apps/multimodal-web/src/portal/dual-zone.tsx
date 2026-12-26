@@ -52,7 +52,7 @@ type ExtendedPublicRoute =
   | PortalPublicRoute;
 
 function isClientHash(hash: string): boolean {
-  return /^#\/multimodal\.[a-z0-9.-]+(?:\?[^#]*)?$/u.test(hash);
+  return hash === "#/" || /^#\/multimodal\.[a-z0-9.-]+(?:\?[^#]*)?$/u.test(hash);
 }
 
 function readExtendedRoute(

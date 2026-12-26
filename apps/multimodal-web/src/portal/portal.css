@@ -2208,7 +2208,16 @@ body {
 .mm-shipping-thread { height: clamp(235px, 34vh, 340px); min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
 .mm-assistant-foot { font-size: 13px; }
 
+.mm-guide-scope { color: var(--text-secondary); font-size: 14px; margin: 8px 0 0; }
 .mm-guide-results { display: grid; gap: 8px; min-width: 0; }
+.mm-guide-detail { display: grid; gap: 14px; border: 1px solid var(--border); border-radius: 14px; padding: 18px; min-width: 0; font-size: 14px; }
+.mm-guide-results p { white-space: pre-line; overflow-wrap: anywhere; }
+.mm-guide-results > *, .mm-guide-detail > * { min-width: 0; overflow-wrap: anywhere; }
+.mm-guide-row .mm-guide-actions { flex-shrink: 0; }
+@media (max-width: 640px) {
+  .mm-guide-results .mm-guide-row { flex-direction: column; align-items: flex-start; }
+  .mm-guide-detail { padding: 12px; }
+}
 .mm-guide-results > button { justify-self: start; }
 .mm-guide-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 12px; border-top: 1px solid var(--border); font-size: 14px; }
 .mm-guide-row > div { min-width: 0; overflow-wrap: anywhere; }
