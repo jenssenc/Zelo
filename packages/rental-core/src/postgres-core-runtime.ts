@@ -735,6 +735,17 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     return this.loadCommittedWorkspace(tenantId, this.workspaceOf(tenantId));
   }
 
+  /** 仅用于原创建事务已提交的空间。全量启动会读取其他租户，且任何预热失败都不能把
+   * 已提交的创建报告为失败。后续经营请求仍须按原授权从持久化配置读取。 */
+  async warmCreatedWorkspace(tenantId: string, workspaceId: string): Promise<void> {
+    try {
+      const snapshot = await this.loadCommittedWorkspace(tenantId, workspaceId);
+      if (snapshot?.isDefault) this.defaultWorkspaceByTenant.set(tenantId, workspaceId);
+    } catch {
+      this.logger.warn({ event: "rental.created_workspace.cache_unavailable", tenantId, workspaceId });
+    }
+  }
+
   /** 独立R0读取不发布共享状态。首次传统读取/编辑只在没有调用方事务时
    * 补原完整配置；已有状态和原Native路径不另开事务，也不发布部分缓存。 */
   private async prepareColdWorkspace(tenantId: string, transaction?: TTransaction) {
@@ -762,7 +773,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       // A caller-owned transaction may see its own uncommitted configuration.
       // Return that detached view without publishing it to the shared cache.
       if (tx) return { ...snapshot, effectiveProfile: structuredClone(effectiveProfile) };
-      const seeded = this.seedState(tenantId, snapshot.definition.code, this.seedPrefix(tenantId, workspaceId), snapshot.businessSettings?.pricing.currency ?? "CNY", snapshot.definition);
+      const seeded = this.seedState(tenantId, snapshot.definition.code, snapshot.isDefault ? tenantId : workspaceId, snapshot.businessSettings?.pricing.currency ?? "CNY", snapshot.definition);
       const state = this.states.get(workspaceId) ?? seeded;
       if (effectiveProfile) this.missingCommittedProfiles.delete(workspaceId); else this.missingCommittedProfiles.add(workspaceId);
       // Keep the internal editor's template placeholder only for an explicit

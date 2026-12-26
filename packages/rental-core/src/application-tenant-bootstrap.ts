@@ -56,7 +56,7 @@ export interface RentalTenantBootstrapDependencies {
   repository: Pick<RentalWorkspaceManagementRepository, "bootstrapTenant">;
   users: { findUserById(id: string, transaction?: Prisma.TransactionClient): Promise<SystemUserRow | undefined> };
   core: Pick<RentalCoreService<Prisma.TransactionClient>, "initializeTenant" | "getWorkspaceCategoryInTransaction"
-    | "onApplicationBootstrap" | "persist">;
+    | "warmCreatedWorkspace" | "persist">;
   seed(): ReturnType<typeof createRentalTenantBootstrapSeed>;
   /** 同一原初始化事务观察已安装的Rental及停新状态，不另申请根数据库连接。 */
   deploymentForTransaction(transaction: Prisma.TransactionClient): CoreDeploymentAvailability;
@@ -97,7 +97,7 @@ export class RentalTenantBootstrapApplication {
         return { categoryName: category.name };
       }, transaction => this.lockAuthority(transaction, currentUser));
     // 原事务已提交，才发布品类/空间缓存；失败后的重读沿原租户，不重复创建或改临时密码。
-    await this.input.core.onApplicationBootstrap();
+    await this.input.core.warmCreatedWorkspace(result.tenant.tenantId, `ws_${result.tenant.tenantId}`);
     await this.input.core.persist(result.tenant.tenantId);
     return result;
   }

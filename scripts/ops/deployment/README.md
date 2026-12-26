@@ -41,7 +41,7 @@ node -e "console.log(JSON.stringify(require('@rental-os/platform-api/data-plan')
 
 当前工作流、Tag 回读和资产下载使用 `jenssenc/skylark-saas`，历史包保留原来源。独立 Rental 发版仍核双仓 Tag、各自的固定提交和同次构建证明。同仓源码准备只用于开发验证。公共 AI 数据 0.3.0 有初始版及增加协作迁移的两套材料，核验器按 schema 摘要匹配整套原 SQL、顺序和来源资料，拒绝交叉拼装。
 
-在当前完整仓库构建 `npm run dev:prepare` 后，安装 PG17 命令行工具的非 root 用户可运行 `node --test tests/pg17-workspace-restore.test.cjs`。该用例新建仅使用本地套接字的集群，逐组初始化、锁定快照、导出、恢复至空库、核原账与表数据并隔离恢复入口，退出时销毁集群。覆盖零 Core、Rental 与三 Core 的迁移和 MM 增量。文件、在途业务、旧发行版升级与正式环境回退仍需单独演练。
+在当前完整仓库构建 `npm run dev:prepare` 后，安装 PG17 命令行工具的非 root 用户可运行 `node --test tests/pg17-workspace-restore.test.cjs`。该用例新建仅使用本地套接字的集群，逐组初始化、锁定快照、导出、恢复至空库、核原账与表数据并隔离恢复入口，退出时销毁集群。覆盖零 Core、Rental 与三 Core 的迁移和 MM 增量。Rental 与三 Core 还原后核对合成在途单、库存争抢和退款原键。单 Rental 还原库还通过独立 HTTP 宿主创建摄影租户和第二个空间，核账号批量授权的事务回滚、撤权拒绝与恢复。原创建事务提交后只预热新空间，预热失败保留创建结果。外部文件、真实渠道、旧发行版升级与正式环境回退仍需单独演练。
 
 当前候选只使用 PostgreSQL 17 和干净初始迁移链。prepared 核验除原双 SHA、文件、部署锁及迁移原账外，还要求实际宿主/平台/选装数据包的 Prisma datasource 和 `migration_lock.toml` 都为 `postgresql`；不兼容材料在镜像构建前失败。旧发行和历史部署材料保持原字节，不能套用到 PG 初始库。
 

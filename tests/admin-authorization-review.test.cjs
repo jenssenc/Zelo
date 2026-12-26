@@ -139,7 +139,7 @@ test('SaaS workspace management reads the tenant identity before Core delegation
     }
   };
   const platform = new RentalWorkspaceManagementApplication({ configService: { get: () => 'postgresql' },
-    repository, rentalCoreService: { async onApplicationBootstrap() {} } });
+    repository, rentalCoreService: { async warmCreatedWorkspace(owner, id) { assert.equal(owner, tenantId); assert.equal(id, workspace.id); } } });
   const user = { ...current.operators.saas };
   const createInput = { code: 'CAMERA', name: 'Camera', categoryCode: 'camera' };
   const updateInput = { name: 'Updated workspace' };

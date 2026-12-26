@@ -46,6 +46,11 @@ module.exports = async function verifyWorkspaceHost({ pid, port, password, datab
       assert(row.finishedAt instanceof Date); assert.equal(row.rolledBackAt, null);
       assert.equal(row.checksum, createHash('sha256').update(fs.readFileSync(path.join(directory, row.name, 'migration.sql'))).digest('hex'));
     }
+    if (rentalDirectory) {
+      assert.equal(new URL(url).pathname, '/rcp_rental_restore');
+      await require('../fixtures/rental-access.cjs')({ db: database, origin, platformToken: changed.accessToken,
+        dataVersion: lock.cores[0].manifest.data.version });
+    }
     console.log(JSON.stringify({ source: process.env.GITHUB_SHA, cores: registered.map(core => core.id).sort(),
       postgres: 17, migrations: rows.length, authenticated: true, deployment: 'test-only', readyMs }));
   } finally { await database.$disconnect(); }
