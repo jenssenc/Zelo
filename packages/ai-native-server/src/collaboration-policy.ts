@@ -83,6 +83,7 @@ export function readAiCollaborationOriginalPolicy(root: Readonly<Root>) {
 export function assertAiCollaborationPolicyPlan(policy: AiCollaborationPolicyConfiguration, plan: AiCollaborationPlan) {
   if (plan.templateId !== template.id || plan.templateVersion !== template.version
     || plan.nodes.some(node => !policy.roles[node.role]?.enabled
+      || node.generation === 2 && (node.role === 'coordinator' || !policy.supplementsPerRole)
       || !node.required && !policy.roles[node.role].allowOptionalFailure)) throw invalid();
 }
 

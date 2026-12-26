@@ -2,7 +2,8 @@
  * 原草稿、提审和执行分别以相应的服务端收据为准。 */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CRM_CORE_ID, crmRenewalProgressBlocker, CrmRenewalDraftHistorySchema, CrmRenewalResultSchema, CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema,
+import { CRM_CORE_ID, crmRenewalAwaitingSummary, crmRenewalProgressBlocker, CrmRenewalDraftHistorySchema, CrmRenewalResultSchema,
+  CrmRenewalProgressSchema, CrmRenewalProgressReceiptSchema,
   type CrmRenewalTaskRecord, type CrmRenewalProgress, type CrmRenewalFollowupDraft } from "@rental-os/crm-core/contracts";
 import { Form, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale, useCoreForm, UnsavedChangesGuard,
   useOriginalTaskReadExpiry } from "@rental-os/platform-admin/core";
@@ -316,7 +317,7 @@ export function RenewalPlan({ task, progress, current, showResult, showDrafts, d
     const pending = specialists.filter(item => item.status !== "succeeded");
     const ready = specialists.length > 0 && !pending.length;
     return <div className="crm-uxd-stack">
-      {ready && <p>{text("专业分析已完成，可在分工进度中查看各岗位依据。汇总后将锁定本次分工。",
+      {crmRenewalAwaitingSummary(task) && <p>{text("专业分析已完成，可在分工进度中查看各岗位依据。汇总后将锁定本次分工。",
         "Review the completed analyses under role progress. Summarizing will lock the assignments.")}</p>}
       <div className="crm-uxd-row-actions">
         <ConfirmAction label={ready ? text("汇总跟进方案", "Summarize analyses") : text("生成跟进方案", "Generate follow-up plan")}

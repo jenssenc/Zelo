@@ -20,7 +20,7 @@ import { createPublicAiCollaborationPersistence, observeAiCollaborationSessionOn
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { CRM_RENEWAL_SCENE as scene, CRM_RENEWAL_PROPOSAL_TARGET, CrmError,
   CrmRenewalTaskRecordSchema, CrmRenewalResultSchema, CrmRenewalParticipantResultSchema, crmRenewalProgressBlocker,
-  canPrepareCrmRenewalTakeover, crmRenewalBudgetBlocker,
+  canPrepareCrmRenewalTakeover, crmRenewalAwaitingSummary, crmRenewalBudgetBlocker,
   type CrmRenewalTaskRecord, type CrmRenewalObservation, type CrmRenewalComparison } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, createCrmRenewalTaskParticipant } from '@rental-os/crm-core/collaboration';
 import type { CrmHttpApplication } from '@rental-os/crm-core/nest';
@@ -673,6 +673,10 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           attention = { kind: 'exception', id: taskId, revision, expiresAt: null };
         }
         if (!record.modelUsage || !record.resourceUsage || business.state === 'unknown' && business.reason) incomplete = true;
+        if (crmRenewalAwaitingSummary(record)) {
+          // 每次追加岗位都会使旧提醒失效。打开原任务后才重新取各岗位获权正文。
+          attention = { kind: 'analysis_review', id: taskId, revision: record.collaborationRevision, expiresAt: record.expiresAt };
+        }
         if (manual) {
           // 手动保存不依赖模型成果。打开事项前先核对本人接管版本、客户与当前待办资格。
           try {
@@ -797,13 +801,17 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             const runs = item ? await tx.aiRun.findMany({ where: { scopeId, taskId: item.id }, take: 2,
               select: { id: true, revision: true, actorKind: true, actorId: true, sequence: true, status: true, fencingToken: true,
                 leaseOwnerId: true, leaseExpiresAt: true,
-                steps: { orderBy: { sequence: 'desc' }, take: 3, select: { id: true, status: true, effect: true } } } }) : [];
+                steps: { orderBy: { sequence: 'desc' }, take: 3, select: { id: true, status: true, effect: true,
+                  sequence: true, toolCode: true, toolVersion: true, resultRef: true } } } }) : [];
             const [run] = runs;
             const verified = runs.length === 1 && run.actorKind === 'USER' && run.actorId === root.ownerId && run.sequence === 1 && run.steps.length <= 2;
             const held = !!run?.leaseOwnerId && !!run.leaseExpiresAt && run.leaseExpiresAt > now;
             const inProgress = held || !!dispatch && dispatch.leaseExpiresAt > now
               && (item?.status === 'QUEUED' || item?.status === 'RUNNING');
             const last = run?.steps[0];
+            const missingAnalysis = node.role !== 'coordinator' && item?.status === 'SUCCEEDED'
+              && (run?.status !== 'SUCCEEDED' || run.steps.length !== 1 || last.sequence !== 1 || last.status !== 'SUCCEEDED'
+                || last.toolCode !== AI_TEXT_MODEL_STEP_CODE || last.toolVersion !== AI_TOOL_DRAFT_VERSION || !last.resultRef);
             const interruptedApproval = taskId === rootId && item?.id === rootId && !root.cancelRequestedAt
               && item.status === 'RUNNING' && verified && run.status === 'RUNNING' && run.leaseOwnerId
               && run.leaseExpiresAt && run.leaseExpiresAt <= now && dispatch && dispatch.leaseExpiresAt <= now
@@ -817,7 +825,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
               && (!last || last.status === 'PENDING' && last.effect === 'NONE')
               ? { participantTaskId: item.id, participantRevision: item.revision, runId: run.id,
                 runRevision: run.revision, stepId: last?.id ?? null } : undefined;
-            const needsReconciliation = !!item && (!verified || !!interrupted || ['WAITING_EXTERNAL', 'CANCEL_REQUESTED'].includes(item.status)
+            const needsReconciliation = !!item && (!verified || missingAnalysis || !!interrupted || ['WAITING_EXTERNAL', 'CANCEL_REQUESTED'].includes(item.status)
               || !held && item.status === 'QUEUED' && (run.status !== 'QUEUED' || !run.fencingToken.isZero() || !!last)
               || run.steps.some(step => step.status === 'UNKNOWN' || !held && (step.status === 'RUNNING' || step.effect === 'POSSIBLE'))
               || !held && (item.status === 'RUNNING' && node.role !== 'coordinator' || !!run.leaseOwnerId || !!run.leaseExpiresAt));

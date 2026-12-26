@@ -29,6 +29,7 @@ export function subscribeAgentTaskAttentionChanges(source: Pick<PlatformAgentTas
 }
 
 export const agentTaskAttentionLabels: Record<AiTaskAttentionKind, [string, string]> = {
+  analysis_review: ['核对专业分析，决定是否汇总', 'Review specialist findings before summarizing'],
   input: ['查看需补充的资料', 'Review requested information'], approval: ['核对待确认方案', 'Review pending proposal'],
   execution: ['核对已批准的待执行事项', 'Review approved action before execution'],
   exception: ['核对原步骤待定结果', 'Check the unresolved step result'], handoff: ['查看人工接管事项', 'Review manual handoff'],

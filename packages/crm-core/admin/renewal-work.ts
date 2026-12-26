@@ -1,6 +1,6 @@
 /** 工作台只投影本人原任务和已核实的事项种类。分页锚点属于原列表，
  * 不能由过滤后的待处理记录拼出。正文和业务操作始终留在原任务。 */
-import { CRM_RENEWAL_SCENE, CrmIdSchema, CrmRenewalObservationSchema } from "@rental-os/crm-core/contracts";
+import { CRM_RENEWAL_ATTENTION_KINDS, CRM_RENEWAL_SCENE, CrmIdSchema, CrmRenewalObservationSchema } from "@rental-os/crm-core/contracts";
 import { AI_TASK_ATTENTION_PAGE_SIZE, AI_TASK_DELIVERY_WINDOW, isAiTaskMetadataQuery, projectAiTaskPreviewMetadata,
   type AiTaskAttentionSource, type AiTaskDeliverySource, type AiTaskMetadataQueryDraft } from "@rental-os/platform-contracts";
 import type { PlatformAgentTaskSource } from "@rental-os/platform-admin/application";
@@ -68,7 +68,7 @@ export function renewalWork(runtime: AdminRuntime, list: PlatformAgentTaskSource
     return { locations, nextCursor, page: { items: entries, incomplete, hasMore: nextCursor !== null,
       readValidity: readValidity && { ...readValidity, items: readValidity.items.filter((_, index) => items[index].row.deliveries.length) } } };
   };
-  return { attentionKinds: ["input", "approval", "execution", "exception", "handoff"],
+  return { attentionKinds: CRM_RENEWAL_ATTENTION_KINDS,
     readAttention: ({ taskId, cursor }, signal, current) => pending(cursor ? { cursor } : {}, signal, current, taskId),
     readFilteredAttention: pending,
     readDeliveries: async (signal, current) => (await deliveries({}, signal, current)).page,

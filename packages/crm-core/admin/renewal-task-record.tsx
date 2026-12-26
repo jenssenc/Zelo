@@ -9,7 +9,8 @@ import { CRM_CORE_ID, CrmIdSchema, CrmCustomerTaskCurrentSchema, CrmRenewalTaskR
   CRM_RENEWAL_SCENE, CRM_FOLLOWUP_TOOL, CrmRenewalPlanSchema, CrmRenewalVerificationSchema, CrmRenewalApprovalSnapshotSchema,
   CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema, CrmRenewalParticipantResultSchema, canPrepareCrmRenewalTakeover,
   CrmRenewalApprovalSnapshotQuerySchema, CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema,
-  crmRenewalBudgetBlocker, crmRenewalProgressBlocker, type CrmRenewalProgressBlocker, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
+  crmRenewalAwaitingSummary, crmRenewalBudgetBlocker, crmRenewalProgressBlocker,
+  type CrmRenewalProgressBlocker, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
 import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
@@ -388,10 +389,8 @@ function ParticipantAnalysis({ task, row, progress, current, close }: { task: Cr
     } });
   useOriginalTaskReadExpiry(read.data?.until ?? Infinity, close);
   const result = !read.isFetching && !read.error && read.data && read.data.until > performance.now() && current() ? read.data.data : undefined;
-  const maySupplement = progress.allowed && task.status === "queued" && task.supplementsPerRole === 1
-    && row.generation === 1 && !task.approval && !task.participants.some(item => item.role === row.role && item.generation === 2)
-    && task.planRevision === 1 + task.participants.filter(item => item.generation === 2).length
-    && task.participants.every(item => item.role === "coordinator" ? !item.dispatched : item.status === "succeeded")
+  const maySupplement = progress.allowed && task.supplementsPerRole === 1 && crmRenewalAwaitingSummary(task)
+    && row.generation === 1 && !task.participants.some(item => item.role === row.role && item.generation === 2)
     && !crmRenewalBudgetBlocker({ ...task, participants: [...task.participants, { role: row.role, required: true, status: null }] }, true);
   const stages = { prospect: en ? "Prospect" : "潜在客户", customer: en ? "Customer" : "成交客户", inactive: en ? "Inactive" : "暂不经营" };
   return <div className="crm-uxd-stack">

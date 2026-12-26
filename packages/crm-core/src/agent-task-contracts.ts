@@ -1,7 +1,7 @@
 /** CRM 研究与续租任务合同。交办登记、人工决定和已核实的 CRM 业务收据分别投影。 */
 import { z } from "zod";
 import { AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";
-import { AI_TASK_DELIVERY_KINDS } from "@rental-os/platform-contracts";
+import { AI_TASK_DELIVERY_KINDS, type AiTaskAttentionKind } from "@rental-os/platform-contracts";
 import { isAiTaskPlanObservation, type AiTaskPlanObservationDraft } from "@rental-os/platform-contracts/ai-task-plan";
 import { isAiTaskGoalVerification, type AiTaskGoalVerificationDraft } from "@rental-os/platform-contracts/ai-goal-verification";
 import { isAiGatewayModelObservation, type AiGatewayModelObservationDraft } from "@rental-os/platform-contracts/ai-gateway";
@@ -369,10 +369,25 @@ export function crmRenewalProgressBlocker(task: CrmRenewalTaskRecord): CrmRenewa
   return task.grantState === "renewal_required" ? "reauthorize" : null;
 }
 
+/** 原负责人任务在汇总前仍排队。首版和每次补充各有一版分工，再次修订后汇总输入已冻结。 */
+export function crmRenewalAwaitingSummary(task: CrmRenewalTaskRecord): boolean {
+  if (task.mode !== "multi" || task.role !== "coordinator" || task.status !== "queued" || task.approval || task.hasAnalysis
+    || task.control.state !== "active" || task.control.manualSaved || task.cancellationRequested || task.business.state !== "unconfirmed"
+    || task.grantState !== "current" || crmRenewalProgressBlocker(task)) return false;
+  const specialists = task.participants.filter(item => item.role !== "coordinator");
+  const lead = task.participants.find(item => item.role === "coordinator");
+  return lead?.taskId === task.taskId && lead.dispatched === false && lead.status === "queued"
+    && specialists.length > 0 && specialists.length === task.participants.length - 1
+    && task.planRevision === 1 + specialists.filter(item => item.generation === 2).length
+    && specialists.every(item => item.dispatched && item.taskId && item.runId && item.stepId && item.status === "succeeded");
+}
+
+export const CRM_RENEWAL_ATTENTION_KINDS = ["input", "approval", "execution", "exception", "handoff", "analysis_review"] as const satisfies readonly AiTaskAttentionKind[];
+
 /** 工作台预览只带核过的原事项定位、成果种类和有效期。正文与业务编号另行核权。 */
 export const CrmRenewalObservationSchema = CrmRenewalTaskRecordSchema.pick({ taskId: true, revision: true, status: true,
   checkedAt: true, visibleUntil: true }).extend({
-  attention: z.object({ kind: z.enum(["input", "approval", "execution", "exception", "handoff"]), id: CrmIdSchema,
+  attention: z.object({ kind: z.enum(CRM_RENEWAL_ATTENTION_KINDS), id: CrmIdSchema,
     revision: CrmRevisionSchema, expiresAt: timestamp.nullable() }).strict().nullable(),
   deliveries: z.array(z.enum(AI_TASK_DELIVERY_KINDS)).max(AI_TASK_DELIVERY_KINDS.length),
   savedDraftRevision: CrmRenewalDraftVersionSchema.shape.revision.optional(),

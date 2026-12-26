@@ -274,7 +274,7 @@ export function projectAiTaskMetadataWindow(window: AiTaskMetadataWindow, now: n
 
 /** Workbench projection of current original objects. A row only offers to
  * open the original task; it carries no submission, approval or claim grant. */
-export const AI_TASK_ATTENTION_KINDS = ['input', 'approval', 'execution', 'exception', 'handoff'] as const;
+export const AI_TASK_ATTENTION_KINDS = ['input', 'approval', 'execution', 'exception', 'handoff', 'analysis_review'] as const;
 export type AiTaskAttentionKind = typeof AI_TASK_ATTENTION_KINDS[number];
 export const AI_TASK_ATTENTION_PAGE_SIZE = 5;
 // Task snapshots already cap steps at 1000. Keep the original Task cursor
@@ -321,6 +321,9 @@ export function isAiTaskAttentionPage(value: unknown, query: AiTaskAttentionQuer
       return (!query.taskId || task.taskId === query.taskId)
         && new Set(originals.map(original => JSON.stringify([original.kind, original.id]))).size === originals.length
         && originals.every(original => kinds.includes(original.kind)
+          // The original collaboration revision changes independently of the queued coordinator Task.
+          && (original.kind !== 'analysis_review' || task.status === 'queued' && task.cancelRequestedAt === null
+            && original.id === task.taskId && original.expiresAt !== null)
           && (original.kind !== 'input' || task.status === 'waiting_input' && original.expiresAt !== null)
           // A verified human decision can still require a separate confirmation to execute.
           && (original.kind !== 'execution' || task.cancelRequestedAt === null && original.expiresAt !== null
