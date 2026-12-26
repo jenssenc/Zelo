@@ -1,5 +1,6 @@
 import { SHIPPER_OVERVIEW } from "../profile";
 import { PendingOperations } from "./pending-operations";
+import { negotiationText } from "../quote-negotiation";
 import { portalInitialValues } from "./portal-fields";
 import { ShippingPrompt } from "./shipping-assistant";
 import { amountSource } from "../finance/amount-fields";
@@ -284,6 +285,39 @@ function splitDetailSegments(detail: string | undefined): string[] {
     .filter(Boolean);
 }
 
+/** 每版报价单独核对。未归类的同次原字段也要保留，避免新条款被默认忽略。 */
+function QuoteReview({ facts, disabled }: { facts: ClientItem[]; disabled: boolean }) {
+  const groups = [
+    { label: "签约双方、报价版本与有效期", match: /^(seller|buyer|quote-version|validity|state)$/ },
+    { label: "本份额的货物、数量与服务范围", match: /^(plan|project-mode|contract-scope|included-service-|route|quote-arrival|[0-9a-f]{8}-)/ },
+    { label: "价格行、计费方式、优惠与价税", match: /^(fee-|total|quote-currency)/ },
+    { label: "收款账户、付款节点与开票约定", match: /^(account|invoice|payment-|quote-due-|quote-payment)/ },
+    { label: "签署、生效与交付条件", match: /^(quote-signature|quote-completion|delivery-method|trunk-formation|use-term-)/ },
+    { label: "保险、复磅、损耗与赔偿", match: /^(insurance|compensation|measurement-tolerance-)/ },
+    { label: "与上版的差异", match: /^quote-change-/ },
+    { label: "其他原始约定与资料", match: /.*/ },
+  ];
+  const sections = groups.map(group => ({ ...group, items: [] as ClientItem[] }));
+  for (const item of facts) sections.find(group => group.match.test(item.id))!.items.push(item);
+  return <>
+    <Alert tone="info" title="本次仅确认这一份合同">
+      请逐项核对。订舱、成团、保单和收发授权以原约定与各自的办理结果为准。未列明的条件请先向签约企业核实。
+    </Alert>
+    {sections.filter(section => section.items.length).map(section => <section key={section.label} className="mm-ws-line-card">
+      <strong>{section.label}</strong>
+      <dl className="mm-ws-kv-grid">
+        {section.items.map(item => <div className="mm-ws-kv-cell" key={item.id}>
+          <dt className="mm-ws-kv-label">{item.title}</dt>
+          <dd className="mm-ws-kv-value mm-tabular" style={{ whiteSpace:"pre-line", overflowWrap:"anywhere" }}>
+            {[item.status, item.detail].filter(Boolean).join(" · ")}
+          </dd>
+        </div>)}
+      </dl>
+      <label><input type="checkbox" required disabled={disabled} /> 已核对{section.label}</label>
+    </section>)}
+  </>;
+}
+
 /** 只复述当前受权页面的原核对项，勾选不替代服务端的版本、范围及成交校验。 */
 function ActionReview({ actionId, page, disabled }: { actionId: string; page: ClientPageData; disabled: boolean }) {
   if (actionId === "configure-single-lead" || actionId === "configure-multi-direct") {
@@ -299,8 +333,9 @@ function ActionReview({ actionId, page, disabled }: { actionId: string; page: Cl
   if (!quote && !payment && !reward && actionId !== "submit-demand") return null;
   const facts = page.items.filter(item => payment ? !item.destination || item.destination.routeId.endsWith(".finance-business")
     : reward ? item.id === "points" || (item.id.startsWith("offer-") && item.status === "已选中") : !item.destination);
+  if (quote) return <QuoteReview facts={facts} disabled={disabled} />;
   return <section className="mm-ws-line-card">
-    <strong>{quote ? "本次仅接受所选报价" : payment ? "核对各收款企业和金额" : reward ? "本次所选优惠" : "核对本次询价"}</strong>
+    <strong>{payment ? "核对各收款企业和金额" : reward ? "本次所选优惠" : "核对本次询价"}</strong>
     {page.description && <p>{page.description}</p>}
     <dl className="mm-ws-kv-grid">
       {facts.map(item => (
@@ -310,9 +345,8 @@ function ActionReview({ actionId, page, disabled }: { actionId: string; page: Cl
         </div>
       ))}
     </dl>
-    <label><input type="checkbox" required disabled={disabled} /> {quote
-      ? "我已核对签约双方、服务范围、数量、价税和生效条件，确认接受本版报价。其他合同须分别确认。"
-      : payment ? "已核对各项收款人和金额。本次只确认付款方案，实际付款和到账另行核实。"
+    <label><input type="checkbox" required disabled={disabled} /> {payment
+      ? "已核对各项收款人和金额。本次只确认付款方案，实际付款和到账另行核实。"
       : reward ? "已核对所选规则、有效期与使用条件，确认本次办理。"
       : "我已核对需求内容和询价对象，同意提交本次询价。"}</label>
   </section>;
@@ -362,8 +396,11 @@ function ActionFormSurface({
     && !amountSource(action.id, context.page, context.request);
   const overlayProps = useWebsiteOverlayProps();
   const [draft, setDraft] = useState(() => portalInitialValues(action.id, context));
+  const negotiating = action.id === "request-quote-negotiation";
+  const message = negotiating ? negotiationText(draft) : "";
   const needsSelection = (action.id === "save-news-subscription" && !(
     draft.enabled === "停用" || draft.enabled === "订阅" && draft.categoryIds)) ||
+    (negotiating && (!draft.request?.trim() || message.length > 2000)) ||
     (action.id === "save-preferences" && !draft.enabled) || (action.id === "progress-cooperation" && !draft.state);
   const [activity, setActivity] = useState<ClientEditorActivity>({ dirty: false, busy: false });
   const fields = useRef(new Map<string, ClientEditorActivity>());
@@ -524,6 +561,10 @@ function ActionFormSurface({
           }}
           onNavigate={onNavigate}
         />
+        {negotiating && <Alert tone={message.length > 2000 ? "warning" : "info"} title={"议价原文预览（" + message.length + " / 2000）"}>
+          <div style={{ whiteSpace:"pre-wrap", overflowWrap:"anywhere" }}>{message || "请填写议价诉求与原因。"}</div>
+          {message.length > 2000 ? "请缩短诉求及补充条件后再提交。" : "提交后等待销售答复，原报价的价格和有效期保持不变。"}
+        </Alert>}
 
       {feedback && (feedback.status === "error" || feedback.status === "rejected") && (
         <Alert tone="danger" title="未能完成提交">

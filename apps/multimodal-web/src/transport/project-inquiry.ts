@@ -20,7 +20,7 @@ const QuotedService = z.object({ title: z.string(), fromAt: z.string().datetime(
 const QuoteLocation = z.object({ kind: z.literal("quote"), value: z.object({ id: Id, tenantId: z.string(),
   demandId: Id, revision: Revision, version: Revision, shareId: Id, shareRevision: Revision,
   state: z.enum(["approved", "accepted", "expired", "superseded"]), releasedAt: z.string().datetime(),
-  validUntil: z.string().datetime(), totals: z.object({ gross: z.string() }),
+  validUntil: z.string().datetime(), totals: z.object({ gross: z.string() }), collectionAccount: z.object({ currency: z.literal("CNY") }),
   payload: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("transport"), cargo: z.array(QuotedLine) }),
     z.object({ kind: z.literal("service"), services: z.array(QuotedLine) }),
@@ -51,7 +51,7 @@ function quoteSummary(item: ClientItem, quote: Quote, group: number): ClientItem
       : quote.payload.kind === "service" ? "独立服务" : "原报价未列项目签约方式",
     project && "服务时窗 " + project.service.fromAt + " 至 " + project.service.untilAt,
     subject.join("，"),
-    (estimate ? "含税参考估价 " : measured ? "按实计量，含税测算 " : "含税销售报价 ") + quote.totals.gross + " 元 · " + paymentMode[quote.terms.paymentMode],
+    (estimate ? "含税参考估价 " : measured ? "按实计量，含税测算 " : "含税销售报价 ") + quote.totals.gross + " " + quote.collectionAccount.currency + " · " + paymentMode[quote.terms.paymentMode],
     quote.promisedArrivalAt ? "承诺到达 " + quote.promisedArrivalAt : quote.payload.kind === "transport" && "未约定到达时间",
     "有效至 " + quote.validUntil,
   ].filter(Boolean).join("\n") };
@@ -71,6 +71,13 @@ function current(scope: ClientScope, lifetime: ClientLifetime) {
 function quoteList(demand: { id: string; revision: number }, offset = 0): ClientDestination {
   return { routeId: routes.quotes, params: { demandId: Id.parse(demand.id), demandRevision: String(Revision.parse(demand.revision)),
     offset: String(Offset.parse(offset)) } };
+}
+
+// 当前寿命内的原件改版需要可见的返回入口。只有离页或切换会话才由公共视图静默丢弃读取。
+function changedDemand(id: string) {
+  return { title: "需求已更新", description: "原需求的办理进度或内容已变化，请从需求详情重新核对份额和各版报价。",
+    items: [{ id: "quotes-original-demand", title: "查看最新需求", destination: { routeId: routes.demand, params: { id } } }],
+    emptyText: "请重新核对原需求。", availableActionIds: [] };
 }
 
 async function readDemand(factory: OrdersFactory, http: OrdersClientRequest, request: ClientPageRequest, scope: ClientScope,
@@ -141,7 +148,7 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
         const offset = Offset.parse(Number(request.params.offset ?? 0));
         const demand = (key: string) => readDemand(factory, http, { params: { id: key }, search: "" }, scope, lifetime, options);
         const before = id ? (await demand(id)).value : undefined;
-        if (before && before.revision !== Revision.parse(Number(request.params.demandRevision))) throw new ClientError("stale");
+        if (before && before.revision !== Revision.parse(Number(request.params.demandRevision))) return changedDemand(before.id);
         let raw: unknown, reads = 0;
         const page = await factory({ async request(path, input, life) {
           current(scope, lifetime);
@@ -156,7 +163,7 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
           || result.total < result.rows.length || result.rows.some(row => row.value.tenantId !== scope.principal.tenantId || id && row.value.demandId !== id))
           throw new ClientError("unavailable");
         const after = id ? (await demand(id)).value : undefined;
-        if (before && JSON.stringify(after) !== JSON.stringify(before)) throw new ClientError("stale");
+        if (before && JSON.stringify(after) !== JSON.stringify(before)) return changedDemand(before.id);
         // 仅在本次读取中用序号辨认相同需求和份额，不将不同范围合计或排序。
         const groups = new Map<string, number>();
         const items = page.items.map(item => {
@@ -200,6 +207,7 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
         const gates = { contract: "合同生效前", dispatch: "发运前", due: "约定付款" };
         return { ...page, ...(past ? { availableActionIds: [], description: "按本机时间已过报价截止时间，请刷新并向报价企业核对最新版本。" } : {}), items: [
           { id: "quote-version", title: "第 " + value.version + " 版报价", detail: "份额 " + value.shareId + " · 发布于 " + value.releasedAt },
+          { id: "quote-currency", title: "合同结算币种", detail: value.collectionAccount.currency + "（人民币）" },
           { id: "quote-signature", title: "签署要求", detail: "客户" + (terms.customerSignatureRequired ? "须签署" : "无签署要求")
             + "，企业" + (terms.enterpriseSignatureRequired ? "须签署" : "无签署要求") },
           { id: "quote-completion", title: "完成条件", detail: terms.completionCondition },
