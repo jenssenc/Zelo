@@ -67,10 +67,12 @@ export class MultimodalOperationsReadService {
       const groups = output.aggregates.filter(group => group.metricId === query.metric);
       if ([...sourceRows, ...groups].some(row => row.references.some(reference => !enterpriseIds.includes(reference.enterpriseId))))
         throw new MultimodalError("state_conflict", "原统计完整来源引用越出当前企业");
+      // 企业报表可带往来方和场站等专用信息。运营只投影登记字段，避免扩展报表时改变授权范围。
       const detail: OperationsStatisticRow[] = query.section === "groups" ? groups.map(group => ({
         key: group.key, label: group.label, value: group.value, unit: group.unit, at: null, region: null, samples: group.samples,
         references: group.references.slice(0, 50), referenceCount: group.references.length, facts: [], factCount: 0, missing: group.missing
-      })) : sourceRows.map(row => ({ ...row, references: row.references.slice(0, 50), referenceCount: row.references.length,
+      })) : sourceRows.map(row => ({ key: row.key, label: row.label, value: row.value, unit: row.unit, at: row.at, region: row.region,
+        references: row.references.slice(0, 50), referenceCount: row.references.length,
         facts: row.facts.slice(0, 50), factCount: row.facts.length, samples: null, missing: [] }));
       detail.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
       if (new Set(detail.map(row => row.key)).size !== detail.length || detail.some(row => row.references.some(reference => !enterpriseIds.includes(reference.enterpriseId))))

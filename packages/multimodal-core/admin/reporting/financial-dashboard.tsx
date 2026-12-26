@@ -1,11 +1,12 @@
 /** 财务看板只展示本次查询或原报告里的金额和比例。分组定位只在本次有权读取的原组成中进行。 */
 import { useState } from "react";
-import { Alert, Button, ListSection, Select, Table } from "@rental-os/platform-admin/core";
+import { Alert, Button, ListSection, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { ContentTransition, DataTableStatus, ListFilterItem, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import type { ReportMetric, ReportOutput, ReportRow } from "../../src/reporting/contracts";
 import { reportReferenceKey } from "../../src/reporting/receipts";
 import { ReportingChart } from "./charts";
 import { columnRole, RowAction, RowActions, ShortCode } from "../list-ui";
+import { useMultimodalListState } from "../transport-resources/shared";
 import { metricLabels, reportTime, sourceNames, useOpenMetricSource, useReportingNavigation } from "./shared";
 import styles from "../list-ui.module.css";
 
@@ -76,32 +77,41 @@ function groupRows(metric: ReportMetric, group: Group) {
 
 const receivableCategories = { outstanding: "待收", excess: "应退或待分配", settled: "已清", advance: "未分配预收", draft: "未确认费用" };
 type Category = keyof typeof receivableCategories;
+type ReceivableFilters = { customer?: string; category?: Category; statement?: string };
+
+// 只记住同一份报告的选择。回到页面后，候选项仍取自重新核权的明细。
+function useDashboardState<T>(value: ReportOutput, name: string, initial: T) {
+  const { queryKey } = useCoreRequest();
+  const { params } = useReportingNavigation();
+  return useMultimodalListState([...queryKey, params.enterpriseId, params.recordId, value.generatedAt], name, initial);
+}
 
 function ReceivableRows({ value, metric }: { value: ReportOutput; metric: ReportMetric }) {
   const open = useOpenMetricSource();
   const { can, observer, navigate } = useReportingNavigation();
   const canOpenParty = !observer && !value.scope.supervision && can("parties:read");
-  const [customer, setCustomer] = useState<string>();
-  const [category, setCategory] = useState<Category>();
-  const [statement, setStatement] = useState<string>();
+  const [filters, apply] = useDashboardState<ReceivableFilters>(value, "receivable-filters", {});
   const rows = [...metric.rows, ...(value.receivables?.separateRows ?? [])];
   const customers = new Set(rows.flatMap(row => row.receivable ? [row.receivable.counterpartyId] : []));
+  const customer = filters.customer && customers.has(filters.customer) ? filters.customer : undefined;
+  const category = filters.category;
   const filtered = rows.filter(row => (!customer || row.receivable?.counterpartyId === customer) && (!category || row.receivable?.category === category));
   const bills = new Map(filtered.flatMap(row => row.references.filter(ref => ref.kind === "statement").map(ref => [reportReferenceKey(ref), ref.id] as const)));
+  const statement = filters.statement && bills.has(filters.statement) ? filters.statement : undefined;
   const selected = statement ? filtered.filter(row => row.references.some(ref => reportReferenceKey(ref) === statement)) : filtered;
   if (!rows.length) return <Alert type="info" title="当前范围没有可查阅的待收、预收或未确认费用明细" />;
   return <ListSection title="按客户和账单核对明细" controls={<>
     <ListFilterItem label="往来方" width="selectWide" active={Boolean(customer)}>
       <Select aria-label="按客户或往来方核对" allowClear showSearch={{ optionFilterProp: "label" }} placeholder="全部客户或往来方" value={customer}
-        onChange={id => { setCustomer(id); setStatement(undefined); }} options={Array.from(customers, id => ({ value: id, label: id }))} />
+        onChange={id => apply({ customer: id, category })} options={Array.from(customers, id => ({ value: id, label: id }))} />
     </ListFilterItem>
     <ListFilterItem label="类别" width="selectWide" active={Boolean(category)}>
       <Select aria-label="按收款类别核对" allowClear placeholder="全部类别" value={category}
-        onChange={key => { setCategory(key); setStatement(undefined); }} options={Object.entries(receivableCategories).map(([key, label]) => ({ value: key, label }))} />
+        onChange={key => apply({ customer, category: key })} options={Object.entries(receivableCategories).map(([key, label]) => ({ value: key, label }))} />
     </ListFilterItem>
     {bills.size > 0 && <ListFilterItem label="原账单" width="selectWide" active={Boolean(statement)}>
       <Select aria-label="按原账单核对" allowClear showSearch={{ optionFilterProp: "label" }} placeholder="全部账单" value={statement}
-        onChange={setStatement} options={Array.from(bills, ([key, label]) => ({ value: key, label }))} />
+        onChange={key => apply({ customer, category, statement: key })} options={Array.from(bills, ([key, label]) => ({ value: key, label }))} />
     </ListFilterItem>}
   </>}>
     <Table<ReportRow> rowKey={row => row.references[0].enterpriseId + ":" + row.key} dataSource={selected} pagination={{ pageSize: 10 }} columns={[
@@ -169,7 +179,7 @@ function FinancialDetail({ value, metric }: { value: ReportOutput; metric: Repor
 }
 
 export function FinancialDashboard({ value }: { value: ReportOutput }) {
-  const [selected, select] = useState<Indicator>("revenue");
+  const [selected, select] = useDashboardState<Indicator>(value, "financial-indicator", "revenue");
   const metrics = new Map(value.metrics.map(metric => [metric.id, metric]));
   const active = metrics.get(selected);
   return <RecordDetailStack>

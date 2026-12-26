@@ -31,9 +31,9 @@ function displayLabel(label: string, period: boolean) {
 }
 function displayField(label: string, value: string | null, timeZone?: string) {
   if (value == null) return "待核实";
-  if (label.endsWith("At") || ["期间开始", "期间结束（不含）", "原确认时间"].includes(label)) {
-    if (!Number.isFinite(Date.parse(value))) return value;
-    try { return new Date(value).toLocaleString("zh-CN", { timeZone, hour12: false }); }
+  if (label.endsWith("At") || label.endsWith("时间") || ["期间开始", "期间结束（不含）"].includes(label)) {
+    if (!timeZone || !Number.isFinite(Date.parse(value))) return value;
+    try { return new Date(value).toLocaleString("zh-CN", { timeZone, hourCycle: "h23" }) + " · " + timeZone; }
     catch { return value; }
   }
   return ["state", "状态", "direction", "mode", "businessKind"].includes(label) ? values.get(value) ?? value : value;
@@ -84,7 +84,7 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   const value = unavailable ? undefined : query.data, receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
   const linkage = value?.supervision;
   const period = reference.kind === "period";
-  const timeZone = period ? value?.fields.find(field => field.label === "业务时区")?.value ?? "UTC" : context?.timeZone;
+  const timeZone = period ? value?.fields.find(field => field.label === "业务时区")?.value ?? "UTC" : metric?.basis?.timeZone ?? context?.timeZone;
   if (receipt?.reporting.kind === "supervision_case") actions.push({ id: "case", kind: "navigate", label: "查看说明事项", to: destination("reporting-governance", { enterpriseId, kind: "supervision-cases", recordId: receipt.reporting.value.id }) });
   const locked = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(receipt);
   const status = (query.error as { response?: { status?: number } } | null)?.response?.status;
