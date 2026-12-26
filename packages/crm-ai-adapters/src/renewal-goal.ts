@@ -79,7 +79,8 @@ export function renewalGoal(host: RenewalRunHost, definition: AiTaskPreparationD
     if (unknown) throw unavailable();
     const result = validatePlanGraphGuardrails({ plan, catalogue: {
       capabilities: [
-        { ...capability, effectLevel: 'read', tool: model, modelCall: true, approvalPolicy: 'none', preconditions: [link], hasReconcileRead: false },
+        { ...capability, effectLevel: 'read', tool: model, modelCall: true, approvalGate: lead,
+          approvalPolicy: 'none', preconditions: [link], hasReconcileRead: false },
         { ...create, effectLevel: 'commit', tool: CRM_FOLLOWUP_TOOL, approvalPolicy: 'mandatory_proposal', preconditions: [link, review], hasReconcileRead: true }
       ],
       checkpoints: [{ coreId: CRM_CORE_ID, id: link }, { coreId: CRM_CORE_ID, id: review, satisfiedByCapabilityIds: ['coordinator'] }]

@@ -7,6 +7,7 @@ import { AI_GOAL_SPEC_VERSION, AI_PLAN_GRAPH_VERSION, AI_GOAL_PLAN_LIMITS, isAiG
 import type { AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { AiTaskRunnerPlan } from '@rental-os/platform-server/ai-runtime';
 import type { CoreAiConversationSelection } from '@rental-os/core-contracts/ai';
+import { preparePartialReplan } from '@rental-os/ai-native-server/runtime/plan-graph-replan';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { aiStepActionId } from './ai-step-registration.repository';
@@ -182,9 +183,33 @@ export async function prepareCoreConversationGoalPlan(db: Database, native: Pris
         || hash(artifact.payload) !== artifact.contentHash || BigInt(Buffer.byteLength(JSON.stringify(artifact.payload), 'utf8')) !== artifact.outputBytes
         || artifact.outputBytes > BigInt(goal.budgetCeiling.limits.maxOutputBytes)
         || artifact.activeMs < 0n || artifact.activeMs > BigInt(goal.budgetCeiling.limits.maxStepMs)) throw unavailable();
-      return { nodeId: node.id, status: 'succeeded' as const };
+      return { nodeId: node.id, status: 'succeeded' as const, originalReceiptRef: artifact.id };
     });
-    if (!isAiPlanGraphSuccessor(parentPlan.goalPlan, result, observations)) throw unavailable();
+    // Standard model revisions and clarification continuations have no Core
+    // writes. Check their exact execution slice again inside savePlan's Native.
+    // Quote/order operations retain their dedicated Core checkpoint readers.
+    if (result.graph.nodes.every(node => node.effectLevel === 'read' && !node.checkpoints.length)) {
+      if (!rootPlan || !root || rows.length !== retainedSteps.length) throw unavailable();
+      const budget = await native.aiTaskExecutionBudget.findUnique({ where: { scopeId_taskId: key } });
+      const policy = { version: 'saved-plan-resource-1', taskId: task.id, runId: root.id,
+        steps: rootPlan.steps, limits: rootPlan.limits };
+      const limits = goal.budgetCeiling.limits;
+      if (!budget || budget.scopeId !== key.scopeId || budget.taskId !== key.taskId
+        || budget.policyVersion !== policy.version || budget.policyFingerprint !== hash(policy)
+        || budget.maxSteps !== BigInt(limits.maxSteps) || budget.maxCalls !== BigInt(limits.maxCalls)
+        || budget.maxActiveMs !== BigInt(limits.maxTotalMs) || budget.maxOutputBytes !== BigInt(limits.maxOutputBytes)
+        || budget.reservedSteps !== 0n || budget.reservedCalls !== 0n || budget.reservedOutputBytes !== 0n
+        || budget.reservedActiveMs < 0n || budget.consumedActiveMs < 0n
+        || await native.aiTaskExecutionCharge.findFirst({ where: { ...key, status: 'UNKNOWN' }, select: { chargeId: true } }))
+        throw unavailable();
+      const checked = preparePartialReplan({ previous: parentPlan.goalPlan, proposed: result, observedStatuses: observations,
+        catalogue: { capabilities: selection.capabilities.map(capability => ({ ...capability, coreId: selection.binding.coreId,
+          hasReconcileRead: !!capability.reconcileRead })), checkpoints: [] },
+        cumulativeUsage: { rootTaskId: task.id, completedSteps: Number(budget.consumedSteps), usedCalls: Number(budget.consumedCalls),
+          elapsedMs: Number(budget.consumedActiveMs + budget.reservedActiveMs), outputBytes: Number(budget.consumedOutputBytes),
+          unresolvedUnknownCount: 0 } });
+      if (!checked.ok || checked.planHash !== hash(result)) throw unavailable();
+    } else if (!isAiPlanGraphSuccessor(parentPlan.goalPlan, result, observations)) throw unavailable();
   }
   if (!isAiGoalPlan(result) || Buffer.byteLength(JSON.stringify(result), 'utf8') > AI_GOAL_PLAN_LIMITS.bytes) throw unavailable();
   checkStored(result);

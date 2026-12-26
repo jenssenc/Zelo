@@ -71,11 +71,29 @@ function createControllerSourceLoader(repoRoot, dependencyDirectory, selection =
     return checkedPath(repoRoot, file);
   }
 
+  // Rental's paired host uses a file dependency under an alternate package
+  // name. Limit that alias to this consumer and the versioned public exports.
+  let rentalPublicData;
+  function rentalDataSource(from, name) {
+    const host = workspacePackages.get("@rental-os/rental-api");
+    const sdk = workspacePackages.get("@rental-os/ai-native-data");
+    if (!host || !sdk || !path.resolve(from).startsWith(host.directory + path.sep)) return;
+    if (rentalPublicData) return rentalPublicData;
+    const dependency = host.manifest.devDependencies?.[name];
+    if (!dependency?.startsWith("file:") || path.resolve(host.directory, dependency.slice(5)) !== sdk.directory
+      || host.manifest.peerDependencies?.[name] !== sdk.manifest.version) return;
+    const manifest = JSON.parse(fs.readFileSync(checkedPath(sdk.directory, "package.public.json"), "utf8"));
+    if (manifest.name !== sdk.manifest.name || manifest.version !== sdk.manifest.version) return;
+    rentalPublicData = { directory: sdk.directory, manifest };
+    return rentalPublicData;
+  }
+
   function resolveSource(from, specifier, runtime = false) {
     if (specifier.startsWith(".")) return sourceFile(path.resolve(path.dirname(from), specifier));
     const parts = specifier.split("/");
     const packageName = parts.slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
-    const workspace = workspacePackages.get(packageName);
+    const workspace = workspacePackages.get(packageName)
+      ?? (packageName === "@rental-os/public-ai-data" ? rentalDataSource(from, packageName) : undefined);
     // 第三方依赖可只读复用；本项目包不能退回其他树链接或陈旧 dist。
     if (!workspace) {
       if (specifier.startsWith("@rental-os/")) throw new Error(`本工作树缺少正式包：${packageName}`);

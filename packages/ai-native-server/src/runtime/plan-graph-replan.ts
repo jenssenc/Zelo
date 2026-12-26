@@ -41,6 +41,8 @@ export interface RegisteredPlanCapability {
   readonly hasReconcileRead: boolean;
   /** The registered tool catalogue classifies additional Gateway tools. */
   readonly modelCall?: boolean;
+  /** The Core has registered this exact capability version as a review boundary. */
+  readonly approvalGate?: boolean;
 }
 
 export interface RegisteredPlanCheckpoint {
@@ -132,6 +134,8 @@ export interface PartialReplanInput {
   readonly catalogue: RegisteredPlanCapabilityCatalogue;
   /** Optional explicit checkpoint IDs already attested by verified prior receipts. */
   readonly attestedCheckpoints?: ReadonlySet<string>;
+  /** Only original unchanged gates revalidated for the proposed action by the host. */
+  readonly revalidatedApprovalGates?: ReadonlySet<string>;
 }
 
 export type PartialReplanResult =
@@ -212,7 +216,7 @@ function computeRemainingLimits(
 
   return {
     steps: Math.max(0, remainingSteps),
-    calls: Math.max(0, remainingCalls),
+    calls: Math.max(0, remainingCalls - plannedCalls),
     totalMs: Math.max(0, remainingMs),
     outputBytes: Math.max(0, remainingOutputBytes),
   };
@@ -225,6 +229,7 @@ export function validatePlanGraphGuardrails(input: {
   readonly catalogue: RegisteredPlanCapabilityCatalogue;
   readonly cumulativeUsage: TaskCumulativeResourceSnapshot;
   readonly attestedCheckpoints?: ReadonlySet<string>;
+  readonly revalidatedApprovalGates?: ReadonlySet<string>;
 }): PlanGraphValidationResult {
   const { plan, catalogue, cumulativeUsage, attestedCheckpoints } = input;
   const issues: PlanGraphGuardrailIssue[] = [];
@@ -302,9 +307,16 @@ export function validatePlanGraphGuardrails(input: {
     }
 
     const ancestors = ancestorsByNode.get(node.id) ?? new Set<string>();
-    const ancestorNodes = [...ancestors].map(id => nodeById.get(id)).filter((n): n is AiPlanNodeDraft => Boolean(n));
+    // A saved gate explains its original execution. A fresh action can use it
+    // only after the host has matched the original approval to this action.
+    const ancestorNodes = [...ancestors].map(id => nodeById.get(id)!).filter(ancestor =>
+      ancestor.kind !== 'approval_gate' || node.disposition === 'retained' || ancestor.disposition === 'planned'
+      || input.revalidatedApprovalGates?.has(JSON.stringify([ancestor.id, node.id])));
 
-    // Rigid Core approval gate: mandatory_proposal or core_commit MUST require original approval AND have an approval_gate ancestor
+    // A node label alone cannot designate a registered review boundary.
+    if (node.kind === 'approval_gate' && cap.approvalGate !== true) {
+      issues.push({ code: 'MANDATORY_APPROVAL_BYPASSED', nodeId: node.id, detail: '该能力版本未登记为审批关口' });
+    }
     if (cap.approvalPolicy === 'mandatory_proposal' || node.kind === 'core_commit' || node.effectLevel === 'commit') {
       if (node.approval !== 'original_proposal_required') {
         issues.push({
@@ -313,10 +325,8 @@ export function validatePlanGraphGuardrails(input: {
           detail: '强制审批或 Core 提交动作禁止绕过 original_proposal_required 门禁',
         });
       }
-      const hasApprovalAncestor = ancestorNodes.some(
-        ancestor => ancestor.kind === 'approval_gate' && ancestor.capability.coreId === cap.coreId
-          && ancestor.disposition !== 'superseded',
-      );
+      const hasApprovalAncestor = ancestorNodes.some(ancestor => ancestor.kind === 'approval_gate'
+        && ancestor.capability.coreId === cap.coreId);
       if (node.kind === 'core_commit' && !hasApprovalAncestor) {
         issues.push({
           code: 'MANDATORY_APPROVAL_BYPASSED',
@@ -461,21 +471,29 @@ export function preparePartialReplan(input: PartialReplanInput): PartialReplanRe
     });
   }
 
+  if (issues.length) return { ok: false, issues };
   // Retaining an old locator does not satisfy a new dependency. Independent
   // branches can still advance while a separate original result is unknown.
   const observations = new Map(observedStatuses.map(item => [item.nodeId, item]));
   const retained = new Set(proposed.graph.nodes.filter(node => node.disposition === 'retained').map(node => node.id));
+  const ancestors = collectAncestors(proposed.graph);
   const outstanding = observedStatuses.filter(item => item.status === 'unknown');
-  if (outstanding.length > cumulativeUsage.unresolvedUnknownCount) {
-    issues.push({ code: 'CUMULATIVE_BUDGET_EXCEEDED', detail: '原任务资源快照遗漏了待核结果' });
+  const succeeded = observedStatuses.filter(item => item.status === 'succeeded');
+  if (outstanding.length > cumulativeUsage.unresolvedUnknownCount || succeeded.length > cumulativeUsage.completedSteps) {
+    issues.push({ code: 'CUMULATIVE_BUDGET_EXCEEDED', detail: '原任务资源快照遗漏了已完成步骤或待核结果' });
   }
+  const priorRegistrations = new Set(previous.graph.nodes.map(node => node.binding.registrationRef));
   for (const node of proposed.graph.nodes) {
     if (node.disposition !== 'planned') continue;
-    for (const id of node.dependsOn) {
+    if (priorRegistrations.has(node.binding.registrationRef)) {
+      issues.push({ code: 'RUN_BINDING_MISMATCH', nodeId: node.id, detail: '新步骤不能复用原任务已登记的动作定位' });
+    }
+    for (const id of ancestors.get(node.id) ?? []) {
       if (!retained.has(id)) continue;
       const original = observations.get(id);
-      if (original?.status !== 'succeeded' || !original.originalReceiptRef?.trim()) {
+      if (original?.status !== 'succeeded' || typeof original.originalReceiptRef !== 'string' || !original.originalReceiptRef.trim()) {
         issues.push({ code: 'PARTIAL_REPLAN_DEPENDENCY_UNVERIFIED', nodeId: node.id, detail: '前置步骤仍缺少已核实的原成果' });
+        break;
       }
     }
   }
@@ -489,6 +507,7 @@ export function preparePartialReplan(input: PartialReplanInput): PartialReplanRe
     catalogue,
     cumulativeUsage,
     attestedCheckpoints,
+    revalidatedApprovalGates: input.revalidatedApprovalGates,
   });
   if (!guardrails.ok) {
     return { ok: false, issues: guardrails.issues };

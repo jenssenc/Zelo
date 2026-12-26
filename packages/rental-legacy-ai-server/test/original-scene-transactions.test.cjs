@@ -81,7 +81,7 @@ function fixture(body = bodies[0], selectedLocations = false, extraTables = {}) 
   const member = { userId: user.id, workspaceId: 'workspace-a', tenantId: 'tenant-a', isActive: true,
     workspace: { status: 'ACTIVE' }, role, dataScope: null,
     locationScope: selectedLocations ? { mode: 'selected', locationIds: ['location-a'] } : { mode: 'all', locationIds: [] } };
-  const store = createTaskInputStore({ organizationUnit: [], rentalFulfillmentLocation: [], ...extraTables,
+  const store = createTaskInputStore({ organizationUnit: [], rentalFulfillmentLocation: [], aiConversationTurn: [], ...extraTables,
     aiScope: [scope], aiTaskOriginalRequest: [], aiTask: [], aiRun: [], aiStep: [],
     aiTaskPlanPolicy: [...new Set(bodies.map(body => body.sceneCode))].map(sceneCode => ({ scopeId: scope.id, sceneCode,
       sceneVersion: '1', revision: 1, enabled: true, allowedTools: [], limits: {}, expiresAt })),
@@ -130,6 +130,8 @@ function fixture(body = bodies[0], selectedLocations = false, extraTables = {}) 
       assert(sql.includes("status = 'active'"), '原生 SQL 必须使用 schema 映射值 active');
       return tx.businessWorkspace.findMany({ where: { tenantId: v[0], id: v[1], status: 'ACTIVE' } });
     }
+    if (sql.endsWith('FROM ai_conversation_turns WHERE "scopeId"=? AND "originalRequestId"=? FOR SHARE'))
+      return tx.aiConversationTurn.findMany({ where: { scopeId: v[0], originalRequestId: v[1] } });
     if (sql.includes('FROM ai_task_original_requests')) {
       if (state.lateInput) { const change = state.lateInput; state.lateInput = undefined; await change(tx); }
       return tx.aiTaskOriginalRequest.findMany({ where: { scopeId: v[0], id: v[1] } });
@@ -507,7 +509,7 @@ async function main() {
       await assert.rejects(f.inputRequests.save(reissue, true));
       assert.equal(await f.db.aiTaskOriginalRequest.count({}), 1);
       const tail = f.trace.slice(at), inputAt = tail.findIndex(entry => entry.includes('FROM ai_task_original_requests'));
-      assert.equal(tail.slice(0, inputAt).filter(entry => entry.includes('FROM `rental_orders`')).length, 2);
+      assert.equal(tail.slice(0, inputAt).filter(entry => entry.includes('FROM "rental_orders"')).length, 2);
       assert(!tail.includes('aiTaskOriginalRequest.create'));
     }, { seed: false, operation: '' });
   });

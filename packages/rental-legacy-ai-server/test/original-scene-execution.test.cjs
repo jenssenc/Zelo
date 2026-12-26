@@ -66,6 +66,8 @@ function setup(body = bodies[0]) {
         if (/FROM (?:ai_scopes|ai_task_plan_policies|ai_tasks|ai_runs|ai_steps|ai_task_run_|ai_task_execution_budgets|ai_task_input_requests|ai_budget_policies)/u.test(q.sql)) {
           f.trace.push('sql:' + q.sql.replace(/\s+/gu, ' ').trim());
           if (q.sql.includes('FROM ai_scopes')) return tx.aiScope.findMany({ where: { id: q.values[0] } });
+          if (q.sql.trim() === 'SELECT id, "scopeId" FROM ai_tasks WHERE "scopeId" = ? AND id = ? FOR UPDATE')
+            return tx.aiTask.findMany({ where: { scopeId: q.values[0], id: q.values[1] }, select: { id: true, scopeId: true } });
           return [];
         }
         return original(query, ...values);

@@ -1,7 +1,7 @@
 /** Read-only verification of declared criteria against original observations.
  * This neither changes Task state nor grants a new action, approval or budget.
  * Model availability, Core receipts and financial accounting remain distinct. */
-import { AI_GOAL_PLAN_LIMITS, aiPlanGraphOrder } from './ai-goal-plan';
+import { AI_GOAL_PLAN_LIMITS, type AiGoalPlanDraft, type AiPlanNodeDraft } from './ai-goal-plan';
 import { AI_TASK_PLAN_OBSERVATION_SCHEMAS, aiTaskOriginalGoalPlan, aiTaskOriginalGoalSpec,
   isAiTaskPlanObservation, type AiTaskPlanObservationDraft } from './ai-task-plan-observation';
 import { leafClosed, leafEnum, leafId, leafInt, leafList, leafRef, leafText, leafTime, type AiLeafSchemaDraft } from './ai-leaf-schema';
@@ -80,20 +80,29 @@ export function aiTaskGoalVerificationState(plans: AiTaskPlanObservationDraft): 
         : last?.state === 'not_published' ? 'plan_not_published' : 'not_recorded';
 }
 
+/** A topological sort can put an older independent branch last. Only the
+ * original Run sequence and its published execution slice express recency. */
+export function aiGoalCriterionNodeIndex(plans: AiTaskPlanObservationDraft, graph: AiGoalPlanDraft['graph']) {
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  const key = (capability: AiPlanNodeDraft['capability']) => JSON.stringify([capability.coreId, capability.id, capability.version]);
+  const latest = new Map<string, AiPlanNodeDraft>();
+  for (const { runId, plan } of plans.runs) {
+    if (plan.state !== 'observed' || !plan.goalPlan) continue;
+    for (const id of plan.goalPlan.graph.executionNodeIds) {
+      const node = nodes.get(id);
+      if (node && node.binding.runId === runId && node.disposition !== 'superseded') latest.set(key(node.capability), node);
+    }
+  }
+  return (capability: AiPlanNodeDraft['capability']) => latest.get(key(capability));
+}
+
 /** Bind once to a validated plan; each criterion uses the same immutable goal,
  * latest published graph and original registration index. */
 function criterionVerifier(plans: AiTaskPlanObservationDraft) {
   const last = plans.runs.at(-1), goal = aiTaskOriginalGoalSpec(plans), goalPlan = aiTaskOriginalGoalPlan(plans);
   if (aiTaskGoalVerificationState(plans) !== 'observed' || !goal || !goalPlan) return () => false;
   const { graph } = goalPlan;
-  const ordered = aiPlanGraphOrder(graph)!;
-  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
-  const capabilityKey = (value: typeof graph.nodes[number]['capability']) => JSON.stringify([value.coreId, value.id, value.version]);
-  const latestNodes = new Map<string, typeof graph.nodes[number]>();
-  for (const id of ordered) {
-    const node = nodes.get(id)!;
-    if (node.disposition !== 'superseded') latestNodes.set(capabilityKey(node.capability), node);
-  }
+  const latestNode = aiGoalCriterionNodeIndex(plans, graph);
   const criteria = new Map(goal.completionCriteria.map(criterion => [criterion.id, criterion]));
   const registrations = new Map(plans.runs.flatMap(run => run.plan.state === 'observed'
     ? run.plan.steps.map(step => [`${run.runId}\0${step.registrationRef}`, step.registration] as const) : []));
@@ -112,8 +121,8 @@ function criterionVerifier(plans: AiTaskPlanObservationDraft) {
     }
     if (expected.verificationSource || last?.plan.state !== 'observed' || !last.plan.goalPlan
       || last.plan.goalPlan.graph.runId !== graph.runId) return false;
-    const node = nodes.get(evidence.nodeId), latest = latestNodes.get(capabilityKey(expected.capability));
-    if (!node || latest?.id !== node.id || node.binding.runId !== evidence.runId) return false;
+    const node = latestNode(expected.capability);
+    if (!node || node.id !== evidence.nodeId || node.binding.runId !== evidence.runId) return false;
     const registered = registrations.get(`${node.binding.runId}\0${node.binding.registrationRef}`);
     if (registered?.state !== 'observed' || registered.stepId !== evidence.stepId) return false;
     if (evidence.kind === 'source_revalidated_result') return expected.kind === 'scheme_output' && registered.status === 'succeeded'

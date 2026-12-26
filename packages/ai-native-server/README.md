@@ -234,7 +234,9 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 
 协作派发登记、获批待办从等待恢复和 `collaboration-persistence.claimDispatch` 都在原 scope 和协作根锁下核对并发。等待人工时释放空闲槽，未决步骤、可能生效的动作和外部待核占用沿原证据处理。新分析只接受未开始的原首轮。执行获批待办时还须核对当前审批版本、原动作指纹及未执行的待办步骤。续签和恢复都沿用原任务、操作键和余额。启动证据、资源占用或结果待核时，先核原账。`bindPublicAiCollaborationDispatchAuthority` 返回的领取权威只在原绑定内有效。
 
-`runtime/plan-graph-replan` 在编译前核对原任务累计资源、已保留步骤的依赖和同一 Core 的检查点。`attestedCheckpoints` 使用 `JSON.stringify([coreId, checkpointId])` 定位。只有在目录内唯一的检查点名才可单独使用。重规划依赖已完成节点时，宿主应从原步骤传入已核实的 `originalReceiptRef`。执行仍需原批准和实时权限。
+`runtime/plan-graph-replan` 按原账扣除已用资源和新计划的步数、模型调用次数。传入 `attestedCheckpoints` 时按 `JSON.stringify([coreId, checkpointId])` 定位。只有在目录内唯一的检查点名才可单独使用。重规划时，直接和间接依赖的保留步骤均需已核实的 `originalReceiptRef`。
+
+审批关口须由宿主在对应能力版本登记 `approvalGate`。新动作使用原关口时，宿主须核对原批准仍适用于当前对象、内容和依据，再在 `revalidatedApprovalGates` 中传入 `JSON.stringify([原关口节点 ID, 新动作节点 ID])`。计划检查通过后仍需原审批消费和实时权限。
 
 ### 跨业务跟进的原资料与审批收据
 

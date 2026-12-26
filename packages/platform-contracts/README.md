@@ -54,6 +54,8 @@ import { TenantStatus, type PlatformSessionContextResponse } from "@rental-os/pl
 
 `@rental-os/platform-contracts/ai-goal-plan` 提供[GoalSpec 与 PlanGraph](src/ai-goal-plan.ts)的封闭合同、DAG 顺序及原 Run 绑定校验。GoalSpec 指向根 Task 的准确原输入及其修订／摘要，保留冻结范围、原资源来源、上限、自动执行边界和预期完成条件。目标正文仍由原输入 ACL 和保留规则管理，计划不再保存一份提示词副本；没有读取原正文时不能从图节点或模板回填目标。PlanGraph 将节点、依赖、能力／工具版本、检查点及批准要求关联到原 Run／registrationRef，不增加派发队列或执行账。
 
+每次读取带目标的后续计划，都按上一轮的原登记状态校验父运行、修订与保留节点。交付核验按原运行序号和各版发布的执行顺序定位同一能力的最后一个有效步骤，独立分支在图上的排列顺序不影响证据选择。
+
 `isAiPlanGraphSuccessor` 只校验版本结构及原节点保留：已完成、未知和没有可信状态的节点不能换键重跑，替换范围只限待执行节点。它不读取数据库、不授予局部重规划权限，也不验证交付成果。实际发布与每次新动作须由宿主重新核原输入、Core 能力、审批、累计资源和收据；预期完成条件与已取得的核验证据分开。
 
 `@rental-os/platform-contracts/ai-goal-verification` 提供[已声明交付条件的核验观察](src/ai-goal-verification.ts)。响应包含准确原计划与Task水位、逐条件状态及原结果／Core收据定位，最多32个条件；与原计划一起限制在1088KiB内。证据必须对应当前图中该能力的最新有效节点和准确原登记步骤，不得用旧成功节点覆盖新运行的等待或未知结果。只有全部已声明条件均取得原证据才表示条件满足；它不改变Task、不认证模型文字为业务事实，不推断未声明的付款、履约或账结清。来源读取、当前权限及收据真实性由所属服务端原读口复验，schema或证据摘要本身不授予执行权。

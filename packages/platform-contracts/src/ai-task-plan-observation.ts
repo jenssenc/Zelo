@@ -7,7 +7,8 @@ import { leafClosed, leafEnum, leafId, leafInt, leafList, leafRef, leafTime, lea
   type AiLeafSchemaDraft } from './ai-leaf-schema';
 import { validateAiLeafSchemaValue } from './ai-leaf-schema-validation';
 import { AI_TASK_PLAN_LIMITS_SCHEMA, type AiTaskPlanLimitsDraft } from './ai-task-plan-limits';
-import { AI_GOAL_PLAN_SCHEMAS, aiGoalSpecEquals, isAiGoalPlanBoundToRun, type AiGoalPlanDraft, type AiGoalSpecDraft } from './ai-goal-plan';
+import { AI_GOAL_PLAN_SCHEMAS, aiGoalSpecEquals, isAiGoalPlanBoundToRun, isAiPlanGraphSuccessor,
+  type AiGoalPlanDraft, type AiGoalSpecDraft } from './ai-goal-plan';
 export { AI_TASK_PLAN_LIMITS_SCHEMA, type AiTaskPlanLimitsDraft } from './ai-task-plan-limits';
 
 export const AI_TASK_PLAN_OBSERVATION_VERSION = 'task-plan-observation-1' as const;
@@ -100,15 +101,34 @@ export function isAiTaskPlanObservation(value: unknown, taskId: string): value i
   const root = observation.runs[0].plan;
   const rootGoal = root.state === 'observed' ? root.goalPlan?.goal : undefined;
   if (observation.goalSpec && (!rootGoal || !aiGoalSpecEquals(rootGoal, observation.goalSpec))) return false;
+  const original = observation.goal;
+  if (rootGoal && original.state === 'observed' && (rootGoal.source.inputRef !== original.inputRef
+    || rootGoal.source.inputRevision !== original.inputRevision || rootGoal.source.inputHash !== original.inputHash
+    || rootGoal.objective.kind !== 'human_goal')) return false;
   const steps = new Set<string>(); let total = 0;
+  const publishedNodes = new Set<string>();
   for (const run of observation.runs) {
     const plan = run.plan;
     if (plan.state !== 'observed') continue;
     if (plan.taskRevision > observation.task.revision || plan.limits.maxStepMs > plan.limits.maxTotalMs
       || plan.steps.length > plan.limits.maxSteps || new Set(plan.steps.map(step => step.registrationRef)).size !== plan.steps.length) return false;
     if (!isAiGoalPlanBoundToRun({ taskId, runId: run.runId, limits: plan.limits, steps: plan.steps, goalPlan: plan.goalPlan })
-      || plan.goalPlan && (plan.goalPlan.graph.planRevision !== run.sequence || !rootGoal || !aiGoalSpecEquals(plan.goalPlan.goal, rootGoal))
+      || plan.goalPlan && (plan.goalPlan.graph.planRevision !== run.sequence || !rootGoal)
       || rootGoal && !plan.goalPlan) return false;
+    if (plan.goalPlan && run.sequence > 1) {
+      const parent = observation.runs[run.sequence - 2].plan;
+      if (parent.state !== 'observed' || !parent.goalPlan) return false;
+      // Bind the previous execution slice to its own registrations. Missing
+      // evidence freezes a node, even if a newer plan labels it replaceable.
+      const ids = parent.goalPlan.graph.executionNodeIds;
+      const statuses = parent.steps.flatMap(({ registration }, index) => registration.state === 'observed'
+        ? [{ nodeId: ids[index], status: registration.status }] : []);
+      if (!isAiPlanGraphSuccessor(parent.goalPlan, plan.goalPlan, statuses)) return false;
+    }
+    for (const id of plan.goalPlan?.graph.executionNodeIds ?? []) {
+      if (publishedNodes.has(id)) return false;
+      publishedNodes.add(id);
+    }
     total += plan.steps.length;
     if (total > AI_TASK_PLAN_OBSERVATION_LIMITS.steps) return false;
     const sequences = new Set<number>();
