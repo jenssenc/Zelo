@@ -1,7 +1,8 @@
 'use strict';
 /** 仅供独占 PG17 恢复库。用真实资金仓储、锁、扣减与幂等读取验证并发。
- * 这里的商户配置、授权范围及在途回款是合成夹具，渠道运输只抛失联，不能发请求。 */
+ * 商户配置、授权范围、回款及回调报文是合成夹具。退款运输只抛失联，回调仅在进程内验签。 */
 const assert = require('node:assert/strict');
+const { createHmac, randomBytes } = require('node:crypto');
 const { PaymentRuntimeService } = require('@rental-os/rental-core/postgres-payment-runtime');
 const { RentalFundingService } = require('@rental-os/rental-core/postgres-funding');
 const { createRentalBusinessTenantFence } = require('@rental-os/rental-core/postgres-business-fence');
@@ -76,6 +77,62 @@ async function refunds(db, where) {
   assert.equal((await balance()).rental.refunded, 0);
   console.log(JSON.stringify({ refundConflict: 409, originalKeyReplayed: true, unknown: 2, reserved: '3.66', refunded: 0 }));
 }
+
+// 在退款竞态核完后追加独立原支付单。已关单或本地待退都不能抹掉迟到的渠道收据。
+// 仅验证服务层原验签、落账与重放，未通过 HTTP 宿主或真实商户。
+async function callbacks(db, where) {
+  const { tenantId, workspaceId, orderId } = where;
+  const provider = 'stripe', merchantOrderNo = 'P-restore-late', sessionId = 'cs_isolated';
+  const webhookSecret = randomBytes(32).toString('hex');
+  const { id } = await db.rentalPaymentIntent.create({ data: { ...where, provider, method: provider, instrument: 'rental',
+    merchantOrderNo, amount: '1.23', currency: 'CNY', idempotencyKey: merchantOrderNo,
+    idempotencyHash: requestFingerprint({ merchantOrderNo }), expiresAt: new Date(), responseJson: { sessionId } } });
+  const funding = new RentalFundingService(db, {});
+  const service = new PaymentRuntimeService(db, {
+    async runtimeConfigsForCallback(method) {
+      assert.equal(method, provider);
+      return [{ provider, tenantId, credentials: { webhookSecret } }];
+    }
+  }, funding, {});
+  const submit = (eventId, type, overrides = {}) => {
+    const expired = type === 'checkout.session.expired';
+    const object = { id: sessionId, client_reference_id: merchantOrderNo, livemode: true, currency: 'cny', amount_total: 123,
+      status: expired ? 'expired' : 'complete', payment_status: expired ? 'unpaid' : 'paid',
+      payment_intent: 'pi_isolated', ...overrides };
+    const rawBody = Buffer.from(JSON.stringify({ id: eventId, type, livemode: true, data: { object } }));
+    const time = Math.floor(Date.now() / 1000);
+    const signature = createHmac('sha256', webhookSecret).update(time + '.').update(rawBody).digest('hex');
+    return service.handleStripeCallback({ rawBody, headers: { 'stripe-signature': 't=' + time + ',v1=' + signature } });
+  };
+  const intent = () => db.rentalPaymentIntent.findUniqueOrThrow({ where: { id } });
+  const events = () => db.rentalFundingEvent.findMany({ where: { ...where, provider } });
+  const expire = () => submit('evt_expired', 'checkout.session.expired');
+  const paid = () => submit('evt_paid', 'checkout.session.completed');
+  await expire();
+  assert.equal((await intent()).status, 'closed');
+  await assert.rejects(submit('evt_amount', 'checkout.session.completed', { amount_total: 124 }), /金额与支付单不一致/);
+  assert.deepEqual(await events(), []);
+  await Promise.all([paid(), paid()]);
+  const receipt = await intent();
+  assert.equal(receipt.status, 'paid');
+  assert.equal(receipt.externalTransactionId, 'pi_isolated');
+  assert.ok(receipt.paidAt && receipt.responseJson.stripeLiveVerified);
+  await expire();
+  await submit('evt_async', 'checkout.session.async_payment_succeeded');
+  await assert.rejects(submit('evt_paid', 'checkout.session.completed', { payment_intent: 'pi_other' }), /回调事件已绑定/);
+  assert.deepEqual((await intent()).paidAt, receipt.paidAt);
+  assert.equal((await intent()).status, 'paid');
+  const rows = await events();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].idempotencyKey, 'payment:' + id);
+  assert.equal(rows[0].amount.toFixed(2), '1.23');
+  const receipts = await db.paymentWebhookEvent.findMany({ where: { provider, tenantId, paymentIntentId: id }, orderBy: { eventId: 'asc' } });
+  assert.deepEqual(receipts.map(row => [row.eventId, row.status]), [['evt_async', 'processed'], ['evt_paid', 'processed']]);
+  const balance = await funding.listEvents(tenantId, workspaceId, orderId, undefined, { realOnly: true });
+  assert.equal(balance.rental.balance, -4.89);
+  console.log(JSON.stringify({ syntheticCallbacks: true, latePayment: '1.23', processedEvents: 2, fundingEntries: 1 }));
+}
+
 async function inventory(db, where) {
   const { tenantId, workspaceId } = where;
   const { RentalCoreFactRepository } = require('@rental-os/rental-core/postgres-core-facts');
@@ -121,4 +178,4 @@ async function inventory(db, where) {
     console.log(JSON.stringify({ inventoryParticipants: pids.size, availableUnits: 1, reservations: 1, conflicts: 1 }));
   });
 }
-module.exports = { refunds, inventory };
+module.exports = { refunds, inventory, callbacks };
