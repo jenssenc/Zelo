@@ -27,8 +27,9 @@ function walk(dir, filter, out = []) {
   return out;
 }
 
-// 零 Core 导出前尚未安装依赖或生成 manifest。直接读入库的纯数据清单。
-const { MULTIMODAL_MIGRATIONS } = require("../packages/multimodal-core/src/migrations.ts");
+// 导出前无 manifest，Node 22 也不能直接加载 TS。先核入库 SQL，构建后分库演练再逐项比对发行清单。
+const multimodalFiles = fs.readdirSync(path.join(ROOT, "packages/multimodal-core/migrations"))
+  .filter(file => file.endsWith(".sql")).sort();
 const publicAiFiles = require("../packages/ai-native-data/public-source-files.json").files;
 const MODULES = [
   { name: "platform", files: ["apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql"], expectedTables: 75 },
@@ -38,8 +39,8 @@ const MODULES = [
   { name: "rental-ai-ext", files: ["apps/rental-api/prisma/ai-extension/20261219000000-pg-initial.sql"], expectedTables: 12 },
   { name: "rental-legacy-ai", files: ["packages/rental-legacy-ai-data/prisma/migrations/20261219000000_pg_ai_legacy_initial/migration.sql"], expectedTables: 86 },
   { name: "crm-core", files: ["packages/crm-core/migrations/001-crm-pg17.sql"], expectedTables: 120 },
-  { name: "multimodal-core", files: MULTIMODAL_MIGRATIONS
-    .map(migration => "packages/multimodal-core/" + migration.file), expectedTables: 200 },
+  { name: "multimodal-core", files: multimodalFiles
+    .map(file => "packages/multimodal-core/migrations/" + file), expectedTables: 200 },
   { name: "example-tickets", files: [
     "packages/example-tickets-core/migrations/001-tickets.sql",
     "packages/example-tickets-core/migrations/002-tenant-mcp.sql",
