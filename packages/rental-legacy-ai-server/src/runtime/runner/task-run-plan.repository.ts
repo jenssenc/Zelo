@@ -69,11 +69,11 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     lease = structuredClone(lease);
     if (!lease || !id.max(36).safeParse(lease.taskId).success || !id.max(36).safeParse(lease.runId).success || !id.safeParse(lease.holderId).success
       || !/^[1-9][0-9]{0,19}$/u.test(lease.fencingToken) || !Number.isSafeInteger(lease.revision) || lease.revision < 1) throw denied();
-    if (mode === 'recovery_time' && (!this.nativeScope || !isRecoveryTimeLease(lease))
+    if (mode === 'recovery_time' && !isRecoveryTimeLease(lease)
       || this.nativeScope && mode === 'work' && 'purpose' in lease && lease.purpose === 'recovery_only') throw denied();
     const operation = mode === 'recovery_time' ? 'recovery_time' : mode === 'accounting' && lease.expiresAt === '' ? 'settle_released_run'
       : this.nativeScope && mode !== 'work' ? 'settle' : 'write';
-    const access = structuredClone(await this.scopes.resolve(lease.taskId, lease, operation, this.nativeScope ? transaction : undefined));
+    const access = structuredClone(await this.scopes.resolve(lease.taskId, lease, operation, this.nativeScope || mode === 'recovery_time' ? transaction : undefined));
     if (!access?.scopeId || access.taskWhere?.id !== lease.taskId || !access.bindingKey) throw denied();
     return access;
   }
@@ -124,7 +124,7 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
           await this.held(tx, lease, access, true, mode, tx);
           return result;
         };
-        if (mode === 'work' || this.nativeScope) return this.transactions.withAiTaskTransaction(tx,
+        if (mode === 'work' || mode === 'recovery_time' || this.nativeScope) return this.transactions.withAiTaskTransaction(tx,
           { kind: mode === 'work' ? 'task' : 'task_control', taskId: lease.taskId }, work);
         return work();
       }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });

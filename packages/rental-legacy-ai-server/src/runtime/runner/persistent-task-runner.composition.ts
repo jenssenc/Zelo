@@ -71,7 +71,9 @@ export function composePersistentTaskRunner(input: PersistentTaskRunnerCompositi
   const scopes = new PrismaTaskExecutionScopeAuthority(input.tasks, input.db);
   const evidence = new PrismaTaskRunEvidenceRepository(input.db, scopes, input.planAuthority, input.wall, input.monotonic, input.financialEvidence, input.orderEvidence, input.confirmationTool, input.controlResourceOrigin);
   const preparation = new PrismaTaskRunPreparation(input.db, evidence, input.planAuthority, input.wall, input.monotonic, input.controlResourceOrigin);
-  const overhead = new PrismaTaskRunOverhead(input.db, evidence, input.wall, input.monotonic);
+  // Recovery consumes original Run time only. It cannot require or recreate
+  // the current execution plan, which may have been intentionally withdrawn.
+  const overhead = new PrismaTaskRunOverhead(input.db, evidence, input.wall, input.monotonic, true);
   evidence.bindToolActivityObserver((lease, chargeId, started, ended) => overhead.excludeToolActivity(lease, chargeId, started, ended));
   const policy = input.policy ?? new PersistedPlanResourcePolicySource(input.tasks, evidence, preparation);
   const measurements = { read: (request: import('../task-execution-budget.ports').AiTaskExecutionSettlementRequest, reconcile: boolean) =>

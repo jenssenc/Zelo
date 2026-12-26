@@ -1,19 +1,43 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict');
-require('ts-node').register({ transpileOnly: false,
-  // Node's isolated consumer smoke uses CJS; frontend production remains ESM
-  // and is separately checked with the actual admin tsconfig.
-  moduleTypes: { [`${process.cwd().replace(/\\/g, '/')}/apps/admin/src/**`]: 'cjs' },
-  compilerOptions: { module: 'commonjs', moduleResolution: 'node', target: 'es2022', experimentalDecorators: true, emitDecoratorMetadata: true } });
-const { authorizedRunnerHarness } = require('./fixtures/ai-native/task-authorized-runner.cjs');
-const { composePersistedTaskAuthorization } = require('../apps/api/src/modules/ai-native/task-authorization.composition');
-const { PrismaTaskPlanInputSource } = require('../apps/api/src/modules/ai-native/runner/prisma-task-plan-input.source');
-const { AI_TOOL_DRAFT_VERSION } = require('./fixtures/ai-native/local-shared.cjs');
+// 服务端沿现行 Rental 源码加载器共享身份上下文。客户端使用会话工厂注入离线传输。
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+const ts = require('typescript'), path = require('node:path'), fs = require('node:fs');
+const taskCenter = path.resolve(__dirname, '../packages/rental-core/admin/task-center');
+const browserModules = new Map();
+function loadTaskCenter(name) {
+  const file = path.resolve(taskCenter, name) + (name === 'TaskRuleDraftView' ? '.tsx' : '.ts');
+  if (browserModules.has(file)) return browserModules.get(file);
+  const exports = {};
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { fileName: file,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } });
+  Function('exports', 'require', code.outputText)(exports, specifier => {
+    if (specifier === '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css') return { default: {} };
+    if (specifier === '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale') return {};
+    if (specifier.startsWith('.')) return loadTaskCenter(path.resolve(path.dirname(file), specifier));
+    return require(specifier);
+  });
+  browserModules.set(file, exports);
+  return exports;
+}
+const { authorizedRunnerHarness: createRunner } = require('./fixtures/ai-native/task-authorized-runner.cjs');
+const authorizedRunnerHarness = tables => createRunner({ systemParameterSet: [], ...tables }, loadRental);
+function businessConfiguration(db) {
+  const { RentalBusinessConfigRepository } = loadRental('@rental-os/rental-core/postgres-business-configuration');
+  const { getRequestTenantId, getRequestWorkspaceId, getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
+  const { resolveScopeWorkspaceId, assertScopedWrite } = loadRental('@rental-os/rental-core/postgres-workspace-scope');
+  const { lockActiveCategoryBinding } = loadRental('@rental-os/rental-core/postgres-category-write');
+  return new RentalBusinessConfigRepository(db, { getRequestTenantId, getRequestWorkspaceId, getRequestIdentity,
+    resolveWorkspaceId: resolveScopeWorkspaceId, assertScopedWrite, lockCategoryBinding: lockActiveCategoryBinding });
+}
+const { composePersistedTaskAuthorization } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-authorization.composition');
+const { PrismaTaskPlanInputSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/prisma-task-plan-input.source');
+const { AI_TOOL_DRAFT_VERSION } = loadRental('@rental-os/shared');
 
 async function settingsInputSetup({ normal = false, cancellationEvidence = false } = {}) {
-  const { composePersistedSettingsTaskInput } = require('../apps/api/src/modules/ai-native/settings-task-input.composition');
-  const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
+  const { composePersistedSettingsTaskInput } = loadRental('@rental-os/rental-legacy-ai-server/runtime/settings-task-input.composition');
+  const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+  const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
   const h = await authorizedRunnerHarness({ aiTaskPlanPolicy: [], aiTaskActionInput: [], rentalApprovedSettingsChange: [],
     aiProposal: [], aiProposalVersion: [], aiProposalAction: [], aiApproval: [], aiApprovalConsumption: [], rentalApprovedSettingsOperation: [],
     aiTaskExecutionPhaseStart: [], aiTaskExecutionPhaseReceipt: [],
@@ -36,7 +60,7 @@ async function settingsInputSetup({ normal = false, cancellationEvidence = false
     guard: new ApiAuthGuard(h.authorization.auth, undefined, undefined, undefined, {}),
     core: { readVersionedBusinessSettings: async () => structuredClone(current) }, holderId: 'worker-a',
     scene: { code: 'synthetic-clarification', version: '1' }, clock: () => new Date(h.control.now) });
-  const { composeApprovedSettingsApplication } = require('../apps/api/src/modules/ai-native/approval-execution/approved-settings-application.composition');
+  const { composeApprovedSettingsApplication } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/approved-settings-application.composition');
   const dependencies = { ...h.authorization, db: h.db,
     guard: new ApiAuthGuard(h.authorization.auth, undefined, undefined, undefined, {}),
     core: { readVersionedBusinessSettings: async () => structuredClone(current) }, holderId: 'worker-a',
@@ -61,9 +85,9 @@ async function settingsInputSetup({ normal = false, cancellationEvidence = false
 async function settingsReconfirmationSetup({ start = true } = {}) {
   const h = await settingsWaitingSetup({ normal: true, cancellationEvidence: true });
   h.storeControl.settingsSchemaDefaults = true;
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
-  const { composeTaskSettingsHost } = require('../apps/api/src/modules/ai-native/runner/settings-task-host.composition');
-  const { composeRequestBoundSettingsTaskCreation, composeRequestBoundSettingsReconfirmation } = require('../apps/api/src/modules/ai-native/scenes/request-bound-scenes.application');
+  const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
+  const { composeTaskSettingsHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/settings-task-host.composition');
+  const { composeRequestBoundSettingsTaskCreation, composeRequestBoundSettingsReconfirmation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/request-bound-scenes.application');
   const { ConflictException } = require('@nestjs/common');
   let writes = 0, ticks = 0, timerId = 0;
   const timers = new Map();
@@ -105,7 +129,7 @@ async function settingsReconfirmationSetup({ start = true } = {}) {
   const host = build(taskId, runId, h.reference);
   if (start) assert.equal((await host.application.start({ taskId, runId })).outcome.status, 'paused');
   const cancel = async () => {
-    const { AiTaskTransitionRepository } = require('../apps/api/src/modules/ai-native/ai-task-transition.repository');
+    const { AiTaskTransitionRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task-transition.repository');
     const authorization = composePersistedTaskAuthorization(h.dependencies);
     const transitions = new AiTaskTransitionRepository(h.db, authorization.authority, h.dependencies.clock);
     const task = () => h.state.aiTask.find(row => row.id === taskId);
@@ -117,7 +141,7 @@ async function settingsReconfirmationSetup({ start = true } = {}) {
       const claim = { taskId, runId, holderId: 'worker-a', leaseMs: 100000, expectedTaskRevision: task().revision,
         expectedRunRevision: run.revision, expectedFencingToken: run.fencingToken.toFixed(0) };
       const received = await authorization.tasks.claimRecoveryRun(claim);
-      const { snapshotAiTaskRunnerClaimLease } = require('../apps/api/src/modules/ai-native/runner/ai-task-runner.service');
+      const { snapshotAiTaskRunnerClaimLease } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/ai-task-runner.service');
       const lease = { ...snapshotAiTaskRunnerClaimLease(claim, received), purpose: received.purpose };
       assert.equal(lease.purpose, 'recovery_only');
       await host.runner.recover(lease);
@@ -130,7 +154,7 @@ async function settingsReconfirmationSetup({ start = true } = {}) {
     const claim = { taskId: task, runId: run, holderId: 'worker-a', leaseMs: 100000,
       expectedTaskRevision: currentTask.revision, expectedRunRevision: currentRun.revision, expectedFencingToken: currentRun.fencingToken.toFixed(0) };
     const received = await authorization.tasks.claimRecoveryRun(claim);
-    require('../apps/api/src/modules/ai-native/runner/ai-task-runner.service').snapshotAiTaskRunnerClaimLease(claim, received);
+    loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/ai-task-runner.service').snapshotAiTaskRunnerClaimLease(claim, received);
     return root.application.continueConfirmation({ taskId: task, runId: run, checkpointRef });
   };
   return { ...h, request, creation, reconfirmation, original, taskId, runId, host, build, install, cancel, continueApproved,
@@ -151,7 +175,7 @@ test('AIN16 settings reconfirmation closes stale original then requires a new fr
   await assert.rejects(h.reconfirmation.prepareReconfirmedChange(h.request, input));
   await h.cancel();
   const oldInput = h.state.aiTaskActionInput.find(row => row.taskId === h.taskId), oldStep = h.state.aiStep.find(row => row.taskId === h.taskId);
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
+  const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
   assert.equal(oldStep.inputRef, oldInput.id); assert.equal(oldInput.id, h.reference.changeId);
   assert.equal(oldInput.fingerprint, requestFingerprint(h.reference));
   assert.equal(oldStep.requestFingerprint, h.reference.changeHash);
@@ -279,7 +303,7 @@ test('AIN16 notification recovery ACK rejects wrong purpose or fencing before de
 });
 
 test('AIN16 notification recovery ACK loss or abort after claim remains unknown without reread dispatch or release', { timeout: 60000 }, async () => {
-  const { AiTaskRepositoryError } = require('../apps/api/src/modules/ai-native/ai-task.repository');
+  const { AiTaskRepositoryError } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task.repository');
   for (const mode of ['continue', 'reconcile']) for (const stopped of ['lost_reply', 'aborted_reply']) {
     const h = await notificationRecoveryAckSetup(), tasks = h.host.authorization.tasks, controller = new AbortController();
     const claim = tasks.claimRecoveryRun.bind(tasks); let committed, claims = 0, delegates = 0, releases = 0;
@@ -306,10 +330,10 @@ test('AIN16 notification recovery ACK loss or abort after claim remains unknown 
 // Ordinary-name acceptance uses the existing serialized Prisma-shaped store.
 // Auth/Guard/ALS, plan/input/Step repositories, name CAS and approvals are real;
 // storage/session/catalog facts are explicit doubles, not PostgreSQL or HTTP proof.
-async function profileInputSetup({ start = true, normal = false, cancellationEvidence = false, policyReceipts = false } = {}) {
-  const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-  const { composeApprovedProfileApplication } = require('../apps/api/src/modules/ai-native/approval-execution/approved-profile-application.composition');
-  const { composePersistedProfileTaskInput } = require('../apps/api/src/modules/ai-native/approval-execution/approved-profile-registration.source');
+async function profileInputSetup({ start = true, normal = false, cancellationEvidence = false, policyReceipts = false, request = false } = {}) {
+  const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+  const { composeApprovedProfileApplication } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/approved-profile-application.composition');
+  const { composePersistedProfileTaskInput } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/approved-profile-registration.source');
   const h = await authorizedRunnerHarness({ aiTaskPlanPolicy: [], aiTaskActionInput: [], customerApprovedProfileChange: [],
     customerApprovedProfileOperation: [], aiProposal: [], aiProposalVersion: [], aiProposalAction: [], aiApproval: [], aiApprovalConsumption: [],
     aiTaskExecutionPhaseStart: [], aiTaskExecutionPhaseReceipt: [],
@@ -326,6 +350,8 @@ async function profileInputSetup({ start = true, normal = false, cancellationEvi
   const dependencies = { ...h.authorization, db: h.db, holderId: 'worker-a',
     guard: new ApiAuthGuard(h.authorization.auth, undefined, undefined, undefined, {}),
     scene: { code: 'synthetic-clarification', version: '1' }, clock: () => new Date(h.control.now) };
+  // 请求绑定的真实执行器使用墙钟。只对新建的测试计划声明窗口，原任务恢复沿用原限额。
+  if (request) h.plan.limits = { ...h.plan.limits, maxStepMs: 10000, maxTotalMs: 120000 };
   const app = composeApprovedProfileApplication(dependencies), root = composePersistedProfileTaskInput(dependencies);
   await root.policy.put({ expectedRevision: null, enabled: true, limits: h.plan.limits, expiresAt: '2027-01-01T00:00:00Z' });
   if (normal) { h.state.aiTask[0].status = 'QUEUED'; h.state.aiRun[0].status = 'QUEUED'; }
@@ -348,8 +374,8 @@ async function profileInputSetup({ start = true, normal = false, cancellationEvi
   lease = { ...lease, revision: registered.runRevision };
   let stepRevision = registered.stepRevision;
   if (start) {
-    const { AiStepTransitionRepository } = require('../apps/api/src/modules/ai-native/ai-step-transition.repository');
-    const { PrismaTaskOrderStartAuthority } = require('../apps/api/src/modules/ai-native/runner/prisma-task-order-start.authority');
+    const { AiStepTransitionRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-step-transition.repository');
+    const { PrismaTaskOrderStartAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/prisma-task-order-start.authority');
     const transitions = new AiStepTransitionRepository(h.db,
       new PrismaTaskOrderStartAuthority(h.db, root.authority, root.source, dependencies.clock, 'membership.profile.commit'), dependencies.clock);
     const started = await transitions.transition({ taskId: 'task-a', stepId: registered.stepId, expectedTaskRevision: registered.taskRevision,
@@ -425,7 +451,7 @@ test('ordinary-name unstarted Step, missing approval policy, foreign lease and c
 
 test('ordinary-name normal host uses original confirmation phases, one CAS and historical receipt without redispatch', { timeout: 30000 }, async () => {
   const h = await profileInputSetup({ normal: true });
-  const { composeTaskProfileHost } = require('../apps/api/src/modules/ai-native/runner/profile-task-host.composition');
+  const { composeTaskProfileHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/profile-task-host.composition');
   const rebuild = () => composeTaskProfileHost({ ...h.dependencies, host: { holderId: 'worker-a', leaseMs: 100000 },
     task: { taskId: 'task-a', runId: 'run-a', registrationRef: h.registrationRef, change: h.reference, limits: h.plan.limits },
     monotonic: () => ++h.control.tick });
@@ -472,8 +498,8 @@ test('ordinary-name postcommit withdrawal reports unknown, retains the original 
 // Original request binding and metadata creation, not an HTTP/server fixture.
 // Only storage/session/catalog rows are synthetic; no policy writer is invoked.
 async function profileRequestSetup(cancellationEvidence = false, policyReceipts = false) {
-  const h = await profileInputSetup({ normal: true, cancellationEvidence, policyReceipts });
-  const { composeRequestBoundProfileWorkflow } = require('../apps/api/src/modules/ai-native/scenes/request-bound-scenes.application');
+  const h = await profileInputSetup({ normal: true, cancellationEvidence, policyReceipts, request: true });
+  const { composeRequestBoundProfileWorkflow } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/request-bound-scenes.application');
   const { credentials, ...dependencies } = h.dependencies;
   const requests = composeRequestBoundProfileWorkflow(dependencies, { enabled: true, audience: 'operator', host: { holderId: 'worker-a', leaseMs: 100000 } });
   const request = { headers: { authorization: (await credentials.current()).authorization } };
@@ -572,8 +598,8 @@ async function genericMemberNameEntrySetup(seedTaskPolicies = true, policyReceip
       .map(row => ({ id: row.id, name: row.name, phoneMasked: row.phoneMasked,
         membership: { status: h.state.customerMembership.find(link => link.tenantId === row.tenantId && link.customerId === row.id).status } }));
   };
-  const { MembershipService } = require('../apps/api/src/modules/platform/membership.service');
-  const { CustomerOperationsRepository } = require('../apps/api/src/modules/platform/customer-operations.repository');
+  const { MembershipService } = loadRental('@rental-os/rental-core/postgres-membership');
+  const { CustomerOperationsRepository } = loadRental('@rental-os/rental-core/postgres-customer-operations');
   const members = new MembershipService(h.db, new CustomerOperationsRepository(h.db));
   members.savePersonalMember = async () => { throw Error('Generic entry must not call full-profile save'); };
   const profiles = { ...h.requests, createTask: async (...args) => {
@@ -584,7 +610,7 @@ async function genericMemberNameEntrySetup(seedTaskPolicies = true, policyReceip
       ...clone(h.state.aiTaskActionPolicy.filter(row => row.taskId === 'task-a')).map(row => ({ ...row, taskId })));
     return created;
   } };
-  const { composeMemberProfileChangeFlow } = require('../apps/api/src/modules/ai-native/scenes/member-profile-change-flow');
+  const { composeMemberProfileChangeFlow } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/member-profile-change-flow');
   const flow = composeMemberProfileChangeFlow({ db: h.db, guard: h.dependencies.guard, memberships: members, profiles, clock: h.dependencies.clock });
   const query = { limit: 10, name: 'Original customer' };
   const discovered = await flow.discover(h.request, query);
@@ -597,19 +623,16 @@ async function genericMemberNameEntrySetup(seedTaskPolicies = true, policyReceip
 }
 
 test('AIN16 human member consumer uses explicit same-name choice, original manager admission and one Core result or original unknown read', { timeout: 120000 }, async () => {
-  const Module = require('node:module'), fs = require('node:fs'), path = require('node:path'), shared = require('@rental-os/shared');
-  const { composeMemberNameRequests, AiMemberNameController } = require('../apps/api/src/modules/ai-native/member-name.application');
-  const { createMemberNameSession, memberNameStore } = require('../apps/admin/src/features/ai-native/member-name-session');
+  const fs = require('node:fs'), path = require('node:path'), shared = require('@rental-os/shared');
+  const { composeMemberNameRequests, AiMemberNameController } = loadRental('@rental-os/rental-legacy-ai-server/runtime/member-name.application');
+  const { createMemberNameSession, memberNameStore } = loadTaskCenter('member-name-session');
   const { plainToInstance } = require('class-transformer'), { validateSync } = require('class-validator');
   const { ExecutionContextHost } = require('@nestjs/core/helpers/execution-context-host');
-  const dto = require('../apps/api/src/modules/ai-native/member-name.dto');
-  const httpFile = require.resolve('../apps/admin/src/api/http'), queryFile = require.resolve('../apps/admin/src/app/queryClient');
-  const previousHttp = Module._cache[httpFile], previousQuery = Module._cache[queryFile], calls = [], memory = new Map();
+  const dto = loadRental('@rental-os/rental-legacy-ai-server/runtime/member-name.dto');
+  const calls = [], memory = new Map();
   let controller, h, key, expectedLocator, epoch = 1, switchEpoch = false, loseDelivery = false;
   const sessionSignal = new AbortController().signal;
-  Module._cache[queryFile] = { id: queryFile, filename: queryFile, loaded: true, exports: {
-    currentSessionSignal: () => sessionSignal, currentSessionEpoch: () => epoch } };
-  Module._cache[httpFile] = { id: httpFile, filename: httpFile, loaded: true, exports: { http: {
+  const browser = { currentSessionSignal: () => sessionSignal, currentSessionEpoch: () => epoch, http: {
     post: async (url, body, options) => {
       const action = url.split('/').at(-1); calls.push({ action, body: structuredClone(body), url });
       assert.equal(url, `/${shared.AI_MEMBER_NAME_HTTP.basePath}/${shared.AI_MEMBER_NAME_HTTP[action]}`);
@@ -642,9 +665,9 @@ test('AIN16 human member consumer uses explicit same-name choice, original manag
       if (switchEpoch) { switchEpoch = false; epoch++; }
       return { data: { data: response, requestId: 'synthetic-member-human' } };
     }
-  } } };
-  try {
-    const { aiMemberNameApi } = require('../apps/admin/src/api/aiMemberName');
+  } };
+  {
+    const aiMemberNameApi = loadTaskCenter('api/aiMemberName').createAiMemberNameApi(browser);
     assert.match(require.resolve('@rental-os/shared'), /[\\/]shared[\\/]dist[\\/]index\.js$/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(path.dirname(require.resolve('@rental-os/shared')), '../package.json'), 'utf8')).version, '0.1.0');
     for (const loseReply of [false, true]) {
@@ -727,22 +750,25 @@ test('AIN16 human member consumer uses explicit same-name choice, original manag
       const concurrentStore = memberNameStore('concurrent', { getItem: () => tabRecord, setItem: (_key, value) => { tabRecord = value; }, removeItem() { tabRecord = null; } });
       const concurrent = createMemberNameSession({ tenantId: 'tenant-a', current: () => true, api: aiMemberNameApi, store: concurrentStore, changed() {} });
       await concurrent.availability(); await concurrent.discover({ limit: 20, name: 'Original customer' });
-      await concurrent.inspect(concurrent.view.frame.candidates[0].customerId, 'Another human name', `concurrent-${loseReply}`);
+      const concurrentLocator = { customerId: concurrent.view.frame.candidates[0].customerId, requestKey: `concurrent-${loseReply}` };
+      await concurrent.inspect(concurrentLocator.customerId, 'Another human name', concurrentLocator.requestKey);
       tabRecord = originalRecord; const beforeConcurrent = calls.length;
       await assert.rejects(concurrent.prepare(), /AI_OPERATION_LOCATOR_ALREADY_EXISTS/); assert.equal(tabRecord, originalRecord);
-      assert.equal(calls.length, beforeConcurrent); assert.deepEqual(concurrent.view.pending.locator, expectedLocator); concurrent.dispose();
+      // This page must never adopt a different tab's customer or request key.
+      assert.equal(calls.length, beforeConcurrent); assert.equal(concurrent.view.locatorDamaged, true);
+      assert.deepEqual(concurrent.view.pending.locator, concurrentLocator);
+      assert.deepEqual(concurrent.view.locator, concurrentLocator); assert.notDeepEqual(concurrentLocator, expectedLocator);
+      assert.throws(() => concurrent.prepare(), /AI_RESOURCE_UNAVAILABLE/); assert.equal(calls.length, beforeConcurrent);
+      assert.equal(tabRecord, originalRecord); concurrent.dispose();
       active = false; session.dispose();
     }
     const source = rel => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
     assert.match(source('packages/shared/src/index.ts'), /export \* from '.\/ai-member-name'/);
-    assert.match(source('apps/api/src/app.module.ts'), /AiMemberNameController/); assert.match(source('apps/api/src/app.module.ts'), /AI_NATIVE_MEMBER_NAME_PROVIDER/);
-    assert.match(source('apps/api/src/contracts/openapi-document.ts'), /AI_MEMBER_NAME_CONTRACTS\[action\]/);
-    assert.match(source('apps/admin/src/features/ai-native/TaskCenterPage.tsx'), /<MemberNameFlow/);
-    assert.match(source('apps/admin/src/features/ai-native/MemberNameFlow.tsx'), /<ConfirmAction/);
-    assert.doesNotMatch(source('apps/admin/src/features/ai-native/MemberNameFlow.tsx'), /registrationRef|reviewHash|confirmationHash[^}]*Input/);
-  } finally {
-    if (previousHttp) Module._cache[httpFile] = previousHttp; else delete Module._cache[httpFile];
-    if (previousQuery) Module._cache[queryFile] = previousQuery; else delete Module._cache[queryFile];
+    assert.match(source('apps/rental-api/src/ai-http-policy.ts'), /AiMemberNameController/); assert.match(source('apps/rental-api/src/ai-composition.ts'), /AI_NATIVE_MEMBER_NAME_PROVIDER/);
+    assert.match(source('packages/rental-legacy-ai-server/src/runtime/contracts/http-openapi.ts'), /AI_MEMBER_NAME_CONTRACTS\[action\]/);
+    assert.match(source('packages/rental-core/admin/task-center/TaskCenterPage.tsx'), /<MemberNameFlow/);
+    assert.match(source('packages/rental-core/admin/task-center/MemberNameFlow.tsx'), /<ConfirmAction/);
+    assert.doesNotMatch(source('packages/rental-core/admin/task-center/MemberNameFlow.tsx'), /registrationRef|reviewHash|confirmationHash[^}]*Input/);
   }
 });
 
@@ -752,7 +778,7 @@ test('AIN16 original member task gets explicit member-authorized policies and on
   const prepared = await h.flow.prepare(h.request, { ...h.command, reviewHash: inspection.reviewHash });
   const created = await h.requests.createTask(h.request, prepared.reference), taskId = created.receipt.taskId;
   assert.equal(h.state.aiTaskActionPolicy.filter(row => row.taskId === taskId).length, 0);
-  const { composeRequestBoundProfileWorkflow } = require('../apps/api/src/modules/ai-native/scenes/request-bound-scenes.application');
+  const { composeRequestBoundProfileWorkflow } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/request-bound-scenes.application');
   const workflow = composeRequestBoundProfileWorkflow(h.requestDependencies, { enabled: true, audience: 'operator',
     host: { holderId: 'worker-a', leaseMs: 100000 }, taskPolicyConfiguration: { executionEnabled: true, ttlMs: 120000 } });
   const policies = { configure: value => workflow.configureTaskActions(h.request, value),
@@ -1211,10 +1237,10 @@ test('ordinary-name creation rejects case-collation aliases before inserting any
 });
 
 async function openingProposalSetup() {
-  const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-  const { AiBusinessReadRouteAuthority } = require('../apps/api/src/modules/ai-native/business-read-route.authority');
-  const { AiOpeningSectionDifferenceService } = require('../apps/api/src/modules/ai-native/tools/opening-section-difference.service');
-  const { AiOpeningSectionProposalService } = require('../apps/api/src/modules/ai-native/tools/opening-section-proposal.service');
+  const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+  const { AiBusinessReadRouteAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/business-read-route.authority');
+  const { AiOpeningSectionDifferenceService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tools/opening-section-difference.service');
+  const { AiOpeningSectionProposalService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tools/opening-section-proposal.service');
   const h = await authorizedRunnerHarness({ aiTaskPlanPolicy: [], aiTaskActionInput: [], aiProposal: [], aiProposalVersion: [], aiProposalAction: [] });
   h.state.aiTaskRunPlan.length = 0;
   h.state.aiTaskPlanPolicy.push({ scopeId: 'scope-a', sceneCode: 'synthetic-clarification', sceneVersion: '1', enabled: true,
@@ -1279,8 +1305,8 @@ test('AIN14 lost AI-proposal acknowledgement recovers only the original metadata
 
 async function originalOpeningR1Setup(key = 'workspace_profile', suffix = key, options = {}) {
   const { setup } = require('./fixtures/ai-native/lane-a-original-request.cjs');
-  const { aiPersistenceScopeColumns } = require('../apps/api/src/modules/ai-native/persistence-scope');
-  const { composeRequestBoundOpeningProposals, composeRequestBoundOriginalScenes } = require('../apps/api/src/modules/ai-native/scenes/request-bound-scenes.application');
+  const { aiPersistenceScopeColumns } = loadRental('@rental-os/rental-legacy-ai-server/runtime/persistence-scope');
+  const { composeRequestBoundOpeningProposals, composeRequestBoundOriginalScenes } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/request-bound-scenes.application');
   const tables = Object.fromEntries(['aiProposal', 'aiProposalVersion', 'aiProposalAction', 'aiTaskRunPreparation', 'aiTaskExecutionBudget',
     'aiTaskExecutionCharge', 'aiTaskResultArtifact', 'aiTaskEvent', 'aiTaskInputRequest', 'aiTaskInputReceipt', 'aiGatewayInvocation',
     'aiGatewayAccountingReceipt', 'aiInvocationAdmission', 'aiBudgetReservation', 'aiDataErasure'].map(name => [name, []]));
@@ -1395,7 +1421,12 @@ test('AIN14 same-task partitions freeze one plan and preserve four independent p
   assert.equal(h.state.aiStep.length, 4); assert.ok(h.state.aiStep.every(row => row.status === 'SUCCEEDED' && row.effect === 'COMMITTED'));
   assert.equal(h.state.aiProposal.length, 4); assert.equal(h.state.aiProposalVersion.length, 4); assert.equal(h.state.aiProposalAction.length, 4);
   assert.equal(h.state.aiTaskRunPreparation.length, 1); assert.ok(h.state.aiTaskRunPreparation[0].completedAt);
-  assert.equal(h.state.aiTaskExecutionCharge.length, 13); assert.ok(h.state.aiTaskExecutionCharge.every(row => row.status === 'RECORDED'));
+  assert.equal(h.state.aiTaskExecutionCharge.filter(row => row.stepId !== null).length, 12);
+  const runCharges = [h.state.aiTaskRunPreparation[0], ...h.state.aiTaskRunOverhead];
+  assert.equal(h.state.aiTaskRunOverhead.length, 5);
+  assert.deepEqual(h.state.aiTaskExecutionCharge.filter(row => row.stepId === null).map(row => row.chargeId).sort(),
+    runCharges.map(row => row.chargeId).sort());
+  assert.ok(h.state.aiTaskExecutionCharge.every(row => row.status === 'RECORDED'));
   assert.equal(h.state.aiRun[0].leaseOwnerId, null); assert.deepEqual(h.clone(h.b.openingConfiguration), facts);
   assert.equal(h.state.aiGatewayInvocation.length, 0); assert.equal(h.b.businessFacts.writes.length, 0);
   const final = h.clone(h.state), read = await h.app.readSections(h.request, { original: h.original });
@@ -1468,7 +1499,7 @@ test('AIN14 R1 lifecycle cancels queued work and reconciles a cancelled unknown 
   h = await openingR1UncertainSetup('cancelled-original-batch');
   const prefix = h.clone(h.state.aiStep[0]), proposals = h.clone(h.state.aiProposal), versions = h.clone(h.state.aiProposalVersion);
   const inputs = h.clone(h.state.aiTaskActionInput), plan = h.clone(h.state.aiTaskRunPlan), budget = h.clone(h.state.aiTaskExecutionBudget);
-  const chargeCount = h.state.aiTaskExecutionCharge.length, originalRunId = h.state.aiRun[0].id;
+  const priorCharges = h.clone(h.state.aiTaskExecutionCharge), originalRunId = h.state.aiRun[0].id;
   const revision = h.state.aiTask[0].revision;
   await h.app.requestCancellation(h.request, { original: h.original, expectedRevision: revision });
   await assert.rejects(h.app.settleUnstartedCancellation(h.request, { original: h.original, expectedRevision: h.state.aiTask[0].revision }));
@@ -1485,7 +1516,14 @@ test('AIN14 R1 lifecycle cancels queued work and reconciles a cancelled unknown 
   assert.deepEqual(h.clone(h.state.aiStep[0]), prefix); assert.equal(h.state.aiStep.length, 2);
   assert.deepEqual(h.clone(h.state.aiProposal), proposals); assert.deepEqual(h.clone(h.state.aiProposalVersion), versions);
   assert.deepEqual(h.clone(h.state.aiTaskActionInput), inputs); assert.deepEqual(h.clone(h.state.aiTaskRunPlan), plan);
-  assert.deepEqual(h.clone(h.state.aiTaskExecutionBudget), budget); assert.equal(h.state.aiTaskExecutionCharge.length, chargeCount);
+  assert.deepEqual(h.state.aiTaskExecutionCharge.slice(0, priorCharges.length), priorCharges);
+  const recovery = h.state.aiTaskExecutionCharge.slice(priorCharges.length);
+  assert.equal(recovery.length, 3);
+  assert.ok(recovery.every(c => c.stepId === null && c.resource === 'ACTIVE_MS' && c.status === 'RECORDED'
+    && c.evidenceRef === 'overhead:' + c.chargeId && c.runId === originalRunId));
+  const originalBudget = budget[0];
+  assert.deepEqual(h.state.aiTaskExecutionBudget, [{ ...originalBudget, revision: originalBudget.revision + recovery.length + 1,
+    consumedActiveMs: originalBudget.consumedActiveMs + recovery.reduce((sum, c) => sum + c.actualAmount, 0n) }]);
   assert.equal(h.state.aiTask.length, 1); assert.equal(h.state.aiRun.length, 1); assert.equal(h.state.aiRun[0].id, originalRunId);
   assert.equal(h.state.aiRun[0].leaseOwnerId, null); assert.equal(h.state.aiGatewayInvocation.length, 0);
   const beforeRead = h.clone(h.state), read = await h.app.readSections(h.request, { original: h.original });
@@ -1576,10 +1614,10 @@ async function ruleCalendarOpeningSetup(suffix, boundDraft = false, extraTables 
 }
 
 test('AIN14 rule/calendar differences reject category changes during field reads before stamping or saving material', async () => {
-  const { AiOpeningSectionDifferenceService } = require('../apps/api/src/modules/ai-native/tools/opening-section-difference.service');
-  const { AiOpeningVersionFieldSource } = require('../apps/api/src/modules/ai-native/tools/opening-version-fields.source');
-  const { AiGuardedOpeningConfigurationSource } = require('../apps/api/src/modules/ai-native/tools/opening-configuration.source');
-  const { AiBusinessReadRouteAuthority } = require('../apps/api/src/modules/ai-native/business-read-route.authority');
+  const { AiOpeningSectionDifferenceService } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tools/opening-section-difference.service');
+  const { AiOpeningVersionFieldSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tools/opening-version-fields.source');
+  const { AiGuardedOpeningConfigurationSource } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tools/opening-configuration.source');
+  const { AiBusinessReadRouteAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/business-read-route.authority');
   for (const index of [0, 1]) {
     const h = await ruleCalendarOpeningSetup(`closing-category-${index}`);
     const routes = new AiBusinessReadRouteAuthority(h.dependencies.guard, h.dependencies.credentials, h.dependencies.clock);
@@ -1632,7 +1670,7 @@ test('AIN14 rule/calendar field readers retain original detail permissions and r
   const h = await ruleCalendarOpeningSetup('denials'), command = { original: h.original, sections: h.sections };
   const before = h.clone(h.state), permissions = [...h.b.h.identity.user.permissions];
   await assert.rejects(h.app.preview(h.request, { original: h.original, section: { ...h.sections[1], changes: [{ field: 'closed', value: true }] } }));
-  const { verifyOpeningSectionMaterial } = require('../apps/api/src/modules/ai-native/tools/opening-section-difference.service');
+  const { verifyOpeningSectionMaterial } = loadRental('@rental-os/rental-legacy-ai-server/runtime/tools/opening-section-difference.service');
   const oldShape = await h.b.tools.openingFieldDifference({ key: 'workspace_profile', expectedVersion: h.b.openingConfiguration.profile.configVersion,
     changes: [{ field: 'itemLabel', value: 'Checked terminology' }] });
   assert.throws(() => verifyOpeningSectionMaterial({ ...oldShape, fieldRevision: 'calendar_original_revision' }));
@@ -1668,12 +1706,13 @@ async function boundCalendarDraftSaveSetup(suffix, existingOverride = false) {
   Object.assign(h.state.businessWorkspace[0], { categoryVersionId: 'bound-calendar-category', categoryAdoptionRevision: 1 });
   // This adopted sample reads its current persisted category binding through
   // the real resolver; its version label alone is not commit authority.
-  h.b.core.categoryResolver = new (require('../apps/api/src/modules/rental-core/rental-category-resolver.service').RentalCategoryResolver)(h.db);
+  h.b.core.categoryResolver = new (loadRental('@rental-os/rental-core/category-runtime').RentalCategoryResolver)(h.db);
   const original = h.clone(h.state.rentalBusinessCalendar[0]);
-  const published = { ...h.clone(original), id: 'bound-calendar-published', version: '0.1', status: 'published', revision: 2 };
+  const published = { ...h.clone(original), id: 'bound-calendar-published', version: '0.1', status: 'published', revision: 2,
+    publishedAt: new Date('2026-01-01'), sourceVersionId: null, sourceVersion: null, sourcePublishedAt: null, importedAt: null };
   published.days[0].name = 'Original published day'; h.state.rentalBusinessCalendar.push(published);
-  h.b.business.configStore = new (require('../apps/api/src/modules/rental-core/rental-business-config.repository').RentalBusinessConfigRepository)(h.db);
-  const { composeOpeningCalendarDraftSave } = require('../apps/api/src/modules/ai-native/scenes/opening-calendar-draft.composition');
+  h.b.business.configStore = businessConfiguration(h.db);
+  const { composeOpeningCalendarDraftSave } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/opening-calendar-draft.composition');
   const save = composeOpeningCalendarDraftSave(h.dependencies, { holderId: 'opening-r1-worker', leaseMs: 120000 });
   const command = { original: h.original, registrationRef: started.references[1].registrationRef,
     overrideReason: 'Human confirmed original proposed draft', overrideConfirmed: true };
@@ -1681,9 +1720,17 @@ async function boundCalendarDraftSaveSetup(suffix, existingOverride = false) {
   return { ...h, save, command, original, published: h.clone(published), coreContext };
 }
 
+// 原保存因并发变更被明确拒绝时，只能读原拒绝收据。后续保存必须来自新的提案。
+function assertRejectedDraft(result, reviewHash) {
+  const { aiTaskDraftRejectedOperation } = require('@rental-os/shared');
+  const receipt = aiTaskDraftRejectedOperation.parse(result.operation);
+  assert.equal(receipt.reviewHash, reviewHash);
+  assert.equal(receipt.nextAction, 'prepare_new_proposal');
+  assert.equal(receipt.retryable, false);
+  return receipt;
+}
 test('AIN14 calendar human review binds the full original Core candidate until one explicit draft save', async () => {
-  const h = await boundCalendarDraftSaveSetup('human-review'); h.b.h.identity.user.permissions.push('rental-os:calendar:edit');
-  const originalAi = h.clone(Object.fromEntries(Object.entries(h.state).filter(([key]) => key.startsWith('ai'))));
+  let h = await boundCalendarDraftSaveSetup('human-review'); h.b.h.identity.user.permissions.push('rental-os:calendar:edit');
   const original = h.clone(h.state), review = await h.save.reviewDraft(h.command);
   assert.equal(review.review.before.name, 'Original day'); assert.equal(review.review.after.name, 'Proposed day');
   assert.equal(review.review.after.businessStatus, 'closed'); assert.equal(review.review.after.closed, true);
@@ -1694,8 +1741,15 @@ test('AIN14 calendar human review binds the full original Core candidate until o
   // selected fields remain valid, but the old human review cannot cover it.
   h.state.rentalBusinessCalendar[0].days.push({ ...h.clone(h.state.rentalBusinessCalendar[0].days[0]), date: '2026-11-16', name: 'Unselected new day' });
   const changed = h.clone(h.state);
-  await assert.rejects(h.save.saveDraft({ ...h.command, reviewHash: review.review.reviewHash, decision: 'save_original_business_draft' }));
-  assert.deepEqual(h.state, changed); assert.equal(h.state.rentalCalendarOverrideAuditEntry.length, 0);
+  const stale = { ...h.command, reviewHash: review.review.reviewHash };
+  const denied = assertRejectedDraft(await h.save.saveDraft({ ...stale, decision: 'save_original_business_draft' }), stale.reviewHash);
+  assert.deepEqual((await h.save.readDraftOperation(stale)).operation, denied);
+  assert.equal(h.state.operationLog.length, 1);
+  assert.deepEqual({ ...h.state, operationLog: [] }, changed); assert.equal(h.state.rentalCalendarOverrideAuditEntry.length, 0);
+  // Separate proposal with the changed calendar and a fresh human review.
+  h = await boundCalendarDraftSaveSetup('human-review-renewed'); h.b.h.identity.user.permissions.push('rental-os:calendar:edit');
+  h.state.rentalBusinessCalendar[0].days = h.clone(changed.rentalBusinessCalendar[0].days);
+  const originalAi = h.clone(Object.fromEntries(Object.entries(h.state).filter(([key]) => key.startsWith('ai'))));
   const fresh = await h.save.reviewDraft(h.command); assert.notEqual(fresh.review.reviewHash, review.review.reviewHash);
   const command = { ...h.command, reviewHash: fresh.review.reviewHash, decision: 'save_original_business_draft' };
   const saved = await h.save.saveDraft(command); assert.equal(saved.operation.state, 'committed'); assert.equal(saved.operation.resultRevision, 4);
@@ -1776,7 +1830,7 @@ async function calendarReconfirmationSetup(suffix) {
     return raw(sql);
   };
   h.b.h.identity.user.permissions.push('rental-os:calendar:edit');
-  const { composeOpeningCalendarReconfirmation } = require('../apps/api/src/modules/ai-native/scenes/opening-calendar-reconfirmation.composition');
+  const { composeOpeningCalendarReconfirmation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/opening-calendar-reconfirmation.composition');
   const reconfirm = composeOpeningCalendarReconfirmation(h.dependencies, { holderId: 'opening-r1-worker', leaseMs: 120000 });
   const command = { ...h.command, changes: h.clone(h.sections[1].changes) };
   const oldRows = () => h.clone(Object.fromEntries(['aiTaskOriginalRequest', 'aiTask', 'aiRun', 'aiStep', 'aiTaskActionInput', 'aiTaskRunPlan',
@@ -1792,7 +1846,9 @@ async function calendarReconfirmationSetup(suffix) {
   return { ...h, reconfirm, reconfirmCommand: command, oldRows, bindNewTaskPolicies };
 }
 
-test('AIN14 calendar reconfirmation fresh same-target difference new explicit R1 and separate Core draft save preserve predecessor and published row', async () => {
+test('AIN14 calendar reconfirmation fresh same-target difference new explicit R1 and separate Core draft save preserve predecessor and published row', async t => {
+  // Keep Core observation time on the same business date as the fixture's Task.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-06T12:00:00Z') });
   const h = await calendarReconfirmationSetup('normal'), predecessor = h.oldRows(), tasks = h.state.aiTask.length;
   h.state.rentalBusinessCalendar[0].revision = 4; h.state.rentalBusinessCalendar[0].days[0].name = 'Another operator day';
   await assert.rejects(h.save.saveDraft({ ...h.command, decision: 'save_original_business_draft' }));
@@ -1829,7 +1885,8 @@ test('AIN14 calendar reconfirmation fresh same-target difference new explicit R1
   assert.equal(h.state.aiTask.length, tasks + 1); assert.equal(h.state.rentalCalendarOverrideAuditEntry.length, 1);
 });
 
-test('AIN14 calendar reconfirmation lost metadata acknowledgement read is original-key only and stale confirmation or no-change cannot start or save', async () => {
+test('AIN14 calendar reconfirmation lost metadata acknowledgement read is original-key only and stale confirmation or no-change cannot start or save', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-06T12:00:00Z') });
   const h = await calendarReconfirmationSetup('lost'), predecessor = h.oldRows();
   h.state.rentalBusinessCalendar[0].revision = 4; h.state.rentalBusinessCalendar[0].days[0].name = 'Concurrent current name';
   const review = await h.reconfirm.inspectCurrent(h.reconfirmCommand), command = { ...h.reconfirmCommand, reviewHash: review.reviewHash };
@@ -1864,7 +1921,7 @@ test('AIN14 calendar reconfirmation lost metadata acknowledgement read is origin
 // Begin original rule Core draft-preview owned cases.
 async function originalRuleCorePreviewSetup(suffix, changes = [{ field: 'fulfillment.evidenceRequired', value: true }], options = {}) {
   const h = await ruleCalendarOpeningSetup(`core-rule-${suffix}`, false, options.tables);
-  const { runWithRequestIdentity, getRequestIdentity } = require('../apps/api/src/common/request-identity');
+  const { runWithRequestIdentity, getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
   const context = { ...h.b.quoteConfiguration, category: h.b.core.listCategories().find(row => row.code === 'camera') };
   const cached = runWithRequestIdentity({ userId: 'user-a', tenantId: 'tenant_001', workspaceId: 'workspace-a', audience: 'operator', isSaasAdmin: false },
     () => h.b.business.state('tenant_001', context));
@@ -1895,7 +1952,7 @@ async function originalRuleCorePreviewSetup(suffix, changes = [{ field: 'fulfill
   };
   const guard = h.dependencies.guard.canActivate.bind(h.dependencies.guard);
   h.dependencies.guard.canActivate = async execution => { const req = execution.switchToHttp().getRequest(); calls.routes.push([req.method, req.originalUrl]); return guard(execution); };
-  const { composeOpeningRuleDraftPreview } = require('../apps/api/src/modules/ai-native/scenes/opening-rule-draft.composition');
+  const { composeOpeningRuleDraftPreview } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/opening-rule-draft.composition');
   const preview = composeOpeningRuleDraftPreview(h.dependencies, { holderId: 'opening-r1-worker', leaseMs: 120000 });
   return { ...h, cached, section, calls, preview, command: { original: h.original, registrationRef: started.references[0].registrationRef } };
 }
@@ -1948,7 +2005,7 @@ test('AIN14 original rule Core preview rejects unsupported weather activation an
 // Original R1 -> explicit full Core review -> business draft, using the same
 // serialized transaction store. No new manager grants or live database exists.
 async function originalRuleDraftSaveSetup(suffix, draftSource = false, candidate = {}) {
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
+  const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
   const h = await originalRuleCorePreviewSetup(`bound-save-${suffix}`, candidate.changes, { boundSave: true, draftSource, before: candidate.before,
     tables: { operationLog: [], rentalRuleVersionAudit: [], rentalCategoryVersion: [],
       businessWorkspace: [{ id: 'workspace-a', tenantId: 'tenant_001', categoryCode: 'camera', status: 'ACTIVE',
@@ -1957,9 +2014,9 @@ async function originalRuleDraftSaveSetup(suffix, draftSource = false, candidate
   h.state.rentalCategoryVersion.push({ id: 'bound-rule-category', categoryCode: 'camera', structureVersion: 1, status: 'published', definition });
   // This adopted sample reads its current persisted category binding through
   // the real resolver; its version label alone is not commit authority.
-  h.b.core.categoryResolver = new (require('../apps/api/src/modules/rental-core/rental-category-resolver.service').RentalCategoryResolver)(h.db);
-  h.b.business.configStore = new (require('../apps/api/src/modules/rental-core/rental-business-config.repository').RentalBusinessConfigRepository)(h.db);
-  const { runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
+  h.b.core.categoryResolver = new (loadRental('@rental-os/rental-core/category-runtime').RentalCategoryResolver)(h.db);
+  h.b.business.configStore = businessConfiguration(h.db);
+  const { runWithRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
   const source = h.clone(h.state.rentalRuleVersion[0]);
   h.cached.ruleVersions = [await runWithRequestIdentity({ userId: 'user-a', tenantId: 'tenant_001', workspaceId: 'workspace-a', audience: 'operator' },
     () => h.b.business.configStore.loadRuleVersionById('tenant_001', 'workspace-a', source.id))];
@@ -1978,24 +2035,21 @@ async function originalRuleDraftSaveSetup(suffix, draftSource = false, candidate
     return work(tx);
   }, options);
   const { credentials, ...dependencies } = h.dependencies;
-  const { composeRequestBoundOpeningRuleDraftSave } = require('../apps/api/src/modules/ai-native/scenes/request-bound-scenes.application');
+  const { composeRequestBoundOpeningRuleDraftSave } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/request-bound-scenes.application');
   const save = composeRequestBoundOpeningRuleDraftSave(dependencies, { enabled: true, audience: 'operator',
     host: { holderId: 'opening-r1-worker', leaseMs: 120000 } });
   return { ...h, source, save, saveCommand: { ...h.command, changeReason: 'Human reviewed original rule draft change' } };
 }
 
 test('AIN14-16 human rule Task consumer resolves original proposals, reviews all six fields and saves or observes the same Core draft', async () => {
-  const shared = require('@rental-os/shared'), Module = require('node:module'), fs = require('node:fs'), path = require('node:path');
-  const { composeRequestBoundTaskRuleDraft, AiTaskRuleDraftController } = require('../apps/api/src/modules/ai-native/task-rule-draft.application');
-  const dto = require('../apps/api/src/modules/ai-native/task-rule-draft.dto');
+  const shared = require('@rental-os/shared'), fs = require('node:fs'), path = require('node:path');
+  const { composeRequestBoundTaskRuleDraft, AiTaskRuleDraftController } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-rule-draft.application');
+  const dto = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-rule-draft.dto');
   const { plainToInstance } = require('class-transformer'), { validateSync } = require('class-validator');
-  const { createTaskRuleDraftSession, taskRuleDraftStore } = require('../apps/admin/src/features/ai-native/task-rule-draft-session');
-  const httpFile = require.resolve('../apps/admin/src/api/http'), queryFile = require.resolve('../apps/admin/src/app/queryClient');
-  const previousHttp = Module._cache[httpFile], previousQuery = Module._cache[queryFile];
+  const { createTaskRuleDraftSession, taskRuleDraftStore } = loadTaskCenter('task-rule-draft-session');
   const sessionSignal = new AbortController().signal, calls = [], memory = new Map();
   let controller, h, storageKey, reference;
-  Module._cache[queryFile] = { id: queryFile, filename: queryFile, loaded: true, exports: { currentSessionSignal: () => sessionSignal, currentSessionEpoch: () => 1 } };
-  Module._cache[httpFile] = { id: httpFile, filename: httpFile, loaded: true, exports: { http: {
+  const browser = { currentSessionSignal: () => sessionSignal, currentSessionEpoch: () => 1, http: {
     post: async (url, body, config) => {
       const action = url.split('/').at(-1); calls.push({ url, body: structuredClone(body), signal: config.signal, timeout: config.timeout });
       assert.equal(url, `/${shared.AI_TASK_RULE_DRAFT_HTTP.basePath}/${shared.AI_TASK_RULE_DRAFT_HTTP[action]}`);
@@ -2008,9 +2062,9 @@ test('AIN14-16 human rule Task consumer resolves original proposals, reviews all
         switchToHttp: () => ({ getRequest: () => request }) });
       return { data: { data: await controller[action](request, body), requestId: 'synthetic-rule-consumer' } };
     }
-  } } };
-  try {
-    const { aiTaskRuleDraftApi } = require('../apps/admin/src/api/aiTaskRuleDraft');
+  } };
+  {
+    const aiTaskRuleDraftApi = loadTaskCenter('api/aiTaskRuleDraft').createAiTaskRuleDraftApi(browser);
     assert.match(require.resolve('@rental-os/shared'), /[\\/]shared[\\/]dist[\\/]index\.js$/, 'human consumers use the compiled formal package export');
     assert.equal(JSON.parse(fs.readFileSync(path.join(path.dirname(require.resolve('@rental-os/shared')), '../package.json'), 'utf8')).version, '0.1.0');
     assert.equal(shared.aiTaskRuleDraftReference.safeParse({ taskId: 'task-a', runId: 'run-a', stepId: 'step-a', registrationRef: 'untrusted' }).success, false);
@@ -2046,7 +2100,7 @@ test('AIN14-16 human rule Task consumer resolves original proposals, reviews all
       assert.deepEqual(review.normalizations.map(c => c.field), ['qualification.documentTypes', 'qualification.minimumValidityDays']);
       assert.deepEqual(h.state, readOnly); assert.equal(memory.has(storageKey), false);
       const React = require('react'), { renderToStaticMarkup } = require('react-dom/server');
-      const { RuleDraftDifferences } = require('../apps/admin/src/features/ai-native/TaskRuleDraftView');
+      const { RuleDraftDifferences } = loadTaskCenter('TaskRuleDraftView');
       const markup = renderToStaticMarkup(React.createElement(RuleDraftDifferences, { review, translate: text => text }));
       assert.equal((markup.match(/<dt>/g) ?? []).length, 8); assert.match(markup, /Core 规范化/);
       for (const label of ['交付检查', '归还检查', '履约凭证', '异地归还', '损坏人工审核', '天气例外', '资质材料类型', '资质最短有效天数']) assert.ok(markup.includes(label), label);
@@ -2086,28 +2140,27 @@ test('AIN14-16 human rule Task consumer resolves original proposals, reviews all
       assert.deepEqual(h.state, beforeDenied); current = false; session.dispose();
     }
     const source = file => fs.readFileSync(path.join(process.cwd(), file), 'utf8');
-    assert.match(source('apps/api/src/app.module.ts'), /AI_NATIVE_TASK_RULE_DRAFT_PROVIDER/);
-    assert.match(source('apps/api/src/app.module.ts'), /AiTaskRuleDraftController/);
-    assert.match(source('apps/api/src/modules/ai-native/ai-native-application.providers.ts'), /provide: AI_TASK_RULE_DRAFT_REQUESTS/);
-    assert.match(source('apps/api/src/contracts/openapi-document.ts'), /AI_TASK_RULE_DRAFT_CONTRACTS\[action\]/);
-    assert.match(source('apps/admin/src/features/ai-native/TaskCenterPage.tsx'), /<TaskRuleDraft/);
-    assert.match(source('apps/admin/src/features/ai-native/TaskRuleDraft.tsx'), /<ConfirmAction/);
-    assert.doesNotMatch(source('apps/admin/src/features/ai-native/TaskRuleDraft.tsx'), /registrationRef|reviewHash/);
-  } finally {
-    if (previousHttp) Module._cache[httpFile] = previousHttp; else delete Module._cache[httpFile];
-    if (previousQuery) Module._cache[queryFile] = previousQuery; else delete Module._cache[queryFile];
+    assert.match(source('apps/rental-api/src/ai-composition.ts'), /AI_NATIVE_TASK_RULE_DRAFT_PROVIDER/);
+    assert.match(source('apps/rental-api/src/ai-http-policy.ts'), /AiTaskRuleDraftController/);
+    assert.match(source('packages/rental-legacy-ai-server/src/runtime/ai-native-application.providers.ts'), /provide: AI_TASK_RULE_DRAFT_REQUESTS/);
+    assert.match(source('packages/rental-legacy-ai-server/src/runtime/contracts/http-openapi.ts'), /AI_TASK_RULE_DRAFT_CONTRACTS\[action\]/);
+    assert.match(source('packages/rental-core/admin/task-center/TaskCenterPage.tsx'), /<TaskRuleDraft/);
+    assert.match(source('packages/rental-core/admin/task-center/TaskRuleDraft.tsx'), /<ConfirmAction/);
+    assert.doesNotMatch(source('packages/rental-core/admin/task-center/TaskRuleDraft.tsx'), /registrationRef|reviewHash/);
   }
 });
 
 test('AIN14-16 rule journal corruption and failed persistence block saves without replacing an original locator', async () => {
-  const { createTaskRuleDraftSession, taskRuleDraftStore } = require('../apps/admin/src/features/ai-native/task-rule-draft-session');
+  const { createTaskRuleDraftSession, taskRuleDraftStore } = loadTaskCenter('task-rule-draft-session');
   const reference = { taskId: 'task-a', runId: 'run-a', stepId: 'step-a' };
   let writes = 0, raw = '{invalid';
   const store = taskRuleDraftStore('key', { getItem: () => raw, setItem: (_key, value) => { raw = value; }, removeItem: () => { raw = null; } });
   const api = { list: async () => ({ taskId: reference.taskId, items: [{ reference }], saveEnabled: true }),
-    review: async () => ({ reference, changeReason: 'Human reason', reviewHash: 'a'.repeat(64) }), save: async () => { writes++; } };
+    operation: async original => ({ reference: original, taskId: original.taskId, contractVersion: require('@rental-os/shared').AI_TASK_RULE_DRAFT_VERSION,
+      observedAt: '2026-10-06T12:00:00Z', operation: { state: 'not_observed', retryable: false } }),
+    review: async () => ({ reference, taskId: reference.taskId, changeReason: 'Human reason', reviewHash: 'a'.repeat(64) }), save: async () => { writes++; } };
   const session = createTaskRuleDraftSession({ taskId: reference.taskId, current: () => true, api, store, changed() {} });
-  assert.equal(session.view.locatorInvalid, true); await session.list(); await session.review(reference, 'Human reason');
+  assert.equal(session.view.locatorInvalid, true); await session.list(); await assert.rejects(session.review(reference, 'Human reason'), /AI_RESULT_UNKNOWN/);
   await assert.rejects(session.save()); assert.equal(writes, 0); assert.equal(raw, '{invalid');
   raw = JSON.stringify({ ...reference, stepId: 'old-step' });
   assert.throws(() => store.write(reference), /AI_RESULT_UNKNOWN/); assert.equal(JSON.parse(raw).stepId, 'old-step');
@@ -2153,13 +2206,18 @@ test('AIN14-16 original rule proposal saves a reviewed Core draft and recovers o
 });
 
 test('AIN14-16 rule draft save requires current edit permission and renewed full-config review and rolls back missing operation evidence', async () => {
-  const h = await originalRuleDraftSaveSetup('conflict', true), review = await h.save.reviewDraft(h.request, h.saveCommand);
+  let h = await originalRuleDraftSaveSetup('conflict', true);
+  const review = await h.save.reviewDraft(h.request, h.saveCommand);
   const intent = { ...h.saveCommand, reviewHash: review.review.reviewHash, decision: 'save_original_business_draft' };
   h.state.rentalRuleVersion[0].config.payment.quoteValidityMinutes = 37;
+  const beforeConflict = h.clone(h.state);
+  const denied = assertRejectedDraft(await h.save.saveDraft(h.request, intent), intent.reviewHash);
+  assert.deepEqual((await h.save.readDraftOperation(h.request, { ...h.saveCommand, reviewHash: intent.reviewHash })).operation, denied);
+  assert.deepEqual({ ...h.state, operationLog: [] }, beforeConflict); assert.equal(h.state.operationLog.length, 1);
+  h = await originalRuleDraftSaveSetup('renewed', true);
+  h.state.rentalRuleVersion[0].config.payment.quoteValidityMinutes = 37;
   const changed = h.clone(h.state);
-  await assert.rejects(h.save.saveDraft(h.request, intent), error => error.code === 'AI_REVISION_CONFLICT');
-  assert.deepEqual(h.state, changed); assert.equal(h.state.operationLog.length, 0);
-  const fresh = await h.save.reviewDraft(h.request, h.saveCommand), freshIntent = { ...intent, reviewHash: fresh.review.reviewHash };
+  const fresh = await h.save.reviewDraft(h.request, h.saveCommand), freshIntent = { ...h.saveCommand, reviewHash: fresh.review.reviewHash, decision: 'save_original_business_draft' };
   assert.notEqual(freshIntent.reviewHash, intent.reviewHash);
   const permissions = [...h.b.h.identity.user.permissions];
   h.b.h.identity.user.permissions = permissions.filter(permission => permission !== 'rental-os:rules:manage');
@@ -2183,8 +2241,8 @@ async function originalCalendarCorePreviewSetup(suffix) {
   const h = await ruleCalendarOpeningSetup(`core-preview-${suffix}`);
   const started = await h.app.startSections(h.request, { original: h.original, sections: h.sections });
   assert.equal(started.outcome.outcome.status, 'succeeded', JSON.stringify(started));
-  const { composeOpeningCalendarDraftPreview } = require('../apps/api/src/modules/ai-native/scenes/opening-calendar-draft.composition');
-  const { runWithRequestIdentity, getRequestIdentity } = require('../apps/api/src/common/request-identity');
+  const { composeOpeningCalendarDraftPreview } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/opening-calendar-draft.composition');
+  const { runWithRequestIdentity, getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
   const context = { ...h.b.quoteConfiguration, category: h.b.core.listCategories().find(row => row.code === 'camera') };
   // New preview fixture only: seed Core's ordinary calendar cache from the SAME
   // original Prisma-shaped row. This proves actual preview selection, not SQL,
@@ -2291,8 +2349,8 @@ async function originalSelfServiceCalendarSetup(suffix, renameOnly = false, edit
   // Fresh R1 execution keeps its original authorization binding. The separate
   // historical/Core preview must resolve this new fixture's CURRENT edit grant.
   if (editor) h.b.h.identity.user.permissions.push('rental-os:calendar:edit');
-  const { composeOpeningCalendarDraftPreview } = require('../apps/api/src/modules/ai-native/scenes/opening-calendar-draft.composition');
-  const { runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
+  const { composeOpeningCalendarDraftPreview } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/opening-calendar-draft.composition');
+  const { runWithRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
   const context = { ...h.b.quoteConfiguration, category: h.b.core.listCategories().find(row => row.code === 'camera') };
   const cached = runWithRequestIdentity({ userId: 'user-a', tenantId: 'tenant_001', workspaceId: 'workspace-a' },
     () => h.b.business.state('tenant_001', context));
@@ -2371,7 +2429,7 @@ test('settings participant accepts the runner POSSIBLE start, not an unstarted o
   const step = h.state.aiStep.find(s => s.id === registered.stepId);
   // Persisted state emitted by the idempotent start transition. No external action.
   step.status = 'RUNNING'; step.effect = 'POSSIBLE';
-  const { ApprovedSettingsTaskAuthority } = require('../apps/api/src/modules/ai-native/approval-execution/approved-settings-task.authority');
+  const { ApprovedSettingsTaskAuthority } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/approved-settings-task.authority');
   const authority = new ApprovedSettingsTaskAuthority({ ...h.authorization, db: h.db, holderId: 'worker-a',
     scene: { code: 'synthetic-clarification', version: '1' }, clock: () => new Date(h.control.now) });
   const held = async () => h.db.$transaction(async tx => authority.heldStep(await authority.resolve(taskId, 'execute', tx),
@@ -2388,11 +2446,15 @@ async function settingsWaitingSetup(options = {}) {
   // decision creation, Guard, current task authorization and executor are real.
   const transaction = h.db.$transaction;
   h.db.$transaction = (work, options) => transaction(tx => work({ ...tx,
-    $queryRaw: async () => [{ categoryCode: 'CAMERA', categoryVersionId: 'category-a', categoryAdoptionRevision: 1, status: 'ACTIVE' }],
+    $queryRaw: async query => {
+      if (!query.sql.includes('FROM business_workspaces')) return tx.$queryRaw(query);
+      assert.deepEqual(query.values, ['tenant-a', 'workspace-a']);
+      return [{ categoryCode: 'CAMERA', categoryVersionId: 'category-a', categoryAdoptionRevision: 1, status: 'ACTIVE' }];
+    },
     rentalCategoryVersion: { findUnique: async () => ({ categoryCode: 'CAMERA', structureVersion: 1, status: 'published',
       definition: structuredClone(RENTAL_CATEGORY_DEFINITIONS.find(d => d.code === 'camera')) }) }
   }), options);
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
+  const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
   h.dependencies.core.previewNotificationSettings = async () => ({ settingsRevision: 1,
     baseSettingsHash: requestFingerprint(h.current.settings), before: h.current.settings.notifications,
     binding: { categoryVersionId: 'category-a', adoptionRevision: 1 } });
@@ -2405,7 +2467,7 @@ async function settingsWaitingSetup(options = {}) {
     expectedTaskRevision: h.state.aiTask[0].revision, lease });
   const step = h.state.aiStep.find(s => s.id === registered.stepId);
   step.status = 'RUNNING'; step.effect = 'POSSIBLE';
-  const { composeApprovedSettingsWaiting } = require('../apps/api/src/modules/ai-native/approval-execution/approved-settings-waiting.executor');
+  const { composeApprovedSettingsWaiting } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/approved-settings-waiting.executor');
   const waiting = composeApprovedSettingsWaiting(h.dependencies);
   const input = { taskId, runId: h.lease.runId, stepId: step.id, actionId: step.actionId,
     inputRef: step.inputRef, fingerprint: step.requestFingerprint,
@@ -2533,7 +2595,7 @@ test('original rejected settings confirmation reconciles without a second execut
 
 async function settingsNormalHostSetup() {
   const h = await settingsWaitingSetup({ normal: true });
-  const { composeTaskSettingsHost } = require('../apps/api/src/modules/ai-native/runner/settings-task-host.composition');
+  const { composeTaskSettingsHost } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/settings-task-host.composition');
   let ticks = 0, timerId = 0;
   const timers = new Map();
   const rebuild = () => composeTaskSettingsHost({ ...h.dependencies, host: { holderId: 'worker-a', leaseMs: 100000 },
@@ -2563,10 +2625,10 @@ test('settings normal host starts through the runner and persists an approval ch
   const modelOptions = { ...modelHost.options, settingsTask: { dependencies: { ...settingsDependencies, core: sharedCore },
     configuration: { host: { holderId: 'worker-a', leaseMs: 100000 }, task: {
       taskId: 'task-a', runId: 'run-a', registrationRef: 'settings-a', change: h.reference, limits: h.plan.limits } } } };
-  const { AiOriginalScenesModule, AI_ORIGINAL_SCENE_MODEL_REQUESTS } = require('../apps/api/src/modules/ai-native/scenes/original-scenes.module');
+  const { AiOriginalScenesModule, AI_ORIGINAL_SCENE_MODEL_REQUESTS } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/original-scenes.module');
   const module = AiOriginalScenesModule.registerHttpModel(modelDependencies, modelOptions);
   const requests = module.providers.find(p => p.provide === AI_ORIGINAL_SCENE_MODEL_REQUESTS).useFactory();
-  const { AiOriginalSceneModelController } = require('../apps/api/src/modules/ai-native/scenes/original-scenes.controller');
+  const { AiOriginalSceneModelController } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/original-scenes.controller');
   const controller = new AiOriginalSceneModelController(requests);
   const request = { headers: { authorization: (await _settingsCredentials.current()).authorization } };
   const result = await controller.startSettingsTask(request, { taskId: 'task-a', runId: 'run-a' });
@@ -2603,7 +2665,7 @@ test('settings normal host starts through the runner and persists an approval ch
   assert.equal(publishedCheckpoint.execution, 'not_attested');
   assert.equal(h.state.aiApproval.length, 0);
   await assert.rejects(host.application.readConfirmation({ ...checkpointRequest, stepId: 'other-step' }));
-  const { composeAiSettingsBusinessConsumer } = require('../apps/api/src/modules/ai-native/scenes/settings-business-consumer.composition');
+  const { composeAiSettingsBusinessConsumer } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/settings-business-consumer.composition');
   const consumer = composeAiSettingsBusinessConsumer({ ...h.dependencies, settingsHost: host });
   const preparation = { draftVersion: 'ain-approved-settings-draft-1', taskId: 'task-a', runId: 'run-a', stepId: h.state.aiStep[0].id,
     proposalId: proposal.proposalId, proposalRevision: proposal.proposalRevision, changeId: h.reference.changeId, changeHash: h.reference.changeHash };
@@ -2621,15 +2683,15 @@ test('settings normal host starts through the runner and persists an approval ch
   assert.equal(handoff.confirmation.proposal.reviewedPayloadHash, proposal.reviewedPayloadHash);
   assert.equal(handoff.execution, 'not_attested'); assert.deepEqual(handoff.missing, []);
   await assert.rejects(consumer.humanHandoff({ preparation, checkpointRef: 'caller-checkpoint' }));
-  const { composeAiTaskCenterScene } = require('../apps/api/src/modules/ai-native/task-center-scene.composition');
-  const { AiTaskEventRepository } = require('../apps/api/src/modules/ai-native/ai-task-event.repository');
+  const { composeAiTaskCenterScene } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-center-scene.composition');
+  const { AiTaskEventRepository } = loadRental('@rental-os/rental-legacy-ai-server/runtime/ai-task-event.repository');
   const settingsCenter = composeAiTaskCenterScene({ settings: consumer,
     events: new AiTaskEventRepository(h.db, host.authorization.authority, h.dependencies.clock),
     list: { readPage: async () => { throw Error('not used'); } }, scenes: {
       requests: { readHistorical: async () => { throw Error('settings uses original settings input'); } },
       readTaskReceipt: async () => { throw Error('not used'); }, readRecovery: async () => { throw Error('not used'); } } });
   const aggregatedSettings = await settingsCenter.readScene({ kind: 'settings', taskId: 'task-a', runId: 'run-a', reference: { preparation } });
-  const { validateAiTaskSceneObservation } = require('../apps/api/src/modules/ai-native/scenes/scene-observation-contracts');
+  const { validateAiTaskSceneObservation } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/scene-observation-contracts');
   assert.deepEqual(validateAiTaskSceneObservation(aggregatedSettings), aggregatedSettings);
   const tenantOnly = structuredClone(aggregatedSettings); tenantOnly.business.scope = { kind: 'tenant', tenantId: 'tenant-a' };
   assert.throws(() => validateAiTaskSceneObservation(tenantOnly), error => error.code === 'AI_STORAGE_UNAVAILABLE');
@@ -2642,7 +2704,7 @@ test('settings normal host starts through the runner and persists an approval ch
   assert.equal(modelHost.factoryCalls.length, 0); assert.equal(modelHost.execution.sent.length, 0);
   assert.deepEqual(h.clone(h.state), stateBeforeRead);
   await assert.rejects(requests.readTaskScene({ headers: {} }, { kind: 'settings', taskId: 'task-a', runId: 'run-a', reference: { preparation } }));
-  const { composeRequestBoundOriginalSceneModel } = require('../apps/api/src/modules/ai-native/scenes/request-bound-scenes.application');
+  const { composeRequestBoundOriginalSceneModel } = loadRental('@rental-os/rental-legacy-ai-server/runtime/scenes/request-bound-scenes.application');
   assert.throws(() => composeRequestBoundOriginalSceneModel(modelDependencies, { ...modelOptions,
     settingsTask: { ...modelOptions.settingsTask, dependencies: { ...settingsDependencies, db: modelHost.requestDependencies.db } } }),
     e => e.code === 'AI_RESOURCE_UNAVAILABLE');
@@ -2727,8 +2789,11 @@ test('settings normal host cancellation blocks confirmation and preserves origin
   assert.equal(h.state.rentalApprovedSettingsOperation.length, 0);
   assert.equal(h.state.aiApprovalConsumption.length, 0);
   assert.equal(h.state.aiTaskExecutionPhaseStart.length, 1);
-  assert.deepEqual(h.state.aiTaskExecutionCharge.map(c => c.chargeId), originalCharges);
-  assert.ok(h.state.aiTaskExecutionCharge.every(c => c.status === (witnessPresent ? 'RECORDED' : 'UNKNOWN')));
+  const charges = h.state.aiTaskExecutionCharge;
+  assert.deepEqual(charges.slice(0, originalCharges.length).map(c => c.chargeId), originalCharges);
+  assert.equal(charges.length, originalCharges.length + 2);
+  assert.ok(charges.slice(originalCharges.length).every(c => c.resource === 'ACTIVE_MS' && c.stepId === null && c.evidenceRef === 'overhead:' + c.chargeId));
+  assert.ok(charges.every(c => c.status === (witnessPresent || c.stepId === null ? 'RECORDED' : 'UNKNOWN')));
   assert.equal(h.state.aiRun[0].leaseOwnerId, null);
   assert.equal(h.timers.size, 0);
   }
@@ -2773,6 +2838,7 @@ for (const mode of ['missing operation', 'cancelled committed operation', 'expir
   }
   assert.equal(calls, 1);
   const rebuilt = h.rebuild();
+  const unresolved = h.clone(h.state.aiTaskExecutionCharge.filter(c => c.stepId === null && c.status === 'UNKNOWN'));
   if (mode === 'expired committed operation') {
     h.control.now = new Date('2026-10-08T12:00:00Z');
     h.current.settingsRevision++;
@@ -2788,14 +2854,24 @@ for (const mode of ['missing operation', 'cancelled committed operation', 'expir
     await assert.rejects(rebuilt.application.reconcileOriginal(key));
     return;
   }
+  if (mode === 'cancelled committed operation') {
+    await assert.rejects(rebuilt.authorization.tasks.claimRecoveryRun(h.claim()), error => error.code === 'AI_REVISION_CONFLICT');
+    h.control.now = new Date(h.state.aiRun[0].leaseExpiresAt.getTime() + 1);
+  }
   await rebuilt.authorization.tasks.claimRecoveryRun(h.claim());
   const lease = h.held();
   await assert.rejects(rebuilt.inputs.source.publishSettingsInput({ taskId: key.taskId, registrationRef: 'new-settings',
     expectedTaskRevision: h.state.aiTask[0].revision, lease, input: h.reference }));
   const result = await rebuilt.application.reconcile(key);
-  assert.equal(result.outcome.status, mode === 'missing operation' ? 'unknown' : 'succeeded', JSON.stringify({ step: h.state.aiStep,
-    charges: h.state.aiTaskExecutionCharge, trace: h.trace.slice(-20) }, (_key, value) => typeof value === 'bigint' ? value.toString() : value));
-  assert.equal(h.state.aiTask[0].status, mode === 'missing operation' ? 'WAITING_EXTERNAL' : 'SUCCEEDED');
+  if (mode === 'missing operation') {
+    assert.equal(result.outcome.status, 'unknown'); assert.equal(h.state.aiTask[0].status, 'WAITING_EXTERNAL');
+    assert.equal(unresolved.length, 0);
+  } else {
+    assert.deepEqual(result.outcome, { status: 'unavailable', completedSteps: 1, cleanupFailed: 0, nextAction: 'manual_handoff' });
+    assert.equal(h.state.aiStep[0].status, 'SUCCEEDED'); assert.equal(h.state.aiTask[0].status, 'CANCEL_REQUESTED');
+    assert.equal(unresolved.length, 1);
+    assert.equal(h.state.aiTaskExecutionBudget[0].reservedActiveMs, unresolved[0].amount);
+  }
   assert.equal(h.state.rentalApprovedSettingsOperation.length, mode === 'missing operation' ? 0 : 1);
   assert.equal(h.state.aiApprovalConsumption.length, mode === 'missing operation' ? 0 : 1);
   assert.equal(calls, 1, 'reconciliation never re-enters Core commit');
@@ -2811,15 +2887,20 @@ for (const mode of ['missing operation', 'cancelled committed operation', 'expir
   assert.deepEqual(runCharges.map(c => c.chargeId).sort(), measurements.map(({ row }) => row.chargeId).sort());
   for (const { row, prefix } of measurements) {
     const charge = runCharges.find(c => c.chargeId === row.chargeId);
-    assert.ok(charge); assert.equal(charge.resource, 'ACTIVE_MS'); assert.equal(charge.status, 'RECORDED');
+    assert.ok(charge); assert.equal(charge.resource, 'ACTIVE_MS');
+    if (charge.chargeId === unresolved[0]?.chargeId) {
+      assert.deepEqual(charge, unresolved[0]); assert.equal(row.completedAt, null); assert.equal(row.activeMs, null);
+      continue;
+    }
+    assert.equal(charge.status, 'RECORDED');
     assert.equal(charge.actualAmount, row.activeMs); assert.equal(charge.evidenceRef, prefix + ':' + row.id);
   }
   assert.equal(new Set(h.state.aiTaskExecutionCharge.map(c => c.chargeId)).size, h.state.aiTaskExecutionCharge.length);
-  assert.ok(h.state.aiTaskExecutionCharge.slice(originalCharges.length).every(c => c.stepId === null && c.resource === 'ACTIVE_MS' && c.status === 'RECORDED'));
+  assert.ok(h.state.aiTaskExecutionCharge.slice(originalCharges.length).every(c => c.stepId === null && c.resource === 'ACTIVE_MS'));
   assert.equal(h.state.aiTaskExecutionBudget[0].consumedActiveMs, h.state.aiTaskExecutionCharge.filter(c => c.resource === 'ACTIVE_MS' && c.status === 'RECORDED').reduce((sum, c) => sum + c.actualAmount, 0n));
   assert.equal(h.state.aiTaskExecutionPhaseStart.length, 2);
   assert.ok(currentStepCharges.every(c => c.status === (mode === 'missing operation' ? 'UNKNOWN' : 'RECORDED')));
-  assert.ok(runCharges.every(c => c.status === 'RECORDED'));
+  assert.deepEqual(runCharges.filter(c => c.status !== 'RECORDED'), unresolved);
   assert.equal(h.state.aiRun[0].leaseOwnerId, null);
   assert.equal(h.timers.size, 0);
   h.identity.membership = false;
@@ -2870,8 +2951,8 @@ test('settings input lost acknowledgement is read by the original task/run/refer
     if (draft.aiTaskActionInput.length && !h.state.aiTaskActionInput.length) h.storeControl.loseReply = true;
   };
   await assert.rejects(h.publish(), e => e.code === 'AI_RESULT_UNKNOWN' && e.nextAction === 'read_task_input' && !e.retryable);
-  const { settingsApplicationError, settingsContract } = require('../apps/api/src/modules/ai-native/approval-execution/approved-settings-contracts');
-  const { AiTaskPlanInputResultUnknownError } = require('../apps/api/src/modules/ai-native/runner/prisma-task-plan-input.source');
+  const { settingsApplicationError, settingsContract } = loadRental('@rental-os/rental-legacy-ai-server/runtime/approval-execution/approved-settings-contracts');
+  const { AiTaskPlanInputResultUnknownError } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/prisma-task-plan-input.source');
   assert.equal(settingsContract('AiApprovedSettingsErrorDraft', settingsApplicationError(new AiTaskPlanInputResultUnknownError('read_task_input')), true).nextAction, 'read_task_input');
   const writes = h.trace.filter(v => v.endsWith('.create')).length;
   const receipt = await h.app.readTaskInputReceipt(key);
@@ -2971,16 +3052,19 @@ test('executor input read rejects unregistered step and another run even when in
 });
 async function composed() {
   const h = await setup();
-  const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
-  const { composePersistedCatalogTaskRunner } = require('../apps/api/src/modules/ai-native/runner/persisted-catalog-runner.composition');
-  const { getRequestIdentity } = require('../apps/api/src/common/request-identity');
+  const { ApiAuthGuard } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard');
+  const { composePersistedCatalogTaskRunner } = loadRental('@rental-os/rental-legacy-ai-server/runtime/runner/persisted-catalog-runner.composition');
+  const { getRequestIdentity } = loadRental('@rental-os/platform-server/request-identity');
   const calls = [];
   const root = composePersistedCatalogTaskRunner({ db: h.db, authorization: h.authorization,
     guard: new ApiAuthGuard(h.authorization.auth, undefined, undefined, undefined, {}),
-    core: { listItemGroups: async tenantId => {
+    core: { listItemGroupsPage: async (tenantId, query) => {
       calls.push({ tenantId, identity: getRequestIdentity() });
       if (h.control.onRead) await h.control.onRead();
-      return [{ id: 'group-a', tenantId: 'tenant-a', code: 'CAMERA', name: 'Synthetic camera', categoryCode: 'photography', status: 'enabled', unit: '台', internalNote: 'must-not-project' }];
+      assert.equal(query.limit, 10);
+      return { rows: [{ id: 'group-a', tenantId: 'tenant-a', code: 'CAMERA', name: 'Synthetic camera', categoryCode: 'photography',
+        status: 'enabled', unit: '台', internalNote: 'must-not-project' }], truncated: false, nextCursor: null,
+        source: 'persisted_workspace_configuration', configurationVersion: 'a'.repeat(64) };
     } }, wall: () => new Date(h.control.now), monotonic: () => ++h.control.tick });
   await root.source.publishCatalogInput({ taskId: 'task-a', registrationRef: 'catalog-a', expectedTaskRevision: h.state.aiTask[0].revision, lease: h.lease, input: { limit: 10 } });
   await root.evidence.savePlan(h.plan, h.lease);
@@ -3035,7 +3119,10 @@ test('interrupted actual readonly Core leaves a durable waiting task and unknown
   assert.equal(h.state.aiStep[0].status, 'RUNNING');
   assert.equal(h.state.aiTask[0].status, 'WAITING_EXTERNAL');
   assert.equal(h.state.aiTaskResultArtifact[0].completeMeasurement, false);
-  assert.ok(h.state.aiTaskExecutionCharge.every(c => c.status === 'UNKNOWN'));
+  const charges = h.state.aiTaskExecutionCharge;
+  assert.equal(charges.filter(c => c.stepId !== null).length, 3);
+  assert.ok(charges.every(c => c.stepId !== null ? c.status === 'UNKNOWN'
+    : c.status === 'RECORDED' && c.resource === 'ACTIVE_MS' && c.evidenceRef === 'overhead:' + c.chargeId));
   assert.equal(h.state.aiTaskResultArtifact.filter(a => a.outcome === 'SUCCEEDED').length, 0);
   assert.equal((await h.root.runner.run({ ...h.claim(), holderId: 'recovery-worker', recovery: true })).status, 'unknown');
   assert.equal(h.calls.length, 1);
@@ -3050,26 +3137,38 @@ async function completedReadBeforeStepCommit() {
   };
   await assert.rejects(h.root.runner.run(h.claim()));
   assert.equal(h.state.aiTaskResultArtifact[0].completeMeasurement, true);
+  // A failed transition retains its lease. Only the next worker can observe the earlier durable evidence after expiry.
+  assert.equal(h.state.aiRun[0].leaseOwnerId, 'worker-a');
+  await assert.rejects(h.root.runner.run({ ...h.claim(), holderId: 'recovery-worker', recovery: true }), e => e.code === 'AI_REVISION_CONFLICT');
+  h.control.now = new Date(h.state.aiRun[0].leaseExpiresAt.getTime() + 1);
   return h;
 }
-test('new worker recovers an actual completed read artifact after step transaction failure without calling Core twice', async () => {
+for (const changedPolicy of [false, true]) test('new worker recovers an actual completed read artifact while retaining original elapsed-time debt' +
+  (changedPolicy ? ' after execution policy change' : ''), async () => {
   const h = await completedReadBeforeStepCommit();
+  if (changedPolicy) h.state.aiTaskPlanPolicy[0].revision++;
+  const original = h.clone(h.state.aiTaskRunPlan), charges = h.clone(h.state.aiTaskExecutionCharge);
+  const debt = charges.filter(c => c.stepId === null && c.status === 'UNKNOWN');
+  assert.equal(debt.length, 1);
   const originalFence = h.state.aiTaskResultArtifact[0].fencingToken.toFixed(0);
   const recovered = await h.root.runner.run({ ...h.claim(), holderId: 'recovery-worker', recovery: true });
-  assert.equal(recovered.status, 'succeeded');
+  assert.deepEqual(recovered, { status: 'unavailable', completedSteps: 1, cleanupFailed: 0, nextAction: 'manual_handoff' });
   assert.equal(h.calls.length, 1);
   assert.equal(h.state.aiTaskResultArtifact.length, 1);
   assert.equal(h.state.aiTaskResultArtifact[0].fencingToken.toFixed(0), originalFence);
   assert.equal(h.state.aiStep[0].status, 'SUCCEEDED');
-  assert.equal(h.state.aiTask[0].status, 'SUCCEEDED');
-  assert.ok(h.state.aiTaskExecutionCharge.every(c => c.status === 'RECORDED'));
+  assert.equal(h.state.aiTask[0].status, 'RUNNING');
+  assert.deepEqual(h.state.aiTaskRunPlan, original);
+  assert.equal(h.state.aiTaskExecutionBudget[0].reservedActiveMs, debt[0].amount);
+  assert.deepEqual(h.state.aiTaskExecutionCharge.filter(c => c.status !== 'RECORDED'), debt);
+  assert.deepEqual(h.state.aiTaskExecutionCharge.filter(c => c.stepId).map(c => c.chargeId), charges.filter(c => c.stepId).map(c => c.chargeId));
 });
 for (const [name, mutate] of [
-  ['future artifact fence', h => { h.state.aiTaskResultArtifact[0].fencingToken = new (require('../apps/api/node_modules/@prisma/client').Prisma.Decimal)(999); }],
+  ['future artifact fence', h => { h.state.aiTaskResultArtifact[0].fencingToken = new (loadRental('@rental-os/platform-server/prisma-runtime').prismaRuntime.Decimal)(999); }],
   ['artifact content tamper', h => { h.state.aiTaskResultArtifact[0].payload = { forged: true }; }],
   ['charge from other scope', h => { h.state.aiTaskExecutionCharge[0].scopeId = 'foreign'; }],
   ['withdrawn membership', h => { h.identity.membership = false; }],
-  ['changed policy revision', h => { h.state.aiTaskPlanPolicy[0].revision++; }],
+  ['changed saved plan', h => { h.state.aiTaskRunPlan[0].payload.limits.maxCalls++; }],
 ]) test(`cross-generation readonly recovery refuses ${name} without new Core call`, async () => {
   const h = await completedReadBeforeStepCommit(); mutate(h);
   await Promise.allSettled([h.root.runner.run({ ...h.claim(), holderId: 'recovery-worker', recovery: true })]);
@@ -3080,20 +3179,16 @@ for (const [name, mutate] of [
 
 
 test('AIN14 human calendar consumer locates original proposal confirms override saves one Core draft and recovers only its receipt', { timeout: 120000 }, async () => {
-  const Module = require('node:module'), shared = require('@rental-os/shared');
-  const { composeRequestBoundTaskCalendarDraft, AiTaskCalendarDraftController } = require('../apps/api/src/modules/ai-native/task-calendar-draft.application');
-  const { createTaskCalendarDraftSession, taskCalendarDraftStore } = require('../apps/admin/src/features/ai-native/task-calendar-draft-session');
-  const dto = require('../apps/api/src/modules/ai-native/task-calendar-draft.dto');
+  const shared = require('@rental-os/shared');
+  const { composeRequestBoundTaskCalendarDraft, AiTaskCalendarDraftController } = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-calendar-draft.application');
+  const { createTaskCalendarDraftSession, taskCalendarDraftStore } = loadTaskCenter('task-calendar-draft-session');
+  const dto = loadRental('@rental-os/rental-legacy-ai-server/runtime/task-calendar-draft.dto');
   const { plainToInstance } = require('class-transformer'), { validateSync } = require('class-validator');
   const { ExecutionContextHost } = require('@nestjs/core/helpers/execution-context-host');
-  const httpFile = require.resolve('../apps/admin/src/api/http'), queryFile = require.resolve('../apps/admin/src/app/queryClient');
-  const previousHttp = Module._cache[httpFile], previousQuery = Module._cache[queryFile];
   const calls = [], memory = new Map(), controllerTypes = { list: dto.AiTaskCalendarDraftListDto, review: dto.AiTaskCalendarDraftReviewDto,
     save: dto.AiTaskCalendarDraftSaveDto, operation: dto.AiTaskCalendarDraftReferenceDto };
   let h, controller, key, loseDelivery = false, epoch = 1, switchEpoch = false;
-  Module._cache[queryFile] = { id: queryFile, filename: queryFile, loaded: true, exports: {
-    currentSessionSignal: () => new AbortController().signal, currentSessionEpoch: () => epoch } };
-  Module._cache[httpFile] = { id: httpFile, filename: httpFile, loaded: true, exports: { http: {
+  const browser = { currentSessionSignal: () => new AbortController().signal, currentSessionEpoch: () => epoch, http: {
     post: async (url, body, options) => {
       const action = url.split('/').at(-1); calls.push({ action, body: structuredClone(body) });
       assert.equal(url, `/${shared.AI_TASK_CALENDAR_DRAFT_HTTP.basePath}/${shared.AI_TASK_CALENDAR_DRAFT_HTTP[action]}`);
@@ -3111,12 +3206,12 @@ test('AIN14 human calendar consumer locates original proposal confirms override 
       if (switchEpoch) { switchEpoch = false; epoch++; }
       return { data: { data: response } };
     }
-  } } };
+  } };
   const storage = { getItem: name => memory.get(name) ?? null, setItem: (name, value) => memory.set(name, value), removeItem: name => memory.delete(name) };
   const makeController = saveEnabled => new AiTaskCalendarDraftController(composeRequestBoundTaskCalendarDraft({ original: h.requestDependencies,
     saveEnabled, host: { holderId: 'opening-r1-worker', leaseMs: 120000 } }));
-  try {
-    const { aiTaskCalendarDraftApi } = require('../apps/admin/src/api/aiTaskCalendarDraft');
+  {
+    const aiTaskCalendarDraftApi = loadTaskCenter('api/aiTaskCalendarDraft').createAiTaskCalendarDraftApi(browser);
     assert.ok(require.resolve('@rental-os/shared').endsWith(require('node:path').join('shared', 'dist', 'index.js')));
     const Ajv = require('ajv'), ajv = new Ajv({ strict: false }); require('ajv-formats')(ajv);
     const validators = Object.fromEntries(Object.entries(shared.AI_TASK_CALENDAR_DRAFT_SCHEMAS).map(([name, schema]) => [name, ajv.compile(schema)]));
@@ -3174,7 +3269,7 @@ test('AIN14 human calendar consumer locates original proposal confirms override 
         const row = h.state.rentalCalendarOverrideAuditEntry[0], originalAfter = h.clone(row.after);
         const metadata = { ...row.after.__rentalBoundDraftOperation }; delete metadata.proofHash; delete metadata.overrideConfirmed;
         const after = { ...row.after }; delete after.__rentalBoundDraftOperation;
-        const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
+        const { requestFingerprint } = loadRental('@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository');
         row.after.__rentalBoundDraftOperation = { ...metadata, proofHash: requestFingerprint({ metadata, before: row.before,
           after, reason: row.reason, operator: row.operator, at: row.at.toISOString() }) };
         const legacy = await h.save.readDraftOperation({ ...h.command, overrideReason: 'Human calendar override',
@@ -3204,8 +3299,5 @@ test('AIN14 human calendar consumer locates original proposal confirms override 
       api: aiTaskCalendarDraftApi, store: taskCalendarDraftStore(key, storage), changed() {} });
     assert.equal(broken.view.locatorInvalid, true); await assert.rejects(broken.save()); assert.equal(saves, 0);
     unavailable.dispose(); broken.dispose();
-  } finally {
-    if (previousHttp) Module._cache[httpFile] = previousHttp; else delete Module._cache[httpFile];
-    if (previousQuery) Module._cache[queryFile] = previousQuery; else delete Module._cache[queryFile];
   }
 });

@@ -103,12 +103,12 @@ export class PrismaTaskRunOverhead {
   private readonly pendingContinuations = new Map<string, { expiresAt: number; debts: Map<string, string> }>();
   constructor(private readonly db: Db, private readonly evidence: Evidence,
     private readonly wall: () => Date = () => new Date(), private readonly monotonic: () => number = () => performance.now(),
-    private readonly nativeScope = false) {}
+    private readonly meterRecoveryTime = false) {}
 
   bindLedger(ledger: NonNullable<PrismaTaskRunOverhead['ledger']>) {
     if (this.ledger || typeof ledger?.rotateRunTime !== 'function'
       || typeof ledger?.finalizeReleasedRunTime !== 'function'
-      || this.nativeScope && typeof ledger.reserveRecoveryTime !== 'function') throw unavailable();
+      || this.meterRecoveryTime && typeof ledger.reserveRecoveryTime !== 'function') throw unavailable();
     this.ledger = ledger;
   }
 
@@ -200,7 +200,7 @@ export class PrismaTaskRunOverhead {
     const at = this.monotonic(), lease = structuredClone(leaseValue);
     if (!Number.isFinite(at) || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(segment)
       || maximumMs !== undefined && (!Number.isSafeInteger(maximumMs) || maximumMs < 1)) throw unavailable();
-    const recoveryTime = this.nativeScope && recovery;
+    const recoveryTime = this.meterRecoveryTime && recovery;
     if (recoveryTime && (!isRecoveryTimeLease(lease) || retainStepAllowance || pendingStart)) throw denied();
     const scopeId = await (recoveryTime ? this.evidence.assertAccountingRun(lease, undefined, 'recovery_time') : this.evidence.assertHeldRun(lease));
     const key = { scopeId, taskId: lease.taskId, runId: lease.runId };
@@ -337,7 +337,7 @@ export class PrismaTaskRunOverhead {
       || frame.holder !== lease.holderId || frame.fence !== lease.fencingToken || frame.expiresAt !== lease.expiresAt) throw unknown();
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(segment)
       || maximumMs !== undefined && (!Number.isSafeInteger(maximumMs) || maximumMs < 1)) throw unavailable();
-    const recoveryTime = this.nativeScope && frame.recovery;
+    const recoveryTime = this.meterRecoveryTime && frame.recovery;
     if (recoveryTime && (!isRecoveryTimeLease(lease) || retainStepAllowance)) throw denied();
     const assertRun = () => recoveryTime ? this.evidence.assertAccountingRun(lease, undefined, 'recovery_time') : this.evidence.assertHeldRun(lease);
     const scopeId = await assertRun(), key = { scopeId, taskId: lease.taskId, runId: lease.runId };
