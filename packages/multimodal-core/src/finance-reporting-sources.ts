@@ -247,7 +247,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
           { label: "修订", value: reference.version }, { label: "原含税金额", value: charge.amounts.gross }], attachments: [] };
     },
     async reference(store, access, reference) {
-      if (["charge", "revenue", "allocation", "cost", "invoice"].includes(reference.kind)) {
+      if (["charge", "revenue", "allocation", "movement", "statement", "cost", "invoice"].includes(reference.kind)) {
         return financialReference(store, access, reference);
       }
       const context = financeContext(store, access), revision = Number(reference.version);

@@ -16,7 +16,7 @@ const revenueGrouping = {
 };
 export const ReportQuery = ReportWindow.extend({ cutoff: z.string().datetime(), filter: ReportFilter, comparison: ReportWindow.nullable(), ...revenueGrouping }).strict();
 export type ReportQuery = z.infer<typeof ReportQuery>;
-export const ReportReference = z.object({ enterpriseId: ReportingId, kind: z.enum(["order", "waybill", "trip", "freight", "capacity", "transfer", "performance", "charge", "revenue", "allocation", "cost", "invoice", "period"]),
+export const ReportReference = z.object({ enterpriseId: ReportingId, kind: z.enum(["order", "waybill", "trip", "freight", "capacity", "transfer", "performance", "charge", "revenue", "allocation", "movement", "statement", "cost", "invoice", "period"]),
   id: z.string().min(1).max(191), version: z.string().min(1).max(191) }).strict();
 export type ReportReference = z.infer<typeof ReportReference>;
 export function sameReportReference(left: ReportReference, right: ReportReference) {
@@ -25,8 +25,13 @@ export function sameReportReference(left: ReportReference, right: ReportReferenc
 const StationBasis = z.object({ id: ReportingId, revision: Revision, title: z.string().min(1).max(160) }).strict();
 export const ReportRow = z.object({ key: z.string().min(1).max(300), label: z.string().max(300), value: z.string().nullable(), unit: z.string().max(30), at: z.string().datetime().nullable(),
   station: StationBasis.optional(),
+  receivable: z.object({ counterpartyId: ReportingId, category: z.enum(["outstanding", "excess", "settled", "advance", "draft"]) }).strict().optional(),
   region: z.string().nullable(), references: z.array(ReportReference).min(1), facts: z.array(z.object({ label: z.string(), value: z.string().nullable() }).strict()) }).strict();
 export type ReportRow = z.infer<typeof ReportRow>;
+// 正负待收仍在原指标逐行列示。未核销收款和草稿独立保存，不参加待收求和。
+export const ReceivableBreakdown = z.object({ outstanding: BillingMoney.nullable(), excess: BillingMoney.nullable(),
+  advance: BillingMoney.nullable(), draft: BillingMoney.nullable(), separateRows: z.array(ReportRow), missing: z.array(z.string()) }).strict();
+export type ReceivableBreakdown = z.infer<typeof ReceivableBreakdown>;
 // 同一场站版本、工序和单位才可合计。监管岗位须能回查整组作业。
 const Count = z.number().int().nonnegative();
 export const ReportStationGroup = z.object({ station: StationBasis, perHour: BillingDecimal, unreported: Count,
@@ -82,6 +87,7 @@ export const ReportOutputSchema = z.object({ query: ReportQuery, generatedAt: z.
   // 只随本次计算保存。历史快照缺项不能用当前账或已舍入的百分比倒推。
   financialBasis: z.object({ grossProfit: SignedSettlementMoney.nullable(), comparisonRevenue: SignedSettlementMoney.nullable(),
     samePeriodLastYear: z.boolean() }).strict().optional(),
+  receivables: ReceivableBreakdown.optional(),
   modeRows: z.array(ReportRow), transferRows: z.array(ReportRow), stationGroups: z.array(ReportStationGroup).optional(),
   aggregates: z.array(ReportAggregate), orderComposition: ReportOrderComposition,
   trips: z.array(ReportTripSummary), missing: z.array(z.string()) }).strict();

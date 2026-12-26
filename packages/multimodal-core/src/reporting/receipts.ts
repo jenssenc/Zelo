@@ -8,7 +8,7 @@ export function reportReferenceKey(reference: ReportReference) {
   return JSON.stringify([reference.enterpriseId, reference.kind, reference.id, reference.version]);
 }
 export function reportOutputReferences(output: ReportOutput) {
-  const records = [...output.metrics.flatMap(metric => metric.rows), ...output.capacities, ...output.performance, ...output.modeRows,
+  const records = [...output.metrics.flatMap(metric => metric.rows), ...(output.receivables?.separateRows ?? []), ...output.capacities, ...output.performance, ...output.modeRows,
     ...output.transferRows, ...(output.stationGroups ?? []), ...output.trips, ...output.aggregates, output.orderComposition, ...output.trips.flatMap(trip => trip.consumption)];
   return [...new Map(records.flatMap(row => row.references).map(reference => [reportReferenceKey(reference), reference])).values()];
 }

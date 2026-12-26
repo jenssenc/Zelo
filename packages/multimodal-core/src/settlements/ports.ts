@@ -15,6 +15,7 @@ export interface SettlementRepository {
   /** 无scope仅供已独立核完整企业读权的内部投影；营运列表必须传同事务readScope。 */
   charges(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: Charge[]; total: number }>;
   charge(enterpriseId: string, id: string): Promise<Charge | undefined>;
+  receivableRevision?(enterpriseId: string, id: string, revision: number): Promise<Charge | undefined>;
   chargeBySource(enterpriseId: string, source: FeeSourceReference): Promise<Charge | undefined>;
   saveCharge(value: Charge, expectedRevision: number): Promise<void>;
   chargeDue(enterpriseId: string, chargeId: string, cutoff?: string): Promise<import("./contracts").ChargeDue | undefined>;
@@ -46,6 +47,8 @@ export interface SettlementRepository {
   statementPaymentCandidates(enterpriseId: string, query: StatementRepositoryQuery, scope: SettlementReadScope,
     after?: Pick<Statement, "createdAt" | "id">): Promise<Statement[]>;
   statement(enterpriseId: string, id: string): Promise<Statement | undefined>;
+  /** 原首次提交收据定位。确认和换单均沿此版本核对已出账行。 */
+  statementSubmissions?(enterpriseId: string, ids: readonly string[]): Promise<Map<string, string>>;
   statementsForCharge(enterpriseId: string, chargeId: string): Promise<Statement[]>;
   saveStatement(value: Statement, expectedRevision: number): Promise<void>;
   costs(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope): Promise<{ rows: CostAllocation[]; total: number }>;

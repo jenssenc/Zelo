@@ -110,7 +110,7 @@ export function reportTime(value: string, timeZone: string) {
 }
 export const sourceNames: Record<import("../../src/reporting/contracts").ReportReference["kind"], string> = {
   order: "合同", waybill: "运单", trip: "趟次", freight: "货源", capacity: "运力", transfer: "中转", performance: "绩效",
-  charge: "费用", revenue: "收入", allocation: "核销", cost: "成本", invoice: "票据", period: "期间损益"
+  charge: "费用", revenue: "收入", allocation: "核销", movement: "原收款", statement: "账单", cost: "成本", invoice: "票据", period: "期间损益"
 };
 
 export function replyDeadline(schedule?: SupervisionSchedule) {

@@ -48,6 +48,8 @@ export function financialPagesIn(context: Pick<ReportingContext, "store" | "acce
   return repositoryWithReads(store, {
     settlements: repositoryWithReads(store.settlements, {
       charges: checked(store.settlements.charges.bind(store.settlements)),
+      movements: checked(store.settlements.movements.bind(store.settlements)),
+      statements: checked(store.settlements.statements.bind(store.settlements)),
       costs: checked(store.settlements.costs.bind(store.settlements))
     }),
     invoices: repositoryWithReads(store.invoices, { books: checked(store.invoices.books.bind(store.invoices)) })

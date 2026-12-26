@@ -44,18 +44,20 @@ function canRequestDetail(access: ReportingAccess, reference: ReportReference) {
     case "period":
     case "charge":
     case "allocation":
+    case "movement":
+    case "statement":
     case "cost":
     case "revenue": return access.settlementPermissions?.includes("settlements:read");
     default: return false;
   }
 }
 
-/** 先按完整范围计数，再裁定原始组成。原单号还会出现在行键、客户分组、事实字段和嵌套趟次中。 */
-export async function supervisionOutput(output: ReportOutput, access: ReportingAccess, check: (reference: ReportReference) => Promise<void>): Promise<ReportOutput> {
+async function readableReferences(output: ReportOutput, access: ReportingAccess, references: Iterable<ReportReference>,
+  check: (reference: ReportReference) => Promise<unknown>) {
   const readable = new Set<string>();
-  for (const reference of reportOutputReferences(output)) {
+  for (const reference of references) {
     if (!output.scope.enterpriseIds.includes(reference.enterpriseId))
-      throw new MultimodalError("state_conflict", "监管统计来源越出当前企业范围");
+      throw new MultimodalError("state_conflict", "统计来源越出当前企业范围");
     if (!canRequestDetail(access, reference)) continue;
     try {
       await check(reference);
@@ -64,12 +66,30 @@ export async function supervisionOutput(output: ReportOutput, access: ReportingA
       if (!(error instanceof MultimodalError) || (error.code !== "denied" && error.code !== "not_found")) throw error;
     }
   }
-  const allowed = (reference: ReportReference) => readable.has(reportReferenceKey(reference));
+  return (reference: ReportReference) => readable.has(reportReferenceKey(reference));
+}
+
+/** 企业报表读权允许汇总。账单、客户和预收明细继续按财务岗位和原对象核权。 */
+export async function projectReceivableRows(output: ReportOutput, access: ReportingAccess, check: (reference: ReportReference) => Promise<unknown>) {
+  const metric = output.metrics.find(item => item.id === "receivables");
+  if (!metric || !output.receivables) return output;
+  const rows = [...metric.rows, ...output.receivables.separateRows];
+  const references = new Map(rows.flatMap(row => row.references).map(reference => [reportReferenceKey(reference), reference]));
+  const allowed = await readableReferences(output, access, references.values(), check);
+  metric.rows = metric.rows.filter(row => row.references.every(allowed));
+  output.receivables.separateRows = output.receivables.separateRows.filter(row => row.references.every(allowed));
+  return output;
+}
+
+/** 先按完整范围计数，再裁定原始组成。原单号还会出现在行键、客户分组、事实字段和嵌套趟次中。 */
+export async function supervisionOutput(output: ReportOutput, access: ReportingAccess, check: (reference: ReportReference) => Promise<void>): Promise<ReportOutput> {
+  const allowed = await readableReferences(output, access, reportOutputReferences(output), check);
   const complete = (row: { references: ReportReference[] }) => row.references.length > 0 && row.references.every(allowed);
   const project = <T extends { references: ReportReference[] }>(row: T) => ({ ...row, references: row.references.filter(allowed) });
   return {
     ...output,
     metrics: output.metrics.map(metric => ({ ...metric, rows: metric.rows.filter(complete) })),
+    ...(output.receivables && { receivables: { ...output.receivables, separateRows: output.receivables.separateRows.filter(complete) } }),
     aggregates: output.aggregates.filter(group => group.metricId !== "revenue_share" || complete(group)).map(project),
     orderComposition: project(output.orderComposition),
     trips: output.trips.map(trip => ({ ...project(trip), consumption: trip.consumption.map(project) })),

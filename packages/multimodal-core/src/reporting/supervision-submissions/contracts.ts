@@ -24,7 +24,9 @@ export function supervisionMetricDescription(metric: z.infer<typeof SupervisionM
 export function supervisionMetricSource(output: ReportOutput, selection: SupervisionMetricSelection, reference: ReportReference) {
   const matches = output.metrics.filter(item => item.id === selection.metricId);
   const metric = matches[0];
-  if (matches.length !== 1 || !metric.rows.some(row => row.references.some(item => sameReportReference(item, reference)))) return;
+  if (matches.length !== 1) return;
+  const rows = metric.id === "receivables" ? [...metric.rows, ...(output.receivables?.separateRows ?? [])] : metric.rows;
+  if (!rows.some(row => row.references.some(item => sameReportReference(item, reference)))) return;
   const { filter, ...window } = output.query;
   const basis = SupervisionMetricBasis.parse({ ...window, definitionVersion: output.definitionVersion, metricId: metric.id,
     label: metric.label, unit: metric.unit, timeBasis: metric.timeBasis, status: metric.status, filteredBy: Object.keys(filter).sort(),

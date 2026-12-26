@@ -79,7 +79,9 @@ export const EnterpriseMembers = z.array(EnterpriseMemberSchema);
 export const ReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, member: EnterpriseMemberSchema.optional(), party: PartySchema.optional(),
   qualification: QualificationSchema.optional(), account: AccountSchema.optional(), customerMember: CustomerMemberSchema.optional(), billing: BillingResultSchema.optional(), benefits: BenefitsResultSchema.optional(), settlement: SettlementResultSchema.optional(), invoice: InvoiceResultSchema.optional(), reporting: ReportingResultSchema.optional() }).strict();
 export type Receipt = z.infer<typeof ReceiptSchema>;
-export const ReceiptLookup = z.discriminatedUnion("status", [
+type RecordedReceipt = z.ZodObject<{ status: z.ZodLiteral<"recorded">; receipt: typeof ReceiptSchema }, "strict">;
+type UnavailableReceipt = z.ZodObject<{ status: z.ZodLiteral<"unavailable"> }, "strict">;
+export const ReceiptLookup: z.ZodDiscriminatedUnion<"status", [RecordedReceipt, UnavailableReceipt]> = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: ReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);

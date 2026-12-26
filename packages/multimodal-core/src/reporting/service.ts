@@ -10,6 +10,7 @@ import { ReportingDataset } from "./sources";
 import type { ReportingAccess, ReportingContext as Context, ReportingEnterpriseReader, ReportingExecution, ReportingSources, ReportingStore,
   ReportingStoredReceipt, SupervisionStepIndex } from "./ports";
 import { collectFinancial } from "./finance";
+import { receivableBreakdown } from "./receivables";
 import { samePeriodLastYear } from "./time-window";
 import { signedMoney } from "../settlements/ledger";
 import type { Charge, ChargeAdjustment } from "../settlements/contracts";
@@ -22,7 +23,7 @@ import { assertOperationsEnterprises } from "./operations/access";
 import { SupervisionInbox, SupervisionInboxQuery } from "../enterprise-workspace/contracts";
 import { visibleReportingPage } from "./list-scope";
 import { canReadPeriod, readReportingReferenceIn, requirePeriodAccess } from "./references";
-import { supervisionOutput } from "./statistics-scope";
+import { projectReceivableRows, supervisionOutput } from "./statistics-scope";
 import { requireInternalPerformance } from "./trip-performance";
 import { assertReplyHandler, checkReplyMaterial } from "./reply-work";
 import { supervisionMetricSource, type SupervisionMetricSelection } from "./supervision-submissions/contracts";
@@ -168,8 +169,12 @@ export class MultimodalReportingService {
     const supervision = Boolean(context.access.supervisionRead && !context.access.operationsRead);
     if (supervision && query.filter.customerId && !context.access.orderPermissions?.includes("orders:read"))
       throw new MultimodalError("denied", "按客户查询须有原订单读取权");
-    validateQuery(query, this.clock()); const data = await this.dataset(context, enterpriseIds, query), financial = await collectFinancial(financialPagesIn(context, enterpriseIds), enterpriseIds, query, data,
+    validateQuery(query, this.clock());
+    const data = await this.dataset(context, enterpriseIds, query), store = financialPagesIn(context, enterpriseIds);
+    const financial = await collectFinancial(store, enterpriseIds, query, data,
       this.costTaxBasis(context, query), this.costPeriods(context, query));
+    const receivables = context.access.operationsRead ? undefined : await receivableBreakdown(store, data, query,
+      financial.receivableRows, financial.draftRows, financial.draftComplete, financial.summary.receivableGross);
     const policies = new Map<string, Awaited<ReturnType<ReportingStore["reporting"]["performancePolicies"]>>[number]>();
     // 个人考核仅在原企业内部汇总，外部统计也不读取绩效权重及历史确认依据。
     const internalPerformance = !supervision && !context.access.operationsRead && !context.access.globalRead;
@@ -229,10 +234,14 @@ export class MultimodalReportingService {
         [...revenueMissing, ...regionalMissing]));
     const output = ReportOutputSchema.parse({ query, generatedAt: this.clock().toISOString(), definitionVersion: "multimodal-v0.2",
       scope: { tenantId: context.access.tenantId, enterpriseIds, audience: "operator", supervision }, metrics, financial: summary,
+      receivables,
       financialBasis: { grossProfit: gross === null ? null : signedMoney(gross), comparisonRevenue, samePeriodLastYear: comparable },
       ...resourceReports(data, query, policies), aggregates: reportAggregates(metrics, query), orderComposition: orderComposition(data, query), trips: tripReports(data, query),
       missing: [...new Set([...data.missing, ...summary.missing, ...Object.keys(data.coverage).flatMap(key => coverageMissing(data, key as keyof typeof data.coverage))])] });
-    if (!supervision) return output;
+    if (!supervision) {
+      if (!receivables) return output;
+      return projectReceivableRows(output, context.access, reference => this.referenceIn(context, reference));
+    }
     const contexts = new Map([[context.enterprise.id, context]]);
     return supervisionOutput(output, context.access, async reference => {
       let owner = contexts.get(reference.enterpriseId);
