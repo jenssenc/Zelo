@@ -77,6 +77,7 @@ jobs:
             tests/rental-business-v1.test.cjs tests/rental-quote-recovery-review.test.cjs tests/rental-order-exchange-controller.test.cjs \
             tests/capability-hook-runtime.test.cjs tests/tenant-integration-default.test.cjs tests/tenant-integration-connectivity.test.cjs \
             tests/tenant-admin-privilege-write.test.cjs tests/auth-login-lockout.test.cjs \
+            tests/access-page-mutations.test.cjs tests/tenant-access-admin.test.cjs \
             tests/access-data-scope-regression.test.cjs tests/admin-session-recovery-review.test.cjs tests/admin-authorization-review.test.cjs \
             tests/saas-subscription-calendar.test.cjs tests/saas-subscription-service.test.cjs \
             tests/saas-subscription-admin.test.cjs tests/saas-subscription-framework.test.cjs
