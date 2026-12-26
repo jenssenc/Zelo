@@ -13,6 +13,8 @@ function rejected(error: unknown) {
 }
 export function useMultimodalOriginalOperation<Result extends { operationId: string }>(contract: {
   module: string; receipt(input: unknown): Result; lookup(input: unknown): { status: "unavailable" } | { status: "recorded"; receipt: Result };
+  /** 同一原件由多个详情页办理时，共用原号围栏。普通页面仍按各自入口隔离。 */
+  sharedPageScope?: string;
   identity(receipt: Result): { id: string; tenantId: string; enterpriseId: string | null; subjectId?: string };
   recovery?: {
     /** 只保留原观察入口必需的闭合命令；不从缓存取得授权或生成新操作号。 */
@@ -22,7 +24,7 @@ export function useMultimodalOriginalOperation<Result extends { operationId: str
 }, recordId?: string, enterpriseId?: string | null) {
   const { request, queryKey } = useCoreRequest(), host = useCorePageHost(), session = useCoreSession(), cache = useQueryClient();
   const storageKey = session.data ? JSON.stringify([`multimodal:${contract.module}:pending`, session.data.tenantId, session.data.subjectId,
-    host.page.definition.id, recordId ?? "new", enterpriseId ?? null]) : undefined;
+    contract.sharedPageScope ?? host.page.definition.id, recordId ?? "new", enterpriseId ?? null]) : undefined;
   type Opening = { storageKey: string | undefined; request: typeof request; active: boolean };
   const pending = useRef<string | undefined>(undefined), pendingCommand = useRef<unknown>(undefined), inFlight = useRef(false), finished = useRef<Result | undefined>(undefined), loaded = useRef<Opening | undefined>(undefined);
   const live = useRef({ storageKey, request }); live.current = { storageKey, request };

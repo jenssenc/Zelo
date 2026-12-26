@@ -405,6 +405,12 @@ export class MultimodalController {
   messageChange(body: unknown): ReturnType<ReturnType<typeof createCommunicationHttpHandlers>["messageChange"]>;
   @Post(HTTP.messageChange.path) @HttpCode(200)
   messageChange(@Body() body: unknown) { return this.invoke(who => this.communications.messageChange(who, body)); }
+  reportInbox(params: unknown): ReturnType<ReturnType<typeof createCommunicationHttpHandlers>["reportInbox"]>;
+  @Get(HTTP.reportInbox.path) @Header("Cache-Control", "no-store")
+  reportInbox(@Param() params: unknown) { return this.invoke(who => this.communications.reportInbox(who, params)); }
+  reportRedeliver(params: unknown, body: unknown): ReturnType<ReturnType<typeof createCommunicationHttpHandlers>["reportRedeliver"]>;
+  @Post(HTTP.reportRedeliver.path) @HttpCode(200)
+  reportRedeliver(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.communications.reportRedeliver(who, params, body)); }
   messageSubscribe(body: unknown): ReturnType<ReturnType<typeof createCommunicationHttpHandlers>["messageSubscribe"]>;
   @Post(HTTP.messageSubscribe.path) @HttpCode(200)
   messageSubscribe(@Body() body: unknown) { return this.invoke(who => this.communications.messageSubscribe(who, body)); }

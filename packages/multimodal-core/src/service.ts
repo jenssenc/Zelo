@@ -790,6 +790,8 @@ export class MultimodalService {
       waybillMessageSource = createWaybillMessageSource(() => this.orders), handoverCommunications = createHandoverCommunicationSource(() => this.handovers), containerCommunications = createContainerCommunicationSource(() => this.containers);
     this.communications = new MultimodalCommunicationService(execution, createCarrierCommunicationSources(this.carrierManagement, { ...orderCommunications,
       governance: governance.governance,
+      reportDelivery: (context, operationId) => this.publishing.reportDeliveryIn({ ...context,
+        store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, operationId),
       closure: createSupportClosureSource(orderCommunications.business!, subdomains.refundApplicationClosure),
       publishedMessage: (context, event) => { const value = readPublishingEvent(event); return value ? this.publishing.messageIn({ ...context, store: context.store as MultimodalRepository, access: context.access as MultimodalAccess }, value) : Promise.resolve(undefined); },
       messageSource: (context, event) => event.object.objectType === "waybill"

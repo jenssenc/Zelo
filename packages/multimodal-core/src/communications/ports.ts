@@ -27,6 +27,7 @@ export interface CommunicationRepository {
   saveSubscription(userId: string, audience: CommunicationAudience, value: MessageSubscription, expectedRevision: number): Promise<void>;
   inbox(userId: string, audience: CommunicationAudience, query: MessageQuery): Promise<InboxRecord[]>;
   message(userId: string, audience: CommunicationAudience, id: string): Promise<InboxRecord | undefined>;
+  messageByEvent(userId: string, audience: CommunicationAudience, eventId: string): Promise<InboxRecord | undefined>;
   saveMessage(value: InboxRecord, expectedRevision: number): Promise<void>;
   operation(operationId: string): Promise<{ status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredCommunicationReceipt }>;
   saveReceipt(value: StoredCommunicationReceipt): Promise<void>;
@@ -52,6 +53,7 @@ export interface CommunicationSources {
     assignmentIn(context: CommunicationContext, value: SupportCase, target: { enterpriseId: string | null; assignedUserId: string | null }): Promise<void>;
   };
   publishedMessage?(context: CommunicationContext, event: CoreEventEnvelope): Promise<import("./publishing/contracts").PublishedMessage | undefined>;
+  reportDelivery?(context: CommunicationContext, operationId: string): Promise<{ reportId: string; eventId: string }>;
   /** 客户详情消费同一原事务的已复权定位；列表、个人状态和消息事实不由此改写。 */
   messageSource?(context: CommunicationContext, event: CoreEventEnvelope): Promise<InvoiceSplitMessageProjection | WaybillMessageProjection>;
   /** 真实订单／服务当前范围；客户成员关系不能代替对象权威。 */

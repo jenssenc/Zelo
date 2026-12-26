@@ -161,9 +161,15 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
       return this.decodeMessage({ ...row, envelope: event.envelope });
     });
   }
-  async message(userId: string, audience: CommunicationAudience, id: string) {
+  message(userId: string, audience: CommunicationAudience, id: string) {
+    return this.inboxRecord(userId, audience, sql`i."id"=${id}`);
+  }
+  messageByEvent(userId: string, audience: CommunicationAudience, eventId: string) {
+    return this.inboxRecord(userId, audience, sql`i."event_id"=${eventId}`);
+  }
+  private async inboxRecord(userId: string, audience: CommunicationAudience, match: ReturnType<typeof sql>) {
     const rows = await this.tx.$queryRaw<Array<Omit<InboxRow, "envelope">>>(sql`SELECT ${inboxColumns} FROM "multimodal_message_recipients" i
-      WHERE i.tenant_id=${this.tenantId} AND i.id=${id} AND i.user_id=${userId} AND i.audience=${audience}`);
+      WHERE i."tenant_id"=${this.tenantId} AND ${match} AND i."user_id"=${userId} AND i."audience"=${audience}`);
     const row = rows[0];
     if (!row) return;
     const event = (await readMultimodalPlatformEvents(this.tx, this.tenantId, [row.eventId])).get(row.eventId);
@@ -172,9 +178,11 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
   async saveMessage(value: InboxRecord, expectedRevision: number) {
     this.write(value.event.tenantId);
     if (value.revision !== expectedRevision + 1) throw new Error("收件状态修订不连续");
-    const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_message_recipients" SET revision=${value.revision},read_at=${value.readAt ? new Date(value.readAt) : null},
-      archived_at=${value.archivedAt ? new Date(value.archivedAt) : null},cleared_at=${value.clearedAt ? new Date(value.clearedAt) : null}
-      WHERE tenant_id=${this.tenantId} AND id=${value.id} AND user_id=${value.userId} AND audience=${value.audience} AND revision=${expectedRevision}`);
+    const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_message_recipients" SET "revision"=${value.revision},
+      "received_at"=${new Date(value.receivedAt)},"read_at"=${value.readAt ? new Date(value.readAt) : null},
+      "archived_at"=${value.archivedAt ? new Date(value.archivedAt) : null},"cleared_at"=${value.clearedAt ? new Date(value.clearedAt) : null}
+      WHERE "tenant_id"=${this.tenantId} AND "id"=${value.id} AND "event_id"=${value.event.id}
+        AND "user_id"=${value.userId} AND "audience"=${value.audience} AND "revision"=${expectedRevision}`);
     if (changed !== 1) throw new MultimodalError("revision_conflict", "个人消息状态已变化");
   }
   async operation(operationId: string) {

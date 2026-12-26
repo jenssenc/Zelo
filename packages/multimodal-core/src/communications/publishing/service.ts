@@ -892,6 +892,17 @@ export class MultimodalPublishingService {
     if (value.communications.action === "report.generated")
       await this.assertRecordedRecipients(context, value.communications.eventId!, [{ userId: receipt.actorId, audience: value.communications.actorAudience }]);
   }
+  /** 只从已核实的本人原投递定位收件行。暂停后仍以当时的快照和当前读取权为准。 */
+  async reportDeliveryIn(context: PublishingContext, operationId: string) {
+    this.require(context, "messages:read");
+    const original = await context.store.publishing.operation(operationId);
+    if (original.status !== "recorded" || original.receipt.operationId !== operationId
+      || original.receipt.communications.action !== "report.generated") return denied("无法核对本人原报告投递");
+    await this.assertReceipt(context, original.receipt);
+    const { report, eventId } = original.receipt.communications;
+    if (!report || !eventId) return conflict("原报告或接收事件缺失，请核对原投递");
+    return { reportId: report.source.id, eventId };
+  }
   originalReceipt(principal: CorePrincipal, operationId: string) {
     return this.read(principal, "messages:read", async context => {
       const result = await context.store.publishing.operation(operationId); if (result.status !== "recorded") return { status: "unavailable" as const };

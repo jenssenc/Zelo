@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ChangeMessages, CommunicationReceipt, CreateSupportCase, Message, MessagePage, MessageQuery, MessageSubscription, SaveMessageSubscription,
-  OperatorSupportQuery, SupportAction, SupportDetail, SupportPage } from "./contracts";
+  OperatorSupportQuery, RedeliverReport, ReportInbox, SupportAction, SupportDetail, SupportPage } from "./contracts";
 import type { MultimodalCommunicationService } from "./service";
 import { GovernanceReportPage, GovernanceReportQuery } from "./governance-contracts";
 const business = { purpose: "business", startsNewBusiness: false } as const;
@@ -14,6 +14,10 @@ export const MULTIMODAL_COMMUNICATION_HTTP = {
   messages: { ...business, method: "GET", path: "message-pages", permission: "messages:read", summary: "读取本人当前仍获权的持久业务消息", query: MessageQuery, response: MessagePage },
   message: { ...business, method: "GET", path: "messages/:recordId", permission: "messages:read", summary: "读取本人消息及原业务定位", params: record, response: Message },
   messageChange: { ...business, method: "POST", path: "messages/state", permission: "messages:manage", summary: "保存本人已读、归档或个人清空状态，保留原业务证据", body: ChangeMessages, response: CommunicationReceipt },
+  reportInbox: { ...business, method: "GET", path: "report-deliveries/:recordId/inbox", permission: "messages:read",
+    summary: "核对本人原周期报告的站内接收状态", params: record, response: ReportInbox },
+  reportRedeliver: { ...business, method: "POST", path: "report-deliveries/:recordId/redeliver", permission: "messages:manage",
+    summary: "按原投递及收件修订将获权报告重送至本人站内消息", params: record, body: RedeliverReport, response: CommunicationReceipt },
   messageSubscriptions: { ...business, method: "GET", path: "message-subscriptions", permission: "messages:read", summary: "读取本人事件订阅及真实渠道状态", response: MessageSubscriptionsView },
   messageSubscribe: { ...business, method: "POST", path: "message-subscriptions", permission: "messages:manage", summary: "保存本人站内业务事件订阅", body: SaveMessageSubscription, response: CommunicationReceipt },
   supportPage: { ...business, method: "GET", path: "support-pages", permission: "support:read", summary: "按来源、问题、本人责任及办理或响应期限查询获权工单", query: OperatorSupportQuery, response: SupportPage },
@@ -46,6 +50,8 @@ export function createCommunicationHttpHandlers(service: MultimodalCommunication
     messages: (principal: CorePrincipal, input: unknown) => service.messages(principal, paging(input)),
     message: (principal: CorePrincipal, params: unknown) => service.message(principal, record.parse(params).recordId),
     messageChange: (principal: CorePrincipal, input: unknown) => service.changeMessages(principal, input),
+    reportInbox: (principal: CorePrincipal, params: unknown) => service.reportInbox(principal, record.parse(params).recordId),
+    reportRedeliver: (principal: CorePrincipal, params: unknown, input: unknown) => service.redeliverReport(principal, record.parse(params).recordId, input),
     messageSubscriptions: (principal: CorePrincipal) => service.subscriptions(principal),
     messageSubscribe: (principal: CorePrincipal, input: unknown) => service.subscribe(principal, input),
     supportPage: (principal: CorePrincipal, input: unknown) => service.supportPage(principal, paging(input)),

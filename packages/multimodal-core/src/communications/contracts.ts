@@ -113,12 +113,19 @@ export const Message = z.object({ id: Id, eventId: z.string().min(1).max(128), t
   archivedAt: z.string().datetime().nullable(), delivery: z.literal("in_app_recorded") }).strict();
 export type Message = z.infer<typeof Message>;
 export const MessagePage = z.object({ rows: z.array(Message), total: z.number().int().min(0) }).strict();
+/** 本人主动重送只恢复同一封报告的收件状态，原投递和原报告均由服务端核对。 */
+export const ReportInbox = z.object({ deliveryOperationId: Id, reportId: Id, messageId: Id, revision: Revision,
+  receivedAt: z.string().datetime(), state: z.enum(["unread", "read", "archived", "cleared"]) }).strict();
+export type ReportInbox = z.infer<typeof ReportInbox>;
+export const RedeliverReport = z.object({ operationId: Id, reportId: Id, messageId: Id, expectedRevision: Revision }).strict();
+const ReportRedelivery = z.object({ deliveryOperationId: Id, reportId: Id,
+  previousReceivedAt: z.string().datetime(), receivedAt: z.string().datetime() }).strict();
 export const ChangeMessages = z.object({ operationId: Id, action: z.enum(["read", "unread", "archive", "restore", "clear"]),
   items: z.array(z.object({ id: Id, expectedRevision: Revision }).strict()).min(1).max(100) }).strict();
 export const CommunicationReceipt = z.object({ operationId: Id, tenantId: UserId, enterpriseId: Id.nullable(),
   communications: z.object({ kind: z.enum(["support", "messages", "subscription"]), id: z.string().min(1).max(191), revision: Revision,
     action: z.string().min(1).max(40), actorAudience: CommunicationAudience,
-    targets: z.array(z.object({ id: Id, revision: Revision }).strict()).max(100) }).strict() }).strict();
+    targets: z.array(z.object({ id: Id, revision: Revision }).strict()).max(100), redelivery: ReportRedelivery.optional() }).strict() }).strict();
 export type CommunicationReceipt = z.infer<typeof CommunicationReceipt>;
 export const CommunicationReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: CommunicationReceipt }).strict(), z.object({ status: z.literal("unavailable") }).strict()]);
 export const COMMUNICATION_PERMISSIONS = ["messages:read", "messages:manage", "support:read", "support:create", "support:manage", "support:assign"] as const;

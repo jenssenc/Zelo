@@ -4,7 +4,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
 import { ChangeMessages, CommunicationEvent, CommunicationReceipt, CreateSupportCase, Message, MessageQuery, MessageSubscription, SaveMessageSubscription,
-  OperatorSupportQuery, SupportAction, SupportCase, SupportClosure, SupportEntry, type SupportListItem, SupportQuery, type CommunicationPermission } from "./contracts";
+  OperatorSupportQuery, RedeliverReport, ReportInbox, SupportAction, SupportCase, SupportClosure, SupportEntry, type SupportListItem, SupportQuery, type CommunicationPermission } from "./contracts";
 import { communicationEvents, communicationEventType } from "./events";
 import type { CommunicationAccess, CommunicationContext, CommunicationExecution, CommunicationSources, CommunicationStore, InboxRecord, StoredCommunicationReceipt } from "./ports";
 import type { CreateAssignedGovernanceSupport } from "./governance-intake/ports";
@@ -129,6 +129,19 @@ export class MultimodalCommunicationService {
   }
   async assertReceipt(context: CommunicationContext, receipt: StoredCommunicationReceipt) {
     if (receipt.tenantId !== context.access.tenantId || receipt.actorId !== context.access.userId || receipt.communications.actorAudience !== this.audience(context)) denied();
+    const result = receipt.communications;
+    if (result.action === "report.redelivered" || result.redelivery) {
+      const target = result.targets[0];
+      if (!result.redelivery || result.action !== "report.redelivered" || result.kind !== "messages" || result.targets.length !== 1
+        || target.id !== result.id || target.revision !== result.revision || receipt.enterpriseId !== null)
+        return conflict("报告重送收据与原消息不符，请保留原操作号");
+      // 后续阅读、归档或再次重送不能覆盖之前的收据。每次核对仍须有原报告和原消息读权。
+      const { row, reportId } = await this.reportMessageIn(context, result.redelivery.deliveryOperationId);
+      if (reportId !== result.redelivery.reportId || row.id !== target.id || row.revision < target.revision
+        || row.revision === target.revision && row.receivedAt !== result.redelivery.receivedAt)
+        return conflict("报告重送收据与当前接收记录不符，请保留原操作号");
+      return;
+    }
     if (receipt.communications.kind === "support") {
       const value = await context.store.communications.support(receipt.communications.id); if (!value) denied();
       const original = await context.store.communications.supportVersion(receipt.communications.id, receipt.communications.revision);
@@ -224,6 +237,38 @@ export class MultimodalCommunicationService {
       if (context.store !== store || context.access !== access || context.principal !== originalPrincipal || row.id !== id || row.clearedAt
         || requestFingerprint({ principal: originalPrincipal, access, event: row.event }) !== identity) denied("原消息读取范围已变化");
       return Message.parse({ ...value, source });
+    });
+  }
+  private async reportMessageIn(context: CommunicationContext, deliveryOperationId: string) {
+    this.require(context, "messages:read");
+    if (context.principal.audience !== "operator") return denied();
+    if (!this.sources.reportDelivery) return conflict("原周期报告投递核对尚未接入");
+    const { eventId, reportId } = await this.sources.reportDelivery(context, deliveryOperationId);
+    const row = await context.store.communications.messageByEvent(context.access.userId, "operator", eventId);
+    if (!row || row.event.id !== eventId || row.event.type !== "report.ready" || row.event.payload.operationId !== deliveryOperationId
+      || row.event.tenantId !== context.access.tenantId || row.event.coreId !== "multimodal" || row.userId !== context.access.userId || row.audience !== "operator")
+      return conflict("原报告与本人站内接收记录不符");
+    return { row, reportId };
+  }
+  reportInbox(principal: CorePrincipal, deliveryOperationId: string) {
+    return this.read(principal, "messages:read", async context => {
+      const { row, reportId } = await this.reportMessageIn(context, deliveryOperationId);
+      return ReportInbox.parse({ deliveryOperationId, reportId, messageId: row.id, revision: row.revision, receivedAt: row.receivedAt,
+        state: row.clearedAt ? "cleared" : row.archivedAt ? "archived" : row.readAt ? "read" : "unread" });
+    });
+  }
+  redeliverReport(principal: CorePrincipal, deliveryOperationId: string, input: unknown) {
+    const command = RedeliverReport.parse(input);
+    return this.change(principal, "messages:manage", "report.redelivered", { ...command, deliveryOperationId }, async context => {
+      const { row, reportId } = await this.reportMessageIn(context, deliveryOperationId);
+      if (command.reportId !== reportId || command.messageId !== row.id) return conflict("请选择原报告对应的收件记录");
+      expected(row.revision, command.expectedRevision);
+      const receivedAt = this.clock().toISOString(), revision = row.revision + 1;
+      // 仅本人明确请求才能恢复已清空的原件。沿用原收件唯一键，不触发生成、事件或外部投递。
+      await context.store.communications.saveMessage({ ...row, revision, receivedAt, readAt: null, archivedAt: null, clearedAt: null }, row.revision);
+      const receipt = this.receipt(context, command.operationId, null, "messages", row.id, revision, "report.redelivered", [{ id: row.id, revision }]);
+      receipt.communications.redelivery = { deliveryOperationId, reportId, previousReceivedAt: row.receivedAt, receivedAt };
+      return receipt;
     });
   }
   changeMessages(principal: CorePrincipal, input: unknown) {
