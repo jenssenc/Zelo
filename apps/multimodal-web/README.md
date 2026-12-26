@@ -1,5 +1,9 @@
 # 多式联运官网接点
 
+[运输准入](src/access.ts)与[页面动作](src/transport/index.ts)共用声明，读取、提交和原操作回查仍由客户会话与各业务端口逐次核验。拆分份额、周期模板、按原合同复制需求使用同一套准入。新建草稿先核本人需求读权，复制只生成待核草稿。
+
+货主从原需求核对时窗和询价对象，选择线路后按设备时区逐段填写发到时间。单主承运按全程范围办理，多直接合同逐段办理。[报价核对](src/transport/project-inquiry.ts)展示该次本人报价的版本、服务份额、签署要求、付款节点和完成条件。确认只作用于该报价。断线后从原操作读取结果，再查看原合同的生效、签署及履行状态。
+
 这是独立多式联运货主网站，不改名或复用 Rental 的业务网站。[正式客户端装配](src/application.tsx)已组合[运输客户贡献](src/transport/index.ts)，提供本人需求草稿、提交／撤回、报价接受、签署凭证和服务回执入口。[浏览器入口](src/browser.tsx)使用公共客户会话，已接入同一Core的当前本人读取和原结果权威；源码接线不代表实际宿主和业务全链已验收。
 
 `createMultimodalWebsite` 必须得到真实 `ClientSessionPort`、`ClientAccessPort`、原操作定位存储和本 Core 的 client 业务贡献，再通过原 `createClientRuntime`／`createClientView`／`CustomerWebsite` 工作。它不创建登录、token 存储、QueryClient 或业务规则，不提供恒真／模拟身份适配。

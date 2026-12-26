@@ -1173,7 +1173,10 @@ export function ShipperRouteBody({
       shortRouteId === "message-news-subscriptions" ||
       shortRouteId === "portal-preferences")
   ) {
-    return null;
+    const facts = items.filter(item => item.id === "inquiry-enterprise" || item.id === "service-content-source"
+      || item.id.startsWith("address-") || item.id === "address-original-demand");
+    if (!facts.length) return null;
+    items = facts;
   }
 
   const filtered =

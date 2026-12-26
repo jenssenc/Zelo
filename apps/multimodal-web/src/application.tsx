@@ -12,6 +12,9 @@ import { transportTrackingClientRoutes } from "./transport/tracking";
 import { transportClientRoutes, TRANSPORT_CLIENT_ROUTES } from "./transport";
 import { createCustomerDeliveryProgressPort } from "./transport/delivery-progress";
 import { withCustomerDeliveryActualField } from "./transport/delivery-actual-field";
+import { withCustomerDemandShareField } from "./transport/demand-share-field";
+import { withCustomerDemandLineField } from "./transport/demand-lines-field";
+import { withCustomerRecurringField } from "./transport/recurring-field";
 import { bookingClientRoutes } from "./transport/bookings";
 import { createCustomerAftercareClientPort, withCustomerAftercareResults } from "./transport/customer-aftercare";
 import { exceptionsClientRoutes } from "./transport/exceptions";
@@ -98,8 +101,10 @@ export function createMultimodalWebsite(input: {
     renderPageSupplement = withCustomerAftercareResults(input.messageWorkItems, renderPageSupplement);
   }
   if (input.transportTasks) renderPageSupplement = withCustomerTransportTaskPanel(input.transportTasks, renderPageSupplement, input.projectTransportTasks, input.projectExplanationTasks);
+  const transportFields = withCustomerRecurringField(withCustomerDemandShareField(withCustomerDemandLineField(
+    withCustomerDeliveryActualField(attachmentSlots.renderActionField))));
   const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots,
-    renderActionField: withCustomerEvaluationFields(withCustomerDeliveryActualField(attachmentSlots.renderActionField)),
+    renderActionField: withCustomerEvaluationFields(transportFields),
     renderPageSupplement: withCustomerEvaluationResult(renderPageSupplement) };
   const ClientCenter = () => {
     const channel = useWebsiteChannel();

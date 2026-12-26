@@ -8,18 +8,26 @@ type OrdersFactory = typeof createOrdersClientPort;
 const Id = z.string().uuid(), Revision = z.number().int().positive(), Offset = z.number().int().min(0).max(1000000);
 const routes = { demand: "transport-demand", quotes: "transport-quotes", quote: "transport-quote" } satisfies
   Pick<typeof import("./index").TRANSPORT_CLIENT_ROUTES, "demand" | "quotes" | "quote">;
-// 原客户端已解码完整文档；这里只提取同次页面的原定位，不建立另一份业务DTO。
+// 原客户端已解码完整文档。仅从同次本人响应摘取定位、时窗和成交核对项。
+const Window = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("transport"), readyFrom: z.string(), readyUntil: z.string(), requestedArrivalAt: z.string() }),
+  z.object({ kind: z.literal("service"), serviceFrom: z.string(), serviceUntil: z.string() }),
+]);
 const DemandLocation = z.object({ kind: z.literal("demand"), value: z.object({ id: Id, tenantId: z.string(),
-  requesterUserId: z.string(), revision: Revision, state: z.string() }) });
+  requesterUserId: z.string(), revision: Revision, state: z.string(), payload: Window }) });
 const QuoteLocation = z.object({ kind: z.literal("quote"), value: z.object({ id: Id, tenantId: z.string(),
-  demandId: Id, revision: Revision, state: z.enum(["approved", "accepted", "expired", "superseded"]), releasedAt: z.string().datetime() }) });
+  demandId: Id, revision: Revision, version: Revision, shareId: Id, shareRevision: Revision,
+  state: z.enum(["approved", "accepted", "expired", "superseded"]), releasedAt: z.string().datetime(),
+  promisedArrivalAt: z.string().nullable(), terms: z.object({ customerSignatureRequired: z.boolean(),
+    enterpriseSignatureRequired: z.boolean(), completionCondition: z.string(), paymentMode: z.enum(["prepaid", "deposit_balance", "monthly"]),
+    paymentMilestones: z.array(z.object({ code: z.string(), title: z.string(), gate: z.enum(["contract", "dispatch", "due"]), dueAt: z.string().nullable() })) }) }) });
 const QuoteLocations = z.object({ rows: z.array(QuoteLocation).max(20), total: z.number().int().min(0) });
 const ProjectLocation = z.discriminatedUnion("status", [
   z.object({ status: z.literal("configured"), project: z.object({ id: Id, revision: Revision, tenantId: z.string(),
     requesterUserId: z.string(), demandId: Id }) }),
   z.object({ status: z.literal("legacy") }), z.object({ status: z.literal("unconfigured") })
 ]);
-const Basis = z.object({ id: Id, revision: Revision });
+const Basis = z.object({ id: Id, revision: Revision, shareRevision: Revision.optional() });
 const ProjectBasis = z.object({ kind: z.literal("customer_project"), id: Id, projectId: Id, revision: Revision }).strict();
 
 function current(scope: ClientScope, lifetime: ClientLifetime) {
@@ -80,9 +88,17 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
       },
       async demand(request, scope, lifetime) {
         const { page, value } = await readDemand(factory, http, request, scope, lifetime, options);
-        if (value.state === "draft") return page;
-        return { ...page, items: [...page.items, { id: "demand-published-quotes", title: "查看本需求的正式报价",
-          detail: "仅列当前本人可读的已发布报价；历史版本、成交和可接受条件仍分别核对。", destination: quoteList(value) }] };
+        const window = value.payload;
+        const items = [
+          { id: "demand-version", title: "需求号与修订", detail: value.id + " · 修订 " + value.revision },
+          { id: "demand-window", title: window.kind === "transport" ? "备货窗口与要求到达" : "服务期间",
+            detail: window.kind === "transport" ? window.readyFrom + " 至 " + window.readyUntil + "，要求到达 " + window.requestedArrivalAt
+              : window.serviceFrom + " 至 " + window.serviceUntil },
+          ...page.items,
+        ];
+        if (value.state !== "draft") items.push({ id: "demand-published-quotes", title: "查看本需求的正式报价",
+          detail: "按服务范围和份额核对不同企业的报价。各份合同分别确认。", destination: quoteList(value) });
+        return { ...page, items };
       },
       async quotes(request, scope, lifetime) {
         current(scope, lifetime);
@@ -117,7 +133,7 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
           const row = result.rows.find(row => row.value.id === item.id);
           if (!row || item.destination?.routeId !== routes.quote || item.destination.params?.id !== row.value.id)
             throw new ClientError("unavailable");
-          return item;
+          return { ...item, detail: "份额 " + row.value.shareId.slice(0, 8) + " · 第 " + row.value.version + " 版 · " + item.detail };
         });
         return { ...page, title: "本需求的正式报价", description: "按原需求查看当前本人可读的报价；同一需求可能包含不同项目或服务份额，请进入详情核对范围及版本。",
           items: [...items, ...(result.rows.length ? [] : [{ id: "demand-quotes-empty", title: "本页暂无可查看的正式报价",
@@ -138,9 +154,22 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
         } }, options).quote(request, scope, lifetime);
         current(scope, lifetime);
         const { value } = QuoteLocation.parse(raw), basis = Basis.parse(JSON.parse(page.actionBasis ?? "null"));
-        if (reads !== 1 || value.id !== id || value.tenantId !== scope.principal.tenantId || basis.id !== id || basis.revision !== value.revision)
+        if (reads !== 1 || value.id !== id || value.tenantId !== scope.principal.tenantId || basis.id !== id || basis.revision !== value.revision
+          || page.availableActionIds?.includes("accept-quote") && basis.shareRevision !== value.shareRevision)
           throw new ClientError("unavailable");
-        return { ...page, items: [...page.items, { id: "quote-original-demand", title: "返回原需求与各份报价",
+        const { terms } = value;
+        const paymentMode = { prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" };
+        const gates = { contract: "合同生效前", dispatch: "发运前", due: "约定付款" };
+        return { ...page, items: [
+          { id: "quote-version", title: "第 " + value.version + " 版报价", detail: "份额 " + value.shareId + " · 发布于 " + value.releasedAt },
+          { id: "quote-signature", title: "签署要求", detail: "客户" + (terms.customerSignatureRequired ? "须签署" : "无签署要求")
+            + "，企业" + (terms.enterpriseSignatureRequired ? "须签署" : "无签署要求") },
+          { id: "quote-completion", title: "完成条件", detail: terms.completionCondition },
+          { id: "quote-payment", title: "付款方式", detail: paymentMode[terms.paymentMode] },
+          ...terms.paymentMilestones.map(row => ({ id: "quote-due-" + row.code, title: row.title + " · " + gates[row.gate],
+            detail: row.dueAt ?? "原报价未指定到期时间" })),
+          ...(value.promisedArrivalAt ? [{ id: "quote-arrival", title: "承诺到达", detail: value.promisedArrivalAt }] : []),
+          ...page.items, { id: "quote-original-demand", title: "返回原需求与各份报价",
           destination: { routeId: routes.demand, params: { id: value.demandId } } }] };
       }
     };

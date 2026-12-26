@@ -251,6 +251,34 @@ function splitDetailSegments(detail: string | undefined): string[] {
     .filter(Boolean);
 }
 
+/** 只复述当前受权页面的原核对项，勾选不替代服务端的版本、范围及成交校验。 */
+function TransportReview({ actionId, page, disabled }: { actionId: string; page: ClientPageData; disabled: boolean }) {
+  if (actionId === "configure-single-lead" || actionId === "configure-multi-direct") {
+    const single = actionId === "configure-single-lead";
+    return <Alert tone="info" title={single ? "单主承运 · 全程一份主合同" : "多直接合同 · 逐段签约"}>
+      {single ? "各段运输包含在全程范围内，无需逐段重复成交。" : "各段分别核对卖方、报价、付款和开票。未成交的运输段仍需落实。"}
+      {page.description}
+    </Alert>;
+  }
+  const quote = actionId === "accept-quote";
+  if (!quote && actionId !== "submit-demand") return null;
+  return <section className="mm-ws-line-card">
+    <strong>{quote ? "本次仅接受所选报价" : "核对本次询价"}</strong>
+    {page.description && <p>{page.description}</p>}
+    <dl className="mm-ws-kv-grid">
+      {page.items.filter(item => !item.destination).map(item => (
+        <div className="mm-ws-kv-cell" key={item.id}>
+          <dt className="mm-ws-kv-label">{item.title}</dt>
+          <dd className="mm-ws-kv-value mm-tabular">{[item.status, item.detail].filter(Boolean).join(" · ")}</dd>
+        </div>
+      ))}
+    </dl>
+    <label><input type="checkbox" required disabled={disabled} /> {quote
+      ? "我已核对签约双方、服务范围、数量、价税和生效条件，确认接受本版报价。其他合同须分别确认。"
+      : "我已核对需求内容和询价对象，同意提交本次询价。"}</label>
+  </section>;
+}
+
 function ActionFormSurface({
   shortRouteId,
   action,
@@ -294,6 +322,7 @@ function ActionFormSurface({
 
   const current = () =>
     alive.current &&
+    !view.getSnapshot().sessionBusy &&
     view.getSnapshot().generation === generation &&
     view.getSnapshot().destination?.routeId === routeId;
 
@@ -348,7 +377,7 @@ function ActionFormSurface({
     const child = [...fields.current.values()];
     if (submitting.current || child.some(v => v.busy)) return;
     if (
-      (Object.values(currentDraft.current).some(Boolean) || child.some(v => v.dirty)) &&
+      ((touched.current && Object.values(currentDraft.current).some(Boolean)) || child.some(v => v.dirty)) &&
       !window.confirm("当前表单有未保存的填写内容，确定放弃吗？")
     ) {
       return;
@@ -381,7 +410,7 @@ function ActionFormSurface({
       .then(() => {
         if (!current()) return;
         const result = view.getSnapshot().feedback;
-        if (result?.status === "recorded" && result.reference.actionId === action.id && result.reference.routeId === routeId) {
+        if ((result?.status === "recorded" || result?.status === "unknown") && result.reference.actionId === action.id && result.reference.routeId === routeId) {
           currentDraft.current = {};
           touched.current = false;
           setDraft({});
@@ -409,6 +438,7 @@ function ActionFormSurface({
         </Alert>
       )}
 
+        <TransportReview actionId={action.id} page={context.page} disabled={disabled || activity.busy} />
         <ShipperStructuredFields
           shortRouteId={shortRouteId}
           action={action}
@@ -442,7 +472,7 @@ function ActionFormSurface({
           </Button>
         )}
         <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy}>
-          {inline ? action.label[locale] : "确认提交"}
+          {action.label[locale]}
         </Button>
       </div>
     </form>
@@ -519,6 +549,8 @@ export function MultimodalShipperWorkspace({
     retainedPage.current.data = state.page.data;
   }
   const editorPage = retainedPage.current.data;
+  // 拒绝后原视图会重读页面。仅在该次读取期间保留表单，原依据改变就重新核对。
+  const retainingRejected = state.page.status === "loading" && state.feedback?.status === "rejected";
 
   useEffect(() => {
     setSearchDraft(state.request.search ?? "");
@@ -598,7 +630,8 @@ export function MultimodalShipperWorkspace({
     }
     setShowOverview(false);
     const hash = clientHash(destination);
-    window.location.hash = hash;
+    // 与对话发货共用一次导航。写 hash 再手动 navigate 会触发第二次读取并清空刚打开的编辑器。
+    if (window.location.hash !== hash) window.history.pushState(null, "", hash);
     view.navigate(destination);
   };
 
@@ -642,7 +675,7 @@ export function MultimodalShipperWorkspace({
 
   // Separate pagination items and header shortcut items from real business records
   const { businessItems, headerShortcuts, prevItem, nextItem, statusOptions, showStatusBar } = useMemo(() => {
-    const rawItems = state.page.data?.items ?? [];
+    const rawItems = (retainingRejected ? editorPage : state.page.data)?.items ?? [];
     let prev: ClientItem | undefined;
     let next: ClientItem | undefined;
     const nonPageItems: ClientItem[] = [];
@@ -671,7 +704,7 @@ export function MultimodalShipperWorkspace({
       statusOptions: [...statuses],
       showStatusBar: allowStatusBar && statuses.size > 1,
     };
-  }, [state.page.data?.items, currentShortId]);
+  }, [state.page.data, editorPage, retainingRejected, currentShortId]);
 
   const subTabs = activeNavMatch ? SECONDARY_SUB_TABS[activeNavMatch.item.shortId] : undefined;
   const currentSectionRoute = PORTAL_PARENT_ROUTES[currentShortId] ?? currentShortId;
@@ -874,7 +907,9 @@ export function MultimodalShipperWorkspace({
           {state.receiptError && (
             <div style={{ marginBottom: 20 }}>
               <Alert tone="warning" title="原业务回执暂未读取成功">
-                原操作结果暂时无法核对，请稍后点击「读取原结果」重试。
+                原操作结果暂时无法核对，已暂停本页提交。请确认当前身份与权限后重新读取。
+                <Button type="button" size="sm" variant="secondary" disabled={activity().busy}
+                  onClick={() => { if (canLeave()) void view.reload(); }}>重新读取</Button>
               </Alert>
             </div>
           )}
@@ -892,8 +927,8 @@ export function MultimodalShipperWorkspace({
                       <div style={{ fontSize: 13.5, fontWeight: 600 }}>
                         {currentRoute?.actions?.find(a => a.id === reference.actionId)?.label[locale] ?? reference.actionId}
                       </div>
-                      <div className="mm-tabular" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                        对象：{reference.targetId} · 操作号：{reference.operationKey.slice(0, 12)}…
+                      <div className="mm-tabular" style={{ fontSize: 12, color: "var(--text-muted)", overflowWrap: "anywhere" }}>
+                        对象：{reference.targetId} · 操作号：{reference.operationKey}
                       </div>
                     </div>
                     <Button
@@ -1195,8 +1230,8 @@ export function MultimodalShipperWorkspace({
                 />
               )}
 
-              {state.page.status === "ready" && (
-                <>
+              {(state.page.status === "ready" || retainingRejected) && (
+                <div style={{ display: retainingRejected ? "none" : "contents" }}>
                   {currentShortId==="profile-account" && onOpenApplications && (
                     <Button type="button" variant="secondary" size="sm" onClick={()=>{
                       if(canLeave())onOpenApplications();
@@ -1220,9 +1255,10 @@ export function MultimodalShipperWorkspace({
                     onOpenFirstAction={pageActions[0] ? () => setActiveActionId(pageActions[0].id) : undefined}
                   />
 
-                  {currentRoute && editorPage && isInlineFormRoute(currentShortId, pageActions.length, businessItems.length) && pageActions[0] && (
+                  {currentRoute && editorPage && isInlineFormRoute(currentShortId, pageActions.length, businessItems.length) && pageActions[0]
+                    && !clientActionPending(pageActions[0], state.request, state.pending) && (
                     <ActionFormSurface
-                      key={`inline-${pageActions[0].id}`}
+                      key={JSON.stringify([pageActions[0].id, editorPage.actionBasis])}
                       shortRouteId={currentShortId}
                       action={pageActions[0]}
                       open
@@ -1286,7 +1322,7 @@ export function MultimodalShipperWorkspace({
                       </Button>
                     </div>
                   )}
-                </>
+                </div>
               )}
 
               {currentRoute && editorPage && (
@@ -1311,7 +1347,7 @@ export function MultimodalShipperWorkspace({
               )}
 
               {currentRoute && editorPage && activeAction && !isInlineFormRoute(currentShortId, pageActions.length, businessItems.length) && (
-                <Fragment key={activeAction.id}>
+                <Fragment key={JSON.stringify([activeAction.id, editorPage.actionBasis])}>
                   <ActionFormSurface
                     shortRouteId={currentShortId}
                     action={activeAction}

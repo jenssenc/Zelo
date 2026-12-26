@@ -2,12 +2,14 @@
  * 新草稿也先读原本人需求入口，恢复只读原操作。业务状态及提交点仍由原服务复核。 */
 import { ClientError, type ClientAccessPort, type ClientRoute, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
-import { createQuoteNegotiationClientPort, QUOTE_NEGOTIATION_ROUTE, REQUEST_QUOTE_NEGOTIATION_ACTION } from "@rental-os/multimodal-core/client-quote-negotiation";
-import { CUSTOMER_PROJECT_TRACKING_ROUTE } from "@rental-os/multimodal-core/client-tracking";
+import { createQuoteNegotiationClientPort } from "@rental-os/multimodal-core/client-quote-negotiation";
+import { quoteNegotiationClientRoute } from "./quote-negotiation";
+import { transportClientRoutes, TRANSPORT_CLIENT_ROUTES } from "./transport";
+import { transportTrackingClientRoutes } from "./transport/tracking";
+import { bookingClientRoutes } from "./transport/bookings";
 import { createCustomerWaybillTrackingPort } from "./transport/waybill-tracking";
 import { createCustomerOrderFlowPorts } from "./transport/customer-order-flow";
 import { createCustomerAftercareClientPort } from "./transport/customer-aftercare";
-import { bookingWithCurrentActions } from "./transport/booking-continuation";
 import { exceptionsClientRoutes } from "./transport/exceptions";
 import { deliveryReceiptFileDestination } from "./transport/receipt-file";
 import { createCustomerBusinessRoutes, type InvoiceClientFiles } from "./client-business";
@@ -32,38 +34,17 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const tracking = createCustomerWaybillTrackingPort(http);
   const negotiation = createQuoteNegotiationClientPort(http);
   type Policy = { read: ClientRoute["load"]; actions: readonly string[]; receipt: typeof orders.readReceipt };
-  const order = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: orders.readReceipt });
-  const booking = (read: Policy["read"], actions: string[] = []): Policy => ({ read, actions, receipt: bookings.readReceipt });
-  const policies: Record<string, Policy> = {
-    "transport-tracking": order(tracking.tracking),
-    [CUSTOMER_PROJECT_TRACKING_ROUTE]: order(tracking.projectTracking),
-    "transport-demands": order(orders.demands), "transport-quotes": order(orders.quotes), "transport-orders": order(orders.orders),
-    "transport-recurring": order(orders.recurring),
-    "transport-project": order(orders.project),
-    "transport-project-routes": order(orders.projectRoutes),
-    "transport-project-confirm": order(orders.projectConfirm, ["configure-single-lead", "configure-multi-direct"]),
-    "transport-project-coordinator": order(orders.projectCoordinator, ["authorize-project-coordinator", "revoke-project-coordinator"]),
-    "transport-address-books": order(orders.addressBooks),
-    "transport-address-choices": order(orders.addressChoices),
-    "transport-demand-lines": order(orders.demandLines, ["save-demand-lines"]),
-    "transport-demand-addresses": order(orders.demandAddresses, ["save-demand-addresses"]),
-    "transport-demand": order(orders.demand, ["submit-demand", "withdraw-demand"]),
-    "transport-quote": order(orders.quote, ["accept-quote"]),
-    [QUOTE_NEGOTIATION_ROUTE]: { read: negotiation.load, actions: [REQUEST_QUOTE_NEGOTIATION_ACTION], receipt: negotiation.readReceipt },
-    "transport-order": order(orders.order, ["register-customer-signature"]),
-    "service-delivery": order(orders.delivery, ["confirm-service", "dispute-service"]),
-    // 草稿页本身不取业务数据，准入必须走原受控读取而非本地空表单。
-    "transport-draft": order(orders.demands, ["save-transport-draft"]),
-    "service-draft": order(orders.demands, ["save-service-draft"]),
-    "transport-bookings": booking(bookings.bookings),
-    "transport-booking": booking(bookingWithCurrentActions(bookings.booking), ["accept-booking", "decline-booking", "cancel-booking"]),
-    "transport-booking-request": booking(bookings.request, ["request-booking"])
-  };
+  const policies: Record<string, Policy> = Object.create(null);
+  // 运输准入与页面共用动作声明，份额、复制和周期操作也按所在路由提交和回查。
+  const drafts = new Set<string>([TRANSPORT_CLIENT_ROUTES.transportDraft, TRANSPORT_CLIENT_ROUTES.serviceDraft]);
   const messages = createMessagesPublishingAccess(http, session), messageRoutes = new Set(createMessagesPublishingContribution(http).routes.map(route => route.id));
   const portal = createPortalClientPort(http);
   for (const route of portalClientRoutes(portal)) policies[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
-  for (const route of createCustomerBusinessRoutes(http, files)) policies[route.id] = {
-    read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: (reference, scope, life) => {
+  for (const route of [...transportClientRoutes(orders), ...transportTrackingClientRoutes(tracking),
+    ...bookingClientRoutes(bookings), quoteNegotiationClientRoute(negotiation), ...createCustomerBusinessRoutes(http, files)]) policies[route.id] = {
+    // 空白新建页不能证明有办理权，先核原本人需求读取。
+    read: drafts.has(route.id) ? orders.demands : route.load,
+    actions: route.actions?.map(action => action.id) ?? [], receipt: (reference, scope, life) => {
       const action = route.actions?.find(value => value.id === reference.actionId); if (!action) throw new ClientError("denied");
       return action.readReceipt(reference, scope, life);
     } };
@@ -96,7 +77,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
       } else {
         if (request.purpose !== "page" && !request.actionId) return { status: "denied" };
         const page = request.request ?? { params: {}, search: "" };
-        if (["transport-draft", "service-draft"].includes(request.routeId) && page.params.id) return { status: "denied" };
+        if (drafts.has(request.routeId) && page.params.id) return { status: "denied" };
         const currentPage = await policy.read(page, request.scope, lifetime);
         if (request.purpose === "action" && !request.reference && request.actionId
           && currentPage.availableActionIds?.includes(request.actionId) === false) return { status: "unavailable" };
