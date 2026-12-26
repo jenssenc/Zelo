@@ -442,6 +442,7 @@ export const CrmRenewalMandateDraftSchema = z.object({
   updatedAt: timestamp,
 }).strict();
 const mandateRound = z.object({ runId: mandateIdSchema, taskId: mandateIdSchema,
+  review: z.enum(["result", "sources_changed"]).optional(),
   roundStatus: z.enum(["succeeded", "partial", "waiting_human", "failed", "unknown"]),
   receiptSummary: z.string().min(1).max(300), finishedAt: timestamp.nullable() }).strict();
 export const CrmRenewalWakeupReceiptSchema = z.discriminatedUnion("status", [

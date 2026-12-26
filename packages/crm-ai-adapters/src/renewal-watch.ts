@@ -372,14 +372,15 @@ export async function watchReceipt(tx: Tx, m: Mandate, eventKey: string, observa
   const [{ record, round }] = await originalRounds(tx, m, rows);
   if (!round || record.eventKey !== eventKey) return null;
   const { task, proof } = round;
-  let receiptSummary = '原核对已结束，当前客户或关联订单依据需重新核实';
-  if (observation) {
-    const result = summary(observation, task.createdAt);
-    if (hash(result) === proof.resultHash) receiptSummary = '核对 ' + result.count + ' 条已关联订单，约定结束日在未来 7 天内的有 '
-      + result.due + ' 条' + (result.partial ? '（仅部分可见）' : '');
-  }
+  const result = observation && summary(observation, task.createdAt);
+  const verified = result && hash(result) === proof.resultHash;
+  const receiptSummary = verified ? '核对 ' + result.count + ' 条已关联订单，检查时起 7 天内约定到期的有 '
+    + result.due + ' 条' + (result.partial ? '（仅部分可见）' : '') : '原核对已结束，当前客户或关联订单依据需重新核实';
+  // 消息中心只消费类别。原依据已变化时不再传递上轮是否有临期订单。
+  const review = !verified ? 'sources_changed' as const : result.due > 0 ? 'result' as const : undefined;
   return { wakeupId: record.wakeupId, dispatchKey: record.dispatchKey,
-    round: { taskId: task.id, runId: proof.runId, finishedAt: proof.finishedAt, roundStatus: 'succeeded' as const, receiptSummary } };
+    round: { taskId: task.id, runId: proof.runId, finishedAt: proof.finishedAt, roundStatus: 'succeeded' as const,
+      receiptSummary, ...(review && { review }) } };
 }
 
 export function createRenewalWatch(input: {

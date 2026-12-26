@@ -33,7 +33,7 @@ import type {
   AgentMandateWaitState
 } from './mandate-types';
 import { validateAiDelegationMandateDraft } from '@rental-os/platform-contracts';
-import { mandateStatusBucket } from './mandate-types';
+import { mandateNotice, mandateStatusBucket } from './mandate-types';
 import { AgentMandateDetailDrawer } from './AgentMandateDetailDrawer';
 import styles from './AgentContinuousMandates.module.css';
 
@@ -120,6 +120,8 @@ function pendingControl(key: string) {
 
 export interface AgentContinuousMandatesPanelProps {
   role?: import('../workbench/agent-capabilities').AssistantProfile;
+  /** 消息中心只显示本页提醒摘要。打开原委托后才重新读取并提供操作。 */
+  onOpenUpdates?: () => void;
   identityKey: string;
   subjectId: string;
   sessionSignal: AbortSignal;
@@ -139,7 +141,8 @@ export function AgentContinuousMandatesPanel(props: AgentContinuousMandatesPanel
   return <MandateList key={JSON.stringify([props.identityKey, props.tenantId, props.subjectId, props.coreId, props.container, bound.revision])} {...props} />;
 }
 
-function MandateList({ role, identityKey, source, sessionSignal, tenantId, subjectId, coreId, container, current }: AgentContinuousMandatesPanelProps) {
+function MandateList({ role, identityKey, source, sessionSignal, tenantId, subjectId, coreId, container, current,
+  onOpenUpdates }: AgentContinuousMandatesPanelProps) {
   const { locale } = useLocale();
   const label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
   const [page, setPage] = useState<Page>({ filter: 'all', cursors: [] });
@@ -412,6 +415,29 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
     && skill.configuration.templateDigest === presetRef.templateDigest)) : items;
   const selectedItem = expired ? null : visible.find(entry => entry.mandate.mandateId === selectedId) ?? null;
 
+  if (onOpenUpdates) {
+    if (loading || expired) return null;
+    const action = <Button onClick={() => {
+      if (!sessionSignal.aborted && !document.hidden && current() && performance.now() < visibleUntil) onOpenUpdates();
+    }}>{label('查看委托动态', 'View mandate updates')}</Button>;
+    if (error || !hostReady) return <Alert type="warning" title={label('暂时无法核对持续委托', 'Mandates could not be verified')} action={action} />;
+    const notices = visible.flatMap(item => mandateNotice(item) ?? []);
+    if (!notices.length && !creation.pending) return null;
+    const reasons = {
+      reconcile: label('原操作或结果待核对', 'Check original operations or results'),
+      approval: label('等待审批', 'Approval needed'),
+      coverage: label('触发记录或来源待核对', 'Check triggers or sources'),
+      budget: label('下期额度生效前将错过派发', 'Dispatch due before the next budget period'),
+      stopped: label('新派发已停止', 'Dispatch stopped'),
+      result: label('上轮检查有跟进事项', 'Follow-up from the last check'),
+    };
+    const description = [...new Set(notices.map(reason => reasons[reason]))];
+    if (creation.pending) description.unshift(label('创建结果待核对', 'Check original creation'));
+    if (next) description.push(label('仅汇总委托首页', 'First page only'));
+    return <Alert type="warning" title={label('持续委托需要核对', 'Mandates need attention')}
+      description={description.join(' · ')} action={action} />;
+  }
+
   return (
     <section className={styles.panel} aria-label={label('持续目标与长期委托', 'Continuous delegated goals')}>
       <div className={styles.toolbar}>
@@ -515,6 +541,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                       <div className={styles.badges}>
                         <DataTableStatus variant="soft" tone={status.tone}>{status.text}</DataTableStatus>
                         <DataTableStatus variant="soft" tone={wait.tone}>{wait.text}</DataTableStatus>
+                        {item.mandate.status === 'active' && item.lastRound?.review === 'result' &&
+                          <DataTableStatus variant="soft" tone="warning">{label('上轮有跟进事项', 'Review last round')}</DataTableStatus>}
                       </div>
                     </div>
 

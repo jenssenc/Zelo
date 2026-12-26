@@ -49,18 +49,23 @@ function ConnectedInbox({ coreId, children }: { coreId: string; children: ReactN
   if (!attention && !mandates) return children;
   const activeKey = selected === attentionView && attention || selected === mandatesView && mandates ? selected : 'messages';
   const en = locale === 'en-US';
+  const select = (key: string) => {
+    if (!active || visit.current !== generation || !owner || owner !== member() || !lifetime.current()
+      || runtime.currentSessionEpoch() !== epoch || (window.history.state?.key ?? 'default') !== location.key) return;
+    const params = new URLSearchParams(location.search);
+    if (key === 'messages') params.delete('view');
+    else if (canOpen(key)) params.set('view', key);
+    else return;
+    const search = params.toString();
+    navigate({ pathname: location.pathname, search: search ? `?${search}` : '', hash: location.hash }, { state: location.state });
+  };
   return <Tabs className="uxd-section-tabs" aria-label={en ? 'Message center views' : '消息中心视图'} destroyOnHidden
-    activeKey={activeKey} onChange={key => {
-      if (!active || visit.current !== generation || !owner || owner !== member() || !lifetime.current()
-        || runtime.currentSessionEpoch() !== epoch || (window.history.state?.key ?? 'default') !== location.key) return;
-      const params = new URLSearchParams(location.search);
-      if (key === 'messages') params.delete('view');
-      else if (canOpen(key)) params.set('view', key);
-      else return;
-      const search = params.toString();
-      navigate({ pathname: location.pathname, search: search ? `?${search}` : '', hash: location.hash }, { state: location.state });
-    }} items={[
-      { key: 'messages', label: en ? 'Messages' : '消息', children },
+    activeKey={activeKey} onChange={select} items={[
+      { key: 'messages', label: en ? 'Messages' : '消息', children: <>
+        {mandates && activeKey === 'messages' && <AgentTaskCollection view="tasks" chosen={coreId} section="mandates"
+          onOpenMandateUpdates={() => select(mandatesView)} />}
+        {children}
+      </> },
       ...(attention ? [{ key: attentionView, label: en ? 'Task follow-up' : '任务待处理',
         children: <AgentTaskCollection view="attention" chosen={coreId} /> }] : []),
       ...(mandates ? [{ key: mandatesView, label: en ? 'Mandate updates' : '委托动态',

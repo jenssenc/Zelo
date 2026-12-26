@@ -32,6 +32,7 @@ export interface AgentMandateBudgetUsageView {
 export interface AgentMandateRoundOutcomeView {
   runId: string;
   taskId: string;
+  review?: 'result' | 'sources_changed';
   roundStatus: 'succeeded' | 'partial' | 'waiting_human' | 'failed' | 'unknown';
   receiptSummary: string;
   finishedAt: string | null;
@@ -161,4 +162,19 @@ export function mandateStatusBucket(status: AiDelegationMandateStatus): 'active_
   if (status === 'active') return 'active_waiting';
   if (status === 'paused') return 'paused';
   return 'ended';
+}
+
+/** 每份委托在消息页只提示一个最需处理的问题。失联优先于原轮次，缺少证据不推算用量。 */
+export function mandateNotice(item: AgentContinuousMandateItem) {
+  const { coverage, waitState, lastRound, budgetUsage } = item;
+  if (item.pendingUnknownOperation || waitState === 'unknown_reconcile_required') return 'reconcile';
+  if (item.mandate.status !== 'active') return;
+  if (waitState === 'waiting_human_approval' || lastRound?.roundStatus === 'waiting_human') return 'approval';
+  if (lastRound?.roundStatus === 'unknown' || lastRound?.roundStatus === 'failed') return 'reconcile';
+  if (coverage?.missed || coverage?.unverified || coverage?.partial || coverage?.historyTruncated
+    || lastRound?.roundStatus === 'partial' || lastRound?.review === 'sources_changed') return 'coverage';
+  if (waitState === 'waiting_budget' && coverage?.firstDeadline && budgetUsage.period
+    && Date.parse(coverage.firstDeadline) <= Date.parse(budgetUsage.period.end)) return 'budget';
+  if (waitState === 'stopped') return 'stopped';
+  if (lastRound?.review === 'result') return 'result';
 }
