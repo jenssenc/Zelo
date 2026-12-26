@@ -5,11 +5,11 @@ import { MappingCandidate } from "@rental-os/platform-admin/collaboration";
 import { CoreAgentReference, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useOriginalTaskReadExpiry, useCoreSession, useLocale } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
-import { ActionButton, Alert, Button, ConfirmAction, DataTableText, DatePicker, Input, ListFilterBar, ListSection, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Button, Checkbox, ConfirmAction, DataTableText, DatePicker, Input, ListFilterBar, ListSection, RecordFacts, Select, Table } from "@rental-os/platform-admin/ui";
 import { CRM_CORE_ID, CrmCustomerPageSchema, CrmCustomerSchema, CrmCustomerTaskReceiptLookupSchema, CrmIdSchema,
   CRM_FOLLOWUP_PRESET, CrmRenewalAssignmentSchema, CrmRenewalAssignmentLookupSchema, CrmRenewalAssignmentReceiptSchema,
   CrmRenewalKnowledgeCatalogSchema, type CrmRenewalKnowledgeCatalog, type CrmRenewalKnowledgeRef,
-  CrmRenewalPreparationReviewSchema, type CrmRenewalPreparationReview, type CrmRenewalPreparation,
+  CrmRenewalPreparationReviewSchema, matchesCrmRenewalRoles, type CrmRenewalPreparationReview, type CrmRenewalPreparation,
   CrmRenewalReviewSchema, CrmRenewalReferenceSchema, type CrmCustomer, type CrmCustomerTaskReceipt,
   type CrmRenewalReview, type CrmRenewalSelection } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone } from "./task-schedule-time";
@@ -204,6 +204,9 @@ export function RenewalLimits({ review }: { review: CrmRenewalPreparationReview 
   const seconds = (ms: number) => (ms / 1000).toLocaleString(locale) + (en ? " s" : " 秒");
   return <RecordFacts items={[
     { key: "roles", label: en ? "Assigned roles" : "参与岗位", value: review.roles.map(role => renewalRoleNames[role][en ? 1 : 0]).join(" · ") },
+    { key: "analysis", label: en ? "Planned model calls" : "计划模型调用", value: review.roles.length === 1
+      ? (en ? "One analysis by the sales assistant" : "销售助手分析 1 次")
+      : (en ? (review.roles.length - 1) + " specialist calls and one summary" : "专业分析 " + (review.roles.length - 1) + " 次，销售助手汇总 1 次") },
     ...(review.supplementsPerRole ? [{ key: "supplements", label: en ? "Second checks" : "补充核对",
       value: en ? "One per specialist on request, within this budget" : "汇总前可要求每个专业岗位补充一次，计入本次预算" }] : []),
     ...(review.organizationModel ? [{ key: "route", label: en ? "Organization model" : "企业指定模型",
@@ -235,25 +238,39 @@ export function RenewalExcerpts({ items }: { items: CrmRenewalPreparationReview[
   </ListSection>;
 }
 
+type Specialists = NonNullable<CrmRenewalPreparation["specialists"]>;
+const specialistTasks = {
+  customer_analysis: ["核对客户类型和阶段", "Check customer type and stage"],
+  rental_analysis: ["核对所选订单的租期和遗漏", "Check selected rental periods and gaps"],
+  policy_knowledge: ["核对所选政策片段的适用条件", "Check how the selected policy excerpts apply"],
+};
+
 function AssignmentConfirmation({ command, until, current, assign }: {
   command: CrmRenewalPreparation; until: number; current(): boolean;
-  assign(reviewedHash: string, expires: number): Promise<void>;
+  assign(draft: CrmRenewalPreparation, reviewedHash: string, expires: number): Promise<void>;
 }) {
   const runtime = useAdminRuntime(), { locale } = useLocale(), en = locale === "en-US";
-  const [checked, setChecked] = useState<{ review: CrmRenewalPreparationReview; expires: number }>();
+  const [checked, setChecked] = useState<{ review: CrmRenewalPreparationReview; expires: number;
+    draft: CrmRenewalPreparation; signal: AbortSignal }>();
+  const [editing, setEditing] = useState<{ options: Specialists; selected: Specialists; expires: number }>();
   const [failed, setFailed] = useState(false);
   const flight = useRef<AbortController | undefined>(undefined);
   useLayoutEffect(() => () => flight.current?.abort(), []);
-  useOriginalTaskReadExpiry(checked?.expires ?? Infinity, () => setChecked(undefined));
-  const prepare = async () => {
+  const clear = () => {
+    flight.current?.abort();
+    setChecked(undefined); setEditing(undefined); setFailed(false);
+  };
+  useOriginalTaskReadExpiry(checked?.expires ?? editing?.expires ?? Infinity, clear);
+  const prepare = async (specialists?: Specialists) => {
     if (!current() || document.hidden || performance.now() >= until) throw Error("AI_SCOPE_CHANGED");
     setFailed(false);
+    const draft = specialists ? { ...command, specialists } : command;
     const controller = new AbortController(), started = performance.now();
     flight.current?.abort(); flight.current = controller;
     const signal = AbortSignal.any([controller.signal, runtime.currentSessionSignal()]);
     try {
       const review = CrmRenewalPreparationReviewSchema.parse(await runtime.request("/cores/crm/agent/renewals/prepare",
-        { method: "post", data: command, signal, retryAuthentication: false }));
+        { method: "post", data: draft, signal, retryAuthentication: false }));
       const expires = Math.min(until, started + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, started + Date.parse(review.policyExpiresAt) - Date.parse(review.checkedAt));
       const selected = command.knowledge ?? [];
       const excerpts = review.knowledge ?? [];
@@ -262,16 +279,39 @@ function AssignmentConfirmation({ command, until, current, assign }: {
         return !item.excerpt || item.workspaceId !== ref.scope.workspaceId || item.documentId !== ref.documentId
           || item.documentVersion !== ref.documentVersion || item.chunkId !== ref.chunkId;
       })) throw Error("AI_SOURCES_CHANGED");
-      if (!current() || document.hidden || signal.aborted || performance.now() >= expires || review.mode !== command.mode
-        || review.roles[0] !== "coordinator" || (review.roles.length === 1) !== (command.mode === "single")) throw Error("AI_SCOPE_CHANGED");
-      setChecked({ review, expires });
+      if (!current() || document.hidden || signal.aborted || performance.now() >= expires || !matchesCrmRenewalRoles(draft, review))
+        throw Error("AI_SCOPE_CHANGED");
+      setEditing(undefined);
+      setChecked({ review, expires, draft, signal });
     } catch (error) {
       if (!signal.aborted) setFailed(true);
       throw error;
     }
   };
-  return checked ? <div className="crm-uxd-stack">
+  if (!checked) return <>
+    {failed && <Alert type="warning" title={en ? "Check access, order versions and the tenant collaboration policy."
+      : "无法核对交办条件，请检查本人权限、订单版本和租户协作政策。"} />}
+    {editing && <ListSection title={en ? "Specialist checks" : "选择本次需要的专业分析"}>
+      {editing.options.map(role => <Checkbox key={role} checked={editing.selected.includes(role)} onChange={event => {
+        flight.current?.abort();
+        setEditing({ ...editing, selected: editing.options.filter(name => name === role ? event.target.checked : editing.selected.includes(name)) });
+      }}>{specialistTasks[role][en ? 1 : 0]}</Checkbox>)}
+      {!editing.selected.length && <span>{en ? "Choose a check or switch to Sales assistant." : "请至少选择一项，或切换为销售助手办理。"}</span>}
+    </ListSection>}
+    <ActionButton disabled={editing?.selected.length === 0} label={en ? "Review roles and limits" : "核对岗位与预算"}
+      onAction={() => prepare(editing?.selected)} />
+    {editing && <Button onClick={clear}>{en ? "Reset roles" : "重选分工"}</Button>}
+  </>;
+  const options = checked.review.roles.filter(role => role !== "coordinator");
+  return <div className="crm-uxd-stack">
     <RenewalLimits review={checked.review} />
+    {options.length > 1 && <Button onClick={() => {
+      if (checked.signal.aborted || document.hidden || !current() || performance.now() >= checked.expires) return;
+      flight.current?.abort();
+      setChecked(undefined);
+      setEditing({ options, selected: options, expires: checked.expires });
+    }}>{en ? "Choose specialist checks" : "调整专业分工"}</Button>}
+    {checked.draft.specialists && <Button onClick={clear}>{en ? "Reset roles" : "重选分工"}</Button>}
     <RenewalExcerpts items={checked.review.knowledge} />
     <p>{command.knowledge?.length
       ? (en
@@ -281,12 +321,11 @@ function AssignmentConfirmation({ command, until, current, assign }: {
         ? "Use the selected orders and customer record. No policy documents selected. Review the proposal before creating a follow-up."
         : "本次使用所选订单和客户档案，尚未选择政策知识。创建本人待办前须审阅并批准具体内容。")}</p>
     <ConfirmAction label={en ? "Assign follow-up plan" : "交办跟进计划"} prompt={en ? "Register this assignment?" : "按所选订单和上述预算登记任务？"}
-      onConfirm={() => assign(checked.review.reviewedHash, checked.expires)} />
-  </div> : <>
-    {failed && <Alert type="warning" title={en ? "Check access, order versions and the tenant collaboration policy."
-      : "无法核对交办条件，请检查本人权限、订单版本和租户协作政策。"} />}
-    <ActionButton label={en ? "Review roles and limits" : "核对岗位与预算"} onAction={prepare} />
-  </>;
+      onConfirm={async () => {
+        if (checked.signal.aborted || !current() || document.hidden || performance.now() >= checked.expires) throw Error("AI_SCOPE_CHANGED");
+        await assign(checked.draft, checked.review.reviewedHash, checked.expires);
+      }} />
+  </div>;
 }
 
 type KnowledgeItem = CrmRenewalKnowledgeCatalog["items"][number];
@@ -483,8 +522,7 @@ function useRenewalAssignment({ assignment, configuration, isCurrent }: AgentPre
           if (!goal || !navigator.locks) return null;
           const draft: CrmRenewalPreparation = { customerId: customer.id, expectedRevision: customer.revision, selection, configuration, goal, mode,
             ...(knowledge.length ? { knowledge } : {}) };
-          return <AssignmentConfirmation key={JSON.stringify(draft)} command={draft} current={isCurrent} until={Math.min(until, validUntil)}
-            assign={(reviewedHash, expires) => assign(draft, reviewedHash, expires)} />;
+          return <AssignmentConfirmation key={JSON.stringify(draft)} command={draft} current={isCurrent} until={Math.min(until, validUntil)} assign={assign} />;
         }} />
     </div>;
   };

@@ -18,7 +18,7 @@ import { aiPersistenceScopeColumns } from '@rental-os/ai-native-server/task-step
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import { createCrmRenewalTaskParticipant, projectCrmRenewalReview } from '@rental-os/crm-core/collaboration';
 import { CrmError, CRM_RENEWAL_SCENE as scene, CrmRenewalAssignmentSchema, CrmRenewalPreparationSchema, CrmRenewalBasisSchema,
-  CrmRenewalPreparationReviewSchema,
+  CrmRenewalPreparationReviewSchema, matchesCrmRenewalRoles,
   type CrmRenewalPreparation, type CrmRenewalPreparationReview, type CrmRenewalAssignment } from '@rental-os/crm-core/contracts';
 import { CrmRenewalSourceManifestSchema, type createCrmRenewalInputParticipant } from './renewal-inputs';
 import { createCrmRenewalSources, projectRenewalExcerpts } from './renewal-sources';
@@ -119,14 +119,23 @@ export function createRenewalAssignments(input: {
     const knowledgeSelection = command.knowledge ?? [];
     const roles: CrmRenewalPreparationReview['roles'] = ['coordinator'];
     if (command.mode === 'multi') {
-      if (limits.roles.customer_analysis.enabled) roles.push('customer_analysis');
-      if (limits.roles.rental_analysis.enabled) roles.push('rental_analysis');
-      if (limits.roles.policy_knowledge.enabled && knowledgeSelection.length > 0) roles.push('policy_knowledge');
-      if (roles.length === 1) throw new CrmError('state_conflict', '当前政策未启用可用的专业分析岗位');
+      // 以服务端模板次序生成图。显式选择中有任何一岗失权都须重新核对，不能悄悄改派。
+      for (const role of ['customer_analysis', 'rental_analysis', 'policy_knowledge'] as const) {
+        if (!limits.roles[role].enabled || role === 'policy_knowledge' && !knowledgeSelection.length) continue;
+        if (!command.specialists || command.specialists.includes(role)) roles.push(role);
+      }
     }
+    if (!matchesCrmRenewalRoles(command, { roles, mode: command.mode }))
+      throw new CrmError('state_conflict', '请重新核对可用的专业分析岗位与所选资料');
     const route = await readCollaborationTextRouteOn(tx, principal.tenantId);
     if (!route || limits.model.total.unit !== 'calls' || roles.some(name => limits.roles[name].routeRef !== route.routeRef
       || limits.roles[name].routeRevision !== route.routeRevision)) throw new CrmError('state_conflict', '请核对续租政策与当前已验证的企业文本模型');
+    const professionals = roles.length - 1;
+    if (limits.model.total.value < roles.length || limits.model.professionals.unit !== 'calls'
+      || limits.model.professionals.value < professionals || limits.model.maximumReservations < roles.length
+      || limits.resources.total.calls < roles.length || limits.resources.total.steps < roles.length + 1
+      || limits.resources.professionals.calls < professionals || limits.resources.professionals.steps < professionals
+      || limits.roles.coordinator.resources.steps < 2) throw new CrmError('state_conflict', '本次分工的模型或步骤额度不足');
     const entitlementRevision = await entitlementOn(tx, principal.tenantId);
     const configuration = await input.configurationOn(tx);
     if (hash(configuration) !== hash(command.configuration)) throw conflict();
@@ -174,7 +183,8 @@ export function createRenewalAssignments(input: {
       const { authorizationBindingHash, policyHash, policyRevision } = row;
       const payload = storedInput.parse(row.payload), { command } = payload;
       if (hash({ contractVersion, payload, authorizationBindingHash, scopeId, policyHash, policyRevision }) !== inputHash
-        || command.mode !== root.mode || hash(await input.configurationOn(tx)) !== hash(command.configuration)) throw conflict();
+        || command.mode !== root.mode || !matchesCrmRenewalRoles(command, { roles: payload.roles, mode: command.mode })
+        || hash(await input.configurationOn(tx)) !== hash(command.configuration)) throw conflict();
       const principal = { tenantId, subjectId: ownerId, audience: 'operator' as const };
       if (resume) {
         if (await entitlementOn(tx, tenantId) !== payload.entitlementRevision) throw conflict();

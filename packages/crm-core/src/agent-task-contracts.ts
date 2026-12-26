@@ -108,6 +108,8 @@ export type CrmRenewalPolicyChange = z.infer<typeof CrmRenewalPolicyChangeSchema
 export const CrmRenewalPreparationSchema = CrmRenewalCheckSchema.required({ configuration: true }).extend({
   customerId: CrmIdSchema, goal: z.string().trim().min(1).max(4000).regex(/^[^\u0000]+$/),
   mode: z.enum(["single", "multi"]),
+  /** 省略时沿用企业给本次资料开放的岗位。成员只能缩小专业分工。 */
+  specialists: z.array(z.enum(AI_COLLABORATION_ROLES).exclude(["coordinator"])).min(1).max(3).optional(),
   knowledge: z.array(CrmRenewalKnowledgeRefSchema).max(6).optional(),
 });
 export type CrmRenewalPreparation = z.infer<typeof CrmRenewalPreparationSchema>;
@@ -134,6 +136,16 @@ export const CrmRenewalPreparationReviewSchema = z.object({
     output_bytes: CrmRevisionSchema }).strict(),
 }).strict();
 export type CrmRenewalPreparationReview = z.infer<typeof CrmRenewalPreparationReviewSchema>;
+export function matchesCrmRenewalRoles(command: Pick<CrmRenewalPreparation, "mode" | "specialists" | "knowledge">,
+  review: Pick<CrmRenewalPreparationReview, "mode" | "roles">) {
+  const { roles } = review;
+  if (review.mode !== command.mode || roles[0] !== "coordinator" || new Set(roles).size !== roles.length) return false;
+  if (command.mode === "single") return roles.length === 1 && !command.specialists;
+  if (roles.length < 2 || roles.includes("policy_knowledge") && !command.knowledge?.length) return false;
+  const selected = command.specialists;
+  return !selected || selected.length === roles.length - 1 && new Set(selected).size === selected.length
+    && selected.every(role => roles.includes(role));
+}
 export const CrmRenewalBasisSchema = z.object({ taskId: CrmIdSchema, customerName: CrmCustomerNameSchema,
   operationId: CrmIdSchema,
   goal: CrmRenewalPreparationSchema.shape.goal, selection: CrmRenewalSelectionSchema, orders: CrmRenewalReviewSchema,

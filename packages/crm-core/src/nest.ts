@@ -4,7 +4,7 @@ import { Body, Controller, Get, HttpCode, HttpException, Inject, Module, Param, 
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { isAiTaskMetadataPage } from "@rental-os/platform-contracts";
 import { z } from "zod";
-import { CrmError, matchesCrmRenewalComparison, type CrmRenewalReview } from "./contracts";
+import { CrmError, matchesCrmRenewalComparison, matchesCrmRenewalRoles, type CrmRenewalReview } from "./contracts";
 import { CRM_HTTP, CRM_HTTP_BASE } from "./http";
 import { CrmSettingsService } from "./service";
 import { CrmCustomerService } from "./customer-service";
@@ -253,7 +253,7 @@ export class CrmController {
     return this.invoke(async who => {
       const route = CRM_HTTP.renewalPrepare, command = route.body.parse(body);
       const result = route.response.safeParse(await this.renewalRuntime().prepare(request, who, command));
-      if (!result.success || result.data.mode !== command.mode) throw new ServiceUnavailableException("暂时无法核对协作政策");
+      if (!result.success || !matchesCrmRenewalRoles(command, result.data)) throw new ServiceUnavailableException("暂时无法核对协作政策");
       return result.data;
     });
   }

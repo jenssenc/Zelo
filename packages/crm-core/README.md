@@ -55,6 +55,8 @@ Agent 工具和销售策略由本 Core 提供，宿主通过公开出口组合�
 
 [组合宿主](../crm-ai-adapters/README.md)还可选装 `follow-up@1.0.0`，沿企业策略交办单岗位或多岗位分析。在[原任务](admin/renewal-task-record.tsx)查看各岗位依据和实际调用模型，修改跟进安排并提审，按本人原批准创建一条跟进待办。人工接管和 Agent 执行共用同一业务操作键。持续委托须另行选择客户、触发条件、期限和巡检预算。
 
+选择多助手后先核对岗位与预算，再按需要缩小专业分工。`POST agent/renewals/prepare` 和 `POST agent/renewals/assign` 共用可选的 `specialists` 字段，省略时沿用原分工。调整后须重新核对，登记时提交原核对摘要对应的完整选择。政策知识岗仅在选定已发布片段后可用。销售助手始终负责汇总，未分配给知识岗的已选片段由销售助手直接核对。
+
 已登记计划读取权限的任务可通过 `GET agent/renewals/:taskId/plan` 和 `GET agent/renewals/:taskId/verification` 核对计划和交付条件。两处读取都核当前来源权限与原任务版本。方案、待办收据和模型账分别显示，历史任务保留原收据入口。
 
 [待决定事项](admin/renewal-work.ts)区分需补资料、待审批、已批准待执行、人工接管待办理和结果待核。审批材料带原决定状态 `approvalState`。执行前须重新读取同一版本，检查原派发、运行占用和待办收据。接管事项按本人控制修订核对，保存后回到原收据。
