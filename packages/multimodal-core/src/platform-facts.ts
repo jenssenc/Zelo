@@ -14,6 +14,7 @@ export type MultimodalPlatformFact = "communications.delivery.platform.1" |
   "communications.report_jobs.records.1" |
   "communications.report_jobs.records.2" |
   "communications.report_jobs.records.3" |
+  "communications.report_jobs.schedule" |
   "communications.work_items.postgres.1" |
   "identity.permission_target" |
   "employee.organization_unit" |

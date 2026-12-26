@@ -2,6 +2,10 @@
 
 本目录扩展原消息域。普通业务依次保存通知草稿、读取固定预览、审核版本、明确确认站内投递；更正保留原发布版本，撤回后旧消息只显示状态。模型只提交原对象、模板和有限接收对象，`intent` 是准备说明，不作为消息正文。每个接收人必须取得与预览相同的当前字段投影。邮件、短信、App 推送始终为 `not_connected`。
 
+## 本人报告日历
+
+[后台订阅页](../../../admin/communications/publishing/reports.tsx)从 [report-subscription-calendar](http.ts) 读取本人的企业计划。服务逐项核对企业报告授权及原确认收据，[仓储](postgres.ts)经平台事实端口核对原发布版本、委托人和暂停状态，沿公共日历预览下次时刻。计划时刻只表示日历安排。最近生成时间来自原报告快照，站内接收须核对历史订阅版、当期原操作、当前报告可见范围和原接收关系。[收件详情](../../../admin/communications/messages.tsx)按原企业及报告编号打开原报告，原报告再次核权。订阅调整或暂停后，仍可从原投递列表查阅获权历史。
+
 ## 普通通知审核与补正
 
 普通通知在同一原对象内使用 `draft`、`pending_review`、`returned`、`reviewed`、`published`、`withdrawn`／`deleted`。`reviewed` 是原已审核、待明确发布的存储状态，不改 T30 的已审核合同或原发送命令。后台在保存后明确提交审核，再由当前有审核／发布权的人确认或填写退回意见；退回稿先补正保存为新草稿，不能直接重提或发送。原草稿的人工审核确认入口仍保留兼容，普通新页面不以保存草稿代表提交或审核通过。
@@ -18,7 +22,7 @@
 
 普通详情、列表正文和历史读取把准备、审核及旧发布的每份快照与其原修订的对应记录匹配，再读取当前获权业务来源。只有与当时人工公告字段完全一致的快照走人工公告读取；不能借当前更正稿或错配的历史公告避开旧业务来源授权。历史材料不符时不返回部分正文，原元数据和当前获权预览仍可按各自入口读取。
 
-[review-http.ts](review-http.ts) 声明两项 operator 增量：`POST notifications/:recordId/submit-review` 用 `notifications:manage`，`POST notifications/:recordId/return-review` 用原 `notifications:publish`。参数、输入和收据复用原同源 schema；[review-nest.ts](review-nest.ts) 使用根原主体／服务 token、`invokeMultimodalHttp`、200及 `no-store`。[review-module.ts](review-module.ts) 的 `notificationReviewModule` 只返回根同一 `publishing` 引用，须由根在该实例创建后静态登记 HTTP、控制器及资产；不加入旧十三读口或旧控制器重复方法。没有客户发送别名，原新闻及报告订阅不改。
+[review-http.ts](review-http.ts) 声明两项 operator 增量：`POST notifications/:recordId/submit-review` 用 `notifications:manage`，`POST notifications/:recordId/return-review` 用原 `notifications:publish`。参数、输入和收据复用原同源 schema；[review-nest.ts](review-nest.ts) 使用根原主体／服务 token、`invokeMultimodalHttp`、200及 `no-store`。[review-module.ts](review-module.ts) 的 `notificationReviewModule` 只返回根同一 `publishing` 引用，须由根在该实例创建后静态登记 HTTP、控制器及资产；不加入发布读口或旧控制器重复方法。没有客户发送别名，原新闻及报告订阅不改。
 
 后台 [notifications.tsx](../../../admin/communications/publishing/notifications.tsx) 复用原详情、同页原号 Hook、单一 Form、公共确认及未保存保护。待审核可确认或退回，退回后显示补正入口与原理由，已审核显示待发布；失应答只核原操作，刷新不能把待核当未执行。[shared.tsx](../../../admin/communications/publishing/shared.tsx) 的退回意见参加者仅在本页原操作、租户／企业、通知、退回动作与版本及未变化意见一致时清理该字段；原号核对也走同一边界。校验期间、提交后改过的意见保留，其他收据或失效页面回调不清稿，切换对象／会话范围时清掉旧意见。撤回依据仍由原字段独立保留，不新增恢复缓存或操作号。根未登记新增模块时，动作仍显示实际请求失败，不补成功；正式包／版本、根注册及真实 SQL／HTTP／页面核收由原宿主完成。
 
@@ -227,9 +231,9 @@ MM23 的 T30 只读恢复可接 `createPublishingNotificationConsumers(...).obse
 
 ## 直接消费者与验证入口
 
-[module-http.ts](module-http.ts)导出 `MULTIMODAL_PUBLISHING_READ_HTTP` 和 `createPublishingReadHttpHandlers`，只选择 [http.ts](http.ts) 已有的9项普通GET与4项客户GET别名。普通描述保留原对象及schema身份；客户描述沿原对象显式补 `audience: "client"`，保留 `targetAudience: "client"`。所有解析和业务调用继续复用原绑定器。
+[module-http.ts](module-http.ts)导出 `MULTIMODAL_PUBLISHING_READ_HTTP` 和 `createPublishingReadHttpHandlers`，只选择 [http.ts](http.ts) 声明的后台查询与4项客户GET别名。普通描述保留原对象及schema身份；客户描述沿原对象显式补 `audience: "client"`，保留 `targetAudience: "client"`。所有解析和业务调用继续复用原绑定器。
 
-[nest.ts](nest.ts)导出 `PublishingReadController`，使用原 `cores/multimodal` 前缀、两个 [HTTP注入token](../../subdomains/http-runtime.ts) `MULTIMODAL_HTTP_SERVICE`／`MULTIMODAL_HTTP_PRINCIPAL` 和 `invokeMultimodalHttp`，逐项调用同一根 `MultimodalService.publishing`。十三个方法均为GET并带 `Cache-Control: no-store`；没有复制旧控制器、创建发布服务、会话、权限或事务。以下普通方法及所列参数已在该增量控制器声明；[原Nest](../../nest.ts)从同一根子域注册聚合其控制器，实际HTTP仍须原宿主核收。
+[nest.ts](nest.ts)导出 `PublishingReadController`，使用原 `cores/multimodal` 前缀、两个 [HTTP注入token](../../subdomains/http-runtime.ts) `MULTIMODAL_HTTP_SERVICE`／`MULTIMODAL_HTTP_PRINCIPAL` 和 `invokeMultimodalHttp`，逐项调用同一根 `MultimodalService.publishing`。所有查询均为GET并带 `Cache-Control: no-store`；没有复制旧控制器、创建发布服务、会话、权限或事务。以下普通方法及所列参数已在该增量控制器声明；[原Nest](../../nest.ts)从同一根子域注册聚合其控制器，实际HTTP仍须原宿主核收。
 
 | 方法／描述键 | GET路径 | 增量控制器参数 |
 | --- | --- | --- |
@@ -238,6 +242,7 @@ MM23 的 T30 只读恢复可接 `createPublishingNotificationConsumers(...).obse
 | `notificationControls` | `notification-controls` | `@Query` |
 | `notificationControl` | `notification-controls/:recordId` | `@Param` |
 | `notificationVersions` | `notifications/:recordId/versions` | `@Param`、`@Query` |
+| `reportCalendar` | `report-subscription-calendar` | 无 |
 | `reportSubscriptionControls` | `report-subscription-controls` | 无 |
 | `reportSubscriptionControl` | `report-subscription-controls/:recordId` | `@Param` |
 | `reportDeliveries` | `report-subscriptions/:recordId/deliveries` | `@Param`、`@Query` |
@@ -254,7 +259,7 @@ MM23 的 T30 只读恢复可接 `createPublishingNotificationConsumers(...).obse
 
 [module.ts](module.ts)导出 `publishingReadModule`，ID为 `communications-publishing-reads`。`PublishingReadModuleContext` 只接已创建的根 `publishing` 引用，`createServices` 返回同一引用；它不是早期财务服务工厂，不能放进 [subdomains/services.ts](../../subdomains/services.ts) 在根发布服务创建前执行。贡献使用原权限，providers、权限增量和service HTTP均为空；OpenAPI保留原schema交根转换器，后台仅声明既有 `admin/communications/publishing/index.tsx` 入口。
 
-[纯HTTP聚合](../../subdomains/http.ts)登记十三项描述，[子域注册](../../subdomains/registry.ts)消费本模块控制器／资产。[中心路由](../../publishing-http.ts)从同一读口声明排除本片9个普通键，保留原16项普通入口及8项客户别名，避免重复路由与OpenAPI；[原Nest](../../nest.ts)旧方法保持原入口。本模块 `assets` 包含本README和三个模块的源码／JS／声明，已有后台及身份／批准直接依赖由[标准包清单](../../manifest.ts)静态声明。登记不证明实际身份、HTTP、SQL或页面验收。
+[纯HTTP聚合](../../subdomains/http.ts)登记上述读取路由，[子域注册](../../subdomains/registry.ts)消费本模块控制器／资产。[中心路由](../../publishing-http.ts)从同一读口声明排除本子域的后台读口，保留原16项普通入口及8项客户别名，避免重复路由与OpenAPI；[原Nest](../../nest.ts)旧方法保持原入口。本模块 `assets` 包含本README和三个模块的源码／JS／声明，已有后台及身份／批准直接依赖由[标准包清单](../../manifest.ts)静态声明。登记不证明实际身份、HTTP、SQL或页面验收。
 
 [统一仓储](../../publishing-storage.ts)把原发布域收据写入既有 `communications_result`，原 `/operations/:operationId` 与客户恢复入口均读取同一账。[当前来源](../../publishing-sources.ts)复用原订单、客服、报告、门户及每位接收人的当前身份，保存后由原同步handoff核精确收件集合；公告候选使用同源 `noticeRecipient`，不能从已存偏好生成身份。[正式021迁移](../../../migrations/001-postgres-baseline.sql)保存发布版本与订阅，不读取本目录schema说明，不因新模块重写原CHECK或追加宽表结果。
 

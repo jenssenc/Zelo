@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult,
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import { ChangeReportSubscription, NewsSubscriptionControl, NewsSubscriptionView, parsePublishingReceipt, parseReportSubscriptionOriginalReceipt, parseReportSubscriptionPauseReceipt, parseReportSubscriptionControlPage,
-  parseReportDeliveryPage, parseReportDeliveryQuery, PublishingReceiptLookup, ReportSubscriptionCatalog, ReportSubscriptionControl, ReportSubscriptionPage, ReportSubscriptionPreview,
+  parseReportDeliveryPage, parseReportDeliveryQuery, reportFilterText, reportSummaryText, PublishingReceiptLookup, ReportSubscriptionCatalog, ReportSubscriptionControl, ReportSubscriptionPage, ReportSubscriptionPreview,
   SaveNewsSubscription, SaveReportSubscription, parseReportSubscriptionCriteria, parseSaveReportSubscription, reportSubscriptionModeIssue,
   sameReportSubscriptionSelection, type ReportSubscription, type ReportSubscriptionCriteria } from "./contracts";
 export interface PublishingClientRequest {
@@ -30,11 +30,6 @@ function wizardReportSelection({ enterpriseId, kind, period }: Pick<ReportSubscr
     filter: previous ? reportEditFilter(previous, kind) : {} });
 }
 const reportSubscriptionState = (subscription: ReportSubscription) => subscription.state === "active" ? "已启用" : subscription.state === "paused" ? "已暂停" : "待确认";
-function reportFilterText(filter: ReportSubscription["criteria"]["filter"]) {
-  const modes = { road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" };
-  return [filter.mode && `运输方式：${modes[filter.mode]}`, filter.customerId && `客户：${filter.customerId}`,
-    filter.routeId && `线路：${filter.routeId}`, filter.region && `区域：${filter.region}`].filter(Boolean).join("；") || "全部获权范围";
-}
 const allowed: Record<string, string[]> = {
   [PUBLISHING_CLIENT_ROUTES.report]: ["confirm-report-subscription", "pause-report-subscription"],
   [PUBLISHING_CLIENT_ROUTES.reportControl]: ["pause-report-subscription"], [PUBLISHING_CLIENT_ROUTES.reportControls]: [],
@@ -190,7 +185,7 @@ export function createPublishingClientPort(http: PublishingClientRequest) {
       { id: "calendar", title: "选择其他截止月份", destination: { routeId: PUBLISHING_CLIENT_ROUTES.reportDeliveries, params: { id: subscription.id, subscriptionRevision: String(subscriptionRevision) } } },
       { id: "total", title: "当前可读原投递", detail: page.total ? `${page.total} 份站内接收记录。外部渠道未接入。` : "当前筛选下没有可读的投递记录。" },
       ...page.rows.map(receipt => { const report = receipt.communications.report!; return { id: receipt.operationId, title: report.title, status: "站内接收已记录",
-        detail: `${report.summary}\n报告期间：${at(report.query.from)} 至 ${at(report.query.until)}（结束时点不含）；截止：${at(report.query.cutoff)}。\n筛选：${reportFilterText(report.query.filter)}。\n原报告：${report.source.id} · 版本 ${report.source.revision}；原投递操作：${receipt.operationId}。` }; })];
+        detail: `${reportSummaryText(report)}\n筛选：${reportFilterText(report.query.filter)}。\n原报告：${report.source.id} · 版本 ${report.source.revision}；原投递操作：${receipt.operationId}。` }; })];
     if (query.offset > 0) items.push({ id: "previous", title: "上一页原投递", destination: destination(Math.max(0, query.offset - query.limit)) });
     if (query.offset + query.limit < page.total) items.push({ id: "next", title: "下一页原投递", destination: destination(query.offset + query.limit) });
     return { title: "已生成报告与原投递", description: "报告期间、筛选和数据截止沿原快照；修改或暂停订阅不改旧报告。只读本次当前获权内容，不重新生成或投递。",

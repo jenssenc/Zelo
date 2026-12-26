@@ -73,6 +73,8 @@ export interface PublishingRepository extends PublishingOperationPort {
   saveNewsSubscription(userId: string, audience: "operator" | "client", value: NewsSubscription, expectedRevision: number): Promise<void>;
   newsSubscribers(categoryId: string): Promise<NotificationRecipient[]>;
   reportPeriodOperation(subscriptionId: string, from: string, until: string): Promise<string | undefined>;
+  nextReportSchedule(subscription: ReportSubscription, now: Date): Promise<string | null>;
+  latestReportDeliveries(userId: string, audience: CommunicationAudience): Promise<Map<string, { operationId: string; generatedAt: string }>>;
   /** 只从唯一操作账读取本人周期报告候选；原收据、当前报告权和实际收件由同一服务逐份核对。 */
   reportDeliveryOperations(subscriptionId: string, userId: string, audience: CommunicationAudience, query: ReportDeliveryQuery): Promise<string[]>;
   /** 在原交接后核持久事件、原操作证明和接收行的精确集合；个人清空不移除原证据。 */

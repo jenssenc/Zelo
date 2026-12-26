@@ -10,6 +10,9 @@ import { MessageSubscriptionsView } from "../../src/communications/http";
 import { smsDeliveryAction } from "./delivery";
 import { OriginalEventWorkItems } from "./work-items";
 import { at, CommunicationFeedback, destination, options, permit, topicLabels, useCommunicationNavigation, useCommunicationOperation } from "./shared";
+const isPeriodicReport = (message: Message) => message.source.kind === "report" && message.category === "periodic_report";
+const messageCategory = (message: Message) => isPeriodicReport(message) ? "周期报告" : topicLabels[message.topic];
+
 export function MessagesPage() {
   const { request, queryKey } = useCoreRequest(), { navigate, can } = useCommunicationNavigation();
   const manage = can("messages:manage");
@@ -57,7 +60,7 @@ export function MessagesPage() {
         value={from && until ? [dayjs(from),dayjs(until)] : null} onChange={dates => apply({from:dates?.[0]?.startOf("day").toISOString(),until:dates?.[1]?.endOf("day").toISOString()})} /></ListFilterItem>
       {!!(search || topic || state !== "inbox" || from) && <Button type="text" data-list-filter-reset onClick={() => { setReset(n=>n+1); apply({...initial,limit}); }}>清除筛选</Button>}</>}
     columns={[{ title: "消息", key: "title", ...columnRole.primary(260), render: (_, row) => <DataTableText primary={row.title} secondary={row.text ? (row.text.length > 64 ? `${row.text.slice(0, 64)}…` : row.text) : undefined} /> },
-      { title: "业务类型", key: "topic", ...columnRole.compact(112), render: (_, row) => topicLabels[row.topic] },
+      { title: "业务类型", key: "topic", ...columnRole.compact(112), render: (_, row) => messageCategory(row) },
       { title: "原业务编号", key: "source", ...columnRole.code(160), render: (_, row) => <ShortCode value={row.source.id} /> },
       { title: "接收时间", dataIndex: "receivedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
       { title: "阅读状态", key: "state", ...columnRole.status(92), render: (_, row) => <StatusPill tone={row.readAt ? "neutral" : "info"}>{row.readAt ? "已读" : "未读"}</StatusPill> },
@@ -67,8 +70,13 @@ export function MessagesPage() {
 export function MessageDetailPage() {
   const { params, navigate, can } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), operation = useCommunicationOperation(params.recordId);
   const attempted = useRef<string | undefined>(undefined), key = JSON.stringify([queryKey, params.recordId]);
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "message-detail", params.recordId], queryFn: async ({ signal }) => Message.parse(await request(`/messages/${params.recordId}`, { signal })) });
-  const value = query.error ? undefined : query.data;
+  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "message-detail", params.recordId], gcTime: 0, refetchOnMount: "always",
+    queryFn: async ({ signal }) => {
+      const message = Message.parse(await request(`/messages/${params.recordId}`, { signal }));
+      if (message.id !== params.recordId) throw new Error("消息与所选收件记录不符，请重新读取");
+      return message;
+    } });
+  const value = query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" ? query.data : undefined;
   const markRead = async () => {
     if (!value || value.readAt) return;
     await operation.execute("/messages/state", { action: "read", items: [{ id: value.id, expectedRevision: value.revision }] });
@@ -85,20 +93,23 @@ export function MessageDetailPage() {
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { await operation.reconcile(); await query.refetch({ throwOnError: true }); } });
   else if (value && !value.readAt && operation.failure && !operation.receipt) actions.push({ id: "read", kind: "command", label: "标为已读", permissions: permit("messages:manage"), disabled: operation.busy, execute: markRead });
   if (can("support:read") && value?.source.kind === "support") actions.push({ id: "source", kind: "navigate", label: "查看原工单", to: destination("support-detail", { recordId: value.source.id }) });
-  if (value && query.isSuccess && !query.isFetching && !query.isPlaceholderData && query.fetchStatus === "idle"
-    && value.source.kind === "invoice_request_split" && value.enterpriseId) actions.push({
+  if (value?.source.kind === "invoice_request_split" && value.enterpriseId) actions.push({
       id: "invoice-split-source", kind: "navigate", label: "原开票申请与子申请", permissions: permit("invoices:read"),
       to: destination("invoice-request-splits", { enterpriseId: value.enterpriseId, requestId: value.source.id })
     });
-  if (value?.source.kind === "supervision_case" && value.enterpriseId && can("reporting:read")
-    && query.isSuccess && !query.isFetching && !query.isPlaceholderData && query.fetchStatus === "idle") {
+  if (value?.source.kind === "supervision_case" && value.enterpriseId && can("reporting:read")) {
     actions.push({ id: "supervision-case", kind: "navigate", label: "查看原监管事项", permissions: permit("reporting:read"),
       to: destination("reporting-governance", { enterpriseId: value.enterpriseId, kind: "supervision-cases", recordId: value.source.id }) });
   }
-  if (value && value.topic !== "supervision") actions.push(smsDeliveryAction(value.eventId));
+  if (value && isPeriodicReport(value)) {
+    if (value.state === "available" && value.enterpriseId && can("reporting:read")) {
+      actions.push({ id: "report", kind: "navigate", label: "打开原报告", permissions: permit("reporting:read"),
+        to: destination("reporting-report", { enterpriseId: value.enterpriseId, recordId: value.source.id }) });
+    }
+  } else if (value && value.topic !== "supervision") actions.push(smsDeliveryAction(value.eventId));
   return <RecordDetailLayout title={value?.title ?? "消息详情"} onBack={() => navigate("messages")} header={<CorePage actions={actions}>{null}</CorePage>}>
-    <CommunicationFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
-      {value && <RecordFacts items={[{ key: "topic", label: "类别", value: topicLabels[value.topic] }, { key: "occurred", label: "业务发生", value: at(value.occurredAt) },
+    <CommunicationFeedback operation={operation} /><QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+      {value && <RecordFacts items={[{ key: "topic", label: "类别", value: messageCategory(value) }, { key: "occurred", label: "业务发生", value: at(value.occurredAt) },
         { key: "received", label: "接收时间", value: at(value.receivedAt) }, { key: "read", label: "阅读状态", value: value.readAt ? `已读 · ${at(value.readAt)}` : "未读" },
         ...(value.state ? [{ key: "publication", label: "内容状态", value: { available: "当前有效", withdrawn: "已撤回", expired: "已到期" }[value.state] }] : []),
         ...(value.text ? [{ key: "text", label: "通知内容", value: value.text }] : []),

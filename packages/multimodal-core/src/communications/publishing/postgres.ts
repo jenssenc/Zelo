@@ -1,5 +1,5 @@
 import { rethrowMultimodalPostgresFailure } from "../../postgres-errors";
-import { readMultimodalPlatformEvents } from "../../platform-facts";
+import { readMultimodalPlatformEvents, readMultimodalPlatformFact } from "../../platform-facts";
 /** 原Native事务内的发布草稿/订阅仓储。操作、审计、事件及收件仍委托原消息域；不连接DB、不创建事务。 */
 import { empty } from "@prisma/client/runtime/library";
 import { multimodalSql as sql } from "../../postgres-sql";
@@ -9,7 +9,7 @@ import { EnterpriseSchema, MultimodalError } from "../../contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { parseAutomationJson, previewAutomationSchedule, readAutomationVersion } from "@rental-os/platform-server/automation";
 import type { MultimodalSqlTransaction } from "../../postgres";
-import { confirmationFromDefinition, reportConfirmation, reportPeriodOperationId } from "../report-jobs/plan";
+import { confirmationFromDefinition, reportConfirmation, reportPeriodOperationId, reportRuleDefinition } from "../report-jobs/plan";
 import { NewsSubscription, NotificationDraft, NotificationRecipient, NotificationVersionQuery, PublishingReceipt, ReportSubscription, assertNotificationReviewLifecycle, parsePublishingReceipt, parseReportDeliveryQuery, parseNotificationQuery, parseNotificationSelection,
   type PublishingEvent, type ReportDeliveryQuery, type NotificationQuery, type NotificationSourceSnapshot } from "./contracts";
 import type { NotificationDeliveryMatch, PublishingApprovalEffect, PublishingApprovedCall, PublishingOperationPort, PublishingRepository, StoredPublishingReceipt } from "./ports";
@@ -261,6 +261,34 @@ export class PostgresPublishingRepository implements PublishingRepository {
     } catch (error) { rethrowMultimodalPostgresFailure(error);
       throw new MultimodalError("operation_conflict", "此前周期报告的原操作尚不能完整核对，请保留原操作号");
     }
+  }
+  async nextReportSchedule(subscription: ReportSubscription, now: Date) {
+    const { job } = subscription;
+    if (!job || subscription.state !== "active" || subscription.tenantId !== this.tenantId) return null;
+    const rows = await readMultimodalPlatformFact<Array<{ enabled: boolean; paused: boolean; definitionHash: string }>>(
+      this.tx, "communications.report_jobs.schedule", [this.tenantId, job.ruleId, job.revision, subscription.userId]);
+    if (rows.length !== 1 || rows[0].enabled !== true || rows[0].paused !== false) return null;
+    const definition = reportRuleDefinition(reportConfirmation(subscription));
+    if (definition.trigger.kind !== "schedule" || requestFingerprint(definition) !== rows[0].definitionHash) return null;
+    // 沿原发布日历预览下一次，月报覆盖最长自然月。计划时刻不代表宿主已经领取。
+    const days = { daily: 2, weekly: 8, monthly: 32 }[subscription.criteria.period];
+    const through = new Date(now.getTime() + days * 86_400_000).toISOString();
+    return previewAutomationSchedule(definition.trigger.schedule, now.toISOString(), through, 1).occurrences[0]?.at ?? null;
+  }
+  async latestReportDeliveries(userId: string, audience: "operator" | "client") {
+    // 整个日历只选一次候选。生成时刻沿报告快照，向调用者展示前仍核原投递、历史订阅、当前报告权和收件人。
+    const rows = await this.tx.$queryRaw<Array<{ subscriptionId: string; operationId: string; generatedAt: string }>>(sql`
+      SELECT DISTINCT ON (op.communications_result #>> '{communications,id}')
+        op.communications_result #>> '{communications,id}' AS "subscriptionId", op.operation_id AS "operationId",
+        snapshot.body #>> '{output,generatedAt}' AS "generatedAt"
+      FROM "multimodal_operations" op LEFT JOIN "multimodal_report_snapshots" snapshot
+        ON snapshot.tenant_id=op.tenant_id AND snapshot.enterprise_id=op.enterprise_id
+        AND snapshot.id=op.communications_result #>> '{communications,report,source,id}'
+      WHERE op.tenant_id=${this.tenantId} AND op.actor_id=${userId}
+        AND op.communications_result #>> '{communications,action}'='report.generated'
+        AND op.communications_result #>> '{communications,actorAudience}'=${audience}
+      ORDER BY op.communications_result #>> '{communications,id}', snapshot.body #>> '{output,generatedAt}' DESC, op.operation_id DESC LIMIT 1001`);
+    return new Map(bounded(rows).map(row => [row.subscriptionId, row]));
   }
   async reportDeliveryOperations(subscriptionId: string, userId: string, audience: "operator" | "client", input: ReportDeliveryQuery) {
     const query = parseReportDeliveryQuery(input);

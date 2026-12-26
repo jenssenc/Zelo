@@ -242,6 +242,14 @@ export const ReportSubscription = z.object({ id, tenantId: key, userId: key, aud
   operationId: id, createdAt: timestamp, updatedAt: timestamp }).strict();
 export type ReportSubscription = z.infer<typeof ReportSubscription>;
 export const ReportSubscriptionPage = z.object({ rows: z.array(ReportSubscription), total: z.number().int().min(0) }).strict();
+/** 日历是本人当前可读的计划和原站内收据投影，不进入订阅版本或确认摘要。 */
+export const ReportCalendarEntry = ReportSubscription.extend({
+  nextScheduledFor: timestamp.nullable(),
+  lastDelivery: z.object({ generatedAt: timestamp, cutoff: timestamp, subscriptionRevision: revision,
+    reportId: id, state: z.literal("in_app_recorded") }).strict().nullable()
+});
+export type ReportCalendarEntry = z.infer<typeof ReportCalendarEntry>;
+export const ReportCalendar = z.object({ rows: z.array(ReportCalendarEntry).max(1000), total: z.number().int().min(0).max(1000) }).strict();
 /** 本人订阅控制只投影已存设置及暂停摘要；企业引用不授予报告权，不返回原筛选或业务正文。 */
 export const ReportSubscriptionControl = ReportSubscription.pick({ id: true, tenantId: true, userId: true, audience: true, revision: true,
   state: true, operationId: true, updatedAt: true }).extend({ enterpriseId: ReportSubscriptionCriteria.shape.enterpriseId,
@@ -275,6 +283,17 @@ export function parseReportDeliveryQuery(input: unknown): ReportDeliveryQuery {
 export const GeneratedReport = z.object({ source: NotificationSource.extend({ kind: z.literal("report") }), enterpriseId: id, query: ReportQuery,
   sourceVersion: key, title: z.string().min(1).max(160), summary: z.string().min(1).max(5000) }).strict();
 export type GeneratedReport = z.infer<typeof GeneratedReport>;
+/** 摘要属于原投递凭据，仅在展示时按原查询时区替换已核对的三个时间。 */
+export function reportSummaryText({ summary, query }: GeneratedReport) {
+  const format = new Intl.DateTimeFormat("zh-CN", { timeZone: query.timeZone, dateStyle: "short", timeStyle: "medium", hour12: false });
+  for (const value of [query.from, query.until, query.cutoff]) summary = summary.replaceAll(value, format.format(new Date(value)));
+  return summary;
+}
+export function reportFilterText(filter: ReportSubscription["criteria"]["filter"]) {
+  const modes = { road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" };
+  return [filter.mode && `运输方式：${modes[filter.mode]}`, filter.customerId && `客户：${filter.customerId}`,
+    filter.routeId && `线路：${filter.routeId}`, filter.region && `区域：${filter.region}`].filter(Boolean).join("；") || "全部获权范围";
+}
 
 export const PublishingReceipt = z.object({ operationId: id, tenantId: key, enterpriseId: id.nullable(), communications: z.object({
   kind: z.enum(["notification", "report_subscription", "news_subscription"]), id: key, revision, action: z.enum(["notification.saved", "notification.review.submitted", "notification.review.returned", "notification.reviewed", "notification.sent", "notification.withdrawn", "notification.deleted", "report.saved", "report.confirmed", "report.paused", "report.generated", "news.saved"]),

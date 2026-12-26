@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Dayjs } from "dayjs";
 import { CoreList, useCoreRequest } from "@rental-os/platform-admin/core";
 import { ActionButton, Button, DataTableStatus, DataTableText, DatePicker, ListSection, RecordFacts } from "@rental-os/platform-admin/ui";
-import { parseReportDeliveryPage, parseReportDeliveryQuery, type PublishingReceipt, type ReportDeliverySubscription } from "../../../src/communications/publishing/contracts";
+import { parseReportDeliveryPage, parseReportDeliveryQuery, reportFilterText, reportSummaryText, type PublishingReceipt, type ReportDeliverySubscription } from "../../../src/communications/publishing/contracts";
 import { at, usePublishingNavigation } from "./shared";
 
 export function ReportSubscriptionDeliveries({ subscription, disabled = false, onBusyChange }: {
@@ -44,10 +44,11 @@ export function ReportSubscriptionDeliveries({ subscription, disabled = false, o
       ]} />}
     {selected && report && <ListSection title="原报告与投递依据" extra={<Button disabled={!can("reporting:read")} onClick={() =>
       navigate("reporting-report", { enterpriseId: report.enterpriseId, recordId: report.source.id })}>打开原报告</Button>}><RecordFacts items={[
-      { key: "title", label: "报告", value: report.title }, { key: "summary", label: "原摘要", value: report.summary },
+      { key: "title", label: "报告", value: report.title }, { key: "summary", label: "原摘要", value: reportSummaryText(report) },
+      { key: "subscription", label: "生成时订阅版本", value: `第 ${selected.communications.revision} 版` },
       { key: "period", label: "报告期间", value: `${at(report.query.from)} 至 ${at(report.query.until)}（结束时点不含）` },
       { key: "cutoff", label: "数据截止", value: `${at(report.query.cutoff)} · ${report.query.timeZone}` },
-      { key: "filter", label: "原查询筛选", value: JSON.stringify(report.query.filter) },
+      { key: "filter", label: "原查询筛选", value: reportFilterText(report.query.filter) },
       { key: "report", label: "原报告引用", value: `${report.source.id} · 版本 ${report.source.revision}` },
       { key: "source", label: "原来源版本", value: report.sourceVersion },
       { key: "operation", label: "原投递操作", value: selected.operationId },

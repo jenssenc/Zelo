@@ -1,4 +1,4 @@
-/** 发布者与本人设置的十三个增量读口；复用原schema和解析器，不贡献发送、作业或批准执行入口。 */
+/** 发布者与本人设置的增量读口；复用原schema和解析器，不贡献发送、作业或批准执行入口。 */
 import type { SubdomainHttpRoute } from "../../subdomains/contracts";
 import type { MultimodalPublishingService } from "./service";
 import { MULTIMODAL_PUBLISHING_HTTP as HTTP, MULTIMODAL_PUBLISHING_CLIENT_CONTROL_HTTP as controls,
@@ -13,6 +13,7 @@ export const MULTIMODAL_PUBLISHING_READ_HTTP = {
   notificationControls: HTTP.notificationControls,
   notificationControl: HTTP.notificationControl,
   reportSubscriptionControls: HTTP.reportSubscriptionControls,
+  reportCalendar: HTTP.reportCalendar,
   reportSubscriptionControl: HTTP.reportSubscriptionControl,
   reportDeliveries: HTTP.reportDeliveries,
   newsSubscriptionControl: HTTP.newsSubscriptionControl,
@@ -32,6 +33,7 @@ export function createPublishingReadHttpHandlers(service: MultimodalPublishingSe
     notificationControls: ordinary.notificationControls,
     notificationControl: ordinary.notificationControl,
     reportSubscriptionControls: ordinary.reportSubscriptionControls,
+    reportCalendar: ordinary.reportCalendar,
     reportSubscriptionControl: ordinary.reportSubscriptionControl,
     reportDeliveries: ordinary.reportDeliveries,
     newsSubscriptionControl: ordinary.newsSubscriptionControl,

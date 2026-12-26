@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ChangeReportSubscription, NotificationDraft, NotificationControl, NotificationControlPage, NotificationControlQuery, NotificationPage, NotificationQuery, NotificationVersionPage, NotificationVersionQuery, NoticeCategoryCatalog, NoticeCategoryQuery, NoticeRecipientPage, NoticeRecipientQuery, PreviewView, PublishingCatalog, PublishingReceipt,
-  PublishingReceiptLookup, ReportDeliveryQuery, ReportDeliveryPage, ReportSubscriptionPage, ReportSubscriptionControl, ReportSubscriptionControlPage, ReportSubscriptionPreview, ReportSubscriptionCatalog, NewsSubscriptionControl, NewsSubscriptionView, SaveNewsSubscription,
+  PublishingReceiptLookup, ReportCalendar, ReportDeliveryQuery, ReportDeliveryPage, ReportSubscriptionPage, ReportSubscriptionControl, ReportSubscriptionControlPage, ReportSubscriptionPreview, ReportSubscriptionCatalog, NewsSubscriptionControl, NewsSubscriptionView, SaveNewsSubscription,
   ReviewNotification, SaveNotificationDraft, SaveReportSubscription, SendNotification, WithdrawNotification } from "./contracts";
 import type { MultimodalPublishingService } from "./service";
 const business = { purpose: "business", startsNewBusiness: false } as const;
@@ -22,6 +22,7 @@ export const MULTIMODAL_PUBLISHING_HTTP = {
   notificationSend: { ...business, method: "POST", path: "notifications/send", permission: "notifications:publish", startsNewBusiness: true, summary: "人工确认投递已审核通知到原站内收件箱", body: SendNotification, response: PublishingReceipt },
   notificationWithdraw: { ...business, method: "POST", path: "notifications/:recordId/withdraw", permission: "notifications:publish", summary: "撤回有效内容或删除未投递草稿，保留原证据", params: record, body: WithdrawNotification, response: PublishingReceipt },
   reportSubscriptions: { ...business, method: "GET", path: "report-subscriptions", permission: "messages:read", summary: "读取本人获权周期报告订阅", response: ReportSubscriptionPage },
+  reportCalendar: { ...business, method: "GET", path: "report-subscription-calendar", permission: "messages:read", summary: "核对本人获权报告的下次计划和最近站内投递", response: ReportCalendar },
   reportSubscriptionControls: { ...business, method: "GET", path: "report-subscription-controls", permission: "messages:read", summary: "读取本人已存订阅设置，不读取报告正文或原筛选", response: ReportSubscriptionControlPage },
   reportSubscriptionControl: { ...business, method: "GET", path: "report-subscription-controls/:recordId", permission: "messages:read", summary: "读取本人订阅状态及原暂停摘要，不授予报告权", params: record, response: ReportSubscriptionControl },
   reportSubscriptionCatalog: { ...business, method: "GET", path: "report-subscription-catalog", permission: "messages:read", summary: "读取本人获权报告企业与类型", response: ReportSubscriptionCatalog },
@@ -57,6 +58,7 @@ export function createPublishingHttpHandlers(service: MultimodalPublishingServic
     notificationSend: (principal: CorePrincipal, input: unknown) => service.sendNotificationManually(principal, input),
     notificationWithdraw: (principal: CorePrincipal, params: unknown, input: unknown) => service.withdrawNotification(principal, id(params), input),
     reportSubscriptions: (principal: CorePrincipal) => service.reportSubscriptions(principal),
+    reportCalendar: (principal: CorePrincipal) => service.reportCalendar(principal),
     reportSubscriptionControls: (principal: CorePrincipal) => service.reportSubscriptionControls(principal),
     reportSubscriptionControl: (principal: CorePrincipal, params: unknown) => service.reportSubscriptionControl(principal, id(params)),
     reportSubscriptionCatalog: (principal: CorePrincipal) => service.reportSubscriptionCatalog(principal),
