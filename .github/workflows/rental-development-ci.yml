@@ -155,6 +155,7 @@ jobs:
             tests/ai-native-task-list.test.cjs \
             tests/ai-native-task-list-composition.test.cjs \
             tests/ai-native-task-authorization-composition.test.cjs \
+            tests/enterprise-workflows.test.cjs tests/enterprise-consumers.test.cjs \
             tests/admin-sound.test.cjs \
             tests/ai-native-b16-governance.test.cjs \
             tests/ai-native-b16-readiness.test.cjs \
