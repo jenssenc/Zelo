@@ -7,7 +7,7 @@ import type { CommunicationAudience } from "../contracts";
 import type { CommunicationAccess, CommunicationStore } from "../ports";
 import type { ReportQuery } from "../../reporting/contracts";
 import type { GeneratedReport, NotificationDraft, NotificationQuery, NotificationVersionPage, NotificationVersionQuery, NotificationRecipient, NotificationSelection, NotificationSource,
-  NotificationSourceSnapshot, PublishingCatalog, PublishingEvent, PublishingPermission, PublishingReceipt, ReportDeliveryQuery, ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionCriteria, ReportSubscriptionCatalog, SendNotification, NewsSubscription } from "./contracts";
+  NotificationSourceSnapshot, PublishingCatalog, PublishingEvent, PublishingPermission, PublishingReceipt, ReportCalendarWindow, ReportDeliveryQuery, ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionCriteria, ReportSubscriptionCatalog, SendNotification, NewsSubscription } from "./contracts";
 export interface PublishingAccess extends CommunicationAccess { publishingPermissions: readonly PublishingPermission[] }
 export type PublishingStore = CommunicationStore & { publishing: PublishingRepository };
 export interface PublishingContext { store: PublishingStore; access: PublishingAccess; principal: CorePrincipal }
@@ -73,7 +73,7 @@ export interface PublishingRepository extends PublishingOperationPort {
   saveNewsSubscription(userId: string, audience: "operator" | "client", value: NewsSubscription, expectedRevision: number): Promise<void>;
   newsSubscribers(categoryId: string): Promise<NotificationRecipient[]>;
   reportPeriodOperation(subscriptionId: string, from: string, until: string): Promise<string | undefined>;
-  nextReportSchedule(subscription: ReportSubscription, now: Date): Promise<string | null>;
+  reportSchedule(subscription: ReportSubscription, now: Date, range?: ReportCalendarWindow): Promise<{ next: string | null; occurrences: string[] } | null>;
   latestReportDeliveries(userId: string, audience: CommunicationAudience): Promise<Map<string, { operationId: string; generatedAt: string }>>;
   /** 只从唯一操作账读取本人周期报告候选；原收据、当前报告权和实际收件由同一服务逐份核对。 */
   reportDeliveryOperations(subscriptionId: string, userId: string, audience: CommunicationAudience, query: ReportDeliveryQuery): Promise<string[]>;

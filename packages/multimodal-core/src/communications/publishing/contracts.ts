@@ -242,9 +242,36 @@ export const ReportSubscription = z.object({ id, tenantId: key, userId: key, aud
   operationId: id, createdAt: timestamp, updatedAt: timestamp }).strict();
 export type ReportSubscription = z.infer<typeof ReportSubscription>;
 export const ReportSubscriptionPage = z.object({ rows: z.array(ReportSubscription), total: z.number().int().min(0) }).strict();
+export const ReportVersionQuery = NotificationVersionQuery;
+export const ReportVersionPage = ReportSubscriptionPage.extend({ id, currentRevision: revision, rows: z.array(ReportSubscription).max(100) });
+export function parseReportVersionPage(subscription: ReportSubscription, input: unknown, query: z.infer<typeof ReportVersionQuery>) {
+  const page = ReportVersionPage.parse(input);
+  if (page.id !== subscription.id || page.currentRevision !== subscription.revision || query.currentRevision !== subscription.revision
+    || page.total !== subscription.revision || page.rows.length !== Math.min(query.limit, Math.max(0, page.total - query.offset))
+    || page.rows.some((row, i) => row.id !== subscription.id || row.tenantId !== subscription.tenantId || row.userId !== subscription.userId
+      || row.audience !== subscription.audience || row.criteria.enterpriseId !== subscription.criteria.enterpriseId
+      || row.revision !== subscription.revision - query.offset - i)) throw new Error("订阅历史与当前对象或修订不一致，请重新读取");
+  return page;
+}
+export const ReportCalendarWindow = z.object({ from: timestamp, until: timestamp }).strict();
+export type ReportCalendarWindow = z.infer<typeof ReportCalendarWindow>;
+export const ReportCalendarQuery = ReportCalendarWindow.partial();
+export function parseReportCalendarWindow(input: unknown) {
+  const query = ReportCalendarQuery.parse(input);
+  if (!query.from && !query.until) return;
+  const range = ReportCalendarWindow.parse(query), span = Date.parse(range.until) - Date.parse(range.from);
+  if (!(span > 0 && span <= 42 * 86_400_000))
+    throw new z.ZodError([{ code: z.ZodIssueCode.custom, path: ["until"], message: "报告日历每次最多查询六周，结束时间须晚于起点" }]);
+  return range;
+}
+/** 日期按计划截止归属。历史报告始终使用生成时的订阅条件。 */
+export const ReportCalendarSlot = z.object({ cutoff: timestamp, due: z.boolean(),
+  delivery: z.object({ reportId: id, subscriptionRevision: revision, criteria: ReportSubscriptionCriteria }).strict().nullable() }).strict();
+export type ReportCalendarSlot = z.infer<typeof ReportCalendarSlot>;
 /** 日历是本人当前可读的计划和原站内收据投影，不进入订阅版本或确认摘要。 */
 export const ReportCalendarEntry = ReportSubscription.extend({
   nextScheduledFor: timestamp.nullable(),
+  slots: z.array(ReportCalendarSlot).max(42).optional(),
   lastDelivery: z.object({ generatedAt: timestamp, cutoff: timestamp, subscriptionRevision: revision,
     reportId: id, state: z.literal("in_app_recorded") }).strict().nullable()
 });

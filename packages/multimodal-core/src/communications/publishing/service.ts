@@ -5,6 +5,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { AI_PROPOSAL_DRAFT_VERSION } from "@rental-os/platform-contracts";
 import { MultimodalError } from "../../contracts";
+import { parseReportCalendarWindow, parseReportVersionPage, ReportVersionQuery, type ReportCalendarSlot, type ReportCalendarWindow } from "./contracts";
 import { ChangeReportSubscription, GeneratedReport, ReportCalendar, type ReportCalendarEntry, reportSummaryText, NotificationDraft, NotificationControlQuery, NotificationPage, NotificationPreview, NotificationVersionQuery, NotificationReview,
   NotificationSourceSnapshot, NoticeCategoryCatalog, NoticeCategoryQuery, NoticeRecipientQuery, NotificationRecipient, PreviewView, PublishedMessage, PublishingCatalog, PublishingEvent, PublishingReceipt,
   ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionControl, ReportSubscriptionCriteria, ReviewNotification, SubmitNotificationReview, ReturnNotificationReview, SaveReportSubscription, SendNotification, WithdrawNotification,
@@ -615,7 +616,8 @@ export class MultimodalPublishingService {
       return { rows, total: rows.length };
     });
   }
-  reportCalendar(principal: CorePrincipal) {
+  reportCalendar(principal: CorePrincipal, input: unknown = {}) {
+    const range = parseReportCalendarWindow(input);
     return this.read(principal, "messages:read", async context => {
       if (principal.audience !== "operator") denied();
       const subscriptions = await this.visibleSubscriptions(context), repository = context.store.publishing;
@@ -623,10 +625,10 @@ export class MultimodalPublishingService {
       const latest = await repository.latestReportDeliveries(context.access.userId, audience(context));
       const rows: ReportCalendarEntry[] = [], now = this.clock();
       for (const subscription of subscriptions) {
-        let nextScheduledFor: string | null = null;
+        let schedule = null;
         if (subscription.state === "active") {
           await assertRecordedReportConfirmation(repository, subscription);
-          nextScheduledFor = await repository.nextReportSchedule(subscription, now);
+          schedule = await repository.reportSchedule(subscription, now, range);
         }
         const candidate = latest.get(subscription.id);
         let lastDelivery: ReportCalendarEntry["lastDelivery"] = null;
@@ -637,10 +639,29 @@ export class MultimodalPublishingService {
               reportId: report.source.id, state: "in_app_recorded" };
           }
         }
-        rows.push({ ...subscription, nextScheduledFor, lastDelivery });
+        const slots = range && await this.calendarSlots(context, subscription, range, schedule?.occurrences ?? [], now);
+        rows.push({ ...subscription, nextScheduledFor: schedule?.next ?? null, lastDelivery, ...(slots && { slots }) });
       }
       return ReportCalendar.parse({ rows, total: rows.length });
     });
+  }
+  private async calendarSlots(context: PublishingContext, subscription: ReportSubscription, range: ReportCalendarWindow,
+    planned: string[], now: Date) {
+    const slots = new Map<string, ReportCalendarSlot>();
+    for (const cutoff of planned) slots.set(cutoff, { cutoff, due: Date.parse(cutoff) <= now.getTime(), delivery: null });
+    if (Date.parse(range.from) > now.getTime()) return [...slots.values()];
+    const query = parseReportDeliveryQuery({ subscriptionRevision: subscription.revision, from: range.from,
+      until: new Date(Date.parse(range.until) - 1).toISOString() });
+    const ids = await context.store.publishing.reportDeliveryOperations(subscription.id, subscription.userId, subscription.audience, query);
+    for (const operationId of ids) {
+      const { receipt, report, original } = await this.deliveryReceipt(context, subscription, operationId);
+      const { cutoff } = report.query;
+      if (cutoff < range.from || cutoff >= range.until || slots.get(cutoff)?.delivery) return conflict("报告日历的原截止重复或超出所选期间");
+      if (await this.visibleDelivery(context, subscription, receipt, report)) {
+        slots.set(cutoff, { cutoff, due: true, delivery: { reportId: report.source.id, subscriptionRevision: original.revision, criteria: original.criteria } });
+      }
+    }
+    return [...slots.values()].sort((a, b) => a.cutoff.localeCompare(b.cutoff));
   }
   private subscriptionControl(context: PublishingContext, input: ReportSubscription): ReportSubscriptionControl {
     const value = this.ownedSubscription(context, input);
@@ -665,14 +686,39 @@ export class MultimodalPublishingService {
       return { subscription: value, previewHash: reportSubscriptionHash(value), channels: publishingChannels() };
     });
   }
+  reportVersions(principal: CorePrincipal, id: string, input: unknown) {
+    const query = ReportVersionQuery.parse(input);
+    return this.read(principal, "messages:read", async context => {
+      if (principal.audience !== "operator") denied();
+      const subscription = await this.ownSubscription(context, id);
+      expected(subscription.revision, query.currentRevision);
+      await this.reportAuthority(context, subscription.criteria);
+      const rows: ReportSubscription[] = [];
+      const first = subscription.revision - query.offset;
+      for (let revision = first; revision > Math.max(0, first - query.limit); revision--) {
+        const version = await context.store.publishing.subscriptionVersion(id, revision);
+        if (!version || version.id !== id || version.revision !== revision || version.criteria.enterpriseId !== subscription.criteria.enterpriseId
+          || revision === subscription.revision && !same(subscription, version)) return conflict("原订阅版本缺失或不一致，请核对原操作");
+        this.ownedSubscription(context, version);
+        await this.reportAuthority(context, version.criteria);
+        const result = await context.store.publishing.operation(version.operationId);
+        if (result.status !== "recorded" || result.receipt.actorId !== subscription.userId) return conflict("缺少本人原订阅操作收据");
+        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = result.receipt;
+        parseReportSubscriptionOriginalReceipt(version, { status: "recorded", receipt });
+        if (version.state === "active") await context.store.publishing.assertOriginalReportJob(version);
+        rows.push(version);
+      }
+      return parseReportVersionPage(subscription, { id, currentRevision: subscription.revision, rows, total: subscription.revision }, query);
+    });
+  }
   private async deliveryReceipt(context: PublishingContext, subscription: ReportSubscription, operationId: string) {
     const original = await context.store.publishing.operation(operationId);
     if (original.status !== "recorded") return conflict("原周期报告投递结果缺失，请核对原操作");
     const { actorId, fingerprint: _fingerprint, ...receipt } = original.receipt;
     if (actorId !== context.access.userId || receipt.operationId !== operationId) denied("原周期报告结果不属于本人操作");
     const value = parseReportDeliveryReceipt(subscription, receipt);
-    await this.readSubscriptionReceiptVersion(context, subscription, value);
-    return { receipt: value, report: value.communications.report! };
+    const version = await this.readSubscriptionReceiptVersion(context, subscription, value);
+    return { receipt: value, report: value.communications.report!, original: version };
   }
   private async visibleDelivery(context: PublishingContext, subscription: ReportSubscription, receipt: PublishingReceipt, report: GeneratedReport) {
     // 改订阅不改旧报告查询，原报告当前投影失权时连生成时间也不带出。

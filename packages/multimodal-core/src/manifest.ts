@@ -168,7 +168,7 @@ export function createMultimodalManifest(source: CoreManifest["source"]): CoreMa
       ...["index", "shared", "pages"].map(name => `admin/communications/drafts/${name}.tsx`), "admin/communications/delivery/index.tsx",
       ...smsDeliveryModules.flatMap(name => [`src/${name}.ts`, `dist/${name}.js`, `dist/${name}.d.ts`]),
       "admin/settlements/payments.tsx", "src/communications/publishing/README.md",
-      ...["index", "shared", "notifications", "reports", "news", "controls", "deliveries", "history", "plan", "receipt"].map(name => `admin/communications/publishing/${name}.tsx`),"src/portal/README.md", "admin/portal/README.md", "admin/handovers/README.md",
+      ...["index", "shared", "notifications", "reports", "news", "controls", "deliveries", "history", "plan", "receipt", "calendar"].map(name => `admin/communications/publishing/${name}.tsx`),"src/portal/README.md", "admin/portal/README.md", "admin/handovers/README.md",
       ...["channel", "index", "shared", "records", "fields", "editor"].map(name => `admin/portal/${name}.tsx`),
       ...["index", "editor", "detail", "actions", "choices", "fields", "facts", "shared", "project-receiving", "project-facts", "project-task"].map(name => `admin/handovers/${name}.tsx`),
       ...["project-selection", "project-sending"].map(name => `admin/handovers/${name}.ts`),
