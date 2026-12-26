@@ -80,3 +80,6 @@ module.exports = async function inFlight(pg, database, seed = false) {
     }
   } finally { await db.$disconnect(); }
 };
+
+// 供隔离镜像用包内的 Client 和原收据仓储复核。镜像中不运行建样、退款及回调。
+module.exports.verifyRestored = db => verify(db, true);

@@ -119,7 +119,9 @@ npm run dev                    # Web: http://127.0.0.1:5175 | API: http://127.0.
 
 `node --test tests/core-split-db-fault-isolation.test.cjs` 依赖 PATH 中的 PG17 工具和同仓构建。它在单个临时集群中分库应用平台、CRM 和多式联运的迁移，验证 CRM 故障期间的隔离、恢复后附件撤权及平台不可用时的拒绝行为。缺少工具会报错，演练不使用外部数据库连接。
 
-同仓准备完成后，`node --test tests/rental-workspace-clients.test.cjs` 构建 [独立 Rental 后台](apps/rental-admin)、[商户官网](apps/tenant-website)、[企业门户](apps/enterprise-portal)、[客户小程序](apps/miniprogram) 和 [员工小程序](apps/staff-miniprogram)。后台与 PG17 恢复演练复用[同一归档生成的单 Rental 部署锁](tests/helpers/rental-workspace-deployment.cjs)。两个小程序仅供本地预览。五端离线构建不覆盖实页、微信审核、真实交易或正式发布。同仓 CI 另外设置 `RENTAL_WORKSPACE_VERIFY_IMAGES=1`，用本次提交和同一份部署锁在作业内构建临时 API、Web 镜像，回读镜像 ID、标签、锁和首页摘要后删除，不推送镜像。
+同仓准备完成后，`node --test tests/rental-workspace-clients.test.cjs` 构建 [独立 Rental 后台](apps/rental-admin)、[商户官网](apps/tenant-website)、[企业门户](apps/enterprise-portal)、[客户小程序](apps/miniprogram) 和 [员工小程序](apps/staff-miniprogram)。后台与 PG17 恢复演练复用[同一归档生成的单 Rental 部署锁](tests/helpers/rental-workspace-deployment.cjs)。两个小程序仅供本地预览。五端离线构建不覆盖实页、微信审核、真实交易或正式发布。
+
+[同仓 CI](.github/workflows/rental-development-ci.yml) 设置 `RENTAL_WORKSPACE_VERIFY_IMAGES=1`，用本次提交和同一部署锁构建临时 API、Web 镜像，核对镜像 ID、标签和文件摘要。它在[三组 PG17 恢复](tests/helpers/pg17-workspace-restore.cjs)中的单 Rental 副本上启动这对镜像，经 HTTPS 核对首页和平台首次登录，再用镜像内的 Rental 仓储[回读原收据](tests/fixtures/rental-image-readback.cjs)。订单读取不经过商户界面。测试使用隔离网络、一次性证书和本地套接字，结束后移除临时资源，不推送镜像。
 
 ### macOS 启动
 

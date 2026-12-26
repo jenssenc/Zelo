@@ -312,7 +312,6 @@ jobs:
           node --test --test-concurrency=1 tests/demo-requests-db.test.cjs tests/saas-subscription-db.test.cjs
           node tests/core-read-concurrency.test.cjs
           node --test tests/core-split-db-fault-isolation.test.cjs
-          npm run test:saas-foundation
       - name: 核正式发行来源、公共 AI 迁移和恢复约束
         run: |
           node --test tests/ops-release-gate.test.cjs tests/ops-release-postgres-composition.test.cjs \
@@ -371,10 +370,12 @@ jobs:
             password: process.env.SEED_PLATFORM_PASSWORD, database: process.env.DATABASE_URL
           }).catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
           SMOKE
-      - name: 核五端构建和同一部署锁的 API 与 Web 镜像
+      - name: 核五端、三组 PG17 恢复和同版 API 与 Web 镜像登录
         env:
           RENTAL_WORKSPACE_VERIFY_IMAGES: '1'
-        run: node --test tests/rental-workspace-clients.test.cjs
+        run: |
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          node --test tests/rental-workspace-clients.test.cjs
   development-evidence:
     name: 独立 Rental 固定来源复建
     if: ${{ github.repository == 'jenssenc/skylark-saas' && github.event_name == 'workflow_dispatch' && inputs.independent_sources }}

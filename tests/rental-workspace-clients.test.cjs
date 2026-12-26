@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const root = path.resolve(__dirname, '..');
 const temporary = path.join(root, 'output/.tmp');
 
-test('同次 Rental 归档可装配独立后台，官网、企业门户和两个原生入口可离线构建', () => {
+test('同次 Rental 归档可装配独立后台，官网、企业门户和两个原生入口可离线构建', async () => {
   fs.mkdirSync(temporary, { recursive: true });
   assert.equal(fs.realpathSync(temporary), temporary);
   const task = fs.mkdtempSync(path.join(temporary, 'rental-clients-'));
@@ -50,7 +50,7 @@ test('同次 Rental 归档可装配独立后台，官网、企业门户和两个
     }
     assert.equal(fs.existsSync(audit), false);
     assert.ok(lockBytes.equals(fs.readFileSync(lockPath)));
-    require('./helpers/rental-workspace-images.cjs')(task, material, process.env.RENTAL_WORKSPACE_VERIFY_IMAGES === '1');
+    await require('./helpers/rental-workspace-images.cjs')(task, material, process.env.RENTAL_WORKSPACE_VERIFY_IMAGES === '1');
     console.log(JSON.stringify({ baseCommit: lock.platform.source.commit, rental: lock.cores[0].sha256,
       deployment: createHash('sha256').update(lockBytes).digest('hex'), release: false }));
   } finally {
