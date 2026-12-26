@@ -204,6 +204,7 @@ jobs:
           node packages/multimodal-core/test/postgres-package.test.cjs
           node packages/multimodal-core/test/postgres.test.cjs
           node tests/core-read-concurrency.test.cjs
+          node --test tests/core-split-db-fault-isolation.test.cjs
           node --test tests/pg17-workspace-restore.test.cjs
       - name: 核正式发行来源、公共 AI 迁移和恢复约束
         run: |

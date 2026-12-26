@@ -113,6 +113,8 @@ npm run dev                    # Web: http://127.0.0.1:5175 | API: http://127.0.
 
 完成同仓 `npm run dev:prepare` 后，`npm run test:payment-provider-currency`、`npm run test:tenant-integration-default`、`npm run test:integration-connectivity` 和 `npm run test:saas-subscription` 分别核对收单币种、原商户与文件依赖、离线探针和订阅。`node --test tests/rental-coupling.test.cjs` 需要首父提交，用来核对 Rental 公共表静态访问和旧 AI 兼容导入的增量。具备本机 PG17 工具时，`node --test tests/pg17-workspace-restore.test.cjs` 会自行新建和清理独占集群，核对三种组合的迁移、恢复和合成在途样本。它不读取业务库，也不验证真实支付和旧发行版迁入。
 
+`node --test tests/core-split-db-fault-isolation.test.cjs` 依赖 PATH 中的 PG17 工具和同仓构建。它在单个临时集群中分库应用平台、CRM 和多式联运的迁移，验证 CRM 故障期间的隔离、恢复后附件撤权及平台不可用时的拒绝行为。缺少工具会报错，演练不使用外部数据库连接。
+
 同仓准备完成后，`node --test tests/rental-workspace-clients.test.cjs` 构建 [独立 Rental 后台](apps/rental-admin)、[商户官网](apps/tenant-website)、[企业门户](apps/enterprise-portal)、[客户小程序](apps/miniprogram) 和 [员工小程序](apps/staff-miniprogram)。后台与 PG17 恢复演练复用[同一归档生成的单 Rental 部署锁](tests/helpers/rental-workspace-deployment.cjs)。两个小程序仅供本地预览。五端离线构建不覆盖实页、微信审核、真实交易或正式发布。同仓 CI 另外设置 `RENTAL_WORKSPACE_VERIFY_IMAGES=1`，用本次提交和同一份部署锁在作业内构建临时 API、Web 镜像，回读镜像 ID、标签、锁和首页摘要后删除，不推送镜像。
 
 ### macOS 启动
@@ -146,7 +148,7 @@ npm run export:platform -- --repo . --repository https://github.com/jenssenc/sky
 
 ## 验证与兼容约定
 
-日常主线 CI 使用触发提交的完整 SHA，覆盖零 Core、公共 AI、工单 AI/MCP、同仓三 Core 的 PG17 宿主和四个客户端入口。固定独立 Rental 组合与跨正式 PG17 Release 升级通过手动工作流参数选择，继续核验完整 SHA、版本、Tag、真实 Release 和原迁移。[底座与发行升级](.github/workflows/zelo-platform-ci.yml) · [同仓与固定双仓宿主](.github/workflows/rental-development-ci.yml) · [客户端入口](.github/workflows/zelo-client-ci.yml)
+日常主线 CI 使用触发提交的完整 SHA，覆盖零 Core、公共 AI、工单 AI/MCP、同仓三 Core 的 PG17 宿主和五个 Rental 客户端入口。固定独立 Rental 组合与跨正式 PG17 Release 升级通过手动工作流参数选择，继续核验完整 SHA、版本、Tag、真实 Release 和原迁移。[底座与发行升级](.github/workflows/zelo-platform-ci.yml) · [同仓与固定双仓宿主](.github/workflows/rental-development-ci.yml) · [客户端入口](.github/workflows/zelo-client-ci.yml)
 
 - **静态与构建校验**：`npm run lint` · `npm run build` · `npm run contract:validate` · `npm run dto:validate` · `node scripts/check-selected-prisma-types.cjs --mode <platform|rental|rental-ai>` · 独立打包与部署规程见 [scripts/ops/deployment](scripts/ops/deployment/README.md)。
 - **发行与包名兼容**：内部 workspace 包作用域与部署锁元数据保持既有兼容约定，保障存量安装与独立升级（详见[稳定发行来源](packages/core-contracts/README.md#stable-release-source)）。

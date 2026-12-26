@@ -1,7 +1,7 @@
 /**
  * PG v1.4 数据库架构不变量与反回归总门禁（§3.6、§7.2、§7.3）。
  * 覆盖：
- * 1. 全仓 10 模块 PG 17 基线：732 表 / 1,180 外键 100% 前导覆盖索引 / 0 超 63B 标识符 / 0 硬编码 public.；
+ * 1. 全仓 10 模块 PG 17 基线及增量：771 表 / 1,249 外键 100% 前导覆盖索引 / 0 超 63B 标识符 / 0 硬编码 public.；
  * 2. 四大独立 Core（CRM/MM/Tickets/Records）零跨平台物理外键；
  * 3. v1.4 §7.2.1 L1 专属双边桥接精确外键台账（rental-core 107、ai-extension 1+9+16、rental-legacy-ai 5+16、平台 0 反向外键）；
  * 4. PgBouncer 事务池友好与反 2PC 门禁（零会话级建议锁、零 PREPARE TRANSACTION、零 TEMP TABLE、零运行期 SET search_path）；
@@ -34,7 +34,8 @@ const MODULES = [
   { name: "rental-ai-ext", files: ["apps/rental-api/prisma/ai-extension/20261219000000-pg-initial.sql"], expectedTables: 12 },
   { name: "rental-legacy-ai", files: ["packages/rental-legacy-ai-data/prisma/migrations/20261219000000_pg_ai_legacy_initial/migration.sql"], expectedTables: 86 },
   { name: "crm-core", files: ["packages/crm-core/migrations/001-crm-pg17.sql"], expectedTables: 120 },
-  { name: "multimodal-core", files: ["packages/multimodal-core/migrations/001-postgres-baseline.sql"], expectedTables: 161 },
+  { name: "multimodal-core", files: require("../packages/multimodal-core/core.manifest.json").data.migrations
+    .map(migration => "packages/multimodal-core/" + migration.file), expectedTables: 200 },
   { name: "example-tickets", files: [
     "packages/example-tickets-core/migrations/001-tickets.sql",
     "packages/example-tickets-core/migrations/002-tenant-mcp.sql",
@@ -73,7 +74,7 @@ function parseCols(raw) {
   return raw.split(",").map(part => part.trim().replace(/^"|"$/g, "").split(/\s+/)[0].replace(/^"|"$/g, ""));
 }
 
-test("§7.2 静态总审：10 模块 732 表、1,180 外键 100% 覆盖索引、0 超 63B 标识符、0 public. 前缀", () => {
+test("§7.2 静态总审：10 模块 771 表、1,249 外键 100% 覆盖索引、0 超 63B 标识符、0 public. 前缀", () => {
   let totalTables = 0;
   let totalFks = 0;
   const over63 = [];
@@ -141,8 +142,8 @@ test("§7.2 静态总审：10 模块 732 表、1,180 外键 100% 覆盖索引、
     }
   }
 
-  assert.equal(totalTables, 732);
-  assert.equal(totalFks, 1180);
+  assert.equal(totalTables, 771);
+  assert.equal(totalFks, 1249);
   assert.deepEqual(over63, []);
   assert.deepEqual(missingFkIdx, []);
   assert.deepEqual(publicDotHits, []);
