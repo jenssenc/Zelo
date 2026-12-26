@@ -145,6 +145,17 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
     const [run, extra] = await db.aiRun.findMany({ where: { scopeId, taskId: id }, take: 2 });
     if (!run || extra || run.sequence !== 1 || run.actorKind !== 'USER' || run.actorId !== ownerId) throw conflict();
     if (recovery && (recovery.participantTaskId !== id || recovery.runId !== run.id || run.status !== 'RUNNING')) throw conflict();
+    if (recovery?.approval) {
+      const { runRevision, ...approval } = recovery.approval;
+      if (node.nodeId !== lead || run.revision !== runRevision || recovery.stepId !== approval.proposalId
+        || recovery.participantRevision !== command.taskRevision || task?.status !== 'RUNNING') throw conflict();
+      await collaboration.reconcileApprovedWait({ collaborationId: taskId, expectedRevision: revision,
+        taskRevision: command.taskRevision, runId: run.id, runRevision, approval }, async tx => {
+        const analysis = await followup.sources.readAnalysisOn(tx, scopeId, taskId);
+        if (analysis.runId !== run.id || hash(analysis.manifest) !== hash(manifest) || analysis.readUntil <= clock().getTime()) throw conflict();
+      });
+      return { taskId, state: 'read_original' as const };
+    }
     if (node.nodeId !== lead && run.status === 'SUCCEEDED') return;
     if (command.action === 'save_draft') {
       if (node.nodeId !== lead || task?.status !== 'WAITING_INPUT') throw conflict();

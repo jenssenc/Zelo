@@ -87,7 +87,7 @@ export async function readAiCollaborationResourceBreakdown(tx: Tx, root: Root,
   return { total, roles, professional };
 }
 
-/** 核销一次已停止的运行时只验证自身的账。其他岗位可能仍在等待原结果。 */
+/** 停止结算或恢复等待点时只验证该任务自身的账。其他岗位可能仍在等待原结果。 */
 export async function isStoppedRunAccountedOn(tx: Tx, root: Root, taskId: string,
   limits: Readonly<Record<AiTaskExecutionResource, number>>) {
   const rows = await readCountersOn(tx, root, [taskId]);

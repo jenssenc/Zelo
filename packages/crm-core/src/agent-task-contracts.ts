@@ -173,7 +173,8 @@ const analysisVersion = taskVersion.extend({ resultId: CrmIdSchema, contentHash:
 export const CrmRenewalProgressSchema = z.discriminatedUnion("action", [
   taskVersion.extend({ action: z.literal("analyze") }),
   taskVersion.extend({ action: z.literal("reconcile"), participantTaskId: CrmIdSchema,
-    participantRevision: CrmRevisionSchema, runId: CrmIdSchema, stepId: CrmIdSchema }),
+    participantRevision: CrmRevisionSchema, runId: CrmIdSchema, stepId: CrmIdSchema,
+    approval: proposal.extend({ runRevision: CrmRevisionSchema }).optional() }),
   analysisVersion.extend({ action: z.literal("save_draft"), base: CrmRenewalDraftVersionSchema.nullable(), fields: draftFields }),
   analysisVersion.extend({ action: z.literal("propose"), draft: CrmRenewalDraftVersionSchema.optional(), command: followup }),
   taskVersion.extend({ action: z.literal("execute"), ...proposal.shape }),
@@ -243,6 +244,7 @@ export const CrmRenewalTaskRecordSchema = z.object({
     taskId: CrmIdSchema.optional(), runId: CrmIdSchema.optional(), stepId: CrmIdSchema.optional(),
     dispatched: z.boolean().optional(), inProgress: z.boolean().optional(), needsReconciliation: z.boolean().optional(),
     reconcileRevision: CrmRevisionSchema.optional(),
+    interruptedApprovalRunRevision: CrmRevisionSchema.optional(),
     interruptedStop: interruptedStop.optional(),
     required: z.boolean(), status: taskStatus.nullable() }).strict()).max(7),
   approval: z.object({ proposalId: CrmIdSchema, revision: CrmRevisionSchema, payloadHash, expiresAt: timestamp,

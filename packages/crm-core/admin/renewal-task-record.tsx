@@ -692,6 +692,16 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
                   disabled={progress.busy} prompt={text("核对原运行和用量，确认没有在途动作后结束该岗位任务？",
                     "Check the original run and usage, then close this role's task if no action is outstanding?")}
                   onConfirm={() => stop(row.interruptedStop)} />;
+                const runRevision = row.interruptedApprovalRunRevision;
+                if (progress.canReconcile && runRevision && taskId === task.taskId && runId && approval?.state === "approved"
+                  && stepId === approval.proposalId && approval.expiresAt > task.checkedAt && task.expiresAt > task.checkedAt
+                  && task.business.state === "unconfirmed" && !task.cancellationRequested) return <ConfirmAction
+                  disabled={progress.busy} label={text("核对中断的执行", "Review interrupted execution")}
+                  prompt={text("核对原批准、运行和用量，确认待办步骤尚未启动后回到等待执行？创建待办需另行确认。",
+                    "Check the approval, run and usage. Return to waiting only if the step never started? Creation requires separate confirmation.")}
+                  onConfirm={() => progress.submit({ action: "reconcile", participantTaskId: taskId, participantRevision: task.revision,
+                    runId, stepId, approval: { runRevision, proposalId: approval.proposalId, proposalRevision: approval.revision,
+                      reviewedPayloadHash: approval.payloadHash } })} />;
                 if (!progress.canReconcile || !taskId || !runId || !stepId || !reconcileRevision)
                   return text("待核对原运行", "Check original run");
                 return <ConfirmAction label={text("核对原运行", "Reconcile run")} disabled={progress.busy}

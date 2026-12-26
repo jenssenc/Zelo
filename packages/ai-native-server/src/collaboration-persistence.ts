@@ -52,6 +52,7 @@ const interruptedStop = mutation.extend({ settle: originalRun.extend({ stepId: i
 const dispatchClaim = mutation.extend({ nodeId: z.string().min(1).max(64), planRevision: uint, reconcile: originalRun.optional(),
   expectedFence: fence.refine(value => BigInt(value) < 9223372036854775807n), holderId: key, leaseExpiresAt: z.date() }).strict();
 const approvedVersion = z.object({ proposalId: id, proposalRevision: uint, reviewedPayloadHash: nodeInput.shape.inputHash }).strict();
+const interruptedApproval = mutation.extend({ taskRevision: uint, runId: id, runRevision: uint, approval: approvedVersion });
 const dispatchLease = z.object({ collaborationId: id, nodeId: z.string().min(1).max(64), taskId: id, reconcile: originalRun.optional(),
   dispatchKey: key, fence, holderId: key, leaseExpiresAt: z.date(), purpose: z.enum(['new_work', 'original_only']) }).strict();
 const renewCommand = mutation.extend({ operationKey: key, creationOperationKey: key }).strict();
@@ -457,7 +458,8 @@ export function createPublicAiCollaborationPersistence(input: {
     const key = { scopeId: row.scopeId, taskId: row.rootTaskId };
     const [analysis, pending, extra] = await tx.aiStep.findMany({ where: key, orderBy: { sequence: 'asc' }, take: 3 });
     if (!analysis || !pending || extra || analysis.sequence !== 1 || analysis.status !== 'SUCCEEDED' || !analysis.resultRef || pending.id !== proposalId
-      || pending.sequence !== 2 || pending.status !== 'PENDING' || pending.effect !== 'NONE' || pending.resultRef || pending.runId !== analysis.runId
+      || pending.sequence !== 2 || pending.status !== 'PENDING' || pending.effect !== 'NONE' || pending.revision !== 1
+      || pending.errorCode !== null || pending.resultRef !== null || pending.runId !== analysis.runId
       || pending.toolCode !== 'crm.customer-task.create-self' || pending.toolVersion !== '1') throw conflict();
     const [approval, duplicate] = await tx.aiApproval.findMany({ where: { ...key, proposalId }, take: 2 });
     if (!approval || duplicate || approval.proposalRevision !== proposalRevision || approval.payloadHash !== reviewedPayloadHash
@@ -468,7 +470,9 @@ export function createPublicAiCollaborationPersistence(input: {
           sequence: 1, actionId: pending.actionId, requestFingerprint: pending.requestFingerprint } } } }, select: { id: true } })
       || !await tx.aiTask.findFirst({ where: { id: row.id, scopeId: row.scopeId, status, cancelRequestedAt: null } })
       || !await tx.aiRun.findFirst({ where: { ...key, id: pending.runId, status: 'RUNNING', sequence: 1,
-        actorKind: 'USER', actorId: row.ownerId, leaseOwnerId: null, leaseExpiresAt: null, endedAt: null } })
+        actorKind: 'USER', actorId: row.ownerId, leaseOwnerId: null, leaseExpiresAt: null, endedAt: null,
+        preparations: { none: { completedAt: null } }, overheads: { none: { completedAt: null } },
+        executionPhases: { none: { stepId: pending.id } }, gatewayInvocations: { none: { stepId: pending.id } } } })
       || await tx.aiApprovalConsumption.findFirst({ where: key })
       || await tx.aiTaskResultArtifact.findFirst({ where: { ...key, stepId: pending.id }, select: { id: true } })
       || await tx.aiTaskExecutionCharge.findFirst({ where: { ...key, OR: [{ stepId: pending.id }, { status: { in: ['RESERVED', 'UNKNOWN'] } }] } })) throw conflict();
@@ -477,21 +481,35 @@ export function createPublicAiCollaborationPersistence(input: {
   // The resume transaction can commit before the approved Step is claimed. Only an
   // idle, untouched original can return to that waiting point. Keep its decision,
   // operation key and Run. The caller still checks every ledger before resuming.
-  async function restoreApprovalWait(tx: Tx, row: Collaboration) {
+  async function restoreApprovalWait(tx: Tx, row: Collaboration, expected?: z.infer<typeof approvedVersion>) {
     const { scopeId, rootTaskId: taskId } = row;
     const task = await tx.aiTask.findFirst({ where: { scopeId, id: taskId, status: 'RUNNING' }, select: { revision: true } });
-    if (!task) return;
+    if (!task) {
+      if (expected) throw conflict();
+      return;
+    }
     const dispatch = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_collaborationId_nodeId: {
       scopeId, collaborationId: row.id, nodeId: 'coordinator:1' } } });
     if (!dispatch || dispatch.taskId !== taskId || dispatch.leaseExpiresAt > clock()) throw conflict();
     const decision = await tx.aiApproval.findFirst({ where: { scopeId, taskId, decision: 'APPROVED' },
       select: { proposalId: true, proposalRevision: true, payloadHash: true } });
-    if (!decision) throw conflict();
+    if (!decision || expected && (expected.proposalId !== decision.proposalId || expected.proposalRevision !== decision.proposalRevision
+      || expected.reviewedPayloadHash !== decision.payloadHash)) throw conflict();
     await assertPendingApproval(tx, row, { proposalId: decision.proposalId, proposalRevision: decision.proposalRevision,
       reviewedPayloadHash: decision.payloadHash });
     const lease = await holdIdleRun(tx, row, row.expiresAt, 'RUNNING');
     const waiting = await transitionOn(tx, lease, task.revision, 'waiting_confirmation');
     await releaseIdleRun(tx, scopeId, lease, waiting.lease.revision);
+  }
+
+  // 仅在原运行、持有者、租约、修订和围栏均吻合时回收过期租约。调用方须在同一事务核清步骤、用量和收据。
+  async function retireExpiredLease(tx: Tx, run: Pick<Prisma.AiRunGetPayload<{}>, 'id' | 'scopeId' | 'taskId' | 'revision'
+    | 'status' | 'leaseOwnerId' | 'leaseExpiresAt' | 'fencingToken'>) {
+    if (!run.leaseOwnerId || !run.leaseExpiresAt || run.leaseExpiresAt > clock()) throw conflict();
+    const retired = await tx.aiRun.updateMany({ where: { scopeId: run.scopeId, taskId: run.taskId, id: run.id,
+      revision: run.revision, status: run.status, leaseOwnerId: run.leaseOwnerId, leaseExpiresAt: run.leaseExpiresAt,
+      fencingToken: run.fencingToken }, data: { leaseOwnerId: null, leaseExpiresAt: null, revision: { increment: 1 } } });
+    if (retired.count !== 1) throw conflict();
   }
 
   async function assertDispatchOn(tx: Tx, value: unknown, reference: AiTaskTransactionReference) {
@@ -763,6 +781,37 @@ export function createPublicAiCollaborationPersistence(input: {
         await assertPendingApproval(tx, row, parse(approvedVersion, expected), task.status);
       });
     },
+    /** 原批准后的进程可能在取得 Run 租约、登记执行前退出。只恢复等待点，绝不从核对动作派发。 */
+    async reconcileApprovedWait(value: unknown, checkAnalysisOn: (tx: Tx) => Promise<void>) {
+      const { collaborationId: taskId, expectedRevision, taskRevision, runId, runRevision, approval } = parse(interruptedApproval, value);
+      return transact(taskId, async tx => {
+        const root = await locked(tx, taskId, 'transition_task');
+        if (root.revision !== expectedRevision || root.cancelRequestedAt || root.expiresAt <= clock()) throw conflict();
+        const caller = await authority.actionOn(tx, taskId, 'claim_recovery_run');
+        if (caller.scope.kind !== 'tenant' || caller.actor.kind !== 'user' || caller.actor.userId !== root.ownerId) throw denied();
+        const { scopeId } = root;
+        const dispatch = await tx.aiCollaborationDispatch.findUnique({ where: { scopeId_taskId: { scopeId, taskId } } });
+        const plan = await planOn(tx, root), node = plan?.nodes.find(item => item.nodeId === 'coordinator:1');
+        if (!node || !dispatch || dispatch.nodeId !== node.nodeId || dispatch.collaborationId !== taskId
+          || dispatch.leaseExpiresAt > clock()) throw conflict();
+        await verifyDispatchInput(tx, root, node, dispatch, 'reconcile');
+        const run = await tx.aiRun.findFirst({ where: { id: runId, scopeId, taskId, sequence: 1, revision: runRevision,
+          status: 'RUNNING', endedAt: null, actorKind: 'USER', actorId: root.ownerId,
+          task: { revision: taskRevision, status: 'RUNNING', cancelRequestedAt: null },
+          steps: { some: { id: approval.proposalId, sequence: 2, status: 'PENDING', effect: 'NONE' } } } });
+        if (!run) throw conflict();
+        await checkAnalysisOn(tx);
+        await retireExpiredLease(tx, run);
+        await restoreApprovalWait(tx, root, approval);
+        const limits = readAiCollaborationOriginalPolicy(root).resources.total;
+        if (await aiTaskHasUnsettledExecution(tx, scopeId, taskId, { kind: 'TENANT', tenantId: caller.scope.tenantId, workspaceId: null })
+          || !await isStoppedRunAccountedOn(tx, root, taskId, limits) || root.expiresAt <= clock()) throw conflict();
+        const revoked = await tx.aiCollaborationDispatch.updateMany({ where: { scopeId, taskId, collaborationId: taskId,
+          nodeId: node.nodeId, fence: dispatch.fence, leaseExpiresAt: dispatch.leaseExpiresAt }, data: { fence: { increment: 1n } } });
+        if (revoked.count !== 1) throw conflict();
+        await change(tx, root, {});
+      });
+    },
     async claimDispatch(value: unknown, approved?: z.infer<typeof approvedVersion>) {
       const command = parse(dispatchClaim, value);
       const expected = approved === undefined ? undefined : parse(approvedVersion, approved);
@@ -1014,12 +1063,7 @@ export function createPublicAiCollaborationPersistence(input: {
           || run.steps.length > (taskId === collaborationId ? 2 : 1)
           || run.steps.some((step, index) => step.sequence !== run.steps.length - index || step.effect !== 'NONE'
             || (index === 0 ? step.status !== 'PENDING' : step.status !== 'SUCCEEDED' || !step.resultRef))) throw conflict();
-        if (run.leaseOwnerId) {
-          const retired = await tx.aiRun.updateMany({ where: { ...key, id: runId, revision: runRevision, status: run.status,
-            leaseOwnerId: run.leaseOwnerId, leaseExpiresAt: run.leaseExpiresAt, fencingToken: run.fencingToken },
-            data: { leaseOwnerId: null, leaseExpiresAt: null, revision: { increment: 1 } } });
-          if (retired.count !== 1) throw conflict();
-        }
+        if (run.leaseOwnerId) await retireExpiredLease(tx, run);
         if (stepId) {
           if (!await canSettlePendingCancellation(tx, scopeId, taskId, stepId, original.tenantId)) throw conflict();
         } else if (await tx.aiApprovalConsumption.findFirst({ where: key, select: { actionId: true } })

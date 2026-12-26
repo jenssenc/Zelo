@@ -799,6 +799,10 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             const inProgress = held || !!dispatch && dispatch.leaseExpiresAt > now
               && (item?.status === 'QUEUED' || item?.status === 'RUNNING');
             const last = run?.steps[0];
+            const interruptedApproval = taskId === rootId && item?.id === rootId && !root.cancelRequestedAt
+              && item.status === 'RUNNING' && verified && run.status === 'RUNNING' && run.leaseOwnerId
+              && run.leaseExpiresAt && run.leaseExpiresAt <= now && dispatch && dispatch.leaseExpiresAt <= now
+              && last?.status === 'PENDING' && last.effect === 'NONE' && run.steps[1]?.status === 'SUCCEEDED';
             const interrupted = !!item && !held && (root.cancelRequestedAt ? item.status === 'CANCEL_REQUESTED'
               : item.status === 'RUNNING' || item.status === 'WAITING_EXTERNAL')
               && last && ['RUNNING', 'UNKNOWN', 'SUCCEEDED', 'FAILED'].includes(last.status);
@@ -815,6 +819,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
             participants.push({ role: node.role, roleVersion: node.roleVersion, generation: node.generation, required: node.required,
               dispatched: !!dispatch,
               ...(item && { taskId: item.id, needsReconciliation, inProgress, interruptedStop }),
+              ...(interruptedApproval && { interruptedApprovalRunRevision: run.revision }),
               ...(item && verified && interrupted && dispatch && dispatch.leaseExpiresAt <= now
                 && { reconcileRevision: item.revision }),
               ...(verified ? { runId: run.id, stepId: run.steps[0]?.id } : {}),
