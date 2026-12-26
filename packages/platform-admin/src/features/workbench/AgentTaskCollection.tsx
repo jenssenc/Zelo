@@ -5,14 +5,14 @@
 import { useAssistantWork } from "./AgentResultWorkspace";
 import { lazy, Suspense, useCallback, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { coreOriginalReadPage, corePageKey, corePageText, type CoreSessionContext } from '@rental-os/core-contracts';
+import { corePageKey, corePageText, type CoreSessionContext } from '@rental-os/core-contracts';
 import { usePlatformApplication, type PlatformAdminApplicationOptions } from '../../application-context';
 import { useCoreSession } from '../../core/useCoreSession';
 import { useOriginalTaskReadLifetime } from '../../core/useOriginalTaskReadLifetime';
 import { useLocale } from '../../app/locale';
 import { ActionButton, Alert, Button, Empty } from '../../components/ui';
 import { QueryState } from '../../components/QueryState';
-import { agentTaskContainerKeyForCore, canReadAgentTaskSource, type PlatformAgentTaskSource } from './agent-task-sources';
+import { agentTaskSourceContainerKey, canReadAgentTaskSource, type PlatformAgentTaskSource } from './agent-task-sources';
 import { agentTaskSourcesForView, type AgentTaskCollectionView, type AgentTaskSourceBinding } from './agent-task-collection-scope';
 import { agentTaskCollectionLocationScope, useAgentTaskCollectionLocation, useAgentTaskCollectionViewLink, type AgentTaskCollectionLocation } from './agent-task-collection-location';
 import { supportsAgentTaskAttention } from './agent-task-attention-source';
@@ -75,7 +75,8 @@ export function AgentTaskCollection(props: MandateNavigation & {
   const owner = JSON.stringify([epoch, tenantId, session.user, readerKey, view, chosen, props.section, roleScope, lifetime.revision]);
   if (!active || !lifetime.visible || !lifetime.current() || !session.sessionVerified || !session.tenant?.tenantId || !session.user?.id
     || session.user.isSaasAdmin || session.user.mustChangePassword) return null;
-  return <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>
+  const paused = cores.isPending && cores.fetchStatus === 'paused';
+  return <QueryState loading={cores.isPending && !paused} error={cores.error ?? paused} onRetry={cores.refetch}>
     {unknown && <Alert type="warning" title={english ? 'Access to some original task sources could not be confirmed.' : '部分原任务来源的读取权限暂无法确认。'}
       action={<ActionButton variant="secondary" label={english ? 'Retry' : '重试'} disabled={cores.isFetching}
         onAction={() => cores.refetch({ throwOnError: true })} />} />}
@@ -139,15 +140,9 @@ function CollectionReaders({ view, section, chosen, scopeKey, sources, directory
     const stopSession = runtime.subscribe(listener), stopDirectory = subscribeDirectory(listener);
     return () => { stopSession(); stopDirectory(); };
   }, [runtime, subscribeDirectory]);
-  // List and record may be different registered pages. A record URL carries
-  // no grant and must never switch the source's business container.
   const readContainer = (source: PlatformAgentTaskSource) => {
-    const pages = options.pages, page = pages?.get(corePageKey(source.coreId, source.pageId));
     const scope = directory?.cores.find(entry => entry.core.id === source.coreId)?.core.scope;
-    if (!page || !pages || !scope) return null;
-    const keyFor = (id: string) => agentTaskContainerKeyForCore(scope, options.getCoreContainer?.(source.coreId, id));
-    const key = keyFor(source.pageId), original = coreOriginalReadPage(pages, page);
-    return original && original !== page && keyFor(original.definition.id) !== key ? null : key;
+    return agentTaskSourceContainerKey(source, scope, options);
   };
   const containers = useSyncExternalStore(subscribe, () => {
     const keys = sources.map(source => {

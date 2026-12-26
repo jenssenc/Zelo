@@ -111,6 +111,17 @@ export function agentTaskContainerKeyForCore(scope: CoreManifest['scope'] | unde
     ? agentTaskContainerKey(container) : null;
 }
 
+/** Default landing and task lists must verify the same pair of registered
+ * pages. A separate original reader cannot switch the business container. */
+export function agentTaskSourceContainerKey(source: PlatformAgentTaskSource, scope: CoreManifest['scope'] | undefined,
+  { pages, getCoreContainer }: Pick<PlatformAdminApplicationOptions, 'pages' | 'getCoreContainer'>): string | null {
+  const page = pages?.get(corePageKey(source.coreId, source.pageId));
+  if (!page || !pages || !scope) return null;
+  const keyFor = (id: string) => agentTaskContainerKeyForCore(scope, getCoreContainer?.(source.coreId, id));
+  const key = keyFor(source.pageId), original = coreOriginalReadPage(pages, page);
+  return original && original !== page && keyFor(original.definition.id) !== key ? null : key;
+}
+
 export function validateAgentTaskSources(sources: readonly PlatformAgentTaskSource[], pages: ReadonlyMap<string, CoreRegisteredPage<unknown>>) {
   if (sources.length > 32) throw new Error('Agent任务最多登记32个原读取来源');
   const seen = new Set<string>();
