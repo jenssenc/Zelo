@@ -1,11 +1,12 @@
 // 薄装配沿用本仓 apps/example-tickets-api（2420a25）生命周期/制备模式，MIT。
-/** 单多式联运宿主的唯一生命周期：原权限登记、Guard及完整处理器都结束后才允许断库。
+/** 单多式联运宿主的唯一生命周期：原权限登记、自动化作业、Guard及完整处理器都结束后才允许断库。
  * 数据库早到的destroy只触发同一次排空，shutdown在HTTP dispose之后释放同一池。
- * 断线只弃置响应，不取消原事务或把unknown视为可重发；不登记角色、执行迁移或启动新业务。 */
+ * 断线只弃置响应，不取消原事务或把unknown视为可重发。 */
 import { ServiceUnavailableException, type CallHandler, type ExecutionContext, type NestInterceptor,
   type OnApplicationShutdown, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import type { PlatformDatabaseClient } from "@rental-os/platform-api/database";
 import type { CoreHostPermissionStartup } from "@rental-os/platform-core-host";
+import type { AutomationWorker } from "@rental-os/platform-server/automation";
 import { Observable } from "rxjs";
 
 export class MultimodalApplicationLifecycle implements OnModuleInit, OnModuleDestroy, OnApplicationShutdown, NestInterceptor {
@@ -17,8 +18,10 @@ export class MultimodalApplicationLifecycle implements OnModuleInit, OnModuleDes
   private readonly requests = new Set<Promise<unknown>>();
   private readonly optionalClosers = new Set<() => Promise<void>>();
 
-  constructor(private readonly database: PlatformDatabaseClient, private readonly permissions: CoreHostPermissionStartup) {
+  constructor(private readonly database: PlatformDatabaseClient, private readonly permissions: CoreHostPermissionStartup,
+    private readonly automation?: Pick<AutomationWorker, "onModuleInit" | "onModuleDestroy">) {
     database.manageLifecycle(this);
+    if (automation) this.attachProtocol(() => automation.onModuleDestroy());
   }
 
   onModuleInit(): Promise<void> {
@@ -31,6 +34,8 @@ export class MultimodalApplicationLifecycle implements OnModuleInit, OnModuleDes
       if (process.env.DATABASE_CONNECT_ON_START === "true") await this.database.$connect();
       if (this.stopping) return;
       await this.permissions.initialize();
+      // 只启动本宿主显式启用的原作业。权限登记期间收到停机请求时不能再次开始领取。
+      if (!this.stopping) this.automation?.onModuleInit();
     } catch (error) {
       this.stop();
       // 启动入口在init/listen失败后关闭同一个Nest应用，保持HTTP dispose先于断库。

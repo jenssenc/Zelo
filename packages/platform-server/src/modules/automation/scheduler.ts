@@ -58,7 +58,9 @@ export class AutomationScheduler<Tx extends AutomationTransaction = AutomationTr
               state: skip ? "skipped" : "queued", reason: skip ? "overlap_skipped" : "scheduled" });
             count++;
           }
-          await transaction.$executeRaw`UPDATE automation_rules SET "scheduleCursor" = ${now} WHERE "tenantId" = ${rule.tenantId} AND "id" = ${rule.id}`;
+          // CURRENT_TIMESTAMP 是同一事务的取样。避免 Date 回绑后按连接时区转换成无时区的游标。
+          await transaction.$executeRaw`UPDATE automation_rules SET "scheduleCursor" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
+            WHERE "tenantId" = ${rule.tenantId} AND "id" = ${rule.id}`;
           return { created: count, collected: 0 };
         }, AUTOMATION_TRANSACTION_OPTIONS);
         created += result.created; collected += result.collected;

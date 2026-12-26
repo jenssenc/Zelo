@@ -33,6 +33,7 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
   if (clientTasks && !clientAi) throw new Error("货主任务须通过已核的选装数据入口登记");
   const lock = CoreDeploymentLockSchema.parse(input), token = Symbol("multimodal.host");
   type Assembly = ReturnType<typeof composeMultimodalApplication>;
+  const automationWorkerEnabled = process.env.MULTIMODAL_AUTOMATION_WORKER_ENABLED === "true";
   // 现行底座公共受众合同落地前，单站适配仅用于开发联调和独占库验证。
   const site = process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test"
     ? process.env.MULTIMODAL_WEB_TENANT_CODE?.trim() : undefined;
@@ -51,14 +52,15 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
           const roles = mapping[tenantId];
           if (roles && Object.hasOwn(roles, role) && typeof roles[role] === "string") return roles[role].trim() || undefined;
         }
-      }) }], exports: [token] })
+      }, automationWorkerEnabled) }], exports: [token] })
   class Dependencies {}
   const core = CoreHostModule.register({ imports: [Dependencies], inject: [token], useFactory: (value: Assembly) => value.application,
     permissions: { inject: [token, PlatformDatabaseClient], useFactory: (_value: Assembly, database: PlatformDatabaseClient) =>
       new CoreHostPermissionStartup({ database, manifests: lock.cores.map(pin => pin.manifest) }) } });
-  @Module({ imports: [PlatformDatabaseModule, core], providers: [{ provide: MultimodalApplicationLifecycle,
-    inject: [PlatformDatabaseClient, CoreHostPermissionStartup], useFactory: (database: PlatformDatabaseClient, permissions: CoreHostPermissionStartup) =>
-      new MultimodalApplicationLifecycle(database, permissions) }], exports: [MultimodalApplicationLifecycle] })
+  @Module({ imports: [PlatformDatabaseModule, core, Dependencies], providers: [{ provide: MultimodalApplicationLifecycle,
+    inject: [PlatformDatabaseClient, CoreHostPermissionStartup, token],
+    useFactory: (database: PlatformDatabaseClient, permissions: CoreHostPermissionStartup, assembly: Assembly) =>
+      new MultimodalApplicationLifecycle(database, permissions, assembly.automation.worker) }], exports: [MultimodalApplicationLifecycle] })
   class Lifecycle {}
   const openApi = createMultimodalOpenApi();
   if (clientTasks) {

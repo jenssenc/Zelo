@@ -155,7 +155,7 @@ function readNativeFact<Result>(native: MultimodalSqlTransaction, fact: ReadFact
     JOIN "automation_rule_versions" v ON v."tenantId"=e."tenantId" AND v."ruleId"=e."ruleId" AND v.version=e."ruleVersion"
     JOIN "AsyncJob" j ON j."tenantId"=e."tenantId" AND j.id=e.id
     WHERE e."tenantId"=${values[0]} AND e.id<>${values[1]}
-      AND e."scheduledFor"=${values[2]} AND e."dispatchedAt" IS NOT NULL AND j."jobType"='automation.execute'
+      AND e."scheduledFor"=(CAST(${values[2]} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND e."dispatchedAt" IS NOT NULL AND j."jobType"='automation.execute'
       AND v."delegateUserId"=${values[3]}
       AND COALESCE((v.definition #>> '{action,coreId}'), jsonb_typeof((v.definition #> '{action,coreId}')))='multimodal'
       AND COALESCE((v.definition #>> '{action,id}'), jsonb_typeof((v.definition #> '{action,id}')))='report.subscription.generate'

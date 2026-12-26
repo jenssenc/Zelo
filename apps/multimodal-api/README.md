@@ -26,6 +26,10 @@ node apps/multimodal-api/dist/prepare-deployment.js <固定底座发行JSON> <�
 
 客户入口显式选择同版公共`PlatformClientAuthModule`、`withPlatformClientGuard`及`composePlatformClientCoreHttpAccess`，复用同一账号仓储、数据库、Auth算法和生命周期。客户与operator仍使用各自的正式主体锁；客户仅取得本人业务权限，企业成员及对象范围由Core再次核验。仅签发会话不分配Core或企业权。原公开认证路径为`/api/platform/client-auth`，业务走已登记的client路由；参见[官网装配](../multimodal-web/README.md)。普通入口未装配 AI、支付、短信及真实外部系统。
 
+### 周期报告与定时发布
+
+在负责本库自动化执行的多式联运宿主上显式设置 `MULTIMODAL_AUTOMATION_WORKER_ENABLED=true`，才会在权限登记完成后启动[原平台作业](../../packages/platform-server/src/modules/automation/worker.ts)。[宿主装配](src/assembly.ts)与报告订阅、官网定时发布共享同一套调度和持久队列，每五秒检查一次。[宿主关闭](src/lifecycle.ts)时停止领取并等本轮处理结束后再断库。默认关闭时仍可保存和确认订阅，计划发布后须由启用作业的宿主实际推进。投递结果以获权读取的原报告及本人站内收据为准。
+
 ### 货主任务选装数据
 
 从[公共 AI 制备入口](../../scripts/prepare-platform-public-ai.cjs)取得固定零 Core 锁和含客户账号迁移的 `ai-native` 数据包，再和含查运任务入口的同版多式联运标准包一起交给[选装制备](src/client-ai-data.ts)。在当前专用构建树准备相容 SDK 并完成普通宿主依赖构建后，先编译数据制备命令：

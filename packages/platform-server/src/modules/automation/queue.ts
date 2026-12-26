@@ -103,7 +103,8 @@ export class AutomationQueue<Tx extends AutomationTransaction = AutomationTransa
           stamp, stamp, CASE WHEN terminal THEN stamp END FROM pending RETURNING "id"
       )
       INSERT INTO automation_executions ("id", "tenantId", "ruleId", "ruleVersion", "triggerKey", "actionKey", "eventId", "scheduledFor", "fence", "reason")
-      SELECT id, ${tenantId}, "ruleId", "ruleVersion", ${trigger.triggerKey}, "actionKey", ${trigger.eventId}, ${trigger.scheduledFor}, 0, reason
+      SELECT id, ${tenantId}, "ruleId", "ruleVersion", ${trigger.triggerKey}, "actionKey", ${trigger.eventId},
+        (CAST(${trigger.scheduledFor} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'), 0, reason
       FROM pending JOIN created USING (id)`;
     if (inserted !== rows.length) throw new Error("automation_execution_insert_incomplete");
     return rows;

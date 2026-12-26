@@ -2,6 +2,7 @@ import { withMultimodalPlatformFacts } from "./platform-facts";
 /** 只选择多式联运Core的薄装配；标准包/固定锁、原公共数据观察与业务使用同一数据库事务。 */
 import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { Logger } from "@nestjs/common";
 import { CoreDeploymentLockSchema, coreDeploymentHostVersions, type CoreDeploymentLock, type CoreHttpRoute } from "@rental-os/core-contracts";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
@@ -46,7 +47,7 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   integrations?: () => TenantIntegrationService,
   webhooks?: () => WebhookHttpRuntime<PublicDatabaseTransaction>,
   clientAi?: MultimodalClientAiData, clientTaskRoutes: readonly CoreHttpRoute[] = [],
-  platformPorts?: MultimodalHostPlatformPorts) {
+  platformPorts?: MultimodalHostPlatformPorts, automationWorkerEnabled = false) {
   const originalDatabase = database;
   const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0], selected = lock.dataCapabilities?.[0];
   if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal" || !clientAi && clientTaskRoutes.length
@@ -105,13 +106,15 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   bindCatalogue = createCoreDeployedCatalogueFactory({ lock, registrations: [{ manifest, server: multimodal.server }], http: [http] });
   catalogue = bindCatalogue({ observations: observe(database) });
   if (!multimodal.communications) throw new Error("客服与消息原事件参加者未装配");
+  const automationLog = new Logger("MultimodalAutomationWorker");
   automation = createPlatformAutomation({ database, principals: multimodal.principals, identities: {
     findUserById: (id, tx) => dependencies.users.findUserById(id, tx), findUserByIdInPostgresTransaction: (id, tx) => dependencies.users.findUserById(id, tx)
   }, cores: multimodal.communications.cores, outbound: [multimodal.communications.outbound,
     ...webhooks ? [{ id: "external.webhook", append: (...args: Parameters<WebhookHttpRuntime<PublicDatabaseTransaction>["application"]["outbound"]["append"]>) => webhooks().application.outbound.append(...args) }] : []],
     eventRetention: [multimodal.communications.retention, multimodal.carrierResultRetention.event,
       ...webhooks ? [{ id: "external.webhook", retain: (...args: Parameters<WebhookHttpRuntime<PublicDatabaseTransaction>["application"]["retention"]["retain"]>) => webhooks().application.retention.retain(...args) }] : []],
-    executionRetention: [multimodal.carrierResultRetention.execution] });
+    executionRetention: [multimodal.carrierResultRetention.execution],
+    worker: { enabled: automationWorkerEnabled, intervalMs: 5000, onError: code => automationLog.warn(code) } });
   const clientAiData = clientAi && Object.freeze({ async assertAvailableIn(tx: Pick<PublicDatabaseTransaction, "$queryRaw">) {
     if (tx === database || tx === originalDatabase) throw new Error("货主任务的数据核验须在原业务事务内");
     // 单次观察同时含平台、Core 和能力；只在本次调用复用，不缓存就绪状态。

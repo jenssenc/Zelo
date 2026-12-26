@@ -136,7 +136,9 @@ export class AutomationEventHandoff<Tx extends AutomationTransaction = Automatio
     await transaction.$executeRaw`INSERT INTO automation_events
       ("tenantId", "id", "coreId", "eventType", "eventVersion", "objectKey", "sequenceNo", "envelope", "fingerprint", "handoff", "receiptReference", "state", "occurredAt", "recordedAt", "replayUntil")
       VALUES (${event.tenantId}, ${event.id}, ${sourceKey}, ${event.type}, ${event.version}, ${objectKey}, ${event.object.sequence},
-        CAST(${envelope} AS JSONB), ${fingerprint}, ${handoff}, ${receiptReference}, ${state}, ${occurred}, ${now}, ${replayUntil})`;
+        CAST(${envelope} AS JSONB), ${fingerprint}, ${handoff}, ${receiptReference}, ${state},
+        (CAST(${occurred} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),
+        (CAST(${replayUntil} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'))`;
     // 租户锁下冻结此提交实际订阅的已发布版本。日后改规则不会给历史事件换动作或悄悄补订阅。
     const versions = await transaction.$queryRaw<StoredAutomationRuleVersion[]>`
       SELECT v.* FROM automation_rules r JOIN automation_rule_versions v
