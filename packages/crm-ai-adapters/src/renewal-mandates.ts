@@ -17,7 +17,7 @@ import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task
 
 type Tx = Prisma.TransactionClient;
 type Reader = NonNullable<CrmHttpApplication['renewalTasks']>;
-type MandatesService = Pick<Reader, 'listMandates' | 'createMandate' | 'mandateCreation' | 'transitionMandate' | 'mandateOperation' | 'wakeupReceipt'>;
+type MandatesService = Pick<Reader, 'listMandates' | 'createMandate' | 'mandateCreation' | 'transitionMandate' | 'mandateOperation' | 'listWakeups' | 'wakeupReceipt'>;
 type Principal = Parameters<Reader['listMandates']>[1];
 const managedPreset = (id: string) => id === CRM_RENEWAL_PRESET.presetId || id === CRM_FOLLOWUP_PRESET.presetId;
 
@@ -73,6 +73,22 @@ function projectWakeupRow(row: Prisma.SystemParameterSetGetPayload<{ select: typ
 
 type MandateItem = Awaited<ReturnType<Reader['listMandates']>>['items'][number];
 
+/** 只在原委托读权内定位。合并事件常有相同入账时间，使用不可变的记录编号作次序。 */
+export async function readWakeupPageOn(tx: Tx, mandate: AiDelegationMandateDraft, beforeEventKey?: string) {
+  const where = watchWakeups(mandate);
+  if (beforeEventKey) {
+    const anchors = await tx.systemParameterSet.findMany({ where: { ...where, content: { path: ['eventKey'], equals: beforeEventKey } },
+      select: watchRecordSelect, take: 2 });
+    const [anchor] = anchors;
+    if (anchors.length !== 1 || readDelegationWakeupRecord(anchor, mandate.tenantId, mandate.mandateId)?.eventKey !== beforeEventKey)
+      throw conflict();
+    where.OR = [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }];
+  }
+  const rows = await tx.systemParameterSet.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 11, select: watchRecordSelect });
+  return { rows: rows.slice(0, 10), hasMore: rows.length > 10 };
+}
+
 async function readableObservation(tx: Tx, principal: Principal, mandate: AiDelegationMandateDraft,
   reader?: ReturnType<RenewalWatchHost['mapping']>) {
   if (!reader || principal.audience !== 'operator' || !mandate.target || !watchable(mandate)) return;
@@ -94,8 +110,7 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
   const observation = await readableObservation(tx, principal, mandate, reader);
   if (!observation) delete original.target;
   const targetLabel = CrmCustomerNameSchema.safeParse(observation?.target.fields.name).data;
-  const rows = await tx.systemParameterSet.findMany({ where: watchWakeups(mandate),
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 10, select: watchRecordSelect });
+  const { rows, hasMore } = await readWakeupPageOn(tx, mandate);
   const usage = await readWatchUsage(tx, mandate, now);
   const recentWakeups = rows.map(row => projectWakeupRow(row, principal.tenantId, mandate.mandateId, usage.available ? usage.recovered : undefined))
     .filter((entry): entry is ProjectedWakeup => entry !== null);
@@ -148,7 +163,7 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
   }
   return { mandate: original, targetLabel, waitState, nextWakeupSummary, canResume, ...(coverage && { coverage }),
     activeRunningCount: slots.activeRunningCount, waitingCount: slots.waitingHumanOrExternalCount,
-    lastRound, recentWakeups, pendingUnknownOperation: null,
+    lastRound, recentWakeups, hasMoreWakeups: hasMore, pendingUnknownOperation: null,
     budgetUsage: { observed: usage.available, ...(usage.available && { period: usage.period }),
       periodCallsUsed: usage.available ? usage.periodCallsUsed : null,
       periodInputTokensUsed: usage.available ? usage.periodInputTokensUsed : null,
@@ -269,6 +284,17 @@ export function createRenewalMandates(input: {
     return { tenantId: principal.tenantId, subjectId: principal.subjectId, audience: 'operator' };
   }
 
+  // 与巡检、暂停和撤销采用相同的锁序。收据核对只要求原读取资格。
+  function readOperation(principal: Principal, mandateId: string, operationId: string) {
+    return db.$transaction(async tx => {
+      const lease = await crm.principals.lock(tx, principal, principal.tenantId);
+      const service = delegationFor(principal.tenantId, storeFor(principal.tenantId, tx));
+      const result = await service.readOriginalOperation(managementActor(principal), mandateId, operationId);
+      await lease.revalidate();
+      return result;
+    }, transactionOptions);
+  }
+
   return {
     watch: watch && createRenewalWatch({ db, clock, host: watch, transactions: input.transactions, access: crm.access,
       service: (tenantId, tx, verify) => delegationFor(tenantId, storeFor(tenantId, tx), verify) }),
@@ -366,7 +392,7 @@ export function createRenewalMandates(input: {
     mandateCreation(request, principal, operationId) {
       return input.withMember(request, principal, async () => {
         const mandateId = creationId(principal, operationId);
-        const result = await delegationFor(principal.tenantId).readOriginalOperation(managementActor(principal), mandateId, operationId);
+        const result = await readOperation(principal, mandateId, operationId);
         if (result.status !== 'observed' || result.action !== 'create' || result.revision !== 1
           || result.tenantId !== principal.tenantId || result.mandateId !== mandateId || result.operationId !== operationId)
           return { status: 'unknown' as const, operationId, retryable: false as const };
@@ -407,6 +433,24 @@ export function createRenewalMandates(input: {
         };
       });
     },
+    listWakeups(request, principal, mandateId, query) {
+      return input.withMember(request, principal, () => db.$transaction(async tx => {
+        const lease = await crm.principals.lock(tx, principal, principal.tenantId);
+        const service = delegationFor(principal.tenantId, storeFor(principal.tenantId, tx));
+        const access = await service.authorizeMandateReceiptReadIn(tx, { actor: managementActor(principal), mandateId });
+        if (!access.allowed || !watchable(access.mandate) || access.mandate.revision !== query.revision) throw conflict();
+        const { rows, hasMore } = await readWakeupPageOn(tx, access.mandate, query.beforeEventKey);
+        const usage = rows.some(row => readDelegationWakeupRecord(row, principal.tenantId, mandateId)?.status === 'unknown')
+          ? await readWatchUsage(tx, access.mandate, clock()) : undefined;
+        const items = rows.map(row => {
+          const item = projectWakeupRow(row, principal.tenantId, mandateId, usage?.available ? usage.recovered : undefined);
+          if (!item) throw conflict();
+          return item;
+        });
+        await lease.revalidate();
+        return { mandateId, revision: access.mandate.revision, items, hasMore };
+      }, transactionOptions));
+    },
     wakeupReceipt(request, principal, mandateId, eventKey) {
       return input.withMember(request, principal, () => db.$transaction(async tx => {
         const lease = await crm.principals.lock(tx, principal, principal.tenantId);
@@ -423,7 +467,7 @@ export function createRenewalMandates(input: {
     },
     mandateOperation(request, principal, mandateId, operationId) {
       return input.withMember(request, principal, async () => {
-        const observed = await delegationFor(principal.tenantId).readOriginalOperation(managementActor(principal), mandateId, operationId);
+        const observed = await readOperation(principal, mandateId, operationId);
         if (observed.status === 'unavailable' || observed.status === 'not_observed') return observed;
         if (observed.action === 'create') return { status: 'unavailable' as const };
         if (observed.status === 'rejected') {

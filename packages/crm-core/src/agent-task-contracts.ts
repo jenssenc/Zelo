@@ -448,6 +448,7 @@ export const CrmRenewalMandateItemSchema = z.object({
   activeRunningCount: z.number().int().nonnegative(),
   waitingCount: z.number().int().nonnegative(),
   lastRound: mandateRound.nullable(),
+  hasMoreWakeups: z.boolean().optional(),
   budgetUsage: z.object({ observed: z.boolean(),
     period: z.object({ start: timestamp, end: timestamp }).strict().optional(),
     periodCallsUsed: z.number().int().nonnegative().nullable(),
@@ -469,6 +470,9 @@ export const CrmRenewalMandateQuerySchema = z.union([
     cursor: z.string().min(1).max(512).nullable().optional() }).strict(),
   z.object({ statusFilter: z.literal("all"), mandateId: mandateIdSchema }).strict(),
 ]);
+export const CrmRenewalWakeupQuerySchema = z.object({ revision: CrmRevisionSchema, beforeEventKey: mandateIdSchema.optional() }).strict();
+export const CrmRenewalWakeupPageSchema = z.object({ mandateId: mandateIdSchema, revision: CrmRevisionSchema,
+  items: CrmRenewalMandateItemSchema.shape.recentWakeups.max(10), hasMore: z.boolean() }).strict();
 export const CrmRenewalMandatePageSchema = z.object({
   checkedAt: timestamp.optional(),
   items: z.array(CrmRenewalMandateItemSchema).max(20),

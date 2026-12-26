@@ -23,6 +23,7 @@ export function AgentMandateDetailDrawer({
   item,
   open,
   readWakeup,
+  listWakeups,
   targetAction,
   current,
   sessionSignal,
@@ -34,6 +35,7 @@ export function AgentMandateDetailDrawer({
   item: AgentContinuousMandateItem | null;
   open: boolean;
   readWakeup?: AgentContinuousMandatesSource['readWakeup'];
+  listWakeups?: AgentContinuousMandatesSource['listWakeups'];
   targetAction?: ReactNode;
   sessionSignal?: AbortSignal;
   current?(): boolean;
@@ -46,10 +48,17 @@ export function AgentMandateDetailDrawer({
   const label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
   const mandate = item?.mandate;
   const [receipt, setReceipt] = useState<{ wakeupId: string; until: number; round?: AgentMandateRoundOutcomeView }>();
+  const [history, setHistory] = useState<{ entries: readonly AgentMandateWakeupLogItem[]; anchors: string[]; hasMore: boolean }>();
+  const [loading, setLoading] = useState(false), [unavailable, setUnavailable] = useState(false);
+  const entries = history?.entries ?? item?.recentWakeups ?? [];
+  const hasMore = history?.hasMore ?? item?.hasMoreWakeups;
   const flight = useRef<AbortController | null>(null);
   useAgentTaskReadExpiry(receipt?.until ?? Infinity, () => setReceipt(undefined));
   useLayoutEffect(() => {
-    const clear = () => { flight.current?.abort(); setReceipt(undefined); };
+    const clear = () => {
+      flight.current?.abort();
+      setHistory(undefined); setReceipt(undefined); setLoading(false); setUnavailable(false);
+    };
     clear();
     sessionSignal?.addEventListener('abort', clear);
     document.addEventListener('visibilitychange', clear);
@@ -58,10 +67,33 @@ export function AgentMandateDetailDrawer({
       sessionSignal?.removeEventListener('abort', clear);
       document.removeEventListener('visibilitychange', clear);
     };
-  }, [item, open, sessionSignal, readWakeup]);
+  }, [item, open, sessionSignal, readWakeup, listWakeups]);
+
+  async function loadPage(anchors: string[]) {
+    if (!open || !mandate || !listWakeups || !sessionSignal || sessionSignal.aborted || document.hidden || !current?.() || loading || busy) return;
+    flight.current?.abort();
+    const controller = new AbortController();
+    flight.current = controller;
+    const signal = AbortSignal.any([controller.signal, sessionSignal]);
+    const { mandateId, revision } = mandate;
+    setLoading(true); setReceipt(undefined); setUnavailable(false);
+    try {
+      const result = await listWakeups({ mandateId, revision, beforeEventKey: anchors.at(-1), signal });
+      if (signal.aborted || !current() || document.hidden) return;
+      const keys = result.items.map(entry => entry.eventKey);
+      if (result.mandateId !== mandateId || result.revision !== revision || result.hasMore && !keys.length
+        || keys.some(key => !key || anchors.includes(key)) || keys.length !== new Set(keys).size) throw Error('AI_SCOPE_CHANGED');
+      setHistory({ entries: result.items, hasMore: result.hasMore, anchors });
+    } catch {
+      if (!signal.aborted && current() && !document.hidden) { setHistory(undefined); setUnavailable(true); }
+    } finally {
+      if (flight.current === controller) setLoading(false);
+    }
+  }
 
   async function check(entry: AgentMandateWakeupLogItem) {
-    if (!open || !mandate || !readWakeup || !sessionSignal || sessionSignal.aborted || document.hidden || !current?.()) return;
+    if (!open || !mandate || !readWakeup || !sessionSignal || sessionSignal.aborted || document.hidden || !current?.()
+      || busy || loading || unavailable || !entries.includes(entry)) return;
     flight.current?.abort();
     const controller = new AbortController();
     flight.current = controller;
@@ -186,13 +218,14 @@ export function AgentMandateDetailDrawer({
             </ul>
           </section>
 
-          <section className={styles.section} aria-label={label('最近唤醒与因果链守卫记录', 'Recent wakeup and loop-guard logs')}>
-            <h4 className={styles.sectionTitle}>{label('最近唤醒、去重与防自触发记录', 'Recent wakeup, dedupe & loop-guard logs')}</h4>
-            {item.recentWakeups.length === 0 ? (
+          <section className={styles.section} aria-label={label('唤醒记录', 'Wakeup history')} aria-busy={loading}>
+            <h4 className={styles.sectionTitle}>{label('唤醒记录', 'Wakeup history')}</h4>
+            {unavailable ? <Alert type="warning" title={label('原记录或委托权限已变化，请重新核对。', 'Recheck the mandate and access to its history.')} />
+              : loading ? <p role="status">{label('正在核对唤醒记录…', 'Checking wakeup history…')}</p> : entries.length === 0 ? (
               <p className={styles.meta}>{label('暂无已记录的事件唤醒。', 'No wakeup records observed yet.')}</p>
             ) : (
               <ul className={styles.list}>
-                {item.recentWakeups.map(entry => {
+                {entries.map(entry => {
                   const badge = wakeupBadge(entry.disposition, label);
                   const checked = receipt?.wakeupId === entry.wakeupId && receipt.until > performance.now() ? receipt : undefined;
                   return (
@@ -217,6 +250,15 @@ export function AgentMandateDetailDrawer({
                 })}
               </ul>
             )}
+            {listWakeups && (unavailable || hasMore || !!history?.anchors.length) && <div className={styles.actions}>
+              {unavailable ? <ActionButton variant="secondary" disabled={busy || loading} label={label('重新核对', 'Check again')}
+                onAction={() => loadPage([])} /> : <>
+                <ActionButton variant="secondary" disabled={busy || loading || !history?.anchors.length} label={label('上一页', 'Previous')}
+                  onAction={() => loadPage(history?.anchors.slice(0, -1) ?? [])} />
+                <ActionButton variant="secondary" disabled={busy || loading || !hasMore || !entries.length} label={label('下一页', 'Next')}
+                  onAction={() => loadPage([...(history?.anchors ?? []), entries[entries.length - 1].eventKey])} />
+              </>}
+            </div>}
           </section>
 
           <div className={styles.actions}>

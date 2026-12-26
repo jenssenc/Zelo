@@ -11,6 +11,8 @@ import {
   CrmRenewalMandatePageSchema,
   CrmRenewalMandateQuerySchema,
   CrmRenewalWakeupReceiptSchema,
+  CrmRenewalWakeupPageSchema,
+  CrmRenewalWakeupQuerySchema,
   CrmRenewalMandateTransitionSchema
 } from "@rental-os/crm-core/contracts";
 
@@ -77,6 +79,13 @@ export function createCrmRenewalMandatesSource(runtime: AdminRuntime): AgentCont
         retryAuthentication: false,
       });
       return CrmRenewalMandateOutcomeSchema.parse(response);
+    },
+    async listWakeups({ mandateId, signal, ...input }) {
+      const data = CrmRenewalWakeupQuerySchema.parse(input);
+      const response = await runtime.request(base + "/" + encodeURIComponent(mandateId) + "/wakeups/query", {
+        method: "post", data, signal,
+      });
+      return CrmRenewalWakeupPageSchema.parse(response);
     },
     async readWakeup({ mandateId, eventKey, signal }) {
       const response = await runtime.request(base + "/" + encodeURIComponent(mandateId) + "/wakeups/" + encodeURIComponent(eventKey), { signal });

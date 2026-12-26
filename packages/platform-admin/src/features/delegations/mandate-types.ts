@@ -61,6 +61,7 @@ export interface AgentContinuousMandateItem {
   lastRound: AgentMandateRoundOutcomeView | null;
   budgetUsage: AgentMandateBudgetUsageView;
   recentWakeups: readonly AgentMandateWakeupLogItem[];
+  hasMoreWakeups?: boolean;
   pendingUnknownOperation?: {
     operationId: string;
     expectedRevision: number;
@@ -129,6 +130,9 @@ export interface AgentContinuousMandatesSource {
     watchEnabled?: boolean;
   }>;
   readMandate?(input: { mandateId: string; signal: AbortSignal }): ReturnType<AgentContinuousMandatesSource['list']>;
+  listWakeups?(input: { mandateId: string; revision: number; beforeEventKey?: string; signal: AbortSignal }): Promise<{
+    mandateId: string; revision: number; items: readonly AgentMandateWakeupLogItem[]; hasMore: boolean;
+  }>;
   create?(input: AgentMandateCreateInput & { signal: AbortSignal }): Promise<AgentMandateCreateOutcome>;
   readWakeup?(input: { mandateId: string; eventKey: string; signal: AbortSignal }): Promise<
     | { status: 'observed'; mandateId: string; eventKey: string; wakeupId: string; dispatchKey: string; round: AgentMandateRoundOutcomeView }

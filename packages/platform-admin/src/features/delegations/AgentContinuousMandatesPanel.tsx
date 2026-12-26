@@ -650,8 +650,9 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
             reload();
           }} />}
         readWakeup={source.readWakeup}
+        listWakeups={source.listWakeups}
         sessionSignal={sessionSignal}
-        current={current}
+        current={() => !!selectedItem && current() && live.current.includes(selectedItem) && performance.now() < visibleUntil}
         item={selectedItem}
         open={Boolean(selectedItem)}
         onClose={() => setSelectedId(null)}

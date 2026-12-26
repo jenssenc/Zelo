@@ -14,7 +14,7 @@ import { CrmRenewalPreparationSchema, CrmRenewalPreparationReviewSchema, CrmRene
   CrmRenewalDecisionReceiptSchema, CrmRenewalKnowledgeQuerySchema, CrmRenewalKnowledgeCatalogSchema,
   CrmRenewalMandateQuerySchema, CrmRenewalMandatePageSchema, CrmCreateRenewalMandateSchema, CrmCreateRenewalMandateReceiptSchema,
   CrmRenewalMandateCreationLookupSchema, CrmRenewalMandateTransitionSchema, CrmRenewalMandateOutcomeSchema,
-  CrmRenewalWakeupReceiptSchema } from "./agent-task-contracts";
+  CrmRenewalWakeupReceiptSchema, CrmRenewalWakeupQuerySchema, CrmRenewalWakeupPageSchema } from "./agent-task-contracts";
 import { CrmIdSchema } from "./contract-values";
 import { CreateCrmAgentGoalSchema, SaveCrmAgentGoalSchema, SaveCrmAgentPlanSchema, ArchiveCrmAgentGoalSchema, CrmAgentGoalReadSchema,
   CrmAgentGoalReceiptSchema, CrmAgentGoalReceiptLookupSchema, CrmAgentGoalQuerySchema, CrmAgentGoalPageSchema,
@@ -107,6 +107,8 @@ export const CRM_AGENT_GOAL_HTTP = {
   renewalMandateOperation: { ...read, method: "GET", path: "agent/mandates/:mandateId/operations/:operationId", purpose: "original_receipt",
     params: z.object({ mandateId, operationId: mandateId }).strict(), response: CrmRenewalMandateOutcomeSchema,
     summary: "按原操作键只读核对持续委托控制结果" },
+  renewalWakeupList: { ...read, method: "POST", path: "agent/mandates/:mandateId/wakeups/query", purpose: "original_receipt",
+    params: mandate, body: CrmRenewalWakeupQuerySchema, response: CrmRenewalWakeupPageSchema, summary: "按本人委托修订和原事件续查唤醒记录" },
   renewalWakeupReceipt: { ...read, method: "GET", path: "agent/mandates/:mandateId/wakeups/:eventKey", purpose: "original_receipt",
     params: z.object({ mandateId, eventKey: mandateId }).strict(), response: CrmRenewalWakeupReceiptSchema,
     summary: "按本人委托和原事件核对巡检任务、运行与结果" },

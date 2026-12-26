@@ -102,6 +102,8 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
       command: z.infer<typeof CRM_HTTP.renewalMandateTransition.body>): Promise<z.infer<typeof CRM_HTTP.renewalMandateTransition.response>>;
     mandateOperation(request: IncomingMessage, principal: CorePrincipal, mandateId: string,
       operationId: string): Promise<z.infer<typeof CRM_HTTP.renewalMandateOperation.response>>;
+    listWakeups(request: IncomingMessage, principal: CorePrincipal, mandateId: string,
+      query: z.infer<typeof CRM_HTTP.renewalWakeupList.body>): Promise<z.infer<typeof CRM_HTTP.renewalWakeupList.response>>;
     wakeupReceipt(request: IncomingMessage, principal: CorePrincipal, mandateId: string,
       eventKey: string): Promise<z.infer<typeof CRM_HTTP.renewalWakeupReceipt.response>>;
   };
@@ -503,6 +505,14 @@ export class CrmController {
       const result = route.response.safeParse(await this.renewalRuntime().transitionMandate(request, who, mandateId, command));
       if (!result.success) throw new ServiceUnavailableException("持续委托变更结果待按原键核对");
       return result.data;
+    });
+  }
+  @Post(CRM_HTTP.renewalWakeupList.path) @HttpCode(200)
+  renewalWakeupList(@Req() request: IncomingMessage, @Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalWakeupList, { mandateId } = route.params.parse(params);
+      const result = await this.renewalRuntime().listWakeups(request, who, mandateId, route.body.parse(body));
+      return route.response.parse(result);
     });
   }
   @Get(CRM_HTTP.renewalWakeupReceipt.path)
