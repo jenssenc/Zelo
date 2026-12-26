@@ -204,7 +204,10 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
   stageNavigation, onStageNavigationHandled, filesNavigation, onFilesNavigationHandled, quoteReturn, onQuoteReturnHandled }: WorkspaceProps & {
   binding: string; selections: Map<string, WorkspaceSelection>;
 }) {
-  const operator = useOperator(), navigate = useNavigate(), frame = operator.active.native;
+  const operator = useOperator(), navigate = useNavigate();
+  const [withdrawn] = useState(() => new WeakSet<NativeFrame>());
+  const original = operator.active.native;
+  const frame = original && !withdrawn.has(original) ? original : undefined;
   const { currentSessionSignal, aiConversationOriginalFilesApi } = useRentalAssistant();
   const { locale, t } = useAiManagementLocale();
   const label = (chinese: string, english: string) => locale === 'en-US' ? english : t(chinese);
@@ -241,7 +244,11 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
   const receiptStepRegistered = frame?.snapshot?.steps.some(step => step.kind === 'confirmation');
   const verifyDeliverable = frame?.turn?.material === 'retained' && Boolean(frame.turn.quoteDeliverable || frame.observation?.capabilityBinding)
     && !!frame.snapshot && taskCenterSnapshotTerminal(frame.snapshot);
-  const lifetime = useMemo(() => ({ mounted: false }), [binding]);
+  // The standalone work area closes its consumers. The tabbed workspace keeps
+  // editors mounted across pane changes and fences actions by the visible pane.
+  const allowed = operator.current();
+  const mountedPane = allowed && (tabbed || visible);
+  const lifetime = useMemo(() => ({ mounted: false }), [binding, mountedPane]);
   useLayoutEffect(() => { lifetime.mounted = true; return () => { lifetime.mounted = false; }; }, [lifetime]);
   const live = useRef({ binding, activeId: operator.activeId, running: operator.active.running, hasOriginal: operator.active.hasOriginal,
     readingOriginal: operator.readingOriginal, draftLocation: operator.draftFileLocation, visible, view, frame, observationKey });
@@ -249,8 +256,8 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
     readingOriginal: operator.readingOriginal, draftLocation: operator.draftFileLocation, visible, view, frame, observationKey };
   // Keep editor state mounted while hidden, but give its commands no visible
   // authority. In-flight unknown operations remain owned by original journals.
-  const ownsPane = () => lifetime.mounted && live.current.binding === binding && live.current.activeId === operator.activeId && operator.current();
-  const retained = () => ownsPane() && !!live.current.frame;
+  const ownsPane = () => mountedPane && lifetime.mounted && live.current.binding === binding && live.current.activeId === operator.activeId && operator.current();
+  const retained = () => ownsPane() && !!live.current.frame && !withdrawn.has(live.current.frame);
   const current = () => retained() && live.current.visible && !live.current.frame?.taskRead;
   const visiblePane = (section: WorkspaceView) => current() && live.current.visible && (!tabbed || live.current.view === section);
   const status = !frame?.taskRead && frame?.turn?.task?.taskId === frame?.snapshot?.taskId
@@ -280,7 +287,7 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
     && canEditGoalContext(live.current.frame, live.current.hasOriginal);
   const editingGoal = () => goalContextCurrent() && live.current.visible && (!tabbed || live.current.view === 'results');
   const goalFields = !operator.readingOriginal && canEditGoalContext(frame, operator.active.hasOriginal);
-  const contextDraft = useConversationContextDraft(frame, goalContextCurrent, editingGoal);
+  const contextDraft = useConversationContextDraft(mountedPane ? frame : undefined, goalContextCurrent, editingGoal);
   const chooseView = (next: WorkspaceView) => {
     if (!lifetime.mounted || !operator.current() || !visible) return;
     if (tabbed && viewSignal && !viewSignal.aborted && workspaceViewKey && current()) {
@@ -697,7 +704,11 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
     if (taskId) withdrawReviewDrafts(currentSessionSignal(), operator.identity, taskId);
   };
   const deny = () => {
-    if (!retained()) return;
+    // A late refusal can withdraw only its own frame. Losing the session must
+    // neither discard another member's draft nor revive a refused frame later.
+    if (!frame || !lifetime.mounted || live.current.frame !== frame) return;
+    withdrawn.add(frame);
+    if (!ownsPane()) return;
     withdrawDrafts(); contextDraft.forget(); setAnswer(null); setQuote(null); selections.clear(); operator.retract();
   };
   const admissionChanged = () => {
@@ -706,7 +717,6 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
   const originalUnavailable = () => {
     if (frame && retained()) { withdrawDrafts(); operator.withholdOriginalMaterial(frame, 'conversation'); }
   };
-  const allowed = operator.current();
   const pending = allowed && tabbed && stage ? selection.pending : undefined;
   const attention = frame?.historical && (!nativeClosedTurn(frame) || frame.readyForNext) ? null : pending?.view ?? null;
   useEffect(() => {
@@ -714,7 +724,7 @@ function NativeOperatorWorkspaceContent({ binding, selections, visible, tabbed, 
     return () => onAttention?.(null);
   }, [onAttention, attention]);
   useEffect(() => { if (!allowed) selections.clear(); }, [allowed, selections]);
-  if (!allowed) return null;
+  if (!mountedPane) return null;
   return <>
     {tabbed && <Tabs className="uxd-section-tabs" activeKey={view} onChange={key => chooseView(key as WorkspaceView)} items={[
       { key: 'results', label: label('成果', 'Results') }, { key: 'plan', label: label('计划', 'Plan') },
