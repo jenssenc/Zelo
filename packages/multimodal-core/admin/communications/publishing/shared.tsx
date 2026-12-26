@@ -106,6 +106,11 @@ export function usePublishingDraftForm<Values>({ operation, receiptBasis, ...opt
   return editor;
 }
 export function PublishingFeedback({ operation }: { operation: ReturnType<typeof usePublishingOperation> }) {
+  const receipt = operation.receipt;
+  if (receipt && (receipt.communications.action === "report.confirmed" || receipt.communications.action === "report.paused")) {
+    return <Alert type="success" title={receipt.communications.action === "report.paused" ? "暂停已记录" : "订阅确认已记录"}
+      description={`第 ${receipt.communications.revision} 版 · 操作号 ${receipt.operationId}`} />;
+  }
   return <>{operation.unknown && <><UnsavedChangesGuard dirty busy={operation.busy} /><Alert type="warning" title="提交结果待核对" description={`保留原操作 ${operation.operationId}，只核对原结果。`} /></>}
     {operation.failure && <Alert type="error" title="办理未完成" description={transportOperationFailure(operation.failure)} />}
     {operation.receipt && <Alert type="success" title="原操作已记录" description={operation.receipt.communications.state === "in_app_recorded"
