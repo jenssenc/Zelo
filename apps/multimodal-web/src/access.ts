@@ -41,7 +41,7 @@ export function createMultimodalClientAccess(http: OrdersClientRequest, session:
   const portal = createPortalClientPort(http);
   for (const route of portalClientRoutes(portal)) policies[route.id] = { read: route.load, actions: route.actions?.map(action => action.id) ?? [], receipt: portal.readReceipt };
   for (const route of [...transportClientRoutes(orders), ...transportTrackingClientRoutes(tracking),
-    ...bookingClientRoutes(bookings), quoteNegotiationClientRoute(negotiation), ...createCustomerBusinessRoutes(http, files)]) policies[route.id] = {
+    ...bookingClientRoutes(bookings), quoteNegotiationClientRoute(negotiation, orders.quote), ...createCustomerBusinessRoutes(http, files)]) policies[route.id] = {
     // 空白新建页不能证明有办理权，先核原本人需求读取。
     read: drafts.has(route.id) ? orders.demands : route.load,
     actions: route.actions?.map(action => action.id) ?? [], receipt: (reference, scope, life) => {

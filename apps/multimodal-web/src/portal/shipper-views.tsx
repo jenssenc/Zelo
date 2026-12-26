@@ -1074,6 +1074,46 @@ function FinanceHubView({
   );
 }
 
+/** 对照仅保留本页用户勾选的原报价，不跨页拼接快照，不生成推荐价。 */
+function QuoteList({ items, statusFilter, onNavigate }: Pick<ShipperViewRenderProps, "items" | "statusFilter" | "onNavigate">) {
+  const [selected, select] = useState<string[]>([]);
+  const [comparing, compare] = useState(false);
+  const isQuote = (row: ClientItem) => row.destination?.routeId.replace(/^multimodal[.]/, "") === "transport-quote";
+  const rows = items.filter(row => isQuote(row) && (statusFilter === "all" || row.status === statusFilter));
+  const chosen = rows.filter(row => selected.includes(row.id));
+  const focused = comparing && chosen.length >= 2;
+  return <div style={{ display:"grid", gap:12 }}>
+    {rows.length > 1 && <div className="mm-ws-line-card">
+      <div className="mm-ws-line-card-head" style={{ flexWrap:"wrap" }}>
+        <strong>本页已选 {chosen.length} 份报价</strong>
+        <Button type="button" size="sm" variant="secondary" disabled={chosen.length < 2} onClick={() => compare(!focused)}>
+          {focused ? "返回本页全部报价" : "并排对照所选报价"}
+        </Button>
+      </div>
+      <span>本页份额序号仅用于区分来源。不同服务段、数量或计量单位的报价不能直接比价。成交须逐份核对。</span>
+    </div>}
+    <div style={{ display:"grid", gap:12, alignItems:"stretch", gridTemplateColumns:"repeat(auto-fit, minmax(min(100%, 300px), 1fr))" }}>
+      {(focused ? chosen : rows).map(row => <article className="mm-ws-line-card" key={row.id} style={{ minWidth:0, overflowWrap:"anywhere" }}>
+        <div className="mm-ws-line-card-head" style={{ flexWrap:"wrap" }}>
+          <strong>{row.title}</strong>{row.status && <Badge tone={statusBadgeTone(row.status)} size="sm">{row.status}</Badge>}
+        </div>
+        <div className="mm-tabular" style={{ whiteSpace:"pre-line", fontSize:14, lineHeight:1.75 }}>{row.detail}</div>
+        <div className="mm-ws-line-card-head" style={{ alignSelf:"end", flexWrap:"wrap" }}>
+          {rows.length > 1 && <label><input type="checkbox" checked={selected.includes(row.id)} onChange={event => {
+            const checked = event.target.checked;
+            select(ids => checked ? [...ids, row.id] : ids.filter(id => id !== row.id));
+            if (!checked && chosen.length <= 2) compare(false);
+          }} /> 加入对照</label>}
+          <Button type="button" size="sm" variant="secondary" onClick={() => onNavigate(row.destination!)}>核对报价与议价</Button>
+        </div>
+      </article>)}
+    </div>
+    {items.filter(row => !isQuote(row)).map(row => row.destination
+      ? <div key={row.id}><Button type="button" size="sm" variant="ghost" onClick={() => onNavigate(row.destination!)}>{row.title}</Button></div>
+      : <div key={row.id}><strong>{row.title}</strong><p>{row.detail}</p></div>)}
+  </div>;
+}
+
 function emptyIconFor(shortRouteId: string) {
   if (shortRouteId.includes("demand")) return <FileText size={22} />;
   if (shortRouteId.includes("quote")) return <FileSpreadsheet size={22} />;
@@ -1165,6 +1205,9 @@ export function ShipperRouteBody({
         onNavigateShort={onNavigateShort}
       />
     );
+  }
+  if (shortRouteId === "transport-quotes" && items.length > 0) {
+    return <QuoteList key={JSON.stringify([request.params, statusFilter])} items={items} statusFilter={statusFilter} onNavigate={onNavigate} />;
   }
 
   // 草稿选址与分类配置等已被内联结构化表单接管的辅助项，不再重复渲染在表单上方

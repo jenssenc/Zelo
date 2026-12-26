@@ -1,6 +1,6 @@
 /** 项目、原需求与正式报价往返；筛选交原客户读口，不在浏览器拼凑报价或改变接受条件。 */
 import { z } from "zod";
-import { ClientError, type ClientDestination, type ClientLifetime, type ClientPageRequest,
+import { ClientError, type ClientDestination, type ClientItem, type ClientLifetime, type ClientPageRequest,
   type ClientScope } from "@rental-os/platform-client-contracts";
 import type { createOrdersClientPort, OrdersClientOptions, OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 
@@ -15,13 +15,47 @@ const Window = z.discriminatedUnion("kind", [
 ]);
 const DemandLocation = z.object({ kind: z.literal("demand"), value: z.object({ id: Id, tenantId: z.string(),
   requesterUserId: z.string(), revision: Revision, state: z.string(), payload: Window }) });
+const QuotedLine = z.object({ title: z.string(), quantity: z.string(), unit: z.string() });
+const QuotedService = z.object({ title: z.string(), fromAt: z.string().datetime(), untilAt: z.string().datetime(), boundaryEvidence: z.string() });
 const QuoteLocation = z.object({ kind: z.literal("quote"), value: z.object({ id: Id, tenantId: z.string(),
   demandId: Id, revision: Revision, version: Revision, shareId: Id, shareRevision: Revision,
   state: z.enum(["approved", "accepted", "expired", "superseded"]), releasedAt: z.string().datetime(),
+  validUntil: z.string().datetime(), totals: z.object({ gross: z.string() }),
+  payload: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("transport"), cargo: z.array(QuotedLine) }),
+    z.object({ kind: z.literal("service"), services: z.array(QuotedLine) }),
+  ]),
+  projectScope: z.object({ mode: z.enum(["SINGLE_LEAD", "MULTI_DIRECT"]), service: QuotedService,
+    includedServices: z.array(QuotedService) }).optional(),
+  lines: z.array(z.object({ contractPricing: z.object({ kind: z.string() }).optional() })),
   promisedArrivalAt: z.string().nullable(), terms: z.object({ customerSignatureRequired: z.boolean(),
     enterpriseSignatureRequired: z.boolean(), completionCondition: z.string(), paymentMode: z.enum(["prepaid", "deposit_balance", "monthly"]),
     paymentMilestones: z.array(z.object({ code: z.string(), title: z.string(), gate: z.enum(["contract", "dispatch", "due"]), dueAt: z.string().nullable() })) }) }) });
 const QuoteLocations = z.object({ rows: z.array(QuoteLocation).max(20), total: z.number().int().min(0) });
+type Quote = z.infer<typeof QuoteLocation>["value"];
+const paymentMode = { prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" };
+const units = new Map(Object.entries({ tonne:"吨", kg:"千克", m3:"立方米", piece:"件", container:"箱", vehicle:"辆" }));
+const deadlinePassed = (quote: Quote) => quote.state === "approved" && Date.parse(quote.validUntil) <= Date.now();
+function quoteSummary(item: ClientItem, quote: Quote, group: number): ClientItem {
+  const project = quote.projectScope;
+  const estimate = quote.lines.some(row => row.contractPricing?.kind === "reference_estimate");
+  const measured = quote.lines.some(row => row.contractPricing?.kind === "measured");
+  const lines = quote.payload.kind === "transport" ? quote.payload.cargo : quote.payload.services;
+  const subject = lines.slice(0, 3).map(row => row.title + " " + row.quantity + " " + (units.get(row.unit) ?? row.unit));
+  if (lines.length > 3) subject.push("另有 " + (lines.length - 3) + " 项，详见报价");
+  const status = deadlinePassed(quote) ? "已到截止时间，待复核"
+    : estimate && quote.state === "approved" ? "含参考估价，暂不可成交" : item.status;
+  return { ...item, status, detail: [
+    "本页份额 " + group + " · 第 " + quote.version + " 版 · 份额号 " + quote.shareId,
+    project ? (project.mode === "SINGLE_LEAD" ? "单主承运" : "多直接合同") + " · " + project.service.title
+      : quote.payload.kind === "service" ? "独立服务" : "原报价未列项目签约方式",
+    project && "服务时窗 " + project.service.fromAt + " 至 " + project.service.untilAt,
+    subject.join("，"),
+    (estimate ? "含税参考估价 " : measured ? "按实计量，含税测算 " : "含税销售报价 ") + quote.totals.gross + " 元 · " + paymentMode[quote.terms.paymentMode],
+    quote.promisedArrivalAt ? "承诺到达 " + quote.promisedArrivalAt : quote.payload.kind === "transport" && "未约定到达时间",
+    "有效至 " + quote.validUntil,
+  ].filter(Boolean).join("\n") };
+}
 const ProjectLocation = z.discriminatedUnion("status", [
   z.object({ status: z.literal("configured"), project: z.object({ id: Id, revision: Revision, tenantId: z.string(),
     requesterUserId: z.string(), demandId: Id }) }),
@@ -102,39 +136,43 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
       },
       async quotes(request, scope, lifetime) {
         current(scope, lifetime);
-        if (request.params.demandId === undefined) {
-          if (request.params.demandRevision !== undefined) throw new ClientError("unavailable");
-          return port.quotes(request, scope, lifetime);
-        }
-        const id = Id.parse(request.params.demandId), revision = Revision.parse(Number(request.params.demandRevision)),
-          offset = Offset.parse(Number(request.params.offset ?? 0)), demandRequest = { params: { id }, search: "" };
-        const before = (await readDemand(factory, http, demandRequest, scope, lifetime, options)).value;
-        if (before.revision !== revision) throw new ClientError("stale");
+        const id = Id.optional().parse(request.params.demandId);
+        if (!id && request.params.demandRevision !== undefined) throw new ClientError("unavailable");
+        const offset = Offset.parse(Number(request.params.offset ?? 0));
+        const demand = (key: string) => readDemand(factory, http, { params: { id: key }, search: "" }, scope, lifetime, options);
+        const before = id ? (await demand(id)).value : undefined;
+        if (before && before.revision !== Revision.parse(Number(request.params.demandRevision))) throw new ClientError("stale");
         let raw: unknown, reads = 0;
         const page = await factory({ async request(path, input, life) {
           current(scope, lifetime);
           if (life !== lifetime || input.method !== "get" || path !== "/my/transport/records" || ++reads !== 1
             || input.query?.kind !== "quote" || input.query.offset !== offset || input.query.limit !== 20) throw new ClientError("denied");
-          raw = await http.request(path, { ...input, query: { ...input.query, demandId: id } }, life);
+          raw = await http.request(path, id ? { ...input, query: { ...input.query, demandId: id } } : input, life);
           current(scope, lifetime); return raw;
         } }, options).quotes(request, scope, lifetime);
         current(scope, lifetime);
         const result = QuoteLocations.parse(raw);
         if (reads !== 1 || new Set(result.rows.map(row => row.value.id)).size !== result.rows.length
-          || result.total < result.rows.length || result.rows.some(row => row.value.tenantId !== before.tenantId || row.value.demandId !== id))
+          || result.total < result.rows.length || result.rows.some(row => row.value.tenantId !== scope.principal.tenantId || id && row.value.demandId !== id))
           throw new ClientError("unavailable");
-        const after = (await readDemand(factory, http, demandRequest, scope, lifetime, options)).value;
-        if (JSON.stringify(after) !== JSON.stringify(before)) throw new ClientError("stale");
+        const after = id ? (await demand(id)).value : undefined;
+        if (before && JSON.stringify(after) !== JSON.stringify(before)) throw new ClientError("stale");
+        // 仅在本次读取中用序号辨认相同需求和份额，不将不同范围合计或排序。
+        const groups = new Map<string, number>();
         const items = page.items.map(item => {
           if (item.id === "previous" || item.id === "next") {
             if (item.destination?.routeId !== routes.quotes) throw new ClientError("unavailable");
-            return { ...item, destination: quoteList(after, Offset.parse(Number(item.destination.params?.offset))) };
+            return after ? { ...item, destination: quoteList(after, Offset.parse(Number(item.destination.params?.offset))) } : item;
           }
           const row = result.rows.find(row => row.value.id === item.id);
           if (!row || item.destination?.routeId !== routes.quote || item.destination.params?.id !== row.value.id)
             throw new ClientError("unavailable");
-          return { ...item, detail: "份额 " + row.value.shareId.slice(0, 8) + " · 第 " + row.value.version + " 版 · " + item.detail };
+          const key = row.value.demandId + ":" + row.value.shareId;
+          const group = groups.get(key) ?? (groups.size + 1);
+          groups.set(key, group);
+          return quoteSummary(item, row.value, group);
         });
+        if (!id) return { ...page, items, description: "按需求和份额核对本页报价。请先确认服务范围、单位和时窗，再比较费用。" };
         return { ...page, title: "本需求的正式报价", description: "按原需求查看当前本人可读的报价；同一需求可能包含不同项目或服务份额，请进入详情核对范围及版本。",
           items: [...items, ...(result.rows.length ? [] : [{ id: "demand-quotes-empty", title: "本页暂无可查看的正式报价",
             detail: "企业受理或内部草稿不属于正式报价；原需求及项目办理进度分别查看。" }]),
@@ -158,9 +196,9 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
           || page.availableActionIds?.includes("accept-quote") && basis.shareRevision !== value.shareRevision)
           throw new ClientError("unavailable");
         const { terms } = value;
-        const paymentMode = { prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" };
+        const past = deadlinePassed(value);
         const gates = { contract: "合同生效前", dispatch: "发运前", due: "约定付款" };
-        return { ...page, items: [
+        return { ...page, ...(past ? { availableActionIds: [], description: "按本机时间已过报价截止时间，请刷新并向报价企业核对最新版本。" } : {}), items: [
           { id: "quote-version", title: "第 " + value.version + " 版报价", detail: "份额 " + value.shareId + " · 发布于 " + value.releasedAt },
           { id: "quote-signature", title: "签署要求", detail: "客户" + (terms.customerSignatureRequired ? "须签署" : "无签署要求")
             + "，企业" + (terms.enterpriseSignatureRequired ? "须签署" : "无签署要求") },
@@ -169,7 +207,10 @@ export function withCustomerProjectInquiry(factory: OrdersFactory): OrdersFactor
           ...terms.paymentMilestones.map(row => ({ id: "quote-due-" + row.code, title: row.title + " · " + gates[row.gate],
             detail: row.dueAt ?? "原报价未指定到期时间" })),
           ...(value.promisedArrivalAt ? [{ id: "quote-arrival", title: "承诺到达", detail: value.promisedArrivalAt }] : []),
-          ...page.items, { id: "quote-original-demand", title: "返回原需求与各份报价",
+          ...(value.projectScope?.includedServices ?? []).map((service, index) => ({ id: "included-service-" + index,
+            title: "本合同包含 · " + service.title, detail: service.fromAt + " 至 " + service.untilAt + "，" + service.boundaryEvidence })),
+          ...page.items.map(item => past && item.id === "state" ? { ...item, detail: "已到截止时间，待复核" } : item),
+          { id: "quote-original-demand", title: "返回原需求与各份报价",
           destination: { routeId: routes.demand, params: { id: value.demandId } } }] };
       }
     };

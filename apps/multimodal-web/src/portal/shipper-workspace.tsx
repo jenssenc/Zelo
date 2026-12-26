@@ -343,6 +343,20 @@ function ActionFormSurface({
   blocked(): boolean;
 }) {
   const { view, locale, disabled, generation, routeId } = context;
+  const timedQuote = action.id === "accept-quote" || action.id === "request-quote-negotiation";
+  const expiry = timedQuote ? Date.parse(context.page.items.find(row => row.id === "validity")?.detail ?? "") : undefined;
+  const [pastDeadline, markExpired] = useState(false);
+  useEffect(() => {
+    if (expiry === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      const remaining = expiry - Date.now();
+      markExpired(!Number.isFinite(remaining) || remaining <= 0);
+      if (remaining > 0) timer = setTimeout(check, Math.min(remaining, 2147483647));
+    };
+    check();
+    return () => clearTimeout(timer);
+  }, [expiry]);
   const missingCharges = (action.id === "decide-statement-lines" || action.id === "submit-invoice")
     && !amountSource(action.id, context.page, context.request);
   const overlayProps = useWebsiteOverlayProps();
@@ -437,6 +451,10 @@ function ActionFormSurface({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (expiry !== undefined && (!Number.isFinite(expiry) || Date.now() >= expiry)) {
+      markExpired(true);
+      return;
+    }
     if (
       !currentEditor() || missingCharges || needsSelection ||
       contextRef.current.disabled ||
@@ -482,7 +500,10 @@ function ActionFormSurface({
       )}
 
         {missingCharges && <Alert tone="warning" title="暂不能核对选中的原费用">请关闭表单并刷新后重新选择费用。</Alert>}
-        <ActionReview actionId={action.id} page={context.page} disabled={disabled || activity.busy} />
+        {pastDeadline && <Alert tone="warning" title="暂不能提交本版报价">
+          按本机时间已到截止时间或有效期无法核实。请刷新并核对新报价，议价不会延长有效期。
+        </Alert>}
+        <ActionReview actionId={action.id} page={context.page} disabled={disabled || activity.busy || pastDeadline} />
         <ShipperStructuredFields
           shortRouteId={shortRouteId}
           action={action}
@@ -515,7 +536,7 @@ function ActionFormSurface({
             取消
           </Button>
         )}
-        <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy || missingCharges || needsSelection}>
+        <Button type="submit" variant="primary" size="md" loading={activity.busy} disabled={disabled || activity.busy || missingCharges || needsSelection || pastDeadline}>
           {action.label[locale]}
         </Button>
       </div>
