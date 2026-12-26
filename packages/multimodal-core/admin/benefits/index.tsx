@@ -13,7 +13,7 @@ import type { ColumnType } from "antd/es/table";
 import { BenefitReservationViewSchema, BenefitRulePage, BenefitRuleSchema, CouponIssuePage, PointsLedgerPage, SuggestionRewardPage,
   type BenefitRule, type CouponIssue, type PointsLedger, type SuggestionReward } from "../../src/benefits/contracts";
 import { useEnterpriseOperation } from "../operations";
-import { BenefitsActionDialog, type BenefitsAction } from "./actions";
+import { BenefitsActionDialog, BenefitsActionReceipt, type BenefitsAction } from "./actions";
 import { BenefitsRuleEditor } from "./editor";
 import { at, benefitKinds, benefitPath, BenefitsStatus, destination, options, permit, useBenefitsNavigation } from "./shared";
 import {
@@ -36,6 +36,8 @@ import {
 } from "../list-ui";
 type Entry = BenefitRule | CouponIssue | PointsLedger | SuggestionReward;
 const tabLabels = { rules: "权益规则", coupons: "已发优惠券", "points-ledger": "积分流水", rewards: "建议奖励" };
+const searchLabels = { rules: "规则名称或编码", coupons: "发行规则编码", rewards: "工单、客户、券号或积分批次" };
+const defaultFilters = { offset: 0, limit: 20, search: "" };
 const ledgerLabels = { earn: "获得", exchange: "兑换使用", expire: "到期", revoke: "撤回" };
 const couponSourceLabels = { manual: "企业发放", claim: "自助领取", exchange: "积分兑换", suggestion: "建议奖励" } as const;
 function BenefitsHome() {
@@ -56,14 +58,18 @@ function BenefitsWorkspace() {
 function BenefitsWorkspaceView({ direct }: { direct?: string } = {}) {
   const { params, navigate, can } = useBenefitsNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), session = useCoreSession();
   const [tab, setTab] = useMultimodalListState<keyof typeof tabLabels>([...queryKey, enterpriseId], "benefits-tab", "rules");
-  const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, tab], "filters", {
-    offset: 0, limit: 20, search: ""
-  });
+  const tabFilters = useMultimodalListState([...queryKey, enterpriseId, tab], "filters", defaultFilters);
+  const [rewardFilters, setRewardFilters] = useMultimodalListState([...queryKey, enterpriseId], "reward-filters", defaultFilters);
+  const [filters, setFilters] = tab === "rewards" ? [rewardFilters, setRewardFilters] as const : tabFilters;
+  const showReward = (assetId: string) => {
+    setRewardFilters({ ...rewardFilters, offset: 0, search: assetId });
+    setTab("rewards");
+  };
   const { offset, limit, search } = filters;
   const [action, setAction] = useState<BenefitsAction>(), operation = useEnterpriseOperation(enterpriseId), blocked = Boolean(action) || operation.busy || operation.unknown || !operation.ready;
   const key = [...queryKey, "benefits-workspace", enterpriseId, tab, offset, limit, search];
   const query = useQuery<{ rows: Entry[]; total: number }>({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    const result = await request(benefitPath(enterpriseId, tab), { params: { offset, limit, ...(tab === "rules" || tab === "coupons" ? { search } : {}) }, signal });
+    const result = await request(benefitPath(enterpriseId, tab), { params: { offset, limit, ...(tab === "points-ledger" ? {} : { search }) }, signal });
     const page = tab === "rules" ? BenefitRulePage.parse(result) : tab === "coupons" ? CouponIssuePage.parse(result) : tab === "points-ledger" ? PointsLedgerPage.parse(result) : SuggestionRewardPage.parse(result);
     if (page.rows.some(row => row.tenantId !== session.data?.tenantId || row.enterpriseId !== enterpriseId))
       throw new Error("返回的权益资料与当前企业不一致，请重新读取");
@@ -77,7 +83,8 @@ function BenefitsWorkspaceView({ direct }: { direct?: string } = {}) {
   if (tab === "coupons" || tab === "rewards") actions.push({ id: "issue", kind: "open", label: tab === "coupons" ? "发放企业券" : "发放建议奖励", emphasis: "primary",
     permissions: permit(tab === "coupons" ? "benefits:issue" : "benefits:reward"), disabled: blocked, open: () => open({ kind: tab === "coupons" ? "issue" : "award" }) });
   actions.push({ id: "expire", kind: "open", label: "处理到期权益", slot: "tools", permissions: permit("benefits:manage"), disabled: blocked, open: () => open({ kind: "expire" }) });
-  if (operation.unknown && !action) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: operation.reconcile });
+  if (operation.unknown && !action) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review",
+    execute: async () => { const receipt = await operation.reconcile(); void query.refetch(); return receipt; } });
 
   const ruleCardView: (ListCard<Entry> & { defaultView: "list" }) | undefined = tab === "rules" ? {
     defaultView: "list",
@@ -164,7 +171,8 @@ function BenefitsWorkspaceView({ direct }: { direct?: string } = {}) {
     { title: "发放时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
     { title: "操作", ...columnRole.actions(148), render: (_, row) => "budgetAmount" in row ? <RowActions>
       {row.reservationId && <RowAction onClick={() => navigate("benefits-reservation", { enterpriseId, recordId: row.reservationId! })}>原行分摊</RowAction>}
-      {row.state === "available" && <RowAction danger disabled={blocked || !can("benefits:issue")} onClick={() => open({ kind: "coupon", value: row })}>撤回未用券</RowAction>}
+      {row.source === "suggestion" ? <RowAction onClick={() => showReward(row.id)}>查看奖励</RowAction>
+        : row.state === "available" && <RowAction danger disabled={blocked || !can("benefits:issue")} onClick={() => open({ kind: "coupon", value: row })}>撤回未用券</RowAction>}
     </RowActions> : null },
   ] : tab === "points-ledger" ? [
     { title: "变动类型", key: "kind", ...columnRole.compact(96), render: (_, row) => "availableAfter" in row && <StatusPill tone={row.kind === "earn" ? "success" : row.kind === "revoke" ? "error" : "neutral"}>{ledgerLabels[row.kind]}</StatusPill> },
@@ -176,6 +184,7 @@ function BenefitsWorkspaceView({ direct }: { direct?: string } = {}) {
   ] : [
     { title: "奖励类型", key: "name", ...columnRole.compact(112), render: (_, row) => "assetId" in row && benefitKinds[row.kind] },
     { title: "关联建议", key: "suggestion", ...columnRole.code(148), render: (_, row) => "assetId" in row && <ShortCode value={row.suggestionId} /> },
+    { title: "券号或积分批次", key: "asset", ...columnRole.code(156), render: (_, row) => "assetId" in row && <ShortCode value={row.assetId} /> },
     { title: "待追回额度", key: "amount", ...columnRole.money(140), render: (_, row) => "recoverableAmount" in row && (row.kind === "points" ? <TabularText>{row.recoverablePoints} 积分</TabularText> : <DataTableMoney formatted={`CNY ${row.recoverableAmount}`} />) },
     { title: "状态", key: "state", ...columnRole.status(104), render: (_, row) => "state" in row && <BenefitsStatus state={row.state} /> },
     { title: "奖励依据", key: "evidence", ...columnRole.primary(180), render: (_, row) => "assetId" in row ? row.evidence : "—" },
@@ -186,13 +195,18 @@ function BenefitsWorkspaceView({ direct }: { direct?: string } = {}) {
   return <CorePage actions={actions} view={<Tabs className="uxd-section-tabs" activeKey={tab} items={options(tabLabels).map(value => ({ key: value.value, label: value.label }))}
     onChange={value => setTab(value as keyof typeof tabLabels)} />}>
     {operation.unknown && !action && <><UnsavedChangesGuard dirty busy={operation.busy} /><Alert type="warning" title="有一笔权益提交待核对" description={`原操作号 ${operation.operationId}`} /></>}
+    {operation.receipt && !action && <BenefitsActionReceipt receipt={operation.receipt} />}
     {query.fetchStatus === "paused" && <Alert type="info" title="权益资料读取已暂停" description="恢复连接后请重新读取当前资料。" />}
     <MultimodalList<Entry> key={tab} query={{ ...query, data: ready ? query.data : undefined, isPending: query.isPending || query.isPlaceholderData }} queryKey={key} rowKey="id"
       caption={tabLabels[tab]} cardView={ruleCardView}
       pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
-      controls={tab === "rules" || tab === "coupons" ? <AppliedListSearch key={tab} label="搜索权益资料" placeholder={tab === "rules" ? "规则名称或编码" : "发行规则编码"} value={search} onApply={value => setFilters({ ...filters, search: value, offset: 0 })} /> : undefined}
+      controls={tab !== "points-ledger" ? <AppliedListSearch key={tab} label="搜索权益资料" placeholder={searchLabels[tab]} value={search} onApply={value => setFilters({ ...filters, search: value, offset: 0 })} /> : undefined}
       columns={columns} />
-    {action && <BenefitsActionDialog enterpriseId={enterpriseId} action={action} operation={operation} onClosed={() => { setAction(undefined); void query.refetch(); }} />}
+    {action && <BenefitsActionDialog enterpriseId={enterpriseId} action={action} operation={operation} onClosed={() => {
+      setAction(undefined);
+      if (operation.receipt) operation.prepareNext();
+      void query.refetch();
+    }} />}
   </CorePage>;
 }
 function BenefitsRuleDetail() {
@@ -217,7 +231,8 @@ function BenefitsRuleDetailView() {
     if (value.state !== "retired") actions.push({ id: "decision", kind: "open", label: value.state === "draft" ? "发布审核" : "停止新发行", permissions: permit("benefits:publish"), disabled: blocked,
       open: () => { operation.prepareNext(); setAction({ kind: "rule", value }); } });
   }
-  if (operation.unknown && !action) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: operation.reconcile });
+  if (operation.unknown && !action) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review",
+    execute: async () => { const receipt = await operation.reconcile(); void query.refetch(); return receipt; } });
   return <RecordDetailLayout title={value?.name ?? "权益规则"} onBack={() => navigate("benefits-enterprise", { enterpriseId })}
     header={<CorePage title={value?.name ?? "权益规则"} actions={actions}>{null}</CorePage>} status={value && <BenefitsStatus state={value.state} />}
     facts={value ? [
@@ -227,6 +242,7 @@ function BenefitsRuleDetailView() {
       { key: "published", label: "发布时间", value: <TabularText>{value.publishedAt ? shortAt(value.publishedAt) : "尚未发布"}</TabularText> }
     ] : undefined}>
     {operation.unknown && !action && <><UnsavedChangesGuard dirty busy={operation.busy} /><Alert type="warning" title="提交结果待核对" description={`原操作号 ${operation.operationId}`} /></>}
+    {operation.receipt && !action && <BenefitsActionReceipt receipt={operation.receipt} />}
     {query.fetchStatus === "paused" && <Alert type="info" title="权益资料读取已暂停" description="恢复连接后请重新读取当前资料。" />}
     <QueryState transitionKey={JSON.stringify([queryKey, params, query.fetchStatus, query.isPlaceholderData])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordDetailStack>
       <ListSection title="有效期间与规则依据"><RecordFacts items={[
@@ -247,7 +263,11 @@ function BenefitsRuleDetailView() {
         { key: "expiry", label: "积分有效期", value: value.expiryDays === null ? "无固定到期" : `获得后 ${value.expiryDays} 天` }
       ]} /><Table rowKey="couponRuleId" dataSource={value.exchanges} pagination={false} columns={[{ title: "兑换券规则", dataIndex: "couponRuleId", ...columnRole.primary(220), render: value => <ShortCode value={value} /> }, { title: "所需积分", dataIndex: "requiredPoints", ...columnRole.money(128), render: value => <TabularText>{`${value} 积分`}</TabularText> }]} /></ListSection>}
     </RecordDetailStack>}</QueryState>
-    {action && <BenefitsActionDialog enterpriseId={enterpriseId} action={action} operation={operation} onClosed={() => { setAction(undefined); void query.refetch(); }} />}
+    {action && <BenefitsActionDialog enterpriseId={enterpriseId} action={action} operation={operation} onClosed={() => {
+      setAction(undefined);
+      if (operation.receipt) operation.prepareNext();
+      void query.refetch();
+    }} />}
   </RecordDetailLayout>;
 }
 function BenefitsReservationDetail() {

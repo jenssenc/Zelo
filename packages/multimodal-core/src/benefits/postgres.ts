@@ -177,7 +177,12 @@ export class PostgresBenefitsRepository implements BenefitsRepository {
       customerId: row.customerId, revision: Number(row.revision), createdAt: row.createdAt }]) };
   }
   rewards(enterpriseId: string, query: BenefitsQuery) {
-    return this.page("reward", SuggestionRewardSchema, enterpriseId, query, sql`${query.customerId ? sql`AND customer_id=${query.customerId}` : empty} ${query.kind ? sql`AND kind=${query.kind}` : empty}`);
+    const search = query.search?.toLowerCase();
+    return this.page("reward", SuggestionRewardSchema, enterpriseId, query, sql`
+      ${query.customerId ? sql`AND "customer_id"=${query.customerId}` : empty}
+      ${query.kind ? sql`AND "kind"=${query.kind}` : empty}
+      ${search ? sql`AND (strpos(lower("suggestion_id"), ${search}) > 0 OR strpos(lower("customer_id"), ${search}) > 0
+        OR strpos(lower("body" ->> 'assetId'), ${search}) > 0)` : empty}`);
   }
   async saveReward(value: SuggestionReward, expectedRevision: number) {
     SuggestionRewardSchema.parse(value);

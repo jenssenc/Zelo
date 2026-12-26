@@ -230,9 +230,10 @@ export class MultimodalBenefitsService {
     Id.parse(id); const parsed = RevokeCoupon.parse(input);
     return this.change(principal, enterpriseId, "benefits:issue", `coupon-revoke:${id}`, parsed, false, async context => {
       const previous = await context.store.benefits.coupon(enterpriseId, id); expectedBenefitRevision(previous, parsed.expectedRevision);
-      if (!previous || previous.state !== "available") benefitConflict("只有尚未占用的券可撤回，已成交优惠不能直接删除");
-      const value = CouponIssueSchema.parse({ ...previous!, ...benefitStamp(context, this.clock(), previous!), state: "revoked", budgetAmount: "0.00", evidence: parsed.evidence });
-      await context.store.benefits.saveCoupon(value, previous!.revision); return { kind: "coupon", action: "revoke", value };
+      if (!previous || previous.state !== "available") return benefitConflict("只有尚未占用的券可撤回，已成交优惠不能直接删除");
+      if (previous.source === "suggestion") return benefitConflict("请从建议奖励撤回这张券，以便同时更新原奖励记录");
+      const value = CouponIssueSchema.parse({ ...previous, ...benefitStamp(context, this.clock(), previous), state: "revoked", budgetAmount: "0.00", evidence: parsed.evidence });
+      await context.store.benefits.saveCoupon(value, previous.revision); return { kind: "coupon", action: "revoke", value };
     });
   }
   private async appendPoints(context: BenefitsContext, grant: PointsGrant, kind: PointsLedger["kind"], amount: string, operationId: string, sourceId: string, evidence: string) {
@@ -352,7 +353,9 @@ export class MultimodalBenefitsService {
       let recoverablePoints = "0", recoverableAmount = "0.00";
       if (previous.kind === "points") {
         const original = await context.store.benefits.grant(enterpriseId, previous.assetId);
-        if (!original || original.state === "revoked") return benefitConflict("原积分奖励账不一致");
+        if (!original || original.state === "revoked" || original.id !== previous.assetId || original.suggestionId !== previous.suggestionId
+          || original.customerId !== previous.customerId || original.userId !== previous.userId || original.ruleId !== previous.ruleId)
+          return benefitConflict("原积分奖励账不一致");
         const grant = await this.expireGrant(context, original, parsed.operationId);
         const value = PointsGrantSchema.parse({ ...grant, ...benefitStamp(context, this.clock(), grant), state: "revoked", available: "0",
           revoked: String(BigInt(grant.revoked) + BigInt(grant.available)), recoverable: grant.spent });
@@ -360,7 +363,9 @@ export class MultimodalBenefitsService {
         await this.appendPoints(context, value, "revoke", grant.available, parsed.operationId, id, parsed.evidence);
       } else {
         const issue = await context.store.benefits.coupon(enterpriseId, previous.assetId);
-        if (!issue) return benefitConflict("原奖励券缺失");
+        if (!issue || issue.id !== previous.assetId || issue.source !== "suggestion" || issue.sourceId !== previous.suggestionId
+          || issue.customerId !== previous.customerId || issue.recipientId !== previous.userId || issue.ruleId !== previous.ruleId)
+          return benefitConflict("原奖励券与建议或获奖人不一致");
         if (issue.state === "reserved") benefitConflict("原奖励券仍被有效报价占用，请先按原报价处理");
         if (issue.state === "consumed") {
           const reservation = issue.reservationId ? await context.store.benefits.reservation(enterpriseId, issue.reservationId) : undefined;
@@ -370,7 +375,8 @@ export class MultimodalBenefitsService {
             .filter(value => value.couponId === issue.id).reduce((sum, value) => sum + cents(value.removedDiscountGross), 0n);
           recoverableAmount = fromCents(applied - returned);
           await context.store.benefits.saveCoupon(CouponIssueSchema.parse({ ...issue, ...benefitStamp(context, this.clock(), issue), returnBlocked: true, evidence: parsed.evidence }), issue.revision);
-        } else {
+        } else if (issue.state !== "revoked") {
+          // 旧版允许单独撤券。补办奖励撤回时保留当时的撤券依据与修订。
           const value = CouponIssueSchema.parse({ ...issue, ...benefitStamp(context, this.clock(), issue), state: "revoked", budgetAmount: "0.00", evidence: parsed.evidence });
           await context.store.benefits.saveCoupon(value, issue.revision);
         }
