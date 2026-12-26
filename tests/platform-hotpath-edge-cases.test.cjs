@@ -526,6 +526,61 @@ test("PostgreSQL 17 实库验证：单查询物理核验拦截额外约束，且
       }),
     );
 
+    // Permission is platform-global. Holding tenant A's read lease exposes the cross-tenant lock point.
+    await t.test("不同租户的纯读取可并发持有同一全局 Permission 行", async () => {
+      await prisma.tenant.create({
+        data: { id: "t_edge_b", code: "edge-b", name: "Edge Tenant B", status: "ACTIVE" },
+      });
+      await prisma.organizationUnit.create({
+        data: { id: "org_edge_b", tenantId: "t_edge_b", code: "hq", name: "HQ", type: "OPERATOR", status: "enabled" },
+      });
+      await prisma.role.create({
+        data: { id: "role_edge_b", tenantId: "t_edge_b", code: "reader", name: "Reader", scope: "OPERATOR",
+          dataScope: "ALL", isActive: true, fixedAllPermissions: false, enabledBusinessScopes: [] },
+      });
+      await prisma.rolePermission.create({ data: { roleId: "role_edge_b", permissionId: "perm_a" } });
+      await prisma.user.create({
+        data: { id: "u_edge_b", tenantId: "t_edge_b", organizationId: "org_edge_b", account: "admin",
+          displayName: "Edge Admin B", passwordHash: "not-used", isActive: true, isPlatformAdmin: false,
+          isSaasAdmin: false, mustChangePassword: false },
+      });
+      await prisma.userRole.create({ data: { userId: "u_edge_b", roleId: "role_edge_b" } });
+      await prisma.authSession.create({
+        data: { id: "sess_edge_b", userId: "u_edge_b", audience: "operator", refreshTokenHash: "hash_edge_b",
+          expiresAt: new Date(Date.now() + 3600_000) },
+      });
+      const secondBearer = `Bearer ${platformAuth.signAccessToken({
+        sid: "sess_edge_b", sub: "u_edge_b", tid: "t_edge_b", aud: "operator", exp: Math.floor(Date.now() / 1000) + 300,
+      })}`;
+      const secondIdentity = await platformAuth.resolveAccessContext(secondBearer);
+      assert.ok(secondIdentity);
+
+      let acquiredResolve, acquiredReject, releaseResolve;
+      const acquired = new Promise((resolve, reject) => { acquiredResolve = resolve; acquiredReject = reject; });
+      const hold = new Promise(resolve => { releaseResolve = resolve; });
+      const firstIdentity = { userId: "u_edge", tenantId: "t_edge", audience: "operator", accessSession: resolved.accessSession };
+      const secondContext = { userId: "u_edge_b", tenantId: "t_edge_b", audience: "operator", accessSession: secondIdentity.accessSession };
+      const firstRead = runWithRequestIdentity(firstIdentity, () => prisma.$transaction(async tx => {
+        await authority.lockRead(tx, { tenantId: "t_edge", subjectId: "u_edge", audience: "operator" });
+        acquiredResolve();
+        await hold;
+      }, { timeout: 15_000 }));
+      firstRead.catch(acquiredReject);
+
+      try {
+        await acquired;
+        const secondRead = await runWithRequestIdentity(secondContext, () => prisma.$transaction(async tx => {
+          await tx.$executeRaw`SET LOCAL lock_timeout = '3s'`;
+          const lease = await authority.lockRead(tx, { tenantId: "t_edge_b", subjectId: "u_edge_b", audience: "operator" });
+          assert.equal(lease.user.id, "u_edge_b");
+        }, { timeout: 10_000 }));
+        assert.equal(secondRead, undefined);
+      } finally {
+        releaseResolve();
+        await firstRead;
+      }
+    });
+
     await t.test("PG17 身份按每个角色一行返回，空权限、旧主角色与撤权逐次对齐 ORM", async () => {
       const rowCounts = [];
       const observed = prisma.$extends({ query: { async $queryRaw({ args, query }) {
