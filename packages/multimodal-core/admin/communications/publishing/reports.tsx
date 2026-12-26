@@ -296,7 +296,8 @@ export function ReportSubscriptionDetailPage() {
     return value;
   } });
   const value = query.error ? undefined : query.data?.subscription;
-  const original = useReportSubscriptionOriginalReceipt(value, !query.isFetching && !checkingDeliveries && !operation.busy && !operation.unknown);
+  // 重送期间只锁住手动核对。重新启用订阅查询会刷新整个投递区，丢失刚返回的本人收据。
+  const original = useReportSubscriptionOriginalReceipt(value, !query.isFetching && !operation.busy && !operation.unknown);
   const modeIssue = value ? reportSubscriptionModeIssue(value.criteria.kind, value.criteria.filter.mode) : null;
   const refresh = async () => {
     if (query.isFetching || checkingOriginal || checkingDeliveries || operation.busy) throw new Error("订阅或原结果正在读取，请稍后刷新");
@@ -329,7 +330,8 @@ export function ReportSubscriptionDetailPage() {
       { key: "channel", label: "渠道", value: "本人站内消息；短信、邮件和App推送未接入" }
     ]} /></>}</QueryState>
     {value && <><ReportSubscriptionPlan period={value.criteria.period} job={value.job} />
-      <ReportSubscriptionOriginalReceipt subscription={value} autoCheck disabled={query.isFetching || checkingDeliveries || operation.busy || operation.unknown} onBusyChange={setCheckingOriginal} />
+      <ReportSubscriptionOriginalReceipt subscription={value} autoCheck disabled={query.isFetching || operation.busy || operation.unknown}
+        lookupDisabled={checkingDeliveries} onBusyChange={setCheckingOriginal} />
       <ReportVersionHistory key={value.id + ":" + value.revision} subscription={value} disabled={query.isFetching || operation.busy || operation.unknown} />
       <ReportSubscriptionDeliveries key={`${value.id}:${value.revision}`} subscription={value}
         disabled={query.isFetching || checkingOriginal || operation.busy || operation.unknown} onBusyChange={setCheckingDeliveries} /></>}

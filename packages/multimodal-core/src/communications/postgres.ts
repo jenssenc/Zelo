@@ -6,7 +6,7 @@ import { multimodalSql as sql } from "../postgres-sql";
 import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { EnterpriseSchema, MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
-import { CommunicationEvent, CommunicationReceipt, MessageSubscription, SupportCase, SupportEntry, type CommunicationAudience, type MessageQuery, type OperatorSupportQuery } from "./contracts";
+import { CommunicationEvent, CommunicationReceipt, MessageSubscription, ReportRedeliveryQuery, SupportCase, SupportEntry, type CommunicationAudience, type MessageQuery, type OperatorSupportQuery } from "./contracts";
 import type { CommunicationRepository, InboxRecord, StoredCommunicationReceipt } from "./ports";
 import { communicationEventIdentity } from "./events";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
@@ -174,6 +174,31 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
     if (!row) return;
     const event = (await readMultimodalPlatformEvents(this.tx, this.tenantId, [row.eventId])).get(row.eventId);
     return event && this.decodeMessage({ ...row, envelope: event.envelope });
+  }
+  async reportRedeliveries(userId: string, deliveryOperationId: string, input: ReportRedeliveryQuery) {
+    const { offset, limit } = ReportRedeliveryQuery.parse(input);
+    // 本人原投递只有一个收件对象。先按原号定位，再核整页收据，缺索引的行不能被内连接悄悄丢弃。
+    const match = sql`o."tenant_id"=${this.tenantId} AND o."actor_id"=${userId}
+      AND o."communications_result" #>> '{communications,redelivery,deliveryOperationId}'=${deliveryOperationId}`;
+    const [count] = await this.tx.$queryRaw<Array<{ total: bigint }>>(sql`SELECT COUNT(*) AS "total" FROM "multimodal_operations" o WHERE ${match}`);
+    const total = Number(count.total);
+    if (!Number.isSafeInteger(total)) throw new MultimodalError("state_conflict", "本人重送收据数量超出可核范围");
+    if (total <= offset) return { total, rows: [] };
+    type Row = CommunicationOperationRow & { operationId: string; indexedId: string | null };
+    const records = await this.tx.$queryRaw<Row[]>(sql`SELECT o."operation_id" AS "operationId", o."actor_id" AS "actorId", o."fingerprint",
+      o."enterprise_id" AS "enterpriseId", o."result", o."communications_result" AS "communicationResult", i."operation_id" AS "indexedId"
+      FROM "multimodal_operations" o LEFT JOIN "multimodal_operation_index" i
+        ON i."tenant_id"=o."tenant_id" AND i."operation_id"=o."operation_id" AND i."storage_kind"='legacy'
+        AND i."actor_id"=o."actor_id" AND i."request_sha256"=o."fingerprint" AND i."enterprise_id" IS NULL AND i."enterprise_snapshot" IS NULL
+      WHERE ${match} ORDER BY CAST(o."communications_result" #>> '{communications,revision}' AS BIGINT) DESC, o."operation_id" DESC
+      LIMIT ${limit} OFFSET ${offset}`);
+    const rows = records.map(row => {
+      const receipt = decodeCommunicationReceipt(this.tenantId, row.operationId, row);
+      if (!receipt || row.indexedId !== row.operationId || receipt.enterpriseId !== null)
+        throw new MultimodalError("state_conflict", "重送收据与原操作号索引不一致");
+      return receipt;
+    });
+    return { total, rows };
   }
   async saveMessage(value: InboxRecord, expectedRevision: number) {
     this.write(value.event.tenantId);

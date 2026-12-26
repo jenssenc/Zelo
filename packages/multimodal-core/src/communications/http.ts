@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ChangeMessages, CommunicationReceipt, CreateSupportCase, Message, MessagePage, MessageQuery, MessageSubscription, SaveMessageSubscription,
-  OperatorSupportQuery, RedeliverReport, ReportInbox, SupportAction, SupportDetail, SupportPage } from "./contracts";
+  OperatorSupportQuery, RedeliverReport, ReportInbox, ReportRedeliveryPage, ReportRedeliveryQuery, SupportAction, SupportDetail, SupportPage } from "./contracts";
 import type { MultimodalCommunicationService } from "./service";
 import { GovernanceReportPage, GovernanceReportQuery } from "./governance-contracts";
 const business = { purpose: "business", startsNewBusiness: false } as const;
@@ -16,6 +16,8 @@ export const MULTIMODAL_COMMUNICATION_HTTP = {
   messageChange: { ...business, method: "POST", path: "messages/state", permission: "messages:manage", summary: "保存本人已读、归档或个人清空状态，保留原业务证据", body: ChangeMessages, response: CommunicationReceipt },
   reportInbox: { ...business, method: "GET", path: "report-deliveries/:recordId/inbox", permission: "messages:read",
     summary: "核对本人原周期报告的站内接收状态", params: record, response: ReportInbox },
+  reportRedeliveries: { ...business, method: "GET", path: "report-deliveries/:recordId/redeliveries", permission: "messages:read",
+    summary: "按收件修订核对本人原周期报告的历次重送收据", params: record, query: ReportRedeliveryQuery, response: ReportRedeliveryPage },
   reportRedeliver: { ...business, method: "POST", path: "report-deliveries/:recordId/redeliver", permission: "messages:manage",
     summary: "按原投递及收件修订将获权报告重送至本人站内消息", params: record, body: RedeliverReport, response: CommunicationReceipt },
   messageSubscriptions: { ...business, method: "GET", path: "message-subscriptions", permission: "messages:read", summary: "读取本人事件订阅及真实渠道状态", response: MessageSubscriptionsView },
@@ -42,7 +44,7 @@ export const MULTIMODAL_COMMUNICATION_HTTP = {
 function paging(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const query = { ...input } as Record<string, unknown>;
-  for (const key of ["offset", "limit"]) if (typeof query[key] === "string" && /^\d+$/.test(query[key] as string)) query[key] = Number(query[key]);
+  for (const key of ["offset", "limit", "currentRevision"]) if (typeof query[key] === "string" && /^\d+$/.test(query[key] as string)) query[key] = Number(query[key]);
   return query;
 }
 export function createCommunicationHttpHandlers(service: MultimodalCommunicationService) {
@@ -51,6 +53,7 @@ export function createCommunicationHttpHandlers(service: MultimodalCommunication
     message: (principal: CorePrincipal, params: unknown) => service.message(principal, record.parse(params).recordId),
     messageChange: (principal: CorePrincipal, input: unknown) => service.changeMessages(principal, input),
     reportInbox: (principal: CorePrincipal, params: unknown) => service.reportInbox(principal, record.parse(params).recordId),
+    reportRedeliveries: (principal: CorePrincipal, params: unknown, input: unknown) => service.reportRedeliveries(principal, record.parse(params).recordId, paging(input)),
     reportRedeliver: (principal: CorePrincipal, params: unknown, input: unknown) => service.redeliverReport(principal, record.parse(params).recordId, input),
     messageSubscriptions: (principal: CorePrincipal) => service.subscriptions(principal),
     messageSubscribe: (principal: CorePrincipal, input: unknown) => service.subscribe(principal, input),

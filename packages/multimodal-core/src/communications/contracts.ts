@@ -120,6 +120,28 @@ export type ReportInbox = z.infer<typeof ReportInbox>;
 export const RedeliverReport = z.object({ operationId: Id, reportId: Id, messageId: Id, expectedRevision: Revision }).strict();
 const ReportRedelivery = z.object({ deliveryOperationId: Id, reportId: Id,
   previousReceivedAt: z.string().datetime(), receivedAt: z.string().datetime() }).strict();
+export const ReportRedeliveryQuery = CommunicationQuery.pick({ offset: true, limit: true }).extend({
+  currentRevision: Revision, limit: z.number().int().min(1).max(100).default(10)
+}).strict();
+export type ReportRedeliveryQuery = z.infer<typeof ReportRedeliveryQuery>;
+const ReportRedeliveryRow = ReportRedelivery.pick({ previousReceivedAt: true, receivedAt: true }).extend({ operationId: Id, revision: Revision });
+export type ReportRedeliveryRow = z.infer<typeof ReportRedeliveryRow>;
+export const ReportRedeliveryPage = ReportInbox.pick({ deliveryOperationId: true, reportId: true, messageId: true, revision: true }).extend({
+  rows: z.array(ReportRedeliveryRow).max(100), total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
+}).strict();
+/** 阅读、清空也会推进收件修订，历次重送按修订倒序，但不可假设版号连续。 */
+export function parseReportRedeliveryPage(inbox: ReportInbox, query: ReportRedeliveryQuery, input: unknown) {
+  const page = ReportRedeliveryPage.parse(input);
+  if (page.deliveryOperationId !== inbox.deliveryOperationId || page.reportId !== inbox.reportId || page.messageId !== inbox.messageId
+    || page.revision !== inbox.revision || query.currentRevision !== inbox.revision || page.total >= inbox.revision
+    || page.rows.length !== Math.min(query.limit, Math.max(0, page.total - query.offset))
+    || new Set(page.rows.map(row => row.operationId)).size !== page.rows.length
+    || page.rows.some((row, i) => row.revision < 2 || row.revision > inbox.revision || row.operationId === page.deliveryOperationId
+      || (i === 0 ? query.offset === 0 && row.receivedAt !== inbox.receivedAt
+        : row.revision >= page.rows[i - 1].revision || row.receivedAt !== page.rows[i - 1].previousReceivedAt)))
+    throw new Error("重送收据与原投递、接收时间或收件修订不一致，请刷新接收状态");
+  return page;
+}
 export const ChangeMessages = z.object({ operationId: Id, action: z.enum(["read", "unread", "archive", "restore", "clear"]),
   items: z.array(z.object({ id: Id, expectedRevision: Revision }).strict()).min(1).max(100) }).strict();
 export const CommunicationReceipt = z.object({ operationId: Id, tenantId: UserId, enterpriseId: Id.nullable(),

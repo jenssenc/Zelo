@@ -4,7 +4,7 @@ import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
 import type { PlatformOperationsReadAccess } from "../reporting/operations/access";
 import type { GovernanceReportPage, GovernanceReportQuery, GovernanceReportTarget, GovernanceReview } from "./governance-contracts";
-import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, Message, MessageQuery, MessageSubscription, OperatorSupportQuery, SupportCase, SupportEntry } from "./contracts";
+import type { CommunicationAudience, CommunicationEvent, CommunicationPermission, CommunicationReceipt, Message, MessageQuery, MessageSubscription, OperatorSupportQuery, ReportRedeliveryQuery, SupportCase, SupportEntry } from "./contracts";
 export type CommunicationAccess = EnterpriseAccess & PlatformOperationsReadAccess & { communicationPermissions: readonly CommunicationPermission[] };
 export type CommunicationStore = EnterpriseRepository & { communications: CommunicationRepository };
 export interface CommunicationContext { store: CommunicationStore; access: CommunicationAccess; principal: CorePrincipal }
@@ -28,6 +28,7 @@ export interface CommunicationRepository {
   inbox(userId: string, audience: CommunicationAudience, query: MessageQuery): Promise<InboxRecord[]>;
   message(userId: string, audience: CommunicationAudience, id: string): Promise<InboxRecord | undefined>;
   messageByEvent(userId: string, audience: CommunicationAudience, eventId: string): Promise<InboxRecord | undefined>;
+  reportRedeliveries(userId: string, deliveryOperationId: string, query: ReportRedeliveryQuery): Promise<{ total: number; rows: StoredCommunicationReceipt[] }>;
   saveMessage(value: InboxRecord, expectedRevision: number): Promise<void>;
   operation(operationId: string): Promise<{ status: "absent" } | { status: "other" } | { status: "recorded"; receipt: StoredCommunicationReceipt }>;
   saveReceipt(value: StoredCommunicationReceipt): Promise<void>;

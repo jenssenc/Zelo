@@ -53,7 +53,7 @@ function useReportOriginalReceipt(subscription: ReportReceiptIdentity | undefine
   const key = [...queryKey, "report-subscription-original", subscription?.tenantId, subscription?.userId, subscription?.audience, enterpriseId,
     subscription?.id, subscription?.revision, subscription?.operationId, subscription?.state];
   const identity = JSON.stringify(key);
-  const query = useQuery({ queryKey: key, enabled: enabled && Boolean(subscription), queryFn: async ({ signal }) => {
+  const query = useQuery({ queryKey: key, enabled: enabled && Boolean(subscription), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     if (!subscription) throw new Error("尚未读取原订阅，不能核对原操作");
     return validate(await request(`/publishing-operations/${subscription.operationId}`, { signal }));
   } });
@@ -67,8 +67,8 @@ export function useReportSubscriptionOriginalReceipt(subscription: ReportSubscri
   return { ...original, ready: Boolean(subscription && enabled && !original.query.error && !original.query.isFetching
     && !original.query.isPlaceholderData && original.query.data?.status === "recorded") };
 }
-function ReportOriginalReceipt({ subscription, disabled = false, autoCheck = false, validate, onBusyChange }: {
-  subscription: ReportReceiptIdentity; disabled?: boolean; autoCheck?: boolean;
+function ReportOriginalReceipt({ subscription, disabled = false, lookupDisabled = false, autoCheck = false, validate, onBusyChange }: {
+  subscription: ReportReceiptIdentity; disabled?: boolean; lookupDisabled?: boolean; autoCheck?: boolean;
   validate(input: unknown): ReturnType<typeof PublishingReceiptLookup.parse>; onBusyChange?: (busy: boolean) => void;
 }) {
   const { identity, query } = useReportOriginalReceipt(subscription, validate, autoCheck && !disabled);
@@ -76,7 +76,7 @@ function ReportOriginalReceipt({ subscription, disabled = false, autoCheck = fal
   useEffect(() => { onBusyChange?.(query.isFetching); }, [onBusyChange, query.isFetching]);
   useEffect(() => () => { onBusyChange?.(false); }, [onBusyChange]);
   const lookup = async () => {
-    if (disabled) throw new Error("订阅正在办理，请稍后核对原操作。");
+    if (disabled || lookupDisabled) throw new Error("订阅正在办理，请稍后核对原操作。");
     setRequested(identity);
     const result = await query.refetch({ throwOnError: true });
     if (result.data?.status !== "recorded") throw new Error("尚未取得原收据，不能据此重复提交订阅。");
@@ -84,7 +84,7 @@ function ReportOriginalReceipt({ subscription, disabled = false, autoCheck = fal
   };
   const displayed = (autoCheck || requested === identity) && !disabled && !query.error && !query.isFetching && !query.isPlaceholderData ? query.data : undefined;
   return <ListSection title="原操作核对" extra={<ActionButton key={identity} label="核对原操作" successLabel="已核对原收据" variant="secondary"
-    intent="refresh" disabled={disabled} pending={query.isFetching} onAction={lookup} />}>
+    intent="refresh" disabled={disabled || lookupDisabled} pending={query.isFetching} onAction={lookup} />}>
     <RecordFacts items={[{ key: "operation", label: "原操作", value: subscription.operationId }]} />
     {(autoCheck || requested === identity) && <QueryState loading={query.isFetching || autoCheck && !disabled && query.isPending} error={query.error} onRetry={lookup} transitionKey={identity}>
       {displayed?.status === "unavailable" && <Alert type="warning" title="原结果待核对" description="尚未取得原收据，不表示未执行；请保留该原操作号继续核对。" />}
@@ -95,10 +95,11 @@ function ReportOriginalReceipt({ subscription, disabled = false, autoCheck = fal
     </QueryState>}
   </ListSection>;
 }
-export function ReportSubscriptionOriginalReceipt({ subscription, disabled = false, autoCheck = false, onBusyChange }: {
-  subscription: ReportSubscription; disabled?: boolean; autoCheck?: boolean; onBusyChange?: (busy: boolean) => void;
+export function ReportSubscriptionOriginalReceipt({ subscription, disabled = false, lookupDisabled, autoCheck = false, onBusyChange }: {
+  subscription: ReportSubscription; disabled?: boolean; lookupDisabled?: boolean; autoCheck?: boolean; onBusyChange?: (busy: boolean) => void;
 }) {
-  return <ReportOriginalReceipt subscription={subscription} disabled={disabled} autoCheck={autoCheck} onBusyChange={onBusyChange} validate={input => parseReportSubscriptionOriginalReceipt(subscription, input)} />;
+  return <ReportOriginalReceipt subscription={subscription} disabled={disabled} lookupDisabled={lookupDisabled} autoCheck={autoCheck}
+    onBusyChange={onBusyChange} validate={input => parseReportSubscriptionOriginalReceipt(subscription, input)} />;
 }
 export function ReportSubscriptionPauseReceipt({ control, disabled = false, onBusyChange }: {
   control: ReportSubscriptionControl; disabled?: boolean; onBusyChange?: (busy: boolean) => void;
