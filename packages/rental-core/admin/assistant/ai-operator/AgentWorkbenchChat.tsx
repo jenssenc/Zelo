@@ -66,7 +66,6 @@ export function AgentWorkbenchChat(props: PlatformAgentChatProps) {
       host={{
         language: locale,
         header: false,
-        readOnly: true,
         scope: en ? "Demo" : "演示",
         emptyState: ({ send, disabled, hasDraft }) => <AgentConversationIntro
           title={en ? "Plan a multimodal shipment" : "规划一票多式联运"}
@@ -127,7 +126,7 @@ function StandardChatHost(props: PlatformAgentChatProps) {
   const workbench: OperatorWorkbenchBinding = { preset: template.data, capability: { ...original, id: preset.id,
     name: corePageText(preset.title, locale), description: corePageText(preset.description, locale), prompt: corePageText(preset.prompt, locale) },
     conversationId: props.conversationId, admissionKey: props.admissionKey, taskId: props.taskId,
-    current: () => Boolean(props.isCapabilityCurrent?.()), onConversationChange: props.onConversationChange,
+    businessPageKey: props.businessPageKey, current: () => Boolean(props.isCapabilityCurrent?.()), onConversationChange: props.onConversationChange,
     beginDraftHandoff: props.beginDraftHandoff, contextDraft: props.contextDraft };
   return <OperatorProvider workbench={workbench}><StandardConversationPage {...props} /></OperatorProvider>;
 }

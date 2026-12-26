@@ -962,6 +962,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     JSON.stringify([identity, selectedWorkspace?.value]), !!inline);
   const askLabel = english ? "Ask assistant" : "问助手";
   const chatCurrent = () => businessAgent && !!inline && !!preset?.configuration && !!preset.conversationScene
+    && location.key === (window.history.state?.key ?? "default")
     && window.location.pathname === location.pathname && window.location.search === location.search && window.location.hash === location.hash
     && inline.version === JSON.stringify(preset.configuration) && inline.current()
     && capabilitySource.isCurrent(preset) && sameDraftSession() && draftRoute.current === draftOrigin;
@@ -998,7 +999,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       </header>
       {companion.limit && <p role="status">{english ? "Remove a reference first. Limit 10." : "最多保留 10 项，请先返回引用移除一项。"}</p>}
       <div className="agent-chat-stage" hidden={agentPanelOpen}>
-        <Chat key={inline.id} home={false} capability={preset} draft={agentDraft} onDraftChange={setAgentDraft}
+        <Chat key={inline.id} home={false} capability={preset} businessPageKey={location.key} draft={agentDraft} onDraftChange={setAgentDraft}
           contextDraft={contextDraft} isCapabilityCurrent={chatCurrent} conversationId={conversationId ?? undefined}
           admissionKey={admissionKey ?? undefined} taskId={taskId ?? undefined}
           onConversationChange={(id, origin) => {

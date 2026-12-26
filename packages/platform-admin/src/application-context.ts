@@ -184,6 +184,8 @@ export interface PlatformAgentChatProps {
   /** 服务端本人目录投影；不代表模型/业务执行已经就绪。 */
   capability?: AgentCapabilityPreset;
   isCapabilityCurrent?(): boolean;
+  /** 随页对话绑定发起访问，页内引用与技能仍由 isCapabilityCurrent 逐次核对。 */
+  businessPageKey?: string;
   conversationId?: string;
   /** Original turn/task locators are reauthorized; they do not grant execution. */
   admissionKey?: string;

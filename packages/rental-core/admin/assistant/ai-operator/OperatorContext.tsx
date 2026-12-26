@@ -70,6 +70,13 @@ function workbenchLocation(binding: OperatorWorkbenchBinding | undefined) {
   return binding ? JSON.stringify([binding.conversationId, binding.admissionKey, binding.taskId]) : null;
 }
 
+// 随页对话绑定外壳核实过的这次访问。其余入口仍按原路由判断。
+function matchesOperatorEntry(binding: OperatorWorkbenchBinding | undefined, route: { pathname: string; routeKey: string }, operatorPath: string) {
+  if (!binding) return route.pathname === operatorPath;
+  return binding.businessPageKey === undefined ? route.pathname === '/agent'
+    : !!route.routeKey && route.routeKey === binding.businessPageKey;
+}
+
 function frameMatchesWorkbench(frame: NativeFrame, binding: OperatorWorkbenchBinding | undefined) {
   return (!binding?.conversationId || frame.conversationId === binding.conversationId)
     && (!binding?.admissionKey || frame.turn?.admissionKey === binding.admissionKey)
@@ -118,6 +125,7 @@ function rentalGoalFields(value: ReturnType<ContextDraft['read']>, scene: Native
 export interface OperatorWorkbenchBinding {
   capability: OperatorCapability;
   preset: CoreAiConversationPreset;
+  businessPageKey?: string;
   conversationId?: string;
   admissionKey?: string; taskId?: string;
   current(): boolean;
@@ -202,6 +210,7 @@ function useOperatorState(workbench?: OperatorWorkbenchBinding) {
   const localGoalFields = { orderId: localOrderId, orderQuestion: localQuestion, openingSections: localOpeningSections, quoteDeliverable: active.quoteDeliverable };
   const goalFields = sharedDraft ? rentalGoalFields(sharedDraft.read(), scene) : localGoalFields;
   const { orderId, orderQuestion, openingSections, quoteDeliverable } = goalFields;
+  const visible = matchesOperatorEntry(workbench, refs.current, APP_ROUTES.aiOperator.path) && (view === 'chat' || view === 'home');
   const entryAllowed = workbench ? workbench.current() : canAccessRoute(APP_ROUTES.aiOperator);
   const capabilityAllowed = permitted.some(item => item.id === capability.id);
   const current = () => {
@@ -210,8 +219,8 @@ function useOperatorState(workbench?: OperatorWorkbenchBinding) {
     const selectedPath = OPERATOR_CAPABILITIES.find(item => item.id === selected?.capabilityId)?.route;
     const selectedRoute = Object.values(APP_ROUTES).find(route => route.path === selectedPath);
     const standard = workbenchRef.current;
-    const routeAllowed = standard ? refs.current.pathname === '/agent' && standard.current()
-      : refs.current.pathname === APP_ROUTES.aiOperator.path && canAccessRoute(APP_ROUTES.aiOperator) && !!selectedRoute && canAccessRoute(selectedRoute);
+    const routeAllowed = matchesOperatorEntry(standard, refs.current, APP_ROUTES.aiOperator.path) && (standard ? standard.current()
+      : canAccessRoute(APP_ROUTES.aiOperator) && !!selectedRoute && canAccessRoute(selectedRoute));
     return alive.current && !document.hidden && (refs.current.view === 'chat' || refs.current.view === 'home') && routeAllowed
       && !!now.token && now.sessionVerified && !!now.user && !now.user.isSaasAdmin && !!now.tenant?.tenantId && !!now.currentWorkspaceId
       && owner === consoleOwner(now, currentSessionEpoch());
@@ -680,13 +689,11 @@ function useOperatorState(workbench?: OperatorWorkbenchBinding) {
     document.addEventListener('visibilitychange', hide);
     return () => { alive.current = false; cancel(); native.retract(); objectUrls.current.forEach(url => URL.revokeObjectURL(url)); document.removeEventListener('visibilitychange', hide); };
   }, [native]);
-  const visiblePath = workbench ? '/agent' : APP_ROUTES.aiOperator.path;
-  const wasVisible = useRef(location.pathname === visiblePath && (view === 'chat' || view === 'home'));
+  const wasVisible = useRef(visible);
   useEffect(() => {
-    const visible = location.pathname === visiblePath && (view === 'chat' || view === 'home');
     if (wasVisible.current && !visible) withdraw('返回聊天后，请读取原对话。');
     wasVisible.current = visible;
-  }, [location.pathname, view, native]);
+  }, [visible, native]);
   useEffect(() => {
     if (!entryAllowed || !capabilityAllowed) withdraw('当前权限或来源已变化，请重新核对原请求。');
   }, [entryAllowed, capabilityAllowed, native]);
@@ -1221,6 +1228,7 @@ function ScopedOperatorProvider({ children, workbench }: { children: ReactNode; 
 }
 export function OperatorProvider({ children, workbench }: { children: ReactNode; workbench?: OperatorWorkbenchBinding }) {
   const { currentSessionEpoch, useAuthStore } = useRentalAssistant();
- const auth = useAuthStore(); return <ScopedOperatorProvider key={JSON.stringify([consoleOwner(auth, currentSessionEpoch()), workbench?.preset])}
+  const auth = useAuthStore();
+  return <ScopedOperatorProvider key={JSON.stringify([consoleOwner(auth, currentSessionEpoch()), workbench?.preset, workbench?.businessPageKey])}
     workbench={workbench}>{children}</ScopedOperatorProvider>; }
 export function useOperator() { const value = useContext(OperatorContext); if (!value) throw Error('OperatorProvider required'); return value; }
