@@ -145,6 +145,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
               state: order.state === "cancelled" ? "cancelled" : fulfillment.completedAt ? "completed" : "active", hasInTransit: bills.some(value => value.state === "departed"),
               hasWaiting: bills.some(value => value.state === "loaded") || fulfillment.hasWaiting, customerMaster: true, onlineAccepted: Boolean(order.acceptedAt && order.acceptedBy),
               transactionGross: order.benefitReservation?.snapshot.discounted.gross ?? quote?.calculation?.totals?.gross ?? null,
+              // 履约完成只证明运输结果。期间成本齐备与口径由企业财务按原账另行核实。
               costComplete: null, incomeCostBasisCompatible: null,
               project: project ? { projectId: project.projectId, transactionMode: project.mode, contractOrderId: order.id,
                 serviceScopeId: project.scopeId, sourceVersion: String(order.revision), sourceUpdatedAt: order.updatedAt } : null,
@@ -229,7 +230,7 @@ export function createMultimodalReportingSources(services: () => ReportServices,
       return ReportingDataset.parse({ tenantId: access.tenantId, enterpriseIds: [...enterpriseIds], cutoff: query.cutoff,
         sourceVersion: createHash("sha256").update(JSON.stringify(versions.sort())).digest("hex"), businesses, segments, trips,
         freight, coverage, capacities, transfers: [], stationActivities, performance, weights: null,
-        missing: ["实测里程、能耗和完整成本依据待核", "运力利用率仅覆盖已结束趟次的实配承载资源，闲置运力、场站整体利用率待核"] });
+        missing: ["实测里程和能耗待核", "运力利用率仅覆盖已结束趟次的实配承载资源，闲置运力、场站整体利用率待核"] });
     },
     async costPeriodReference(store, access, reference) {
       if (!access.supervisionRead || access.operationsRead) return financialReference(store, access, reference);

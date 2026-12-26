@@ -2,6 +2,7 @@
 import type { Enterprise } from "../contracts";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, MultimodalAccess, StoredReceipt } from "../service";
 import type { SettlementRepository } from "../settlements/ports";
+import type { BusinessReference } from "../settlements/contracts";
 import type { InvoiceRepository } from "../invoices/ports";
 import type { PerformancePolicy, PerformanceReview, PeriodData, ReportQuery, ReportReference, ReportSnapshot, ReportingPermission, ReportingQuery, ReportingResult, SupervisionCase, SupervisionCaseEvent, SupervisionNote } from "./contracts";
 import type { ReportingDataset } from "./sources";
@@ -11,6 +12,8 @@ import type { SupervisionTermsRepository } from "./supervision-submissions/ports
 import type { PeriodListQuery, ReplyWorkIndex, SupervisionReminder } from "./contracts";
 export type SupervisionStepIndex = Pick<SupervisionCaseEvent, "tenantId" | "enterpriseId" | "caseId" | "caseRevision" | "kind" | "actorKind" | "createdAt">;
 export interface ReportingRepository {
+  /** 只比对原业务版本。费用是否齐备由原结算服务核定。 */
+  periodSources?(enterpriseId: string, query: ReportQuery, businessIds: string[]): Promise<{ fingerprint: string; businessIds: string[] }>;
   periods(enterpriseId: string, query: PeriodListQuery): Promise<{ rows: PeriodData[]; total: number }>;
   period(enterpriseId: string, id: string): Promise<PeriodData | undefined>;
   confirmedPeriods(enterpriseId: string): Promise<PeriodData[]>;
@@ -56,6 +59,7 @@ export interface ReportingSources {
   costTaxBasis?: CostTaxBasisReader;
   /** 读取企业已核准的采购期间归属，和费用、调整、原抵扣一起校验。 */
   costPeriods?: CostPeriodReader;
+  periodObligations?(context: ReportingContext, business: BusinessReference): Promise<{ fingerprint: string; missing: string[] }>;
   attachment(store: ReportingStore, access: ReportingAccess, enterpriseId: string, attachmentId: string): Promise<{
     tenantId: string; enterpriseId: string; attachmentId: string; fileName: string; sha256: string
   } | undefined>;

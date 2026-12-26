@@ -65,7 +65,7 @@ const checkpointExtensionModules = [
   "portal/account-applications/organization-client", "portal/account-applications/organization-contracts",
   "portal/account-applications/organization-members", "portal/account-applications/postgres",
   "portal/account-applications/registration", "portal/account-applications/service", "portal/account-applications/services",
-  "reporting/financial-pages", "reporting/financial-references", "reporting/receivables", "reporting/route-adoptions", "reporting/list-scope", "reporting/receipt-contracts",
+  "reporting/financial-pages", "reporting/financial-references", "reporting/period-review", "reporting/receivables", "reporting/route-adoptions", "reporting/list-scope", "reporting/receipt-contracts",
   "reporting/history", "reporting/station-activity", "reporting/reply-work", "reporting/supervision-events",
   "reporting/supervision-submissions/contracts", "reporting/supervision-submissions/ports", "reporting/supervision-submissions/postgres",
   "settlements/charge-due", "settlements/cost-periods/contracts", "settlements/cost-periods/integrity",

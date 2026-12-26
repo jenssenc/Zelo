@@ -10,6 +10,7 @@ import { ReportingDataset } from "./sources";
 import type { ReportingAccess, ReportingContext as Context, ReportingEnterpriseReader, ReportingExecution, ReportingSources, ReportingStore,
   ReportingStoredReceipt, SupervisionStepIndex } from "./ports";
 import { collectFinancial } from "./finance";
+import { currentPeriodLedger, reviewPeriodLedger } from "./period-review";
 import { receivableBreakdown } from "./receivables";
 import { samePeriodLastYear } from "./time-window";
 import { signedMoney } from "../settlements/ledger";
@@ -185,8 +186,11 @@ export class MultimodalReportingService {
       if (current.length > 1) reportingConflict("企业绩效权重存在冲突版本，不能选择任意配置计算");
       if (current[0]) policies.set(enterpriseId, current[0]);
     }
-    const metrics = operationalMetrics(data, query), summary = financial.summary, periods = enterpriseIds.length === 1 && (supervision || canReadPeriod(context))
+    const metrics = operationalMetrics(data, query);
+    const periods = enterpriseIds.length === 1 && !Object.keys(query.filter).length && (supervision || canReadPeriod(context))
       ? activePeriods(await context.store.reporting.confirmedPeriods(enterpriseIds[0]), query.cutoff).filter(value => value.from === query.from && value.until === query.until && value.timeZone === query.timeZone) : [];
+    if (periods.length > 1) reportingConflict("同一核算期存在多份有效确认，请核对更正关系");
+    const summary = periods.length ? await currentPeriodLedger({ context, query, dataset: data, financial, period: periods[0] }) : financial.summary;
     const profit = periodProfit(periods[0], summary, query);
     const metric = (id: ReportMetric["id"], label: string, unit: string, value: string | null, timeBasis: string, rows: ReportMetric["rows"], missing: string[] = []): ReportMetric =>
       ({ id, label, unit, value, timeBasis, rows, missing, status: missing.length || value === null ? "incomplete" : "ready" });
@@ -452,11 +456,34 @@ export class MultimodalReportingService {
       await context.store.reporting.savePeriod(value, parsed.expectedRevision); return { kind: "period", value };
     });
   }
+  private async periodLedger(context: Context, period: PeriodData) {
+    const enterpriseIds = [period.enterpriseId];
+    const query = ReportQuery.parse({ from: period.from, until: period.until, timeZone: period.timeZone,
+      cutoff: this.clock().toISOString(), filter: {}, comparison: null });
+    validateQuery(query, this.clock());
+    const dataset = await this.dataset(context, enterpriseIds, query);
+    const financial = await collectFinancial(financialPagesIn(context, enterpriseIds), enterpriseIds, query, dataset,
+      this.costTaxBasis(context, query), this.costPeriods(context, query));
+    return { context, query, dataset, financial, period };
+  }
+  reviewPeriod(principal: CorePrincipal, enterpriseId: string, id: string) {
+    Id.parse(id);
+    return this.read(principal, enterpriseId, async context => {
+      await this.authorize(context, "reporting:period", true);
+      const period = await this.periodIn(context, id);
+      if (period.state !== "draft" || period.supplement?.reply === null) reportingConflict("请先保存待确认的期间草稿并完成退补");
+      await this.checkReplacement(context, period);
+      const { review } = await reviewPeriodLedger(await this.periodLedger(context, period), this.sources.periodObligations);
+      await context.access.revalidate?.();
+      await this.authorize(await this.context(context.store, context.access, enterpriseId), "reporting:period", true);
+      return review;
+    });
+  }
   confirmPeriod(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     Id.parse(id); const parsed = ConfirmPeriodData.parse(input);
     return this.change(principal, enterpriseId, "reporting:period", `period-confirm:${id}`, parsed, async context => {
-      const previous = await context.store.reporting.period(enterpriseId, id);
-      if (!previous || previous.revision !== parsed.expectedRevision) throw new MultimodalError("revision_conflict", "期间资料修订已变化");
+      const previous = await this.periodIn(context, id);
+      if (previous.revision !== parsed.expectedRevision) throw new MultimodalError("revision_conflict", "期间资料修订已变化");
       if (previous.state !== "draft") reportingConflict("原期间资料已经确认");
       if (previous.supplement?.reply === null) reportingConflict("请先按退补意见补正资料并提交说明，再核对原账确认");
       const active = activePeriods(await context.store.reporting.confirmedPeriods(enterpriseId)), overlaps = active.filter(value => Date.parse(value.from) < Date.parse(previous.until) && Date.parse(value.until) > Date.parse(previous.from));
@@ -465,11 +492,23 @@ export class MultimodalReportingService {
       const oldReferences = new Set(active.filter(value => value.id !== previous.replacesId).flatMap(value => value.items.map(item => item.sourceReference)));
       if (previous.items.some(item => oldReferences.has(item.sourceReference) || item.amount !== null && !item.coreExclusionConfirmed)) reportingConflict("补充金额来源重复或尚未核实排除Core已计金额");
       for (const category of PeriodCategory.options) if (!previous.items.some(item => item.category === category)) reportingConflict("六类期间来源须分别填写金额或明确未知，零额也须有确认依据");
-      const query = ReportQuery.parse({ from: previous.from, until: previous.until, timeZone: previous.timeZone, cutoff: this.clock().toISOString(), filter: {}, comparison: null });
-      validateQuery(query, this.clock()); const dataset = await this.dataset(context, [enterpriseId], query), financial = await collectFinancial(financialPagesIn(context, [enterpriseId]), [enterpriseId], query, dataset,
-        this.costTaxBasis(context, query), this.costPeriods(context, query));
+      const input = await this.periodLedger(context, previous);
+      let reconciliation = input.financial.summary;
+      let businessReview: PeriodData["businessReview"];
+      // 旧请求和带缺项的期间仍可按原方式确认资料，但不能据此补齐成本。
+      if (parsed.reviewFingerprint) {
+        const { review, ledger } = await reviewPeriodLedger(input, this.sources.periodObligations);
+        if (review.fingerprint !== parsed.reviewFingerprint)
+          throw new MultimodalError("revision_conflict", "预检后原合同、费用或成本已变化，请重新核对原账");
+        if (!review.missing.length) {
+          reconciliation = ledger;
+          businessReview = { fingerprint: review.fingerprint, businessCount: review.businessCount };
+        }
+      }
+      await context.access.revalidate?.();
+      await this.authorize(await this.context(context.store, context.access, enterpriseId), "reporting:period", true);
       const value = PeriodDataSchema.parse({ ...previous, ...this.stamp(context, previous), state: "confirmed", confirmedBy: context.access.userId,
-        confirmedAt: this.clock().toISOString(), reconciliation: financial.summary, evidence: parsed.evidence });
+        confirmedAt: this.clock().toISOString(), reconciliation, ...(businessReview ? { businessReview } : {}), evidence: parsed.evidence });
       await context.store.reporting.savePeriod(value, previous.revision); return { kind: "period", value };
     });
   }

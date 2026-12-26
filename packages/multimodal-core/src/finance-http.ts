@@ -132,6 +132,7 @@ export function createFinanceHttpHandlers(service: MultimodalService): Record<Fi
     periodDatum: ({ principal, params, body, query }) => service.reporting.period(principal, params.enterpriseId, params.recordId),
     savePeriodData: ({ principal, params, body, query }) => service.reporting.savePeriod(principal, params.enterpriseId, body),
     returnPeriodData: ({ principal, params, body }) => service.reporting.returnPeriod(principal, params.enterpriseId, params.recordId, body),
+    reviewPeriodData: ({ principal, params }) => service.reporting.reviewPeriod(principal, params.enterpriseId, params.recordId),
     confirmPeriodData: ({ principal, params, body, query }) => service.reporting.confirmPeriod(principal, params.enterpriseId, params.recordId, body),
     reportSnapshots: ({ principal, params, body, query }) => service.reporting.reports(principal, params.enterpriseId, query),
     reportSnapshot: ({ principal, params, body, query }) => service.reporting.report(principal, params.enterpriseId, params.recordId),

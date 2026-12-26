@@ -1140,6 +1140,9 @@ export class MultimodalController {
   returnPeriodData(params: unknown, body: unknown): ReturnType<typeof invokeFinanceHttp>;
   @Post(HTTP.returnPeriodData.path) @HttpCode(200)
   returnPeriodData(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "returnPeriodData", who, params, body, undefined)); }
+  reviewPeriodData(params: unknown): ReturnType<typeof invokeFinanceHttp>;
+  @Get(HTTP.reviewPeriodData.path) @Header("Cache-Control", "no-store")
+  reviewPeriodData(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "reviewPeriodData", who, params, undefined, undefined)); }
   confirmPeriodData(params: unknown, body: unknown): ReturnType<typeof invokeFinanceHttp>;
   @Post(HTTP.confirmPeriodData.path) @HttpCode(200)
   confirmPeriodData(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmPeriodData", who, params, body, undefined)); }

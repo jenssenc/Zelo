@@ -33,6 +33,12 @@ function basis(value: ReportOutput, metric: ReportMetric) {
       { key: "gross", label: "业务毛利（分子）", value: financialBasis ? money(financialBasis.grossProfit) : "原报告未分别留存" },
       { key: "estimated", label: "其中暂估成本", value: money(financial.estimatedCost) }
     ];
+    case "net_profit": return [
+      { key: "revenue", label: "账内未税收入", value: money(financial.revenueNet) },
+      { key: "cost", label: "账内业务成本", value: money(financial.cost) },
+      { key: "gross", label: "业务毛利", value: financialBasis ? money(financialBasis.grossProfit) : "原报告未分别留存" },
+      { key: "profit", label: "完整期间净利润", value: money(metric.value) }
+    ];
     case "year_over_year": return [
       { key: "current", label: "本期未税收入", value: money(financial.revenueNet) },
       { key: "prior", label: financialBasis?.samePeriodLastYear ? "上年同期未税收入" : "对比期未税收入",

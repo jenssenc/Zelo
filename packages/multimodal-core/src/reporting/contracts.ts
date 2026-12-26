@@ -59,6 +59,12 @@ export const ReportTripSummary = z.object({ mode: ReportMode, finishedTrips: z.n
 export const CoreFinancialSummary = z.object({ revenueNet: SignedSettlementMoney.nullable(), cost: SignedSettlementMoney.nullable(), receivableGross: SignedSettlementMoney.nullable(),
   invoiceTax: SignedSettlementMoney.nullable(), estimatedCost: SignedSettlementMoney.nullable(), missing: z.array(z.string()), fingerprint: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 export type CoreFinancialSummary = z.infer<typeof CoreFinancialSummary>;
+const ReviewFingerprint = CoreFinancialSummary.shape.fingerprint;
+// 核对只返回本企业待确认的汇总。账内金额、原合同范围及版本均由服务端重读。
+export const PeriodLedgerReview = z.object({ enterpriseId: ReportingId, periodId: ReportingId, revision: Revision,
+  cutoff: stamp.updatedAt, businessCount: Count, revenueNet: SignedSettlementMoney.nullable(), cost: SignedSettlementMoney.nullable(),
+  estimatedCost: SignedSettlementMoney.nullable(), missing: z.array(z.string()), fingerprint: ReviewFingerprint }).strict();
+export type PeriodLedgerReview = z.infer<typeof PeriodLedgerReview>;
 export const PeriodCategory = z.enum(["external_revenue", "external_cost", "period_expense", "tax_paid", "other_gain", "other_loss"]);
 export const PeriodItem = z.object({ category: PeriodCategory, amount: BillingMoney.nullable(), sourceReference: z.string().trim().min(1).max(191),
   coreExclusionConfirmed: z.boolean(), evidence: BillingEvidence }).strict();
@@ -69,12 +75,14 @@ export const PeriodFields = ReportWindow.extend({ currency: z.literal("CNY"), ac
 const PeriodReviewEntry = z.object({ revision: Revision, by: PlatformId, at: stamp.updatedAt, text: BillingEvidence }).strict();
 const PeriodSupplement = z.object({ request: PeriodReviewEntry, reply: PeriodReviewEntry.nullable() }).strict();
 export const PeriodDataSchema = PeriodFields.extend({ ...stamp, state: z.enum(["draft", "confirmed"]), confirmedBy: PlatformId.nullable(), confirmedAt: z.string().datetime().nullable(),
-  reconciliation: CoreFinancialSummary.nullable(), supplement: PeriodSupplement.optional() }).strict();
+  reconciliation: CoreFinancialSummary.nullable(), supplement: PeriodSupplement.optional(),
+  businessReview: z.object({ fingerprint: ReviewFingerprint, businessCount: Count }).strict().optional() }).strict();
 export type PeriodData = z.infer<typeof PeriodDataSchema>;
 export const SavePeriodData = PeriodFields.extend({ operationId: ReportingId, id: ReportingId.optional(),
   expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1), supplementReply: BillingEvidence.optional() }).strict();
 export const ReturnPeriodData = z.object({ operationId: ReportingId, expectedRevision: Revision, reason: BillingEvidence }).strict();
-export const ConfirmPeriodData = z.object({ operationId: ReportingId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
+export const ConfirmPeriodData = z.object({ operationId: ReportingId, expectedRevision: Revision, evidence: BillingEvidence,
+  reviewFingerprint: ReviewFingerprint.optional() }).strict();
 export const ReportCapacitySummary = z.object({ mode: ReportMode, resourceId: z.string(), unit: z.string(), window: ReportWindow,
   supply: BillingDecimal.nullable(), occupied: BillingDecimal.nullable(), utilization: z.string().nullable(), missing: z.array(z.string()), references: z.array(ReportReference) }).strict();
 export const PerformanceWeights = z.object({ onTime: BillingDecimal, completion: BillingDecimal, safety: BillingDecimal, damage: BillingDecimal, rating: BillingDecimal }).strict();

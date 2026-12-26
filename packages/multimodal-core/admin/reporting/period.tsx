@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { ActionButton, ConfirmAction, FileUpload, FormSection, Table, downloadCsv } from "@rental-os/platform-admin/ui";
-import { PeriodDataSchema, PeriodFields, SavePeriodData, type PeriodData } from "../../src/reporting/contracts";
+import { PeriodDataSchema, PeriodFields, PeriodLedgerReview, SavePeriodData, type PeriodData } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipt-contracts";
 import { businessWeekWindow } from "../../src/reporting/time-window";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
@@ -96,6 +96,19 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
   } });
   const locked = blocked || editor.busy || returning;
   const reviewBlocked = blocked || editor.busy || editor.dirty || reading || !!preview;
+  const reviewable = original?.state === "draft" && !pending && !reviewBlocked && !returning;
+  const canReadLedger = can("settlements:read");
+  const check = useQuery({ queryKey: [...queryKey, "period-ledger", enterpriseId, recordId, original?.revision],
+    enabled: reviewable && canReadLedger, gcTime: 0, retry: false, refetchOnMount: "always", meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      const result = PeriodLedgerReview.parse(await request(reportPath(enterpriseId, "periods/" + recordId + "/review"), { signal }));
+      if (!session.isCurrent("multimodal") || result.enterpriseId !== enterpriseId || result.periodId !== recordId || result.revision !== original?.revision)
+        throw new Error("期间草稿已变化，请重新读取原资料");
+      return result;
+    } });
+  const ledger = reviewable && canReadLedger && check.isSuccess && check.isFetchedAfterMount && check.fetchStatus === "idle"
+    && !check.isPlaceholderData ? check.data : undefined;
+  const complete = ledger && !ledger.missing.length;
   const importGeneration = useRef(0), lockedRef = useRef(locked); lockedRef.current = locked;
   useEffect(() => {
     if (baseline || unavailable) return;
@@ -119,9 +132,12 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
           execute: () => operation.execute(reportPath(enterpriseId, `periods/${recordId}/return`), { expectedRevision: original.revision, reason: returnReason.trim() }) });
       else actions.push(
         { id: "request", kind: "open", label: "退回补正", permissions, disabled: reviewBlocked, open: () => setReturnReason("") },
-        { id: "confirm", kind: "command", label: "核对原账并确认", intent: "review", permissions, disabled: reviewBlocked,
-          confirmation: "确认这份已保存的期间资料？确认后如有差异，须另建更正版本。",
-          execute: () => operation.execute(reportPath(enterpriseId, `periods/${recordId}/confirmation`), { expectedRevision: original.revision, evidence: original.evidence }) });
+        { id: "confirm", kind: "command", label: complete ? "核对原账并确认" : "确认期间资料", intent: "review", permissions,
+          disabled: reviewBlocked || canReadLedger && !ledger,
+          confirmation: complete ? "确认本期账内未税收入 " + ledger.revenueNet + " 元、业务成本 " + ledger.cost
+            + " 元已核齐，且收入和成本采用同一期间与税务口径？" : "确认已保存的期间资料？业务账仍待核齐，后续须另建更正版本。",
+          execute: () => operation.execute(reportPath(enterpriseId, `periods/${recordId}/confirmation`), { expectedRevision: original.revision,
+            evidence: original.evidence, ...(ledger ? { reviewFingerprint: ledger.fingerprint } : {}) }) });
     }
   }
   const requireRead = () => {
@@ -174,6 +190,7 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
             <PeriodReview period={value} />
             <PeriodHistory period={value} history={history} />
             {value.reconciliation && <ListSection title="确认时的业务账"><RecordFacts items={[
+              ...(value.businessReview ? [{ key: "scope", label: "同口径核对", value: "已核对 " + value.businessReview.businessCount + " 份合同" }] : []),
               { key: "revenue", label: "未税收入（元）", value: value.reconciliation.revenueNet ?? "待核实" },
               { key: "cost", label: "业务成本（元）", value: value.reconciliation.cost ?? "待核实" },
               { key: "estimate", label: "暂估成本（元）", value: value.reconciliation.estimatedCost ?? "待核实" },
@@ -210,6 +227,23 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
           disabled={reviewBlocked} value={returnReason} onChange={event => setReturnReason(event.target.value)} />
       </FormSection>}
       {loaded && !changed && <><PeriodReview period={loaded} /><PeriodHistory period={loaded} history={history} /></>}
+      {reviewable && !canReadLedger && <Alert type="info" title="原账预检需要结算读取权，当前仅可确认补充资料" />}
+      {reviewable && canReadLedger && <ListSection title="期间原账预检" extra={
+        <Button disabled={check.fetchStatus !== "idle"} onClick={() => void check.refetch()}>重新预检</Button>}>
+        {check.fetchStatus === "paused" && <Alert type="info" title="原账读取已暂停，恢复连接后请重新预检" />}
+        <QueryState loading={check.isFetching} error={check.error} onRetry={() => check.refetch({ throwOnError: true })}>
+          {ledger && <RecordDetailStack>
+            <RecordFacts items={[
+              { key: "revenue", label: "账内未税收入（元）", value: ledger.revenueNet ?? "待核实" },
+              { key: "cost", label: "已入账业务成本（元）", value: ledger.cost ?? "待核实" },
+              { key: "estimate", label: "暂估成本（元）", value: ledger.estimatedCost ?? "待核实" },
+              { key: "businesses", label: "核对合同数", value: String(ledger.businessCount) },
+              { key: "cutoff", label: "预检截止", value: reportTime(ledger.cutoff, original.timeZone) + " · " + original.timeZone }
+            ]} />
+            {ledger.missing.length > 0 && <Alert type="warning" title="业务账待核齐" description={ledger.missing.join("；")} />}
+          </RecordDetailStack>}
+        </QueryState>
+      </ListSection>}
       {readable && originalReady && <Form form={form} layout="vertical" {...editor.formProps}>
       {pending && <FormSection title="按退补意见补正">
         <Form.Item name="supplementReply" label="补正说明" extra="留空可暂存草稿。填写说明后提交补正，再核对原账确认。">

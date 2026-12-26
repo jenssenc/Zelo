@@ -13,6 +13,7 @@ import type { ReportingBusinessFact, ReportingDataset } from "./sources";
 import type { ReportingStore } from "./ports";
 import { businessKey, coverageMissing, inside, knownBy, matchesBusiness, reportReference, reportRow } from "./rules";
 export interface FinancialData { summary: FinancialSummary; revenueRows: ReportRow[]; regionalRows: ReportRow[]; receivableRows: ReportRow[];
+  review: { businesses: ReportingBusinessFact[]; cost: string | null; missing: string[] };
   draftRows: ReportRow[]; draftComplete: boolean; costRows: ReportRow[]; invoiceRows: ReportRow[] }
 
 // 趋势和客户统计每次确认只记一笔。地区统计按已核净额拆行，冲减沿原地区减记。
@@ -73,9 +74,17 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
   let draftComplete = dataset.coverage.businesses === "complete";
   let revenueComplete = dataset.coverage.businesses === "complete", receivableComplete = revenueComplete,
     costComplete = revenueComplete, taxComplete = revenueComplete, costHistoryComplete = revenueComplete;
+  // 原合同不提供期间确认。区分尚待企业核对的范围与已经明确不齐、不能靠人工确认消除的缺项。
+  const reviewBusinesses = new Map<string, ReportingBusinessFact>();
+  const reviewMissing = new Set<string>();
+  const scopeMissing = new Set<string>();
   const costCompleteness = (business: ReportingBusinessFact | undefined) => {
-    if (!business || business.costComplete !== true) { costComplete = false; missing.push("业务成本尚未确认齐全"); }
-    if (!business || business.incomeCostBasisCompatible !== true) { costComplete = false; missing.push("收入与成本期间归属口径尚未核对"); }
+    if (!business) return;
+    reviewBusinesses.set(businessKey(business.enterpriseId, business.business), business);
+    if (business.costComplete === null) scopeMissing.add("业务成本尚未确认齐全");
+    if (business.incomeCostBasisCompatible === null) scopeMissing.add("收入与成本期间归属口径尚未核对");
+    if (business.costComplete === false) { costComplete = false; missing.push("业务成本尚未确认齐全"); }
+    if (business.incomeCostBasisCompatible === false) { costComplete = false; missing.push("收入与成本期间归属口径尚未核对"); }
   };
   const businessKnown = (business: ReportingBusinessFact | undefined) => {
     if (business) return true;
@@ -102,6 +111,8 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
           continue;
         }
         const business = businesses.get(businessKey(enterpriseId, charge.business));
+        if (inside(charge.occurredAt, query) && charge.state === "draft" && matchesBusiness(business, query))
+          reviewMissing.add(charge.direction === "payable" ? "本期应付费用仍有草稿" : "本期应收费用仍有草稿");
         if (charge.direction === "receivable" && charge.state === "draft") {
           if (!business) { draftComplete = false; continue; }
           if (!matchesBusiness(business, query)) continue;
@@ -258,10 +269,13 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
   if (Object.keys(query.filter).length && dataset.coverage.businesses !== "complete") missing.push("筛选范围所需订单维度未齐，已知行不代表全范围金额");
   fingerprints.push(["businesses", dataset.coverage.businesses, dataset.businesses.filter(value => matchesBusiness(value, query))
     .sort((left, right) => businessKey(left.enterpriseId, left.business).localeCompare(businessKey(right.enterpriseId, right.business)))]);
-  const uniqueMissing = [...new Set(missing)].sort(), fingerprint = createHash("sha256").update(JSON.stringify([query.from, query.until, query.timeZone, query.filter, [...enterpriseIds].sort(),
+  const uniqueMissing = [...new Set([...missing, ...scopeMissing])].sort(), fingerprint = createHash("sha256").update(JSON.stringify([query.from, query.until, query.timeZone, query.filter, [...enterpriseIds].sort(),
     [...fingerprints].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))), uniqueMissing])).digest("hex");
   // 不完整的已知明细仍供下钻；总额必须有完整范围，空明细不能替代未知金额。
-  return { summary: CoreFinancialSummary.parse({ revenueNet: revenueComplete ? signedMoney(revenue) : null, cost: costComplete ? signedMoney(cost) : null,
+  if (!draftComplete) reviewMissing.add("本期费用修订或原业务范围未齐");
+  const review = { businesses: [...reviewBusinesses.values()], cost: costComplete ? signedMoney(cost) : null,
+    missing: [...new Set([...missing, ...reviewMissing])].sort() };
+  return { review, summary: CoreFinancialSummary.parse({ revenueNet: revenueComplete ? signedMoney(revenue) : null, cost: scopeMissing.size ? null : review.cost,
     receivableGross: receivableComplete ? signedMoney(outstanding) : null, invoiceTax: taxComplete ? signedMoney(tax) : null,
     estimatedCost: costHistoryComplete ? signedMoney(estimated) : null, missing: uniqueMissing, fingerprint }),
     revenueRows, regionalRows, receivableRows, draftRows, draftComplete, costRows, invoiceRows };

@@ -5,6 +5,7 @@ import type { AdditionalChargeRepository } from "./settlements/additional-charge
 import { StoredAdditionalChargeReceipt } from "./settlements/additional-charge-bases/contracts";
 import { createProcurementAcceptanceReader } from "./finance-procurement-receivable-source";
 import { createHash, randomUUID } from "node:crypto";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { createWorkspaceServices } from "./enterprise-workspace/service";
 import { createOptimizationModuleServices, type OptimizationModuleServices } from "./optimization/services";
 import { createEnterpriseAccountServices, type EnterpriseAccountServices, type EnterpriseAccountContext } from "./employee-applications/assembly";
@@ -725,6 +726,8 @@ export class MultimodalService {
       return report && subdomains.additionalChargeParticipants.closeoutIn(store, access, enterpriseId, business, report);
     });
     financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(withAdditionalCharges);
+    // 期间核账沿用原费用、采购、理赔、成本依据及逐行对账，不要求本期所有业务已完成交付或开票。
+    const periodSource = subdomains.statementDisputeParticipants.wrapCloseoutSource(originalCloseout);
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
     financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
@@ -746,6 +749,18 @@ export class MultimodalService {
       : undefined;
     this.reporting = new MultimodalReportingService(execution, visible, {
       ...reportingSources, ...history, replyOperator: businessHost?.replyOperator, supervisionEvent: notify,
+      async periodObligations(context, business) {
+        const { store, access } = financeContext(context.store, context.access), enterpriseId = context.enterprise.id;
+        const source = await periodSource?.(store, access, enterpriseId, business);
+        if (!source) throw new MultimodalError("state_conflict", "原业务的期间核账来源不可用");
+        const original = await subdomains.additionalChargeParticipants.closeoutIn(store, access, enterpriseId, business, source);
+        const fees = await contractFees.readIn({ store, access, enterpriseId, business }, original.additionalFees ?? []);
+        if (!fees) throw new MultimodalError("state_conflict", "缺少原合同的费用核对结果");
+        const missing = (original.pendingReview ?? []).filter(item => item.area !== "refund").map(item => item.reason);
+        if (!fees.covered) missing.push(...fees.reasons, "原合同销售或采购收费行尚未核齐");
+        if (original.additionalFees?.some(item => item.charge?.state !== "confirmed")) missing.push("核准附加费尚未确认入账");
+        return { fingerprint: requestFingerprint([original.sourceVersion, fees.sourceVersion]), missing };
+      },
       costPeriods: createCostPeriodReportingSource({ referenceIn: reportingSources.costPeriodReference, nativeIn: reportingNative })
     }, clock);
     this.supervisionSubmissions = new SupervisionSubmissionService(execution, visible, { reference: history.reference, supervisionEvent: notify }, clock, this.reporting);

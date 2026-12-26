@@ -412,5 +412,5 @@ export function createCloseoutContractFeesSource(options: Options) {
       pendingReview: [...base.pendingReview ?? [], ...[...value.procurementIssues].map(reason => ({ area: "procurement" as const, reason, source: null }))],
       reasons: [...base.reasons, ...value.reasons], ...(base.details ? { details: { ...base.details, sourceVersion } } : {}) };
   };
-  return { wrapCloseoutSource, assertReadIn };
+  return { wrapCloseoutSource, assertReadIn, readIn };
 }

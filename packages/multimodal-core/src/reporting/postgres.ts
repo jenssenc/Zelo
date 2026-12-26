@@ -4,14 +4,14 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { communicationEventId } from "../communications/events";
 import { supervisionEvent } from "./supervision-events";
 import { empty, join, type Sql } from "@prisma/client/runtime/library";
-import { multimodalSql as sql } from "../postgres-sql";
+import { multimodalInstant, multimodalSql as sql } from "../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { PerformancePolicySchema, PerformanceReviewSchema, PeriodDataSchema, ReportSnapshotSchema, SupervisionCaseEventSchema, SupervisionCaseSchema, SupervisionNoteSchema,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportReference, type ReportSnapshot, type ReportingQuery, type SupervisionCase, type SupervisionCaseEvent, type SupervisionNote } from "./contracts";
 import type { ReportingRepository, SupervisionStepIndex } from "./ports";
-import { ReplyWorkIndex, SupervisionReminder, type PeriodListQuery } from "./contracts";
+import { ReplyWorkIndex, SupervisionReminder, type PeriodListQuery, type ReportQuery } from "./contracts";
 type Value = PeriodData | ReportSnapshot | SupervisionNote | SupervisionCase | SupervisionCaseEvent | PerformancePolicy | PerformanceReview;
 type Row = { id: string; revision: number | bigint; body: unknown };
 const tables = { period: sql`"multimodal_period_financials"`, report: sql`"multimodal_report_snapshots"`, note: sql`"multimodal_supervision_notes"`,
@@ -68,6 +68,41 @@ export class PostgresReportingRepository implements ReportingRepository {
   }
   async period(enterpriseId: string, id: string) { return (await this.list("period", PeriodDataSchema, enterpriseId, sql`id=${id}`))[0]; }
   confirmedPeriods(enterpriseId: string) { return this.list("period", PeriodDataSchema, enterpriseId, sql`state='confirmed'`); }
+  // 已核准但尚未入账的费用不会出现在分摊流水。仅取原版本定位，按截止时点比对，金额仍由原仓储核算。
+  async periodSources(enterpriseId: string, query: ReportQuery, businessIds: string[]) {
+    const cutoff = multimodalInstant(new Date(query.cutoff));
+    const rows = await this.tx.$queryRaw<Array<{ businessId: string; kind: string; id: string; revision: string }>>(sql`
+      WITH "changes" ("businessId", "kind", "id", "revision", "occurred") AS (
+        SELECT "item" #>> '{business,id}', 'cost', "id", "version", ("body" #>> '{fields,occurredAt}')::timestamptz
+        FROM "multimodal_direct_cost_bases", jsonb_array_elements("body" #> '{fields,items}') AS "item"
+        WHERE "tenant_id"=${this.tenantId} AND "enterprise_id"=${enterpriseId} AND "confirmed_at"<=${new Date(query.cutoff)}
+        UNION ALL
+        SELECT "business_id", 'additional', "id", "version", ("body" #>> '{details,occurredAt}')::timestamptz
+        FROM "multimodal_additional_charge_bases"
+        WHERE "tenant_id"=${this.tenantId} AND "enterprise_id"=${enterpriseId} AND "confirmed_at"<=${new Date(query.cutoff)}
+        UNION ALL
+        SELECT "c"."order_id", 'commission', "v"."id", "v"."revision", ("v"."body" #>> '{value,updatedAt}')::timestamptz
+        FROM "multimodal_plan_records" AS "c" JOIN "multimodal_plan_versions" AS "v" USING ("tenant_id", "id", "kind")
+        WHERE "c"."tenant_id"=${this.tenantId} AND "c"."enterprise_id"=${enterpriseId} AND "c"."kind"='commission'
+          AND "v"."body" #>> '{value,arrangement}'='delegated' AND ("v"."body" #>> '{value,updatedAt}')::timestamptz<=${cutoff}
+        UNION ALL
+        SELECT "c"."order_id", 'claim', "v"."id", "v"."revision", ("v"."body" #>> '{value,updatedAt}')::timestamptz
+        FROM "multimodal_exception_records" AS "c" JOIN "multimodal_exception_versions" AS "v" USING ("tenant_id", "id", "kind")
+        WHERE "c"."tenant_id"=${this.tenantId} AND "c"."enterprise_id"=${enterpriseId} AND "c"."kind"='claim'
+          AND ("v"."body" #>> '{value,updatedAt}')::timestamptz<=${cutoff}
+        UNION ALL
+        SELECT "c"."business_id", 'review', "e"."statement_id", "e"."revision", ("e"."body" #>> '{record,updatedAt}')::timestamptz
+        FROM "multimodal_statement_review_events" AS "e" JOIN "multimodal_statement_review_items" AS "i" USING ("tenant_id", "enterprise_id", "statement_id")
+        JOIN "multimodal_charges" AS "c" ON "c"."tenant_id"="i"."tenant_id" AND "c"."enterprise_id"="i"."enterprise_id" AND "c"."id"="i"."charge_id"
+        WHERE "e"."tenant_id"=${this.tenantId} AND "e"."enterprise_id"=${enterpriseId} AND ("e"."body" #>> '{record,updatedAt}')::timestamptz<=${cutoff}
+      ), "scope" AS (
+        SELECT jsonb_array_elements_text(CAST(${JSON.stringify(businessIds)} AS JSONB)) AS "businessId"
+        UNION SELECT "businessId" FROM "changes" WHERE "occurred">=${multimodalInstant(new Date(query.from))} AND "occurred"<${multimodalInstant(new Date(query.until))}
+      )
+      SELECT "businessId", "kind", "id", MAX("revision")::text AS "revision" FROM "changes" JOIN "scope" USING ("businessId")
+      GROUP BY "businessId", "kind", "id" ORDER BY "businessId", "kind", "id"`);
+    return { businessIds: [...new Set([...businessIds, ...rows.map(row => row.businessId)])].sort(), fingerprint: requestFingerprint(rows) };
+  }
   async savePeriod(value: PeriodData, expectedRevision: number) {
     PeriodDataSchema.parse(value);
     if (!expectedRevision && value.state !== "draft") throw new MultimodalError("state_conflict", "期间资料须先准备为草稿");
