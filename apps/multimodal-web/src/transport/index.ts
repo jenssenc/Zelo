@@ -33,7 +33,10 @@ const draftLineField = field(DEMAND_DRAFT_LINES.field, "本需求的明细", "Re
 const same = (left: ClientOperationReference, right: ClientOperationReference) => left.coreId === right.coreId && left.routeId === right.routeId && left.actionId === right.actionId
   && left.operationKey === right.operationKey && left.targetId === right.targetId;
 export function action(routeId: string, id: string, label: ClientText, fields: readonly ClientActionField[], prepare: ClientAction["prepare"], port: Pick<MultimodalTransportClientPort, "readReceipt">): ClientAction {
-  return { id, label, fields, ...(routeId === TRANSPORT_CLIENT_ROUTES.projectConfirm ? { pendingScope: "route-target" as const } : {}), prepare: async (request, values, scope, lifetime) => {
+  // 同一对象有方向相反的决定。提交结果未知时，不允许从另一动作发起撤回或争议。
+  const exclusive = routeId === TRANSPORT_CLIENT_ROUTES.projectConfirm || routeId === TRANSPORT_CLIENT_ROUTES.demand
+    || routeId === TRANSPORT_CLIENT_ROUTES.delivery;
+  return { id, label, fields, ...(exclusive ? { pendingScope: "route-target" as const } : {}), prepare: async (request, values, scope, lifetime) => {
     lifetime.assertCurrent();
     if (scope.principal.audience !== "client") throw new ClientError("denied");
     const prepared = await prepare(request, values, scope, lifetime); lifetime.assertCurrent();

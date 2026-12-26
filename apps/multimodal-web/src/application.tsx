@@ -2,6 +2,7 @@
 import { createClientRuntime, createClientView, type ClientAccessPort, type ClientContribution,
   type ClientOperationStore, type ClientSessionPort } from "@rental-os/platform-client-contracts";
 import { CustomerWebsite } from "@rental-os/platform-client-web/customer";
+import { PendingSource } from "./portal/pending-operations";
 import type { ClientShellProps } from "@rental-os/platform-client-web/customer";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
 import { createQuoteNegotiationClientPort } from "@rental-os/multimodal-core/client-quote-negotiation";
@@ -112,6 +113,7 @@ export function createMultimodalWebsite(input: {
   };
   const applicantTransport = input.messageWorkItems ? { http: input.messageWorkItems, session: input.session } : undefined;
   const Website = () => (
+    <PendingSource.Provider value={registered.operations}>
     <CustomerTaskContext.Provider value={input.transportTasks}>
     <MultimodalDualZoneWebsite
       tenantCode={input.tenantCode}
@@ -122,6 +124,7 @@ export function createMultimodalWebsite(input: {
       clientSlots={slots}
     />
     </CustomerTaskContext.Provider>
+    </PendingSource.Provider>
   );
   return { Website, ClientCenter, view, dispose: () => { view.dispose(); runtime.dispose(); } };
 }

@@ -1,4 +1,5 @@
 import { SHIPPER_OVERVIEW } from "../profile";
+import { PendingOperations } from "./pending-operations";
 import { portalInitialValues } from "./portal-fields";
 import { ShippingPrompt } from "./shipping-assistant";
 import { amountSource } from "../finance/amount-fields";
@@ -953,8 +954,11 @@ export function MultimodalShipperWorkspace({
                 {state.feedback.status === "error"
                   ? clientErrorText(state.feedback.code, locale)
                   : state.feedback.status === "unknown"
-                    ? "网络应答尚未确认，系统已保留原操作号，请点击下方「读取原结果」核对，不会重复提交。"
+                    ? "原操作结果尚未确认，请继续用原操作号查询。也可回到工作台，查看本机待核操作。"
                     : state.feedback.message}
+                {state.feedback.status !== "error" && <div className="mm-tabular" style={{ overflowWrap:"anywhere" }}>
+                  操作号 {state.feedback.reference.operationKey}
+                </div>}
               </Alert>
             </div>
           )}
@@ -983,7 +987,7 @@ export function MultimodalShipperWorkspace({
                         {currentRoute?.actions?.find(a => a.id === reference.actionId)?.label[locale] ?? reference.actionId}
                       </div>
                       <div className="mm-tabular" style={{ fontSize: 12, color: "var(--text-muted)", overflowWrap: "anywhere" }}>
-                        对象：{reference.targetId} · 操作号：{reference.operationKey}
+                        {reference.targetId === state.request.params.id && "当前对象 · "}操作号 {reference.operationKey}
                       </div>
                     </div>
                     <Button
@@ -992,7 +996,7 @@ export function MultimodalShipperWorkspace({
                       size="sm"
                       disabled={activity().busy}
                       onClick={() => {
-                        if (!activityRef.current().busy) void view.readReceipt(reference);
+                        if (canLeave()) void view.readReceipt(reference);
                       }}
                     >
                       读取原结果
@@ -1033,6 +1037,8 @@ export function MultimodalShipperWorkspace({
                   }}}
                   open={route=>{ if(route==="register"){ if(canLeave()) onOpenApplications?.(); } else goShort(route); }} />
               </section>
+
+              <PendingOperations key={state.generation} view={view} />
 
               <section>
                 <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)", marginBottom: 12 }}>
