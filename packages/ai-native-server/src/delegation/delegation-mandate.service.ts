@@ -128,7 +128,8 @@ export type DelegationMutationResult =
     };
 
 export type DelegationDispatchAuthorizationResult =
-  | { allowed: true; mandate: AiDelegationMandateDraft; remainingPeriodCalls: number }
+  | { allowed: true; mandate: AiDelegationMandateDraft; remainingPeriodCalls: number;
+      wakeupLimit: Readonly<AiDelegationQuotaSliceDraft> }
   | {
       allowed: false;
       reason:
@@ -391,7 +392,8 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
   }): Promise<DelegationDispatchAuthorizationResult> {
     const mandate = await ports.store.lockMandateIn(tx, input.tenantId, input.mandateId);
     if (!mandate) return { allowed: false, reason: 'mandate_not_found' };
-    if (!matchesMandate(mandate, input.tenantId, input.mandateId)) {
+    if (!matchesMandate(mandate, input.tenantId, input.mandateId)
+      || !quotaWithinPeriodBounds(mandate.budget.perWakeup, mandate.budget.period)) {
       return { allowed: false, reason: 'mandate_invalid' };
     }
     if (mandate.status === 'paused') return { allowed: false, reason: 'mandate_paused' };
@@ -421,27 +423,37 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
       || !observedUsage(usage.periodOutputTokensUsed)) {
       return { allowed: false, reason: 'budget_unavailable' };
     }
-    const period = mandate.budget.period;
+    const { period, perWakeup } = mandate.budget;
     if (usage.periodCallsUsed >= period.maxCalls) return { allowed: false, reason: 'budget_calls_exhausted' };
+    const remainingPeriodCalls = period.maxCalls - usage.periodCallsUsed;
+    // The last round of a period may have only a fraction of the normal allowance.
+    // Preserve the original mandate for audit and pass the narrower bounds separately.
+    const wakeupLimit: AiDelegationQuotaSliceDraft = {
+      maxCalls: Math.min(perWakeup.maxCalls, remainingPeriodCalls),
+      maxInputTokens: Math.min(perWakeup.maxInputTokens, period.maxInputTokens - usage.periodInputTokensUsed),
+      maxOutputTokens: Math.min(perWakeup.maxOutputTokens, period.maxOutputTokens - usage.periodOutputTokensUsed),
+    };
     const noModel = usage.readWithoutModel === true && mandate.autonomyBoundary === 'read'
       && period.maxInputTokens === 0 && period.maxOutputTokens === 0
       && usage.periodInputTokensUsed === 0 && usage.periodOutputTokensUsed === 0;
-    if (!noModel && (usage.periodInputTokensUsed >= period.maxInputTokens || usage.periodOutputTokensUsed >= period.maxOutputTokens)) {
+    if (!noModel && (wakeupLimit.maxInputTokens <= 0 || wakeupLimit.maxOutputTokens <= 0)) {
       return { allowed: false, reason: 'budget_tokens_exhausted' };
     }
     if (period.maxMoneyMinorUnits !== undefined) {
       if (!observedUsage(usage.periodMoneyMinorUnitsUsed) || usage.currencyCode !== period.currencyCode) {
         return { allowed: false, reason: 'budget_unavailable' };
       }
-      if (usage.periodMoneyMinorUnitsUsed >= period.maxMoneyMinorUnits) {
-        return { allowed: false, reason: 'budget_money_exhausted' };
-      }
+      wakeupLimit.currencyCode = period.currencyCode;
+      wakeupLimit.maxMoneyMinorUnits = Math.min(perWakeup.maxMoneyMinorUnits ?? period.maxMoneyMinorUnits,
+        period.maxMoneyMinorUnits - usage.periodMoneyMinorUnitsUsed);
+      if (wakeupLimit.maxMoneyMinorUnits <= 0) return { allowed: false, reason: 'budget_money_exhausted' };
     }
 
     return {
       allowed: true,
       mandate: structuredClone(mandate),
-      remainingPeriodCalls: period.maxCalls - usage.periodCallsUsed
+      remainingPeriodCalls,
+      wakeupLimit: Object.freeze(wakeupLimit)
     };
   }
 

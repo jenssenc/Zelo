@@ -102,7 +102,8 @@ async function readableObservation(tx: Tx, principal: Principal, mandate: AiDele
 /** 收据只证明一次巡检。当前成员失去客户或订单读权后，仍可停止委托，但隐藏对象和派生摘要。 */
 async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDelegationMandateDraft, now: Date,
   reader: ReturnType<RenewalWatchHost['mapping']> | undefined, host: RenewalWatchHost | undefined,
-  current?: { templateDigest: string; rolePolicyDigest: string }): Promise<MandateItem> {
+  current: { templateDigest: string; rolePolicyDigest: string } | undefined,
+  coverageSource: AiDelegationMandateDraft): Promise<MandateItem> {
   if (principal.audience !== 'operator') throw conflict();
   const original = CrmRenewalMandateDraftSchema.parse(mandate);
   const enabled = host?.enabled === true;
@@ -115,7 +116,7 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
   const recentWakeups = rows.map(row => projectWakeupRow(row, principal.tenantId, mandate.mandateId, usage.available ? usage.recovered : undefined))
     .filter((entry): entry is ProjectedWakeup => entry !== null);
   const slots = await watchOccupancy(tx, mandate);
-  const coverage = await readWatchCoverage(tx, mandate, now, observation, host).catch(() => null);
+  const coverage = await readWatchCoverage(tx, coverageSource, now, observation, host).catch(() => null);
   // 合并事件和首事件可以同毫秒入账。最近十条可能全是合并记录，单独按派发筛选最近一轮。
   const dispatched = await tx.systemParameterSet.findFirst({ where: { ...watchWakeups(mandate),
     content: { path: ['status'], equals: 'dispatched' } },
@@ -305,9 +306,9 @@ export function createRenewalMandates(input: {
       return input.withMember(request, principal, () => db.$transaction(async tx => {
         // 后台与前台按同一顺序锁定成员再读委托，避免查询与唤醒反向等待。
         const lease = await crm.principals.lock(tx, principal, principal.tenantId);
-        const service = delegationFor(principal.tenantId, storeFor(principal.tenantId, tx));
+        const store = storeFor(principal.tenantId, tx);
+        const service = delegationFor(principal.tenantId, store);
         const cursor = 'cursor' in query ? decodeCursor(query.cursor) : undefined;
-        const now = clock();
         const page = await service.listOwnedMandates(managementActor(principal), {
           scope: { kind: 'tenant', tenantId: principal.tenantId }, coreId: CRM_CORE_ID,
           statusFilter: query.statusFilter, limit: 10, ...(cursor ? { cursor } : {}),
@@ -321,8 +322,15 @@ export function createRenewalMandates(input: {
             current = { templateDigest: config.templateDigest, rolePolicyDigest: watchRoleDigest(await lease.revalidate()) };
           } catch { /* 原收据和停止入口独立于当前派发资格。 */ }
         }
+        const now = clock();
         const items: MandateItem[] = [];
-        for (const item of page.items) items.push(await projectMandateItem(tx, principal, item, now, reader, watch, current));
+        for (const item of page.items) {
+          // 列表把自然到期和暂停后到期都投影为 expired。按原头判断最后一段是否曾生效，
+          // 暂停期间不能生成应检次数，也不能从历史开通新派发。
+          const source = item.status === 'expired' ? await store.lockMandateIn(tx, principal.tenantId, item.mandateId) : item;
+          if (!source || source.revision !== item.revision || source.principal.userId !== principal.subjectId) throw conflict();
+          items.push(await projectMandateItem(tx, principal, item, now, reader, watch, current, source));
+        }
         await lease.revalidate();
         return { items, nextCursor: encodeCursor(page.next), checkedAt: now.toISOString(), hostReady: true, watchEnabled: !!current };
       }, transactionOptions));

@@ -5,12 +5,14 @@
  * (tenantId, mandateId, eventKey) idempotent dedupe with unknown-reconcile lock,
  * bounded coalescing window, and non-blocking slots for human/external waits. */
 import { createHash } from 'node:crypto';
+import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { isValidCrossCoreObjectRefDraft } from '@rental-os/platform-contracts/ai-candidate-link';
 import {
   AI_DELEGATION_MANDATE_LIMITS,
   validateAiDelegationMandateDraft,
   validateAiWakeupTriggerEnvelopeDraft,
   type AiDelegationMandateDraft,
+  type AiDelegationQuotaSliceDraft,
   type AiDelegationTriggerRuleDraft,
   type AiWakeupCausalityEntryDraft,
   type AiWakeupDispatchOutcomeDraft,
@@ -79,6 +81,8 @@ export interface EventWakeupRunDispatcher<Tx> {
    * or perform an external effect before the original dedupe marker commits. */
   dispatchWakeupRunIn(tx: Tx, input: {
     mandate: Readonly<AiDelegationMandateDraft>;
+    /** Bind these limits to the round. Gateway and task reservations still apply. */
+    wakeupLimit: Readonly<AiDelegationQuotaSliceDraft>;
     wakeupId: string;
     dispatchKey: string;
     eventKeys: readonly string[];
@@ -375,7 +379,7 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
         const gate = await ports.mandates.authorizeMandateDispatchIn(tx, {
           tenantId: envelope.tenantId, mandateId: liveMandate.mandateId
         });
-        if (!gate.allowed || gate.mandate.revision !== liveMandate.revision
+        if (!gate.allowed || requestFingerprint(gate.mandate) !== requestFingerprint(liveMandate)
           || await ports.store.verifyTriggerIn(tx, gate.mandate, envelope) !== 'current'
           || !(Date.parse(ports.clock()) < Date.parse(gate.mandate.expiresAt))) {
           outcomes.push({ disposition: 'unavailable', mandateId: liveMandate.mandateId,
@@ -385,9 +389,16 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
         for (const event of batch) {
           if (await ports.store.verifyTriggerIn(tx, gate.mandate, event) !== 'current') throw new Error('AI_WAKEUP_BATCH_MISMATCH');
         }
+        const dispatchAt = Date.parse(ports.clock());
+        if (!(dispatchAt >= Date.parse(gate.mandate.validFrom) && dispatchAt < Date.parse(gate.mandate.expiresAt))) {
+          outcomes.push({ disposition: 'unavailable', mandateId: liveMandate.mandateId,
+            eventKey: envelope.eventKey, reason: 'Mandate outside dispatch window' });
+          continue;
+        }
         const eventKeys = [envelope.eventKey, ...batch.map(item => item.eventKey)];
         const dispatched = await ports.dispatcher.dispatchWakeupRunIn(tx, {
-          mandate: liveMandate,
+          mandate: gate.mandate,
+          wakeupLimit: gate.wakeupLimit,
           wakeupId,
           dispatchKey,
           eventKeys: [...eventKeys],

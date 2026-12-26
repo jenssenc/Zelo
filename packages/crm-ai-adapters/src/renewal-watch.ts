@@ -221,6 +221,31 @@ async function settlements(tx: Tx, host: RenewalWatchHost, m: Mandate, observati
   return result;
 }
 
+/** 候选来自按发生时间、原事件键排序的有界窗口。按原顺序分批后优先核对最早到期的整批，
+ * 未选批次仍在原事件源里，不能因为等待合并而错过另一个窗口的重放期限。 */
+export function nextWatchBatch(m: Mandate, events: readonly Envelope[], deadlines: ReadonlyMap<string, Date>, now: Date) {
+  const { coalesceWindowMs, maxCoalescedEventsPerBatch } = m.concurrency;
+  const expires = Date.parse(m.expiresAt);
+  const batches: { first: Envelope; related: Envelope[]; windowEnd: number; deadline: number }[] = [];
+  for (const event of events) {
+    if (event.trigger.kind === 'schedule') return { first: event, related: [] };
+    const deadline = Math.min(expires, deadlines.get(event.eventKey)?.getTime() ?? 0);
+    if (!(deadline > now.getTime())) continue;
+    const at = Date.parse(event.occurredAt);
+    const batch = batches.at(-1);
+    if (!batch || at >= batch.windowEnd || batch.related.length + 1 >= maxCoalescedEventsPerBatch) {
+      batches.push({ first: event, related: [], windowEnd: at + coalesceWindowMs, deadline });
+    } else {
+      batch.related.push(event);
+      batch.deadline = Math.min(batch.deadline, deadline);
+    }
+  }
+  // 已闭合的批次可立即派发。同一截止时刻优先较早的原事件。
+  return batches.filter(batch => batch.related.length + 1 === maxCoalescedEventsPerBatch
+    || batch.windowEnd <= now.getTime() || now.getTime() + scanIntervalMs + roundTimeoutMs >= batch.deadline)
+    .sort((a, b) => a.deadline - b.deadline)[0];
+}
+
 async function watchRows(tx: Tx, m: Mandate, keys: string[]) {
   if (!keys.length) return [];
   return tx.systemParameterSet.findMany({ where: { ...watchWakeups(m),
@@ -268,10 +293,13 @@ async function originalRounds(tx: Tx, m: Mandate, rows: WatchRow[]) {
  * 订单事件只看当前获权的显式关系。缺事件、缺回执和错过窗口分别展示。 */
 export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observation?: Observation, host?: RenewalWatchHost) {
   const trigger = m.triggerAllowlist[0];
-  if (m.status !== 'active' || !watchable(m) || now.getTime() < activeSince(m) || now.getTime() >= Date.parse(m.expiresAt)) return;
-  const since = trigger.kind === 'schedule' ? Math.max(activeSince(m), now.getTime() - 7 * day) : activeSince(m);
+  // 读取原生效状态。自然到期只关闭未来派发，保留到期前最后一段的漏检证据。
+  const expires = Date.parse(m.expiresAt);
+  const through = new Date(Math.min(now.getTime(), expires - 1));
+  if (m.status !== 'active' || !watchable(m) || through.getTime() < activeSince(m)) return;
+  const since = trigger.kind === 'schedule' ? Math.max(activeSince(m), through.getTime() - 7 * day) : activeSince(m);
   const from = new Date(since).toISOString();
-  const coverage = { from, through: now.toISOString(), nextAt: null as string | null, firstDeadline: null as string | null,
+  const coverage = { from, through: through.toISOString(), nextAt: null as string | null, firstDeadline: null as string | null,
     awaiting: 0, missed: 0, unverified: 0, firstGapAt: null as string | null, partial: observation?.mappingCoverage !== 'complete' };
   const expected = new Map<string, { at: string; deadline: number }>();
   if (trigger.kind === 'schedule') {
@@ -287,7 +315,7 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
     }
   } else {
     if (!observation?.sources.length || !host) return;
-    const { matches, unverified } = await settlementWindow(tx, m, observation, now, host);
+    const { matches, unverified } = await settlementWindow(tx, m, observation, through, host);
     coverage.unverified = unverified;
     for (const { row } of matches) {
       expected.set(row.id, { at: row.occurredAt.toISOString(), deadline: row.replayUntil.getTime() });
@@ -302,9 +330,9 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
     expected.delete(record.eventKey);
   }
   for (const slot of expected.values()) {
-    if (slot.deadline > now.getTime()) {
+    if (slot.deadline > now.getTime() && expires > now.getTime()) {
       coverage.awaiting++;
-      const deadline = new Date(Math.min(slot.deadline, Date.parse(m.expiresAt))).toISOString();
+      const deadline = new Date(Math.min(slot.deadline, expires)).toISOString();
       if (!coverage.firstDeadline || deadline < coverage.firstDeadline) coverage.firstDeadline = deadline;
     } else {
       coverage.missed++;
@@ -402,23 +430,14 @@ export function createRenewalWatch(input: {
         confirmed.set(envelope.eventKey, envelope);
         deadlines.set(envelope.eventKey, replayUntil);
       }
-      const [first, ...rest] = confirmed.values();
-      if (!first) return;
-      // 每笔事务只提交一个批次，其余原事件仍留在可靠事件源。窗口从首个未处理事件算起。
-      const { coalesceWindowMs, maxCoalescedEventsPerBatch } = mandate.concurrency;
-      const windowEnd = Date.parse(first.occurredAt) + coalesceWindowMs;
-      const related = first.trigger.kind === 'domain_event'
-        ? rest.filter(event => Date.parse(event.occurredAt) < windowEnd).slice(0, maxCoalescedEventsPerBatch - 1) : [];
-      if (first.trigger.kind === 'domain_event' && related.length + 1 < maxCoalescedEventsPerBatch) {
-        // 同批后到的原事件可能先失去重放资格。仅在下一次扫描仍有时间核完本批时才等待合并。
-        const deadline = Math.min(Date.parse(mandate.expiresAt),
-          ...[first, ...related].map(event => deadlines.get(event.eventKey)?.getTime() ?? 0));
-        const at = clock().getTime();
-        if (at < windowEnd && at + scanIntervalMs + roundTimeoutMs < deadline) return;
-      }
+      const batch = nextWatchBatch(mandate, [...confirmed.values()], deadlines, clock());
+      if (!batch) return;
+      const { first, related } = batch;
       const bridge = createAiEventWakeupBridge({ mandates, store: wakeups, clock: () => clock().toISOString(), dispatcher: {
         async dispatchWakeupRunIn(native, request) {
-          const { dispatchKey, wakeupId, eventKeys, nextCausalityChain } = request;
+          const { dispatchKey, wakeupId, eventKeys, nextCausalityChain, wakeupLimit } = request;
+          if (wakeupLimit.maxCalls !== 1 || wakeupLimit.maxInputTokens !== 0 || wakeupLimit.maxOutputTokens !== 0
+            || wakeupLimit.maxMoneyMinorUnits !== undefined) throw denied();
           const events = eventKeys.map(key => confirmed.get(key));
           if (events.some(event => !event)) throw denied();
           const inputHash = hash({ target: mandate.target, observation: original.hash, events, nextCausalityChain });
