@@ -10,6 +10,13 @@ import { taskTimeFromZone, taskWallTime } from "./task-schedule-time";
 
 type Limits = NonNullable<CrmRenewalPolicy["limits"]>;
 type Draft = Limits & { expiry: string };
+// 早期策略未存补充标志。未启用补充时，服务器仍按原版本省略该字段。
+function sameLimits(actual: Limits | null, expected: Limits) {
+  if (!actual) return false;
+  const { allowSupplements = false, ...limits } = expected;
+  return (actual.allowSupplements ?? false) === allowSupplements
+    && (Object.keys(limits) as (keyof typeof limits)[]).every(key => actual[key] === limits[key]);
+}
 const path = "/settings/renewal-policy";
 const numeric = [
   ["wallMinutes", "交办总时限（分钟）", "Assignment duration (min)", 1440],
@@ -36,7 +43,7 @@ export function RenewalPolicySettings({ timeZone, close }: { timeZone: string; c
     return query.refetch();
   };
   async function change(command: CrmRenewalPolicyChange) {
-    if (pending.current || query.isFetching || command.expectedRevision !== query.data?.revision) throw Error("AI_SCOPE_CHANGED");
+    if (document.hidden || pending.current || query.isFetching || command.expectedRevision !== query.data?.revision) throw Error("AI_SCOPE_CHANGED");
     pending.current = true;
     setBusy(true);
     setFeedback(undefined);
@@ -45,7 +52,9 @@ export function RenewalPolicySettings({ timeZone, close }: { timeZone: string; c
       const { data, error } = await reload();
       if (error || !data || result.revision !== command.expectedRevision + 1 || data.revision !== result.revision
         || data.enabled !== (command.action === "enable") || command.action === "enable" && (!data.routeCurrent
-          || data.expiresAt !== command.expiresAt || JSON.stringify(data.limits) !== JSON.stringify(command.limits))) throw Error("AI_RESULT_UNKNOWN");
+          || data.route?.routeRef !== command.route.routeRef || data.route.routeRevision !== command.route.routeRevision
+          || data.route.model !== command.route.model || data.expiresAt !== command.expiresAt
+          || !sameLimits(data.limits, command.limits))) throw Error("AI_RESULT_UNKNOWN");
       setFeedback("verified");
     } catch (error) { setFeedback("check"); throw error; }
     finally { pending.current = false; setBusy(false); }
@@ -139,11 +148,26 @@ function PolicyForm({ value, timeZone, disabled, change, markDirty }: { value: C
   const { locale } = useLocale(), [form] = Form.useForm<Draft>();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const { route, revision, enabled, limits, expiresAt } = value;
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const reviewed = useRef<string | null>(null);
+  const withdraw = () => {
+    reviewed.current = null;
+    setReviewRevision(previous => previous + 1);
+  };
+  useLayoutEffect(() => {
+    document.addEventListener("visibilitychange", withdraw);
+    return () => { reviewed.current = null; document.removeEventListener("visibilitychange", withdraw); };
+  }, []);
   const expired = !!expiresAt && Date.parse(expiresAt) <= Date.parse(value.currentTime);
   const state = !enabled ? text("已关闭", "Disabled") : expired ? text("已到期", "Expired")
     : !value.routeCurrent ? text("模型待核对", "Review model") : text("已启用", "Enabled");
   const submit = async () => {
-    const { expiry, ...limits } = await form.validateFields();
+    const snapshot = reviewed.current;
+    const values = await form.validateFields();
+    if (disabled || !snapshot || snapshot !== reviewed.current || snapshot !== JSON.stringify(values)
+      || snapshot !== JSON.stringify(form.getFieldsValue())) throw Error("AI_SCOPE_CHANGED");
+    reviewed.current = null;
+    const { expiry, ...limits } = values;
     const date = taskTimeFromZone(expiry, timeZone, expiresAt ?? undefined);
     await change(CrmRenewalPolicyChangeSchema.parse({ action: "enable", expectedRevision: revision, expiresAt: date, route, limits }));
   };
@@ -158,13 +182,16 @@ function PolicyForm({ value, timeZone, disabled, change, markDirty }: { value: C
         { key: "knowledge", label: text("政策知识", "Policy knowledge"), value: text("按成员当前经营空间 ACL 显式引用已发布片段（最多 6 份）", "Explicitly selected published workspace excerpts (up to 6)") },
         { key: "approval", label: text("创建本人待办", "Create personal follow-up"), value: text("每条须人工批准", "Approval required for each task") },
       ]} />
-      {enabled && <ConfirmAction tone="danger" disabled={disabled} label={text("关闭协作", "Disable policy")}
+      {enabled && <ConfirmAction key={reviewRevision} tone="danger" disabled={disabled} label={text("关闭协作", "Disable policy")}
         prompt={text("停止新交办和后续派发？已有任务的原结果仍可核对。", "Stop assignments and dispatches while retaining original results?")}
         onConfirm={() => change({ action: "disable", expectedRevision: revision })} />}
     </FormSection>
     <RenewalOperations timeZone={timeZone} />
     {revision > 0 && !limits ? <Alert type="info" title={text("当前策略使用独立岗位额度，请在原配置入口维护。", "Manage these individual role limits in their original editor.")} />
-      : route && <Form form={form} layout="vertical" onValuesChange={markDirty} initialValues={{
+      : route && <Form form={form} layout="vertical" onValuesChange={() => {
+          withdraw();
+          markDirty();
+        }} initialValues={{
         customerAnalysis: false, rentalAnalysis: false, policyKnowledge: false, allowSupplements: false,
         ...limits, expiry: expiresAt ? taskWallTime(expiresAt, timeZone) : undefined }}>
         <FormSection title={text("岗位与预算", "Roles and limits")} description={text("每岗默认一次模型调用。允许补充后，每个专业岗位多预留一次调用，两次平分该岗的时长与成果字节上限。",
@@ -193,7 +220,12 @@ function PolicyForm({ value, timeZone, disabled, change, markDirty }: { value: C
                   throw Error(text("排队时间不能超过交办时限", "Queue time exceeds the assignment duration"));
               } }]}><Input disabled={disabled} type="number" min={1} max={max} step={1} /></Form.Item>)}
           </div>
-          <ConfirmAction label={text("核对并启用", "Review and enable")} disabled={disabled}
+          <ConfirmAction key={reviewRevision} label={text("核对并启用", "Review and enable")} disabled={disabled}
+            onStateChange={state => {
+              if (state === "confirming") reviewed.current = JSON.stringify(form.getFieldsValue());
+              if (state === "idle") reviewed.current = null;
+              if (state === "error") withdraw();
+            }}
             prompt={text("启用此版本？旧版本任务将停止新派发，请核对在途结果。", "Enable this version? Earlier versions will stop dispatching new work.")}
             onConfirm={submit} />
         </FormSection>

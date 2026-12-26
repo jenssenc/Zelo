@@ -180,6 +180,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
     live.current = [];
     setItems([]);
     setSelectedId(null);
+    setWatchEnabled(false);
+    setCreateOpen(false);
   });
 
   useLayoutEffect(() => {
@@ -377,7 +379,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
       await operate(creationKey, async signal => {
         const { pending, blocked } = operationReference(creationKey);
         const operationId = input?.operationId ?? pending?.operationId;
-        if (blocked || input && source.readWatch && !watchEnabled || !source.create || !source.reconcileCreation || !operationId
+        if (blocked || input && source.readWatch && (!watchEnabled || performance.now() >= visibleUntil)
+          || !source.create || !source.reconcileCreation || !operationId
           || (input ? !!pending || input.operationId !== createOpId : operationId !== creation.pending?.operationId))
           throw Error('AI_SETTINGS_REFERENCE_UNAVAILABLE');
         const reference = { operationId };
@@ -525,7 +528,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                 const { coverage } = item;
                 const controlLocked = Boolean(item.pendingUnknownOperation) || busy;
                 return (
-                  <article key={item.mandate.mandateId} className={styles.mandateCard}>
+                  <article key={JSON.stringify([item.mandate.mandateId, item.mandate.revision])} className={styles.mandateCard}>
                     <div className={styles.rowBetween}>
                       <div className={styles.cardTitleGroup}>
                         <strong className={styles.itemPrimary}>{item.mandate.title}</strong>
@@ -797,7 +800,14 @@ function CreateMandateDrawer({
   const [searchError, setSearchError] = useState(false);
   const [searching, setSearching] = useState(false);
   const flight = useRef<AbortController | null>(null);
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const reviewed = useRef<string | null>(null);
+  const withdraw = () => {
+    reviewed.current = null;
+    setReviewRevision(previous => previous + 1);
+  };
   const reset = () => {
+    withdraw();
     flight.current?.abort();
     flight.current = null;
     setValidUntil(Infinity);
@@ -811,7 +821,7 @@ function CreateMandateDrawer({
     if (!open) return;
     const hide = () => { if (document.hidden) reset(); };
     document.addEventListener('visibilitychange', hide);
-    return () => { flight.current?.abort(); document.removeEventListener('visibilitychange', hide); };
+    return () => { reviewed.current = null; flight.current?.abort(); document.removeEventListener('visibilitychange', hide); };
   }, [open, sessionSignal, watch]);
   async function search(offset = 0) {
     if (!watch || !open || sessionSignal.aborted || document.hidden) return;
@@ -837,7 +847,10 @@ function CreateMandateDrawer({
 
   const handleConfirm = async () => {
     const lookup = flight.current;
+    const snapshot = reviewed.current;
     const values = await form.validateFields();
+    if (busy || !snapshot || snapshot !== reviewed.current || snapshot !== JSON.stringify(values)
+      || snapshot !== JSON.stringify(form.getFieldsValue())) throw Error('AI_SCOPE_CHANGED');
     const parsedExpiry = new Date(values.expiresLocal);
     if (!Number.isFinite(parsedExpiry.getTime()) || parsedExpiry.getTime() <= Date.now()) {
       throw new Error(label('请选择有效的未来到期时间', 'Choose a valid future expiry time'));
@@ -847,6 +860,8 @@ function CreateMandateDrawer({
     if (!lookup || lookup !== flight.current || lookup.signal.aborted || !target || !trigger || searching
       || validUntil <= performance.now() || sessionSignal.aborted || !open || document.hidden)
       throw Error('AI_SCOPE_CHANGED');
+    // 同一确认只消费一次。明确拒绝后重新核对，失联时由原操作号恢复。
+    reviewed.current = null;
     await onSubmit({
       operationId,
       target: { objectId: target.objectId, revision: target.revision },
@@ -882,6 +897,7 @@ function CreateMandateDrawer({
         {error && <Alert type="warning" title={error} />}
         <Form
           form={form}
+          onValuesChange={withdraw}
           layout="vertical"
           initialValues={{
             title: watch && label(...watch.title),
@@ -914,7 +930,7 @@ function CreateMandateDrawer({
           <Form.Item name="triggerIndex" label={label('触发条件', 'Trigger')} rules={[{ required: true }]}>
             <Select<number> disabled={busy} options={watch?.triggers.map((item, value) => ({ value, label: label(...item.label) })) ?? []} />
           </Form.Item>
-          <Form.Item name="expiresLocal" label={label('委托到期时间', 'Expires at')} rules={[{ required: true }]}>
+          <Form.Item name="expiresLocal" label={label('委托到期时间', 'Expires at') + ' · ' + Intl.DateTimeFormat().resolvedOptions().timeZone} rules={[{ required: true }]}>
             <Input type="datetime-local" disabled={busy} />
           </Form.Item>
           <Form.Item name="periodWindow" label={label('预算统计周期', 'Budget window')} rules={[{ required: true }]}>
@@ -935,7 +951,13 @@ function CreateMandateDrawer({
           <div className={styles.actions}>
             <Button disabled={busy} onClick={onClose}>{label('取消', 'Cancel')}</Button>
             <ConfirmAction
+              key={reviewRevision}
               label={label('确认创建委托', 'Create mandate')}
+              onStateChange={state => {
+                if (state === 'confirming') reviewed.current = JSON.stringify(form.getFieldsValue());
+                if (state === 'idle') reviewed.current = null;
+                if (state === 'error') withdraw();
+              }}
               prompt={label('按以上触发条件、有效期限和独立预算上限创建持续委托？', 'Create this mandate with the specified trigger, expiry and separate limits?')}
               disabled={busy || searching || !page?.items.length}
               onConfirm={handleConfirm}

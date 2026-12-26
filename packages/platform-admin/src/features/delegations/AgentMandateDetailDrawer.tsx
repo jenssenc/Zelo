@@ -287,6 +287,7 @@ export function AgentMandateDetailDrawer({
             )}
             {(mandate.status === 'active' || mandate.status === 'paused') && (
               <ConfirmAction
+                key={JSON.stringify([mandate.mandateId, mandate.revision])}
                 label={label('永久撤销委托', 'Revoke mandate')}
                 confirmLabel={label('确认撤销', 'Confirm revoke')}
                 tone="danger"
