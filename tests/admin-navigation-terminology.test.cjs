@@ -152,11 +152,16 @@ void (() => {
 
   // ============ 5. 解析层不得出现品类编码分支 ============
   const terminologySource = read("packages/rental-core/admin/catalog/navigation-terminology.ts");
-  const shell = read("apps/admin/src/components/AppShell.tsx");
-  const nav = read("apps/admin/src/app/navigation.tsx");
+  const shell = read("packages/rental-core/admin/browser-shell.tsx");
+  const common = read("packages/platform-admin/src/PlatformShell.tsx");
+  const nav = read("packages/platform-admin/src/application-navigation.tsx");
+  const presentation = read("packages/rental-core/admin/browser-navigation-presentation.tsx");
+  // 只排除空间切换器的同名图标表，菜单文案及权限不可按品类编码分支。
+  const shellNavigation = shell.replace(/const categoryIcons: Record<string, AnimatedIconName> = \{(?:\s*(\w+): "\1",?)+\s*\};/u, "");
+  assert.match(shellNavigation, /<AnimatedIcon name=\{categoryIcons\[entry\.categoryCode\] \?\? "inventory"\}/u);
   for (const [relative, source] of [
     ["navigation-terminology.ts", terminologySource],
-    ["AppShell.tsx", shell]
+    ["browser-shell.tsx", shellNavigation], ["browser-navigation-presentation.tsx", presentation]
   ]) {
     assert.equal(
       /["'](camera|camping|vehicle|construction)["']/iu.test(source),
@@ -167,46 +172,23 @@ void (() => {
   ok("解析与外壳层：没有散落的品类编码判断");
 
   // ============ 6. 接线：外壳按当前空间取品类档案并驱动导航 ============
-  assert.match(shell, /buildNavigationSections\(terminology\)/u, "左侧导航与面包屑必须由术语构建");
-  assert.match(
-    shell,
-    /queryKey: \["rental-core", "profile"\]/u,
-    "必须复用业务页面同一查询键，命中同一份缓存而不是多发一次请求"
-  );
-  // 外壳后来又收紧了条件（须有当前空间且持有 order:view / vehicle:view），
-  // 这里只钉「SaaS 账号必被排除」这一条，不复述其余条件，免得每次收紧都要改断言。
-  assert.match(
-    shell,
-    /enabled: Boolean\(user && !user\.isSaasAdmin\b/u,
-    "SaaS 平台账号不属于任何经营空间，不得发起租户品类档案请求"
-  );
-  // 面包屑与菜单共用 sections，故只需断言 sections 由术语派生。
-  assert.match(shell, /const sections = useMemo\(\(\) => buildNavigationSections/u, "菜单与面包屑必须同源");
-  assert.match(shell, /useMemo\(\(\) => buildNavigationSections\(terminology\)[\s\S]*?\[[^\]]*\bterminology\b[^\]]*\]\);/u,
-    "术语必须进入 useMemo 依赖，否则切换空间后导航不会重算");
-  ok("接线：外壳按当前空间取档案，菜单与面包屑同源且随空间切换重算");
+  assert.match(shell, /queryKey: \["rental-core", "profile"\]/u);
+  assert.match(shell, /enabled: Boolean\(auth\.sessionVerified && auth\.user && !auth\.user\.isSaasAdmin && auth\.currentWorkspaceId/u);
+  assert.match(shell, /createRentalNavigationPresentation\(props\.pages \?\? new Map\(\), profile\.data\?\.terminology\),\s*\[props\.pages, profile\.data\?\.terminology\]/u);
+  assert.match(shell, /mapNavigation=\{mapNavigation\}/u);
+  assert.match(common, /return mapNavigation \? mapNavigation\(result\) : result;\s*\}, \[[^\]]*mapNavigation\]/u);
+  assert.match(common, /partitionCoreNavigation\(sections,/u);
+  assert.match(common, /const menuRoutes = useMemo\(\(\) => sections\.flatMap/u);
+  assert.match(common, /ancestorPath \? menuRoutes\.find\(route => route\.path === ancestorPath\)/u);
+  assert.match(presentation, /applyTenantNavigationLabels\(arranged, terminology,/u);
+  ok("接线：当前空间档案传入公共外壳，菜单与上级定位共用术语映射");
 
   // ============ 7. 只改文案，不改路由与鉴权契约 ============
   const workOrderPages = loadPureTsModule("packages/rental-core/admin/work-orders/pages.ts");
-  const catalogPages = loadPureTsModule("packages/rental-core/admin/catalog/pages.ts", {
-    "../work-orders/pages": workOrderPages,
-    "./navigation-terminology": { resolveTenantNavigationLabels, applyTenantNavigationLabels }
+  const { RENTAL_ASSISTANT_ROUTES } = loadPureTsModule("packages/rental-core/admin/assistant-navigation.ts", {
+    "@rental-os/platform-admin/core": {}, "./browser-navigation": {},
   });
-  const { APP_ROUTES } = loadPureTsModule("apps/admin/src/app/navigation.tsx", {
-    "@rental-os/rental-core/admin/work-orders/pages": workOrderPages,
-    "@rental-os/rental-core/admin/orders/pages": loadPureTsModule("packages/rental-core/admin/orders/pages.ts"),
-    "@rental-os/rental-core/admin/capabilities/pages": loadPureTsModule("packages/rental-core/admin/capabilities/pages.ts"),
-    "@rental-os/rental-core/admin/catalog/pages": catalogPages,
-    "@rental-os/rental-core/admin/commercial/pages": loadPureTsModule("packages/rental-core/admin/commercial/pages.ts"),
-    "@rental-os/platform-admin/subscription/subscriptionRoutes": loadPureTsModule("packages/platform-admin/src/features/subscription/subscriptionRoutes.ts"),
-    "@/components/ui/icons": new Proxy({}, { get: () => () => null }),
-    "@rental-os/shared": sourceContract("@rental-os/shared"),
-    "./navigation-terminology": { resolveTenantNavigationLabels, applyTenantNavigationLabels },
-    "./categoryGovernancePreview": { CATEGORY_GOVERNANCE_PREVIEW_ENABLED: false },
-    "./adminRuntime": { adminRuntime: { getSession: () => ({ sessionVerified: false, user: null }) } },
-    "react/jsx-runtime": { jsx: () => null, jsxs: () => null }
-  });
-  const registeredRoutes = Object.values(APP_ROUTES);
+  const registeredRoutes = Object.values(RENTAL_ASSISTANT_ROUTES);
   for (const [routePath, permission] of [
     ["/rental/item-groups", "rental-core:catalog:view"],
     ["/rental/pricing-groups", "rental-os:price:manage"],
@@ -217,11 +199,18 @@ void (() => {
     assert.ok(route, `路由路径 ${routePath} 不得变更`);
     assert.equal(route.permission, permission, `权限码 ${permission} 不得变更`);
   }
-  assert.match(
-    nav,
-    /只覆盖 `label`[\s\S]{0,600}export function buildNavigationSections/u,
-    "构建函数必须显式声明只覆盖 label"
-  );
+  const { createRentalNavigationPresentation } = loadPureTsModule("packages/rental-core/admin/browser-navigation-presentation.tsx", {
+    "@rental-os/platform-admin/ui": new Proxy({}, { get: () => () => null }),
+    "@rental-os/rental-core": { RENTAL_CORE_ID: "rental" },
+    "./catalog/navigation-terminology": { applyTenantNavigationLabels },
+  });
+  const registered = new Map(["item-groups", "pricing-groups", "assets", "locations"].map(id => [id,
+    { coreId: "rental", path: "/rental/" + id, definition: { id } }]));
+  const original = [...registered.values()].map(page => registeredRoutes.find(route => route.path === page.path));
+  const mapped = createRentalNavigationPresentation(registered, byCode("vehicle").terminology)([{ key: "inventory", label: "资产", routes: original }]);
+  const entries = mapped.flatMap(section => section.routes);
+  for (const route of original) assert.equal(entries.find(item => item.path === route.path)?.permission, route.permission);
+  assert.equal(entries.find(item => item.path === "/rental/assets").label, vehicle.routes.assets);
   // SaaS 平台路由文案固定：平台面不随任何租户品类变化。
   for (const label of ["SaaS 租户", "组织与权限", "平台参数", "平台运维", "平台工具与治理", "公共官方日历"]) {
     assert.ok(nav.includes(`label: "${label}"`), `SaaS 平台路由文案必须保持固定：${label}`);
@@ -258,9 +247,9 @@ void (() => {
     assert.equal(rentalLocationTitle(definition.terminology), resolveTenantNavigationLabels(definition.terminology).routes.locations ?? "履约地点", "地点页面须与原菜单共用品类标题");
   }
   assert.equal(rentalLocationTitle(), "履约地点", "缺品类档案时保留原固定回落");
-  const coreServiceAdapter = read("apps/api/src/modules/rental-core/rental-core.service.ts");
-  assert.match(coreServiceAdapter, /RentalCoreService as CoreRentalCoreService[\s\S]*?from "@rental-os\/rental-core\/postgres-core-runtime"[\s\S]*?class RentalCoreService extends CoreRentalCoreService/u,
-    "原服务必须继承 Rental 包的同源档案实现");
+  const composition = read("packages/rental-core/src/postgres-primary-application.ts");
+  assert.match(composition, /import \{ RentalCoreService \} from "\.\/postgres-core-runtime"[\s\S]*?new RentalCoreService<TTransaction>\(/u,
+    "经营宿主须直接装配 Rental 的原档案实现");
   const coreService = read("packages/rental-core/src/postgres-core-runtime.ts");
   assert.match(coreService, /navigationLabels:[\s\S]{0,180}defaults\.navigationLabels[\s\S]{0,180}profile\.terminology\.navigationLabels/u,
     "旧空间读取档案时必须补入品类定义的导航配置，不能只让新空间生效");

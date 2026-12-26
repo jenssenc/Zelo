@@ -8,19 +8,9 @@ const React = require('react');
 function sourceFile(relative, required = true) {
   relative = relative.replaceAll("\\", "/");
   const root = path.resolve(__dirname, '..');
-  const candidates = [
-    relative.replace(/^apps\/admin\/src\/registry\//u, "packages/ui-arc/vendor/registry/"),
-    relative.replace(/^apps\/admin\/src\/features\/membership\//u, 'packages/rental-core/admin/membership/'),
-    relative.replace(/^apps\/admin\/src\/features\/catalog\//u, 'packages/rental-core/admin/catalog/'),
-    relative.replace(/^apps\/admin\/src\/features\/fulfillment\//u, 'packages/rental-core/admin/locations/'),
-    relative.replace(/^apps\/admin\/src\//u, 'packages/platform-admin/src/'),
-  ].filter(candidate => candidate !== relative);
-  if (!relative.startsWith('apps/admin/')) candidates.push(relative);
-  for (const candidate of candidates) {
-    for (const suffix of ['', '.ts', '.tsx', '/index.ts']) {
-      const filename = path.resolve(root, candidate + suffix);
-      if (fs.existsSync(filename) && fs.statSync(filename).isFile()) return filename;
-    }
+  for (const suffix of ['', '.ts', '.tsx', '/index.ts']) {
+    const filename = path.resolve(root, relative + suffix);
+    if (fs.existsSync(filename) && fs.statSync(filename).isFile()) return filename;
   }
   if (required) throw new Error('Current source is missing: ' + relative);
   return undefined;
@@ -30,7 +20,8 @@ function dependencyFile(name, filename, required = true) {
   if (name === "@/app/locale") return sourceFile("packages/platform-admin/src/app/locale.tsx");
   const root = path.resolve(__dirname, '..');
   if (name.startsWith('@/') && filename.replaceAll('\\', '/').includes('/packages/ui-arc/vendor/')) return sourceFile('packages/ui-arc/vendor/' + name.slice(2));
-  if (name.startsWith('@/')) return sourceFile('apps/admin/src/' + name.slice(2), required);
+  if (name.startsWith('@/registry/')) return sourceFile('packages/ui-arc/vendor/' + name.slice(2), required);
+  if (name.startsWith('@/')) return sourceFile('packages/platform-admin/src/' + name.slice(2), required);
   if (name.startsWith('.')) return sourceFile(path.relative(root, path.resolve(path.dirname(filename), name)), required);
   const packageName = /^@rental-os\/([^/]+)(.*)$/u.exec(name);
   if (!packageName) return undefined;
@@ -71,12 +62,12 @@ function load(file, dependencies = {}, modules = new Map()) {
   return exported.exports;
 }
 
-const workspaceHeaderContext = load('apps/admin/src/components/workspace/WorkspaceHeaderContext.ts', {});
-const workspaceHeader = load('apps/admin/src/components/workspace/WorkspaceHeader.tsx', { './WorkspaceHeaderContext': workspaceHeaderContext });
+const workspaceHeaderContext = load('packages/platform-admin/src/components/workspace/WorkspaceHeaderContext.ts', {});
+const workspaceHeader = load('packages/platform-admin/src/components/workspace/WorkspaceHeader.tsx', { './WorkspaceHeaderContext': workspaceHeaderContext });
 
 test('refreshed header consumers share the retained provider and inactive parent scopes suppress nested actions', () => {
   const { renderToStaticMarkup } = require('react-dom/server');
-  const refreshed = load('apps/admin/src/components/workspace/WorkspaceHeader.tsx', { './WorkspaceHeaderContext': workspaceHeaderContext });
+  const refreshed = load('packages/platform-admin/src/components/workspace/WorkspaceHeader.tsx', { './WorkspaceHeaderContext': workspaceHeaderContext });
   const Consumer = () => React.createElement('span', null, refreshed.useWorkspaceHeader() ? 'connected' : 'missing');
   assert.equal(renderToStaticMarkup(React.createElement(workspaceHeader.WorkspaceHeaderProvider, null, React.createElement(Consumer))), '<span>connected</span>');
   for (const parentActive of [true, false]) {
@@ -130,13 +121,13 @@ test('sidebar rail changes retain inline submenu nodes, group choices and guarde
   let hook = 0;
   const names = ['SidebarGroup','SidebarGroupLabel','SidebarMenu','SidebarMenuItem','SidebarMenuButton','SidebarMenuSub','SidebarMenuSubItem','SidebarMenuSubButton'];
   const dropdownNames = ['DropdownMenu','DropdownMenuTrigger','DropdownMenuContent','DropdownMenuGroup','DropdownMenuLabel','DropdownMenuItem'];
-  const { NativeNavigation } = load('apps/admin/src/components/animate-sidebar/NativeNavigation.tsx', {
+  const { NativeNavigation } = load('packages/platform-admin/src/components/animate-sidebar/NativeNavigation.tsx', {
     react: { ...React, useId: () => 'navigation', useEffect: () => {}, useState: initial => {
       const slot = hook++; if (!(slot in state)) state[slot] = initial;
       return [state[slot], next => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
     } },
     '@/app/navigation-display': { MENU_GROUP_LABELS: {}, menuRouteLabel: (_, label) => label },
-    '@/app/designTokens': load('apps/admin/src/app/designTokens.ts', { '@rental-os/shared': {} }),
+    '@/app/designTokens': load('packages/platform-admin/src/app/designTokens.ts', { '@rental-os/shared': {} }),
     '@/app/locale': { useLocale: () => ({ t: text => text }) },
     'motion/react': { motion: { div: 'motion-panel' } },
     '@animate-ui/react/utils/motion': { useShouldReduceMotion: () => false, useTempoTransition: value => value },
@@ -194,15 +185,15 @@ test('portaled saves retain native submit association and validate before a sing
   let cursor = 0, formOwner = 'original-form', disabled = false;
   const events = [], drafts = { value: 'first' }, saved = [];
   let valid = false, finish;
-  const snapshot = load('apps/admin/src/app/serverFormSnapshot.ts', {});
-  const { SaveButton } = load('apps/admin/src/components/ui/ActionButton.tsx', {
+  const snapshot = load('packages/platform-admin/src/app/serverFormSnapshot.ts', {});
+  const { SaveButton } = load('packages/platform-admin/src/components/ui/ActionButton.tsx', {
     react: { ...React, useRef: initial => { const index = cursor++; return refs[index] ??= { current: initial }; } },
     antd: { ConfigProvider: { useConfig: () => ({ componentDisabled: disabled }) } },
     '@/registry/components/action-button/action-button': { ActionButton: 'arc-action' },
     '@/app/locale': { useLocale: () => ({ t: text => text }) },
     '@/app/serverFormSnapshot': snapshot,
     './ActionButtonIcon': { ActionButtonIconContext: React.createContext('none'), ActionButtonCustomIconContext: React.createContext(undefined) },
-    './actionButtonIntent': load('apps/admin/src/components/ui/actionButtonIntent.ts', {}),
+    './actionButtonIntent': load('packages/platform-admin/src/components/ui/actionButtonIntent.ts', {}),
     '../workspace/WorkspaceHeader': { useWorkspaceActionForm: () => formOwner },
   });
   const form = { getFieldsValue: () => ({ ...drafts }), validateFields: async () => { events.push('validate'); if (!valid) throw Error('required'); return { ...drafts }; } };
@@ -228,7 +219,8 @@ test('portaled saves retain native submit association and validate before a sing
   valid = true; action = render();
   const first = action.props.onAction(), duplicate = action.props.onAction();
   assert.equal(first, duplicate, 'Pending click and implicit Enter use the same in-flight operation.');
-  await Promise.resolve(); await Promise.resolve();
+  // 校验与错误定位各有异步步骤，等待本轮任务清空，避免依赖 Promise 的具体层数。
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(saved, [{ value: 'first' }]);
   drafts.value = 'later'; finish({ ok: true }); await first;
   assert.deepEqual(marked, ['{"value":"first"}'], 'Completion only marks the submitted draft saved; edits typed during the request stay dirty.');
@@ -241,9 +233,9 @@ test('portaled saves retain native submit association and validate before a sing
 });
 
 test('locale consumers keep their provider when the translation module is refreshed', () => {
-  const context = load('apps/admin/src/app/localeContext.ts', {});
-  const previous = load('apps/admin/src/app/locale.tsx', { './localeContext': context });
-  const refreshed = load('apps/admin/src/app/locale.tsx', { './localeContext': context });
+  const context = load('packages/platform-admin/src/app/localeContext.ts', {});
+  const previous = load('packages/platform-admin/src/app/locale.tsx', { './localeContext': context });
+  const refreshed = load('packages/platform-admin/src/app/locale.tsx', { './localeContext': context });
   const originalWindow = global.window;
   global.window = { localStorage: { getItem: () => 'en-US' } };
   try {
@@ -254,14 +246,14 @@ test('locale consumers keep their provider when the translation module is refres
 });
 
 test('modal feedback remains available between retained providers and refreshed page consumers', () => {
-  const context = load('apps/admin/src/components/ui/modalFeedbackContext.ts', {});
+  const context = load('packages/platform-admin/src/components/ui/modalFeedbackContext.ts', {});
   const dependencies = {
     './modalFeedbackContext': context,
     './Modal': { Modal: 'modal' }, './ActionButton': { ActionButton: 'action' }, './Button': { Button: 'button' },
     '@/app/locale': { useLocale: () => ({ t: text => text }) },
   };
-  const previous = load('apps/admin/src/components/ui/ModalProvider.tsx', dependencies);
-  const refreshed = load('apps/admin/src/components/ui/ModalProvider.tsx', dependencies);
+  const previous = load('packages/platform-admin/src/components/ui/ModalProvider.tsx', dependencies);
+  const refreshed = load('packages/platform-admin/src/components/ui/ModalProvider.tsx', dependencies);
   const { renderToStaticMarkup } = require('react-dom/server');
   for (const [provider, consumer] of [[previous, refreshed], [refreshed, previous]]) {
     const CurrentPage = () => React.createElement('span', null, typeof consumer.useModalFeedback().confirm);
@@ -287,13 +279,13 @@ test('record screens discard local task snapshots at identity or related grant c
       return page.type === 'catalog-provider' ? page.props.children : page;
     } : exports[name];
   };
-  const Review = boundary('apps/admin/src/features/membership/MembershipReviewPage.tsx', 'MembershipReviewPage', 'MembershipReviewWorkspace');
-  const Rewards = boundary('apps/admin/src/features/membership/MembershipRewardsPage.tsx', 'MembershipRewardsPage', 'MembershipRewardsWorkspace');
-  const Personal = boundary('apps/admin/src/features/membership/PersonalMembershipPage.tsx', 'PersonalMembershipPage', 'PersonalMembershipWorkspace');
-  const Corporate = boundary('apps/admin/src/features/membership/CorporateMembershipPage.tsx', 'CorporateMembershipPage', 'CorporateMembershipWorkspace');
-  const Catalog = boundary('apps/admin/src/features/catalog/CatalogPage.tsx', 'CatalogPage', 'CatalogWorkspace');
-  const Assets = boundary('apps/admin/src/features/catalog/AssetWorkspacePage.tsx', 'AssetWorkspacePage', 'AssetWorkspace');
-  const Locations = boundary('apps/admin/src/features/fulfillment/LocationPage.tsx', 'LocationPage', 'LocationWorkspace');
+  const Review = boundary('packages/rental-core/admin/membership/MembershipReviewPage.tsx', 'MembershipReviewPage', 'MembershipReviewWorkspace');
+  const Rewards = boundary('packages/rental-core/admin/membership/MembershipRewardsPage.tsx', 'MembershipRewardsPage', 'MembershipRewardsWorkspace');
+  const Personal = boundary('packages/rental-core/admin/membership/PersonalMembershipPage.tsx', 'PersonalMembershipPage', 'PersonalMembershipWorkspace');
+  const Corporate = boundary('packages/rental-core/admin/membership/CorporateMembershipPage.tsx', 'CorporateMembershipPage', 'CorporateMembershipWorkspace');
+  const Catalog = boundary('packages/rental-core/admin/catalog/CatalogPage.tsx', 'CatalogPage', 'CatalogWorkspace');
+  const Assets = boundary('packages/rental-core/admin/catalog/AssetWorkspacePage.tsx', 'AssetWorkspacePage', 'AssetWorkspace');
+  const Locations = boundary('packages/rental-core/admin/locations/LocationPage.tsx', 'LocationPage', 'LocationWorkspace');
   for (const Screen of [Review, Rewards, Personal, Corporate, Catalog, Assets, Locations]) {
     identity = 'tenant-a:workspace-a:operator';
     const original = Screen();
@@ -314,7 +306,7 @@ test('record screens discard local task snapshots at identity or related grant c
 });
 
 test('compact filter rows reserve actions and keep reset access in the overflow panel', () => {
-  const { planListFilters } = load('apps/admin/src/components/ui/listFilterLayout.ts', {});
+  const { planListFilters } = load('packages/platform-admin/src/components/ui/listFilterLayout.ts', {});
   const geometry = { available: 342, category: 0, categoryMin: 0, search: 280, searchMin: 200, searchCompactMin: 96,
     fieldWidths: [170, 160], preferFirst: false, actions: [60, 36], resets: [106], gap: 8, moreWidth: 64, collapsedCategory: false };
   const plan = planListFilters(geometry);
@@ -525,7 +517,7 @@ test('price adjustment submission keeps untouched prices out of a refreshed draf
 test('live refresh is opt-in, pauses while editing, stops on denial and resets across identities', () => {
   let identity = { tenant: { tenantId: 't' }, currentWorkspaceId: 'w', user: { id: 'u' } };
   let state;
-  const { useLiveRefresh, useListQueryIdentity } = load('apps/admin/src/components/ui/LiveRefresh.tsx', {
+  const { useLiveRefresh, useListQueryIdentity } = load('packages/platform-admin/src/components/ui/LiveRefresh.tsx', {
     react: { ...React, useState: initial => { state ??= initial; return [state, next => { state = typeof next === 'function' ? next(state) : next; }]; }, useEffect: effect => effect() },
     './BusinessUiScope': { useBusinessUiScope: () => ({ identity: JSON.stringify(identity) }) },
     '@/app/locale': {}, './Switch': {}
@@ -574,7 +566,7 @@ test('list identity ignores permission ordering but retains access and organizat
 test('a list keeps its ready content during loading but hides it after authorization errors or a changed scope', () => {
   const refs = [];
   let cursor = 0;
-  const { QueryState } = load('apps/admin/src/components/QueryState.tsx', {
+  const { QueryState } = load('packages/platform-admin/src/components/QueryState.tsx', {
     react: { useState: () => [true, () => {}], useEffect: () => {}, useRef: value => { const index = cursor++; refs[index] ??= { current: value }; return refs[index]; } },
     '@/components/ui': { ActionButton: 'retry', Alert: 'alert', EmptyScene: 'empty' },
     '@/app/queryClient': { isTransientRefreshError: error => error?.response?.status >= 500 },
@@ -599,7 +591,7 @@ test('a list keeps its ready content during loading but hides it after authoriza
 test('subscription detail retains its editor through temporary refresh failures and hides it after denial or a record change', () => {
   const refs = [];
   let cursor = 0;
-  const { QueryState } = load('apps/admin/src/components/QueryState.tsx', {
+  const { QueryState } = load('packages/platform-admin/src/components/QueryState.tsx', {
     react: { useState: () => [true, () => {}], useEffect() {}, useRef: value => { const index = cursor++; refs[index] ??= { current: value }; return refs[index]; } },
     '@/components/ui': { ActionButton: 'retry', Alert: 'alert', EmptyScene: 'empty' },
     '@/app/queryClient': { isTransientRefreshError: error => error?.response?.status >= 500 },
@@ -611,7 +603,7 @@ test('subscription detail retains its editor through temporary refresh failures 
   let recordId = 'tenant-a';
   const data = { overview: { revision: 1 }, entitlements: [], requests: [], changeLog: [] };
   let query = { isLoading: true, isFetching: true, refetch() {} };
-  const { PlatformSubscriptionDetailPage } = load('apps/admin/src/features/subscription/PlatformSubscriptionDetailPage.tsx', {
+  const { PlatformSubscriptionDetailPage } = load('packages/platform-admin/src/features/subscription/PlatformSubscriptionDetailPage.tsx', {
     antd: { Space: 'space', Tag: 'tag' },
     '@/components/ui': new Proxy({}, { get: (_, key) => String(key) }),
     '../../components/RecordFacts': { RecordFacts: 'facts' },
@@ -654,7 +646,7 @@ test('subscription detail retains its editor through temporary refresh failures 
 });
 
 test('clear-all handles a separate facet even when the shared keyword and status are empty', () => {
-  const { listFilterElements } = load('apps/admin/src/components/ui/ListFilters.tsx', {
+  const { listFilterElements } = load('packages/platform-admin/src/components/ui/ListFilters.tsx', {
     '@/app/locale': {}, './SearchField': { SearchField: 'search' }, './Select': { Select: 'select' }, './Button': { Button: 'button' }
   });
   let facet = 'frozen';
@@ -671,7 +663,7 @@ test('persistent settings tabs retain hidden form controls through the real UIAr
     '@/lib/motion-tokens': load('packages/ui-arc/vendor/registry/motion-tokens.ts', {}),
     './tabs.module.css': { default: {} },
   });
-  const { Tabs } = load('apps/admin/src/components/ui/Tabs.tsx', {
+  const { Tabs } = load('packages/platform-admin/src/components/ui/Tabs.tsx', {
     antd: { Tabs: () => { throw Error('Unexpected fallback'); } },
     '@/registry/components/tabs/tabs': nativeTabs,
     '@/components/workspace/ContentTransition': { ContentTransition: ({ children }) => children },
@@ -702,7 +694,7 @@ test('lazy settings panels stay hidden after visiting and release their content 
   });
   const states = [];
   let cursor = 0;
-  const { Tabs } = load('apps/admin/src/components/ui/Tabs.tsx', {
+  const { Tabs } = load('packages/platform-admin/src/components/ui/Tabs.tsx', {
     react: { useEffect() {}, useLayoutEffect() {}, useId: () => 'settings-tabs', useState(initial) {
       const index = cursor++;
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
