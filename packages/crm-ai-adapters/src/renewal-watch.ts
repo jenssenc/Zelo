@@ -338,7 +338,8 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
   for (const { record, round } of await originalRounds(tx, m, records)) {
     const slot = expected.get(record.eventKey)!;
     if (!slot) throw denied();
-    if (!round || round.task.policyRevision !== slot.period.revision || record.occurredAt !== slot.at) coverage.unverified++;
+    if (!round || round.task.policyRevision !== slot.period.revision
+      || Date.parse(record.occurredAt ?? '') !== Date.parse(slot.at)) coverage.unverified++;
     expected.delete(record.eventKey);
   }
   for (const slot of expected.values()) {
@@ -489,19 +490,26 @@ export function createRenewalWatch(input: {
         if (!receipt || receipt.dispatchKey !== outcome.dispatchKey || receipt.wakeupId !== outcome.wakeupId
           || receipt.round.taskId !== outcome.taskId || receipt.round.runId !== outcome.runId
           || !open(first, finished) || related.some(event => !open(event, finished))
-          || now < periodStart(mandate.budget.periodWindow, finished)
+          || finished < now || now < periodStart(mandate.budget.periodWindow, finished)
           || finished.getTime() >= Date.parse(mandate.expiresAt) || stopped) throw denied();
       }
     }, { isolationLevel: 'Serializable', maxWait: 2500, timeout: roundTimeoutMs });
   }
   async function tick() {
-    const rows = await db.systemParameterSet.findMany({ where: { id: { gt: after }, status: 'EFFECTIVE',
-      module: { startsWith: 'ai-delegation-head:' }, AND: [
-        { content: { path: ['mandate', 'presetRef', 'coreId'], equals: 'crm' } },
-        { content: { path: ['mandate', 'presetRef', 'presetId'], equals: CRM_RENEWAL_PRESET.presetId } },
-        { content: { path: ['mandate', 'status'], equals: 'active' } },
-        { content: { path: ['mandate', 'expiresAt'], gt: clock().toISOString() } }
-      ] }, select: { id: true, tenantId: true, content: true }, orderBy: { id: 'asc' }, take: scanPageSize + 1 });
+    // 存量委托允许带时区偏移。分页前按实际时刻筛选，单条时间损坏也不能阻断其他租户的巡检。
+    const at = clock().toISOString();
+    const rows = await db.$queryRaw<{ id: string; tenantId: string; content: Prisma.JsonValue }[]>
+      `SELECT "id", "tenantId", "content" FROM "SystemParameterSet"
+       WHERE "id" > ${after} AND "status" = 'effective' AND "module" LIKE 'ai-delegation-head:%'
+         AND "content"->>'schema' = 'delegation-head-1'
+         AND "content"#>>'{mandate,presetRef,coreId}' = 'crm'
+         AND "content"#>>'{mandate,presetRef,presetId}' = ${CRM_RENEWAL_PRESET.presetId}
+         AND "content"#>>'{mandate,status}' = 'active'
+         AND CASE WHEN pg_input_is_valid("content"#>>'{mandate,validFrom}', 'timestamptz')
+                   AND pg_input_is_valid("content"#>>'{mandate,expiresAt}', 'timestamptz')
+              THEN ("content"#>>'{mandate,validFrom}')::timestamptz <= ${at}::timestamptz
+               AND ("content"#>>'{mandate,expiresAt}')::timestamptz > ${at}::timestamptz ELSE false END
+       ORDER BY "id" LIMIT ${scanPageSize + 1}`;
     // 只记录本进程对委托源的观察，不用扫描成功推断某个租户或用户已办理。
     lastScanAt = clock().toISOString();
     sourceUnavailable = false;

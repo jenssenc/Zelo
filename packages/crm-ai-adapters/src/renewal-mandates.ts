@@ -106,7 +106,11 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
   current: { templateDigest: string; rolePolicyDigest: string } | undefined,
   coverageSource: AiDelegationMandateDraft, policy: CrmRenewalWatchPolicy | null): Promise<MandateItem> {
   if (principal.audience !== 'operator') throw conflict();
-  const original = CrmRenewalMandateDraftSchema.parse(mandate);
+  // 公共委托允许时区偏移。仅对外投影统一成 CRM 毫秒 UTC 格式，原定义和操作摘要仍用原值核验。
+  const original = CrmRenewalMandateDraftSchema.parse({ ...mandate,
+    validFrom: new Date(mandate.validFrom).toISOString(), expiresAt: new Date(mandate.expiresAt).toISOString(),
+    createdAt: new Date(mandate.createdAt).toISOString(), updatedAt: new Date(mandate.updatedAt).toISOString(),
+    revokedAt: mandate.revokedAt && new Date(mandate.revokedAt).toISOString() });
   const enabled = host?.enabled === true;
   const supported = watchable(mandate);
   const observation = await readableObservation(tx, principal, mandate, reader);

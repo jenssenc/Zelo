@@ -70,6 +70,8 @@ export interface DelegationBudgetUsageSnapshot {
   available: boolean;
   /** A host may narrow the original period limit in this transaction. Used calls stay on the original ledger. */
   effectivePeriodCalls?: number;
+  /** The owning ledger defines calendar boundaries. Never carry a balance past its exclusive end. */
+  period?: Readonly<{ start: string; end: string }>;
   periodCallsUsed?: number;
   periodInputTokensUsed?: number;
   periodOutputTokensUsed?: number;
@@ -131,6 +133,7 @@ export type DelegationMutationResult =
 
 export type DelegationDispatchAuthorizationResult =
   | { allowed: true; mandate: AiDelegationMandateDraft; remainingPeriodCalls: number;
+      budgetPeriod?: Readonly<{ start: string; end: string }>;
       wakeupLimit: Readonly<AiDelegationQuotaSliceDraft> }
   | {
       allowed: false;
@@ -205,6 +208,8 @@ const transitionCommandSchema = z.object({
   action: z.enum(['pause', 'resume', 'revoke']),
   reason: z.string().trim().min(1).max(AI_DELEGATION_MANDATE_LIMITS.maxReasonLength)
 }).strict();
+
+const observedPeriod = z.object({ start: isoTimeSchema, end: isoTimeSchema }).strict();
 
 function observedUsage(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -430,6 +435,13 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
       || !observedUsage(usage.periodOutputTokensUsed)) {
       return { allowed: false, reason: 'budget_unavailable' };
     }
+    // 授权和用量核对可能等待锁。核算时刻与返回时刻必须同属当前委托和原账周期。
+    const checkedAt = Date.parse(ports.clock());
+    if (!(checkedAt >= nowMs)) return { allowed: false, reason: 'authority_unavailable' };
+    if (checkedAt >= Date.parse(mandate.expiresAt)) return { allowed: false, reason: 'mandate_expired' };
+    const budgetPeriod = usage.period === undefined ? undefined : observedPeriod.safeParse(usage.period);
+    if (budgetPeriod && (!budgetPeriod.success || !(Date.parse(budgetPeriod.data.start) <= nowMs
+      && checkedAt < Date.parse(budgetPeriod.data.end)))) return { allowed: false, reason: 'budget_unavailable' };
     const { period, perWakeup } = mandate.budget;
     const ceiling = usage.effectivePeriodCalls === undefined ? period.maxCalls : usage.effectivePeriodCalls;
     if (!observedUsage(ceiling)) return { allowed: false, reason: 'budget_unavailable' };
@@ -462,6 +474,7 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
       allowed: true,
       mandate: structuredClone(mandate),
       remainingPeriodCalls,
+      ...(budgetPeriod && { budgetPeriod: Object.freeze(budgetPeriod.data) }),
       wakeupLimit: Object.freeze(wakeupLimit)
     };
   }

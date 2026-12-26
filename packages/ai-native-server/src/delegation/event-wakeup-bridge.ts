@@ -390,6 +390,12 @@ export function createAiEventWakeupBridge<Tx>(ports: EventWakeupBridgePorts<Tx>)
           if (await ports.store.verifyTriggerIn(tx, gate.mandate, event) !== 'current') throw new Error('AI_WAKEUP_BATCH_MISMATCH');
         }
         const dispatchAt = Date.parse(ports.clock());
+        // 最后一次复核同批事件也可能跨期。保留原键，下次按新周期重读余额。
+        if (gate.budgetPeriod && !(dispatchAt >= Date.parse(gate.budgetPeriod.start) && dispatchAt < Date.parse(gate.budgetPeriod.end))) {
+          outcomes.push({ disposition: 'rejected_budget_unavailable', mandateId: liveMandate.mandateId,
+            eventKey: envelope.eventKey, reason: 'Budget period changed before dispatch' });
+          continue;
+        }
         if (!(dispatchAt >= Date.parse(gate.mandate.validFrom) && dispatchAt < Date.parse(gate.mandate.expiresAt))) {
           outcomes.push({ disposition: 'unavailable', mandateId: liveMandate.mandateId,
             eventKey: envelope.eventKey, reason: 'Mandate outside dispatch window' });
