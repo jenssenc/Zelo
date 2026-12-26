@@ -3,11 +3,10 @@ import { useId, useRef } from "react";
 import { clientScopeKey } from "@rental-os/platform-client-contracts";
 import { clientHash } from "@rental-os/platform-client-web";
 import type { ClientActionFieldContext, ClientPageSupplementContext, ClientShellProps } from "@rental-os/platform-client-web/customer";
-import { CUSTOMER_EVALUATION_ROUTES, CUSTOMER_EVALUATION_ACTION } from "@rental-os/multimodal-core/client-service-evaluations";
+import { CUSTOMER_EVALUATION_ROUTES, CUSTOMER_EVALUATION_ACTION, customerEvaluationScoreLabels } from "@rental-os/multimodal-core/client-service-evaluations";
 
 const createRoute = CUSTOMER_EVALUATION_ROUTES.create, recordRoute = CUSTOMER_EVALUATION_ROUTES.record, action = CUSTOMER_EVALUATION_ACTION;
-const scoreLabels = { cargoCondition: ["货况", "Cargo condition"], delivery: ["时效／配送", "Timeliness / delivery"],
-  packaging: ["包装", "Packaging"], service: ["服务", "Service"] } as const;
+const englishLabels = { cargoCondition: "Cargo condition", delivery: "Timeliness / delivery", packaging: "Packaging", service: "Service" } as const;
 const local = (routeId: string) => routeId.startsWith("multimodal.") ? routeId.slice(11) : routeId;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 function ownerOf(context: ClientPageSupplementContext) {
@@ -19,12 +18,15 @@ function isCurrent(context: ClientPageSupplementContext, owner: string) {
   return !!owner && ownerOf(context) === owner && now.generation === context.generation && now.destination?.routeId === context.routeId
     && now.request === context.request && now.page.status === "ready" && now.page.data === context.page;
 }
-function EvaluationScore({ context, name }: { context: ClientActionFieldContext; name: keyof typeof scoreLabels }) {
+function EvaluationScore({ context, name }: { context: ClientActionFieldContext; name: keyof typeof customerEvaluationScoreLabels }) {
   const id = useId(), owner = ownerOf(context), live = useRef(context); live.current = context;
   const en = context.locale === "en-US", value = context.values[name] ?? "", valid = value === "" || value === "na" || /^(?:[1-9]|10)$/u.test(value);
   if (!isCurrent(context, owner)) return null;
-  return <label htmlFor={id}>{scoreLabels[name][en ? 1 : 0]}
-    <select id={id} name={name} required disabled={context.disabled} value={valid ? value : "invalid"} onChange={event => {
+  const none = name === "service" && Object.keys(customerEvaluationScoreLabels).every(key => context.values[key] === "na");
+  const issue = none ? (en ? "Score at least one applicable category." : "请至少为一个适用项目评分。") : "";
+  return <label htmlFor={id}>{en ? englishLabels[name] : customerEvaluationScoreLabels[name]}
+    <select id={id} name={name} required disabled={context.disabled} value={valid ? value : "invalid"}
+      ref={element => { element?.setCustomValidity(issue); }} aria-invalid={none || undefined} onChange={event => {
       if (live.current !== context || context.disabled || context.view.getSnapshot().busy || !isCurrent(context, owner)) return;
       context.setValue(event.target.value);
     }}>
@@ -33,12 +35,13 @@ function EvaluationScore({ context, name }: { context: ClientActionFieldContext;
       {Array.from({ length: 10 }, (_, index) => index + 1).map(score => <option key={score} value={String(score)}>{score} / 10</option>)}
       <option value="na">{en ? "Not applicable (not scored)" : "不适用（不计分）"}</option>
     </select>
+    {issue && <span role="alert">{issue}</span>}
   </label>;
 }
 export function withCustomerEvaluationFields(previous?: ClientShellProps["renderActionField"]): NonNullable<ClientShellProps["renderActionField"]> {
   return context => {
-    if (local(context.routeId) !== createRoute || context.action.id !== action || !Object.hasOwn(scoreLabels, context.field.name)) return previous?.(context);
-    return <EvaluationScore key={`${context.generation}:${context.page.actionBasis}:${context.field.name}`} context={context} name={context.field.name as keyof typeof scoreLabels} />;
+    if (local(context.routeId) !== createRoute || context.action.id !== action || !Object.hasOwn(customerEvaluationScoreLabels, context.field.name)) return previous?.(context);
+    return <EvaluationScore key={`${context.generation}:${context.page.actionBasis}:${context.field.name}`} context={context} name={context.field.name as keyof typeof customerEvaluationScoreLabels} />;
   };
 }
 function EvaluationResult({ context }: { context: ClientPageSupplementContext }) {
