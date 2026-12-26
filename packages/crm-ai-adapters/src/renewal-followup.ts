@@ -42,6 +42,8 @@ const command = CreateCrmCustomerTaskSchema.omit({ operationId: true });
 const publish = z.object({ taskId: id, runId: id, resultId: id, command, expiresAt: z.date(), draft: CrmRenewalDraftVersionSchema.optional() }).strict();
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+// 只从原审批仓储的写前钩子抛出。提交结果不明时不可据普通冲突错误释放原操作定位。
+class ReviewChangedBeforeWrite extends AiApprovalRepositoryError {}
 const options = { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 } as const;
 
 /** 仅还原原 Step 冻结的单一提案。读取方须核正文读权，办理方另核执行策略、有效期与当前状态。 */
@@ -111,8 +113,8 @@ export function createCrmRenewalFollowup(input: Options) {
     });
   }
 
-  async function registered(native: Tx, taskId: string, status: 'PENDING' | 'RUNNING') {
-    const root = await collaboration.assertCoordinatorOn(native, taskId), { scopeId } = root;
+  async function registered(native: Tx, taskId: string, status: 'PENDING' | 'RUNNING', expectedRevision?: number) {
+    const root = await collaboration.assertCoordinatorOn(native, taskId, expectedRevision), { scopeId } = root;
     const tx = bindAiBodyStorageTransaction(bodyDatabase, native);
     const record = await readFrozenRenewalProposalOn(tx, scopeId, taskId);
     const { step, value, expiresAt, policyRevision } = record;
@@ -122,7 +124,7 @@ export function createCrmRenewalFollowup(input: Options) {
     if (!policy || policyRevision !== policy.revision || expiresAt > policy.expiresAt || expiresAt > root.expiresAt
       || expiresAt <= clock() || value.ownerId !== root.ownerId
       || value.planHash !== root.planHash || value.planRevision !== root.planRevision || value.goalHash !== root.goalHash) throw denied();
-    return { ...record, payloadHash: binding.fingerprintAiProposalDraft(record.payload) };
+    return { ...record, collaborationRevision: root.collaborationRevision, payloadHash: binding.fingerprintAiProposalDraft(record.payload) };
   }
   type Registered = Awaited<ReturnType<typeof registered>>;
   async function verifyProposal(tx: Tx, record: Registered) {
@@ -136,10 +138,10 @@ export function createCrmRenewalFollowup(input: Options) {
       || version.actions[0].requestFingerprint !== step.requestFingerprint || version.actions[0].sequence !== 1) throw conflict();
     return version.proposal;
   }
-  async function currentReview(tx: Tx, taskId: string, allowApproved = false) {
-    const record = await registered(tx, taskId, 'PENDING');
+  async function currentReview(tx: Tx, taskId: string, expectedRevision?: number) {
+    const record = await registered(tx, taskId, 'PENDING', expectedRevision);
     const head = await verifyProposal(tx, record);
-    if (allowApproved && head.status === 'CONFIRMED') {
+    if (expectedRevision === undefined && head.status === 'CONFIRMED') {
       // A granted decision remains visible in history even while execution is underway.
       // Only a still idle, uncharged original may be offered for execution again.
       await collaboration.assertApprovedReviewOn(tx, taskId, { proposalId: record.payload.proposalId,
@@ -156,10 +158,14 @@ export function createCrmRenewalFollowup(input: Options) {
     if (drafts.length && hash(drafts[0].fields) !== hash(fields)) throw conflict();
     return { record, review: { ...prepared.review, drafts }, approvalState: head.status === 'CONFIRMED' ? 'approved' as const : 'pending' as const };
   }
-  const persistence = createPublicAiApprovalPersistence({ ...approval, db,
+  const persistenceFor = (expectedRevision?: number) => createPublicAiApprovalPersistence({ ...approval, db,
     onRejected: (tx, decision) => collaboration.stopRejectedOn(tx, decision),
     async verifyDecisionOn(tx, decision, principal) {
-      const { record } = await currentReview(tx, decision.taskId);
+      if (expectedRevision === undefined) throw new AiApprovalRepositoryError('FORBIDDEN');
+      const { record } = await currentReview(tx, decision.taskId, expectedRevision).catch(error => {
+        if (isRenewalPreflightConflict(error)) throw new ReviewChangedBeforeWrite('CONFLICT');
+        throw error;
+      });
       if (decision.scopeId !== record.scopeId || decision.reviewedPayloadHash !== record.payloadHash
         || principal.actorKind !== 'user' || principal.audience !== 'operator' || principal.actorId !== record.value.ownerId)
         throw new AiApprovalRepositoryError('FORBIDDEN');
@@ -170,17 +176,17 @@ export function createCrmRenewalFollowup(input: Options) {
     return withRequiredHeldAiTaskTransaction(transactions, tx, { kind: 'task', taskId }, async () => {
       const { scopeId, step, value, payload, payloadHash } = await registered(tx, taskId, 'PENDING');
       await sources.revalidateSourcesOn(tx, value, scopeId);
-      await persistence.createPending(transaction, { scopeId, taskId, payload,
+      await persistenceFor().createPending(transaction, { scopeId, taskId, payload,
         actions: [{ actionId: step.actionId, requestFingerprint: step.requestFingerprint }] }, tx);
       return { taskId, proposalId: step.id, proposalRevision: payload.revision, payloadHash };
     });
   }
-  async function inspect(taskId: string, allowApproved = false) {
+  async function inspect(taskId: string, expectedRevision?: number) {
     id.parse(taskId);
     const result = await transactions.withAiTaskTransactionAuthority(authority.transaction, () => db.$transaction(tx =>
       transactions.withAiTaskTransaction(tx, { kind: 'task_control', taskId }, async () => {
         const context = await authority.actionOn(tx, taskId, 'read_step_terminal');
-        const review = await currentReview(tx, taskId, allowApproved);
+        const review = await currentReview(tx, taskId, expectedRevision);
         await authority.actionOn(tx, taskId, 'read_step_terminal');
         return { context, ...review };
       }), options));
@@ -188,26 +194,29 @@ export function createCrmRenewalFollowup(input: Options) {
     return result;
   }
   async function review(taskId: string) {
-    const { record: { payload, payloadHash, value }, review, approvalState } = await inspect(taskId, true);
+    const { record: { payload, payloadHash, value, collaborationRevision }, review, approvalState } = await inspect(taskId);
     const checkedAt = clock();
     if (Math.min(Date.parse(payload.expiresAt), Date.parse(review.visibleUntil)) <= checkedAt.getTime()) throw conflict();
     return CrmRenewalApprovalReviewSchema.parse({ taskId, proposalId: payload.proposalId, proposalRevision: payload.revision,
-      reviewedPayloadHash: payloadHash, approvalState, checkedAt: checkedAt.toISOString(),
+      reviewedPayloadHash: payloadHash, approvalState, collaborationRevision, checkedAt: checkedAt.toISOString(),
       expiresAt: payload.expiresAt, ownerId: value.ownerId, planRevision: value.planRevision,
       resultId: id.parse(value.resultId), command: value.command, ...review });
   }
-  async function decide(request: Pick<AiApprovalDecisionInput, 'taskId' | 'proposalId' | 'proposalRevision' | 'reviewedPayloadHash' | 'decision'>) {
-    const { taskId, proposalId, proposalRevision, reviewedPayloadHash, decision } = structuredClone(request);
+  async function decide(request: Pick<AiApprovalDecisionInput, 'taskId' | 'proposalId' | 'proposalRevision' | 'reviewedPayloadHash' | 'decision'>
+    & { expectedRevision: number }) {
+    const { taskId, proposalId, proposalRevision, reviewedPayloadHash, decision, expectedRevision } = structuredClone(request);
     const stale = () => new CrmError('decision_not_submitted', '审批依据已变化，请重新核对原提案');
-    const { context, record } = await inspect(taskId).catch(error => {
+    const { context, record } = await inspect(taskId, expectedRevision).catch(error => {
       if (isRenewalPreflightConflict(error)) throw stale();
       throw error;
     });
-    if (record.payloadHash !== reviewedPayloadHash || record.payload.proposalId !== proposalId
+    if (record.collaborationRevision !== expectedRevision || record.payloadHash !== reviewedPayloadHash || record.payload.proposalId !== proposalId
       || record.payload.revision !== proposalRevision) throw stale();
-    // 一旦进入决定事务，只能通过本人原提案核实最终状态。
-    return persistence.decide(authority.transaction, { context, scopeId: record.scopeId, taskId, proposalId,
-      proposalRevision, reviewedPayloadHash, decision, payload: record.payload });
+    return persistenceFor(expectedRevision).decide(authority.transaction, { context, scopeId: record.scopeId, taskId, proposalId,
+      proposalRevision, reviewedPayloadHash, decision, payload: record.payload }).catch(error => {
+        if (error instanceof ReviewChangedBeforeWrite) throw stale();
+        throw error;
+      });
   }
 
   async function verifyApprovedOn(tx: Tx, taskId: string, expected: { proposalId: string; proposalRevision: number; reviewedPayloadHash: string }) {

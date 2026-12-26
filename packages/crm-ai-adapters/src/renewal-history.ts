@@ -703,7 +703,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
                 || (status === 'waiting_confirmation' || status === 'running') && approval.state === 'approved')) {
               const review = await service.review(request, principal, taskId);
               // 批准写原提案，Task 修订可能不变。不能用同一提案号把旧审批入口当作新执行入口。
-              if (review.approvalState !== approval.state || review.expiresAt !== approval.expiresAt
+              if (review.collaborationRevision !== record.collaborationRevision || review.approvalState !== approval.state || review.expiresAt !== approval.expiresAt
                 || review.proposalId !== approval.proposalId || review.proposalRevision !== approval.revision
                 || review.reviewedPayloadHash !== approval.payloadHash || review.resultId !== analysis.resultId) throw conflict();
               until = Math.min(until, Date.parse(review.visibleUntil), Date.parse(review.expiresAt));

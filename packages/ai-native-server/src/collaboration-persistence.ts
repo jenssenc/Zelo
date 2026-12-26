@@ -750,10 +750,12 @@ export function createPublicAiCollaborationPersistence(input: {
     },
     /** Reviewing a proposed effect needs the current coordinator, but must not
      * claim a Run, extend the user's grant or re-dispatch a finished step. */
-    async assertCoordinatorOn(tx: Tx, taskId: string) {
+    async assertCoordinatorOn(tx: Tx, taskId: string, expectedRevision?: number) {
       return transactions.withHeldAiTaskTransaction(tx, { kind: 'task_control', taskId }, async () => {
         await input.assertDataAvailable(tx);
         const row = await locked(tx, taskId, 'transition_task');
+        // 先核成员已见的修订。旧页遇到暂停或换会话时，可明确告知本次尚未写决定。
+        if (expectedRevision !== undefined && row.revision !== expectedRevision) throw conflict();
         const grant = await currentGrant(tx, row), plan = await planOn(tx, row);
         const node = plan?.nodes.find(item => item.role === 'coordinator');
         if (!node || !plan || node.taskKey !== row.creationKey) throw denied();
@@ -762,7 +764,7 @@ export function createPublicAiCollaborationPersistence(input: {
         } } });
         if (!original || original.taskId !== taskId || original.grantId !== grant.id) throw denied();
         await verifyDispatchInput(tx, row, node, original);
-        return { scopeId: row.scopeId, ownerId: row.ownerId, planRevision: plan.revision,
+        return { scopeId: row.scopeId, ownerId: row.ownerId, collaborationRevision: row.revision, planRevision: plan.revision,
           planHash: requestFingerprint(plan), goalHash: row.confirmedInputHash, expiresAt: new Date(grant.expiresAt) };
       });
     },

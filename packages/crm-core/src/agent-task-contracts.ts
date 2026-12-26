@@ -207,9 +207,12 @@ export const CrmRenewalResultSchema = z.object({ taskId: CrmIdSchema, resultId: 
   recommendation: z.string().min(1).max(128000), generatedAt: timestamp, checkedAt: timestamp, visibleUntil: timestamp,
   selection: CrmRenewalSelectionSchema, knowledge: knowledgeReferences, analyses: renewalAnalyses,
   sources: CrmRenewalReviewSchema, customerName: CrmCustomerNameSchema, goal: CrmRenewalPreparationSchema.shape.goal }).strict();
-export const CrmRenewalDecisionSchema = proposal.extend({ decision: z.enum(["approved", "rejected"]) });
-export const CrmRenewalDecisionReceiptSchema = CrmRenewalDecisionSchema.extend({ taskId: CrmIdSchema, decidedAt: timestamp });
+const decision = proposal.extend({ decision: z.enum(["approved", "rejected"]) });
+// 控制、续签可能只推进协作修订。提交须绑定审阅时的修订，原决定和只读凭据仍按原提案定位。
+export const CrmRenewalDecisionSchema = decision.extend({ expectedRevision: CrmRevisionSchema });
+export const CrmRenewalDecisionReceiptSchema = decision.extend({ taskId: CrmIdSchema, decidedAt: timestamp });
 export const CrmRenewalApprovalReviewSchema = proposal.extend({ taskId: CrmIdSchema, planRevision: CrmRevisionSchema,
+  collaborationRevision: CrmRevisionSchema,
   drafts: drafts.optional(),
   approvalState: z.enum(["pending", "approved"]),
   actualModel,

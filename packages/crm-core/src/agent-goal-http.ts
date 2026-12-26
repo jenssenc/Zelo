@@ -96,7 +96,7 @@ export const CRM_AGENT_GOAL_HTTP = {
   renewalApprovalReview: { ...read, permission: "run", method: "GET", path: "agent/renewals/:taskId/review", params: renewal,
     response: CrmRenewalApprovalReviewSchema, summary: "复核本人续租原提案与当前可见依据" },
   renewalApprovalDecision: { ...read, permission: "run", method: "POST", path: "agent/renewals/:taskId/decision", params: renewal,
-    body: CrmRenewalDecisionSchema, response: CrmRenewalDecisionReceiptSchema, summary: "决定本人已核对的原提案，单独记录审批结果" },
+    body: CrmRenewalDecisionSchema, response: CrmRenewalDecisionReceiptSchema, summary: "按审阅时的协作修订决定本人原提案，单独记录审批结果" },
   renewalMandateList: { ...read, method: "POST", path: "agent/mandates/query", purpose: "original_receipt",
     body: CrmRenewalMandateQuerySchema, response: CrmRenewalMandatePageSchema, summary: "分页读取本人销售助手持续委托与当前状态" },
   renewalMandateCreate: { ...read, permission: "run", method: "POST", path: "agent/mandates", startsNewBusiness: true,

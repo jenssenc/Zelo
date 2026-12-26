@@ -8,7 +8,8 @@ import { useQuery } from "@tanstack/react-query";
 import { CRM_CORE_ID, CrmIdSchema, CrmRenewalTaskRecordSchema, CrmRenewalApprovalReviewSchema, CrmRenewalBasisSchema,
   CRM_RENEWAL_SCENE, CRM_FOLLOWUP_TOOL, CrmRenewalPlanSchema, CrmRenewalVerificationSchema, CrmRenewalApprovalSnapshotSchema,
   CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema, CrmRenewalParticipantResultSchema, canPrepareCrmRenewalTakeover,
-  CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema, crmRenewalProgressBlocker, type CrmRenewalProgressBlocker, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
+  CrmRenewalApprovalSnapshotQuerySchema, CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema,
+  crmRenewalProgressBlocker, type CrmRenewalProgressBlocker, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
 import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
@@ -50,7 +51,7 @@ const resourceNames = {
 
 type Approval = NonNullable<CrmRenewalTaskRecord["approval"]>;
 type Review = ReturnType<typeof CrmRenewalApprovalReviewSchema.parse>;
-const reference = CrmRenewalDecisionSchema.omit({ decision: true });
+const reference = CrmRenewalApprovalSnapshotQuerySchema;
 const storage = () => { try { return window.localStorage; } catch { return undefined; } };
 const sameProposal = (item: ReturnType<typeof reference.parse>, approval: Approval) => item.proposalId === approval.proposalId
   && item.proposalRevision === approval.revision && item.reviewedPayloadHash === approval.payloadHash;
@@ -204,7 +205,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
       const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS,
         Math.min(Date.parse(review.visibleUntil), Date.parse(review.expiresAt)) - Date.parse(review.checkedAt));
       if (!canReview() || review.taskId !== task.taskId || review.ownerId !== session.user?.id || !sameProposal(review, approval)
-        || review.approvalState !== approval.state
+        || review.collaborationRevision !== task.collaborationRevision || review.approvalState !== approval.state
         || review.planRevision !== task.planRevision || review.expiresAt !== approval.expiresAt || until <= performance.now()) throw Error("AI_SCOPE_CHANGED");
       setPreview({ review, until });
     } catch (error) { if (active.current) setFailed(true); throw error; }
@@ -213,6 +214,7 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
     if (!preview || !canReview() || !navigator.locks || decision === "approved" && !progress.allowed) throw Error("AI_ACCESS_DENIED");
     const { proposalId, proposalRevision, reviewedPayloadHash } = preview.review;
     const original = { proposalId, proposalRevision, reviewedPayloadHash };
+    const data = CrmRenewalDecisionSchema.parse({ ...original, decision, expectedRevision: preview.review.collaborationRevision });
     setBusy(true);
     try {
       await navigator.locks.request(key, { ifAvailable: true }, async lock => {
@@ -220,8 +222,8 @@ function ApprovalReview({ task, approval, current, refresh, progress }: { task: 
         if (!lock || prior.blocked || prior.pending || !canReview() || preview.until <= performance.now()) throw Error("AI_SCOPE_CHANGED");
         retainSettingsReference(storage(), key, original);
         const result = await request(path + "/decision", {
-          method: "post", data: { ...original, decision }, retryAuthentication: false }).catch(error => {
-          // 只有服务端明确尚未进入决定事务，才可在原锁内撤下这次定位。其余异常仍按原版本核对。
+          method: "post", data, retryAuthentication: false }).catch(error => {
+          // 只有服务端明确尚未写入决定，才可在原锁内撤下这次定位。其余异常仍按原版本核对。
           if (error?.response?.status === 409 && error.response.data?.code === "decision_not_submitted")
             clearSettingsReference(storage(), key, original);
           throw error;
@@ -606,7 +608,8 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
         {draftRevision !== undefined && <DraftHistory taskId={taskId} revision={draftRevision} current={available} />}
         {task.role === "coordinator" && <RenewalPlan task={task} progress={progress} draft={draft} current={available}
           showResult={delivery === "original_model_output"} showDrafts={draftRevision === undefined} />}
-        {!readOnly && approval && <ApprovalReview key={approval.payloadHash} task={task} approval={approval} current={available} refresh={refresh} progress={progress} />}
+        {!readOnly && approval && <ApprovalReview key={[approval.payloadHash, approval.state, task.collaborationRevision].join(":")}
+          task={task} approval={approval} current={available} refresh={refresh} progress={progress} />}
         <RecordFacts items={[
           { key: "role", label: text("当前角色", "Role"), value: roleNames[task.role][index] },
           { key: "status", label: text("任务进度", "Task progress"), value: statuses[task.status][index] },
