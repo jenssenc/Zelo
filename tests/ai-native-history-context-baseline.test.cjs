@@ -26,7 +26,7 @@ async function harness(unit = "calendar_day") {
     settings: structuredClone(await core.getBusinessSettings(f.TENANT)), groups: core.listItemGroups(f.TENANT),
     pricingGroups: [], locations: core.listLocations(f.TENANT), operators: core.listOperators(f.TENANT), couponTemplates: [] };
   require('./helpers/fulfillment-admission-fixture.cjs').bindFulfillmentAdmission([core, business], f.TENANT,
-    (await config.listWorkspaces()).find(row => row.tenantId === f.TENANT).id, context);
+    (await config.listWorkspaces()).find(row => row.tenantId === f.TENANT).id, context, loadRental);
   context.settings.calendar.timeZone = "Asia/Shanghai";
   context.settings.pricing.holidayPricingEnabled = true;
   const group = context.groups[0], state = business.state(f.TENANT, context);

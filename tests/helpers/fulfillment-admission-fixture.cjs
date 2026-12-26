@@ -1,11 +1,12 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { resolveScopeWorkspaceId } = require('../../packages/rental-core/dist/postgres-workspace-scope.js');
-const { RentalCoreConfigRepository } = require('../../packages/rental-core/dist/postgres-core-configuration.js');
 
 /** Explicit configuration facts for offline tests, not a PostgreSQL emulator. The
  * actual repository/gate read the supplied rows; SQL locking is only recorded. */
-function fulfillmentAdmissionFixture(tenantId, workspaceId, source, beforeQuery) {
+function fulfillmentAdmissionFixture(tenantId, workspaceId, source, beforeQuery, load = require) {
+  // 与调用方共用一份空间上下文。源码测试不读取工作树中可能过期的 dist。
+  const { resolveScopeWorkspaceId } = load('@rental-os/rental-core/postgres-workspace-scope');
+  const { RentalCoreConfigRepository } = load('@rental-os/rental-core/postgres-core-configuration');
   const trace = [];
   const tx = {
     businessWorkspace: { findFirst: async () => ({ id: workspaceId, tenantId }) },
@@ -33,8 +34,8 @@ function fulfillmentAdmissionFixture(tenantId, workspaceId, source, beforeQuery)
   const repository = new RentalCoreConfigRepository({ ...tx, $transaction: async work => work(tx) }, { resolveWorkspaceId: resolveScopeWorkspaceId });
   return { tx, trace, read: repository.readFulfillmentAdmission.bind(repository) };
 }
-function bindFulfillmentAdmission(services, tenantId, workspaceId, source) {
-  const fixture = fulfillmentAdmissionFixture(tenantId, workspaceId, source);
+function bindFulfillmentAdmission(services, tenantId, workspaceId, source, load) {
+  const fixture = fulfillmentAdmissionFixture(tenantId, workspaceId, source, undefined, load);
   for (const service of services) {
     const store = service.coreConfigStore ?? service.configStore;
     // Existing pure suites pass partial transaction-shaped objects; add this

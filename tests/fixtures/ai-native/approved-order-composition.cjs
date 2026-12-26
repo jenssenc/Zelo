@@ -184,7 +184,7 @@ async function approvedOrderHarness() {
       const source = { locations: ['location-a', 'location-b'].map(id => ({ id, tenantId: 'tenant-a', workspaceId: 'workspace-a',
         code: id, name: id, type: 'store', status: 'enabled', operatorId: 'operator-location', capabilities: ['pickup', 'return', 'delivery'] })),
         operators: [{ id: 'operator-location', tenantId: 'tenant-a', workspaceId: 'workspace-a', code: 'OP', name: 'Synthetic operator', type: 'self_operated', status: 'enabled' }] };
-      const gate = require('../../helpers/fulfillment-admission-fixture.cjs').fulfillmentAdmissionFixture('tenant-a', 'workspace-a', source);
+      const gate = require('../../helpers/fulfillment-admission-fixture.cjs').fulfillmentAdmissionFixture('tenant-a', 'workspace-a', source, undefined, loadRental);
       // Each harness provides only its order's named locations, bounded to the original request.
       source.locations = source.locations.filter(row => row.id === body.fulfillmentLocationId || row.id === (body.returnLocationId ?? body.fulfillmentLocationId));
       const current = await gate.read('tenant-a', 'workspace-a', [{ locationId: body.fulfillmentLocationId,

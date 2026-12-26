@@ -105,7 +105,7 @@ exports.setup = async (categoryCode = 'camera', withMembership = false) => {
     guard: new ApiAuthGuard(h.authorization.auth, undefined, undefined, undefined, {}), credentials: h.authorization.credentials });
   require('../../helpers/fulfillment-admission-fixture.cjs').bindFulfillmentAdmission([core, business], 'tenant_001', 'workspace-a', {
     locations: core.listLocations('tenant_001'), operators: core.listOperators('tenant_001')
-  });
+  }, loadRental);
   const group = core.listItemGroups('tenant_001')[0], location = core.listLocations('tenant_001')[0];
   const rentalStart = Date.now() + 24 * 60 * 60 * 1000;
   const candidate = { customerType: 'personal', customerId: 'customer-a', items: [{ productName: group.name, quantity: 1 }],
