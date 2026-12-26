@@ -232,7 +232,7 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 
 `collaboration-policy` 校验有限并发、期限、纯读重试、角色配额、上下文/输出、模型总额与专业份额，并把创建时政策保存在协作根。`createPublicAiCollaborationBudgets` 从该原快照绑定两类原账参加者；补充分析与同角色首节点共用角色额度。`collaboration-settings` 的读/保存/停用沿原租户配置主体参加者办理，宿主须检查真实路由和工具登记；未提供这些检查不可启用。默认单 Agent，显式多 Agent仍须当前原权限。管理页面和 HTTP 按宿主选装。
 
-`collaboration-persistence.claimDispatch` 在原 scope 和协作根锁下核对并发、任务、派发围栏和有效委托。新分析只接受未开始的原首轮。执行获批待办时还须核对当前审批版本、原动作指纹及未执行的待办步骤。续签和恢复都沿用原任务、操作键和余额。启动证据、资源占用或结果待核时，先核原账。`bindPublicAiCollaborationDispatchAuthority` 返回的领取权威只在原绑定内有效。
+协作派发登记、获批待办从等待恢复和 `collaboration-persistence.claimDispatch` 都在原 scope 和协作根锁下核对并发。等待人工时释放空闲槽，未决步骤、可能生效的动作和外部待核占用沿原证据处理。新分析只接受未开始的原首轮。执行获批待办时还须核对当前审批版本、原动作指纹及未执行的待办步骤。续签和恢复都沿用原任务、操作键和余额。启动证据、资源占用或结果待核时，先核原账。`bindPublicAiCollaborationDispatchAuthority` 返回的领取权威只在原绑定内有效。
 
 `runtime/plan-graph-replan` 在编译前核对原任务累计资源、已保留步骤的依赖和同一 Core 的检查点。`attestedCheckpoints` 使用 `JSON.stringify([coreId, checkpointId])` 定位。只有在目录内唯一的检查点名才可单独使用。重规划依赖已完成节点时，宿主应从原步骤传入已核实的 `originalReceiptRef`。执行仍需原批准和实时权限。
 

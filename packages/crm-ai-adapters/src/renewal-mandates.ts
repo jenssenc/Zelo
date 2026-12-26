@@ -151,14 +151,17 @@ async function projectMandateItem(tx: Tx, principal: Principal, mandate: AiDeleg
         nextWakeupSummary = '本期次数已用完，委托将在下期开始前或开始时到期';
       } else {
         waitState = 'waiting_budget';
-        nextWakeupSummary = '本期次数已用完，下期按仍有效的触发条件核对';
+        nextWakeupSummary = coverage?.firstDeadline && coverage.firstDeadline <= usage.period.end
+          ? '本期次数已用完，最早一笔待派发记录将在下期开始前或开始时过期'
+          : '本期次数已用完，下期按仍有效的触发条件核对';
       }
     } else if (trigger.kind === 'domain_event') {
       waitState = 'waiting_event';
-      nextWakeupSummary = '关联租赁订单结算后核对';
+      nextWakeupSummary = coverage?.awaiting ? '关联订单已结算，等待本轮核对' : '关联租赁订单结算后核对';
     } else {
       waitState = 'waiting_schedule';
-      nextWakeupSummary = coverage && !coverage.nextAt ? '有效期内没有后续计划时刻' : '周一至周五 09:00（北京时间）核对';
+      nextWakeupSummary = coverage?.awaiting ? '已到计划时刻，等待本轮核对'
+        : coverage && !coverage.nextAt ? '有效期内没有后续计划时刻' : '周一至周五 09:00（北京时间）核对';
     }
   }
   return { mandate: original, targetLabel, waitState, nextWakeupSummary, canResume, ...(coverage && { coverage }),

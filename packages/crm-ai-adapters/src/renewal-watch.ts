@@ -26,6 +26,7 @@ export type RenewalWatchHost = {
 };
 const scene = { code: 'crm.renewal.watch', version: '1' };
 const day = 86400000, offset = 8 * 3600000;
+const scanIntervalMs = 60000, scanPageSize = 20, roundTimeoutMs = 10000;
 const denied = () => Error('AI_RENEWAL_WATCH_UNAVAILABLE');
 export const watchRoleDigest = (user: PlatformPrincipalLease['user']) => hash({
   tenantId: user.tenantId, userId: user.id, permissions: [...user.permissions].sort(), dataScope: user.dataScope,
@@ -270,9 +271,9 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
   if (m.status !== 'active' || !watchable(m) || now.getTime() < activeSince(m) || now.getTime() >= Date.parse(m.expiresAt)) return;
   const since = trigger.kind === 'schedule' ? Math.max(activeSince(m), now.getTime() - 7 * day) : activeSince(m);
   const from = new Date(since).toISOString();
-  const coverage = { from, through: now.toISOString(), nextAt: null as string | null,
+  const coverage = { from, through: now.toISOString(), nextAt: null as string | null, firstDeadline: null as string | null,
     awaiting: 0, missed: 0, unverified: 0, firstGapAt: null as string | null, partial: observation?.mappingCoverage !== 'complete' };
-  const expected = new Map<string, { at: string; open: boolean }>();
+  const expected = new Map<string, { at: string; deadline: number }>();
   if (trigger.kind === 'schedule') {
     const timetable = calendar(m);
     const next = previewAutomationSchedule(timetable, coverage.through, new Date(now.getTime() + 7 * day).toISOString(), 1);
@@ -281,14 +282,15 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
     const recent = previewAutomationSchedule(timetable, new Date(since - 1).toISOString(), coverage.through);
     for (const slot of recent.occurrences) {
       const key = trigger.scheduleId + ':' + slot.localDate;
-      expected.set(key, { at: slot.at, open: key === due?.eventKey });
+      const deadline = key === due?.eventKey ? Date.parse(slot.at) + timetable.catchUpHours * 3600000 : 0;
+      expected.set(key, { at: slot.at, deadline });
     }
   } else {
     if (!observation?.sources.length || !host) return;
     const { matches, unverified } = await settlementWindow(tx, m, observation, now, host);
     coverage.unverified = unverified;
     for (const { row } of matches) {
-      expected.set(row.id, { at: row.occurredAt.toISOString(), open: row.replayUntil > now });
+      expected.set(row.id, { at: row.occurredAt.toISOString(), deadline: row.replayUntil.getTime() });
     }
   }
   if (!expected.size) return coverage;
@@ -300,8 +302,11 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
     expected.delete(record.eventKey);
   }
   for (const slot of expected.values()) {
-    if (slot.open) coverage.awaiting++;
-    else {
+    if (slot.deadline > now.getTime()) {
+      coverage.awaiting++;
+      const deadline = new Date(Math.min(slot.deadline, Date.parse(m.expiresAt))).toISOString();
+      if (!coverage.firstDeadline || deadline < coverage.firstDeadline) coverage.firstDeadline = deadline;
+    } else {
       coverage.missed++;
       coverage.firstGapAt ??= slot.at;
     }
@@ -404,8 +409,13 @@ export function createRenewalWatch(input: {
       const windowEnd = Date.parse(first.occurredAt) + coalesceWindowMs;
       const related = first.trigger.kind === 'domain_event'
         ? rest.filter(event => Date.parse(event.occurredAt) < windowEnd).slice(0, maxCoalescedEventsPerBatch - 1) : [];
-      if (first.trigger.kind === 'domain_event' && related.length + 1 < maxCoalescedEventsPerBatch
-        && now.getTime() < Math.min(windowEnd, Date.parse(mandate.expiresAt) - 60000)) return;
+      if (first.trigger.kind === 'domain_event' && related.length + 1 < maxCoalescedEventsPerBatch) {
+        // 同批后到的原事件可能先失去重放资格。仅在下一次扫描仍有时间核完本批时才等待合并。
+        const deadline = Math.min(Date.parse(mandate.expiresAt),
+          ...[first, ...related].map(event => deadlines.get(event.eventKey)?.getTime() ?? 0));
+        const at = clock().getTime();
+        if (at < windowEnd && at + scanIntervalMs + roundTimeoutMs < deadline) return;
+      }
       const bridge = createAiEventWakeupBridge({ mandates, store: wakeups, clock: () => clock().toISOString(), dispatcher: {
         async dispatchWakeupRunIn(native, request) {
           const { dispatchKey, wakeupId, eventKeys, nextCausalityChain } = request;
@@ -444,7 +454,7 @@ export function createRenewalWatch(input: {
           || now < periodStart(mandate.budget.periodWindow, finished)
           || finished.getTime() >= Date.parse(mandate.expiresAt) || stopped) throw denied();
       }
-    }, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 10000 });
+    }, { isolationLevel: 'Serializable', maxWait: 2500, timeout: roundTimeoutMs });
   }
   async function tick() {
     const rows = await db.systemParameterSet.findMany({ where: { id: { gt: after }, status: 'EFFECTIVE',
@@ -453,11 +463,11 @@ export function createRenewalWatch(input: {
         { content: { path: ['mandate', 'presetRef', 'presetId'], equals: CRM_RENEWAL_PRESET.presetId } },
         { content: { path: ['mandate', 'status'], equals: 'active' } },
         { content: { path: ['mandate', 'expiresAt'], gt: clock().toISOString() } }
-      ] }, select: { id: true, tenantId: true, content: true }, orderBy: { id: 'asc' }, take: 20 });
+      ] }, select: { id: true, tenantId: true, content: true }, orderBy: { id: 'asc' }, take: scanPageSize + 1 });
     // 只记录本进程对委托源的观察，不用扫描成功推断某个租户或用户已办理。
     lastScanAt = clock().toISOString();
     sourceUnavailable = false;
-    for (const row of rows) {
+    for (const row of rows.slice(0, scanPageSize)) {
       if (stopped) return;
       after = row.id;
       const m = (row.content as Prisma.JsonObject)?.mandate;
@@ -468,7 +478,8 @@ export function createRenewalWatch(input: {
       }
       catch { console.warn('crm_renewal_watch_round_unavailable'); }
     }
-    if (rows.length < 20) after = '';
+    // 多看一条判断是否还需续页，整页恰好是末页时下一轮直接从头扫描。
+    if (rows.length <= scanPageSize) after = '';
   }
   return {
     watchStatus() {
@@ -486,7 +497,7 @@ export function createRenewalWatch(input: {
         })
           .finally(() => { active = undefined; });
       };
-      timer = setInterval(start, 60000);
+      timer = setInterval(start, scanIntervalMs);
       timer.unref();
       start();
     },

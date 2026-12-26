@@ -406,6 +406,32 @@ export function createPublicAiCollaborationPersistence(input: {
     return { row, grant, node, source: await nodeInputOn(tx, row, node) };
   }
 
+  /** 持有租户 scope 和根锁后核对。原步骤、未决占用与运行租约各自构成在途证据。
+   * 等待人工时释放空闲槽，等待外部核对时保留未知调用和原准入占用。 */
+  async function assertDispatchCapacity(tx: Tx, row: Collaboration, taskId: string, now: Date) {
+    const policy = readAiCollaborationOriginalPolicy(row);
+    const active: Prisma.AiTaskWhereInput = { scopeId: row.scopeId, id: { not: taskId },
+      sceneCode: template.id, sceneVersion: String(template.version), OR: [
+        { status: 'RUNNING' },
+        { runs: { some: { leaseOwnerId: { not: null }, leaseExpiresAt: { gt: now } } } },
+        { steps: { some: { OR: [{ status: { in: ['RUNNING', 'UNKNOWN'] } }, { effect: 'POSSIBLE' }] } } },
+        // WAITING_EXTERNAL 也可能是准入应答丢失，步骤还在 PENDING。只有原步骤已有结论才可释放。
+        { status: 'WAITING_EXTERNAL', OR: [{ steps: { none: {} } }, { steps: { some: { status: 'PENDING' } } }] },
+        { status: { in: ['WAITING_EXTERNAL', 'CANCEL_REQUESTED'] }, runs: { some: { OR: [
+          { leaseOwnerId: { not: null } }, { leaseExpiresAt: { not: null } },
+          { executionCharges: { some: { status: { in: ['RESERVED', 'UNKNOWN'] } } } }
+        ] } } },
+        { status: 'QUEUED', collaborationDispatches: { some: { leaseExpiresAt: { gt: now } } } }
+      ] };
+    const tenantActive = await tx.aiTask.count({ where: active });
+    if (tenantActive >= policy.maxTenantConcurrent) throw unavailable();
+    if (tenantActive < policy.maxConcurrent) return;
+    const rootActive = await tx.aiTask.count({ where: { AND: [active, { OR: [
+      { id: row.rootTaskId }, { collaborationDispatches: { some: { scopeId: row.scopeId, collaborationId: row.id } } }
+    ] }] } });
+    if (rootActive >= policy.maxConcurrent) throw unavailable();
+  }
+
   async function dispatchPurpose(tx: Tx, row: Collaboration, taskId: string) {
     const task = await tx.aiTask.findUnique({ where: { scopeId_id: { scopeId: row.scopeId, id: taskId } } });
     if (!task || task.ownerId !== row.ownerId || task.ownerKind !== 'USER' || task.scopeKind !== 'TENANT'
@@ -638,6 +664,8 @@ export function createPublicAiCollaborationPersistence(input: {
         if (!task || !scope?.tenantId
           || await aiTaskHasUnsettledExecution(tx, scopeId, taskId, { tenantId: scope.tenantId, kind: 'TENANT', workspaceId: null })) throw conflict();
         const lease = await holdIdleRun(tx, root, grant.expiresAt, 'RUNNING');
+        // 批准后恢复和领取是两笔事务。先检查并发，避免两个等待中的负责人同时转为运行、相互占槽。
+        if (from === 'WAITING_CONFIRMATION') await assertDispatchCapacity(tx, root, taskId, clock());
         const resumed = await transitionOn(tx, lease, command.taskRevision, 'running');
         const saved = await participant(tx, resumed);
         let releaseRevision = resumed.lease.revision;
@@ -805,23 +833,7 @@ export function createPublicAiCollaborationPersistence(input: {
         if (row.revision !== command.expectedRevision || row.planRevision !== command.planRevision
           || original.fence !== BigInt(command.expectedFence)
           || original.holderId !== command.holderId && original.leaseExpiresAt > now) throw conflict();
-        if (purpose === 'new_work') {
-          // Scope lock serializes custody admission across every root in this
-          // tenant. Expired leases do not erase a RUNNING/unknown original.
-          // Input/approval waits free their slot once their Run is released.
-          const active: Prisma.AiTaskWhereInput = { scopeId: row.scopeId, id: { not: original.taskId },
-            sceneCode: template.id, sceneVersion: String(template.version), OR: [
-              { status: { in: ['RUNNING', 'WAITING_EXTERNAL'] } },
-              { runs: { some: { leaseOwnerId: { not: null }, leaseExpiresAt: { gt: now } } } },
-              { steps: { some: { status: 'UNKNOWN' } } },
-              { collaborationDispatches: { some: { leaseExpiresAt: { gt: now }, task: { status: 'QUEUED' } } } }
-            ] };
-          const tenantActive = await tx.aiTask.count({ where: active });
-          const rootActive = await tx.aiTask.count({ where: { AND: [active, { OR: [
-            { id: row.rootTaskId }, { collaborationDispatches: { some: { scopeId: row.scopeId, collaborationId: row.id } } }
-          ] }] } });
-          if (tenantActive >= policy.maxTenantConcurrent || rootActive >= policy.maxConcurrent) throw unavailable();
-        }
+        if (purpose === 'new_work') await assertDispatchCapacity(tx, row, original.taskId, now);
         const changed = await tx.aiCollaborationDispatch.updateMany({ where: { scopeId: row.scopeId,
           collaborationId: row.id, nodeId: original.nodeId, fence: original.fence, holderId: original.holderId,
           leaseExpiresAt: original.leaseExpiresAt }, data: { fence: nextFence, holderId: command.holderId, leaseExpiresAt: until, grantId } });
@@ -958,6 +970,7 @@ export function createPublicAiCollaborationPersistence(input: {
         }, include: { task: { select: { status: true } } } });
         if (dependencies.length !== node.dependsOn.length
           || dependencies.some(item => item.task.status !== 'SUCCEEDED')) throw conflict();
+        await assertDispatchCapacity(tx, row, child.task.id, clock());
         const until = Math.min(command.leaseExpiresAt.getTime(), grant.expiresAt.getTime(), row.expiresAt.getTime());
         if (!Number.isFinite(until) || until <= clock().getTime()
           || until - clock().getTime() > readAiCollaborationOriginalPolicy(row).maxLeaseMs) throw denied();

@@ -166,6 +166,8 @@ export function AgentMandateDetailDrawer({
               { key: 'interval', label: label('触发核对区间', 'Trigger review period'),
                 value: [item.coverage.from, item.coverage.through].map(at => new Date(at).toLocaleString(locale)).join(' – '), wide: true },
               { key: 'awaiting', label: label('待派发', 'Awaiting dispatch'), value: item.coverage.awaiting },
+              ...(item.coverage.firstDeadline ? [{ key: 'deadline', label: label('最早派发截止', 'Earliest dispatch deadline'),
+                value: new Date(item.coverage.firstDeadline).toLocaleString(locale) }] : []),
               { key: 'missing', label: label('已过窗口未见派发', 'Missed dispatches'), value: item.coverage.missed },
               { key: 'unverified', label: label('触发依据待核对', 'Unverified triggers'), value: item.coverage.unverified },
               ...(item.coverage.firstGapAt ? [{ key: 'gap', label: label('区间内首次漏检', 'First missed trigger'),

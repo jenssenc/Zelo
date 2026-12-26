@@ -260,6 +260,12 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
           // 用服务端观察时刻计算本地剩余时间，避免跨期仍展示上期额度或已到期的操作。
           if (checked !== undefined) {
             const period = item.budgetUsage.period;
+            const deadline = item.coverage?.firstDeadline;
+            if (deadline) {
+              if (!item.coverage?.awaiting || !(Date.parse(deadline) > checked && Date.parse(deadline) <= Date.parse(mandate.expiresAt)))
+                throw Error('Invalid trigger deadline');
+              until = Math.min(until, started + (Date.parse(deadline) - checked));
+            }
             if (period) {
               if (!item.budgetUsage.observed || !(Date.parse(period.start) <= checked && checked < Date.parse(period.end)))
                 throw Error('Invalid mandate budget period');
@@ -538,6 +544,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                           <dt>{label('等待处理', 'Waiting')}</dt>
                           <dd>{`${item.waitingCount} ${label('项', 'items')}`}</dd>
                           {!!coverage?.awaiting && <dd>{label('待派发触发记录', 'Triggers awaiting dispatch')} · {coverage.awaiting}</dd>}
+                          {coverage?.firstDeadline && <dd>{label('最早派发截止', 'Earliest dispatch deadline')} · {new Date(coverage.firstDeadline).toLocaleString(locale)}</dd>}
                         </div>
                       </dl>
 
