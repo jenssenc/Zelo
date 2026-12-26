@@ -193,7 +193,10 @@ test('CB08/CB09 real failures produce authorized candidates and original automat
     } };
   const auth = new AuthService({ getAuthSession: async () => active ? { id: 'event-session', userId: actor.id, audience: 'operator', currentWorkspaceId: scope.workspaceId } : undefined,
     findUserById: async () => actor, findWorkspaceScopedUser: async () => actor, listUserWorkspaces: async () => [] }, { get: key => key === 'AUTH_TOKEN_SECRET' ? 'synthetic-test-secret' : undefined });
-  const credentials = { current: async () => ({ audience: 'operator', requestId: 'event-request', authorization: `Bearer ${auth.signAccessToken({ sub: actor.id, tid: scope.tenantId, sid: 'event-session', wid: scope.workspaceId, aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 })}` }) };
+  // 同一请求在 Auth 前后读取同一凭据。跨秒重新签发会触发真实的换证拒绝。
+  const authorization = `Bearer ${auth.signAccessToken({ sub: actor.id, tid: scope.tenantId, sid: 'event-session',
+    wid: scope.workspaceId, aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 })}`;
+  const credentials = { current: async () => ({ audience: 'operator', requestId: 'event-request', authorization }) };
   // Current Auth requires the signed workspace to match the same stored session;
   // keep the old missing-workspace credential as a rejection, not an auth bypass.
   await assert.rejects(auth.resolveAccessContext(`Bearer ${auth.signAccessToken({ sub: actor.id, tid: scope.tenantId, sid: 'event-session', aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 })}`, { audience: 'operator', businessScope: true }), /会话经营空间已变化/);
