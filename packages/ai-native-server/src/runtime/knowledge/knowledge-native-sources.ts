@@ -23,10 +23,11 @@ const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s
 const subjectSchema = z.object({ tenantId: id, actorId: id }).strict();
 const selectionSchema = z.array(documentSourceSchema).max(6);
 export type AiKnowledgeSourceSubject = z.infer<typeof subjectSchema>;
+type SourceGrant = KnowledgeGrant & { expiresAtMs?: number };
 export interface AiKnowledgeNativeSourceAuthority {
   /** 原权威产出来源workspace的当前上下文，不能把tenant上下文直接改scope。 */
   resolveOn(native: Tx, subject: Readonly<AiKnowledgeSourceSubject>, workspaceId: string): Promise<AiExecutionContext>;
-  authorizeOn(native: Tx, ...args: Parameters<KnowledgeAuthorizationPort['authorize']>): ReturnType<KnowledgeAuthorizationPort['authorize']>;
+  authorizeOn(native: Tx, ...args: Parameters<KnowledgeAuthorizationPort['authorize']>): Promise<SourceGrant | null>;
 }
 export interface AiKnowledgeSourceSnapshot {
   selection: z.infer<typeof selectionSchema>;
@@ -42,6 +43,7 @@ export interface AiKnowledgeSelectableChunk {
 }
 export interface AiKnowledgeSelectablePage {
   workspaceId: string;
+  readUntilMs?: number;
   items: readonly AiKnowledgeSelectableChunk[];
   nextAfter: string | null;
   nextChunk?: WorkspaceDocumentSource;
@@ -83,7 +85,7 @@ export async function authorizePublicKnowledgeReadOn(
   context: AiExecutionContext,
   request: KnowledgeAuthorizationRequest,
   clock: KnowledgeClock
-): Promise<KnowledgeGrant | null> {
+): Promise<SourceGrant | null> {
   if (!native || '$transaction' in native || !readPolicyActions.has(request.action)
     || request.upload || request.creation || request.lifecycle || request.receiptOperationId !== undefined
     || !isAiStepExecutionContext(context) || context.scope.kind !== 'workspace'
@@ -92,7 +94,6 @@ export async function authorizePublicKnowledgeReadOn(
     || !sameScope(context.scope, request.scope)) return null;
   const nowMs = clock.now();
   if (!Number.isFinite(nowMs)) return null;
-  const now = new Date(nowMs);
   const resource = request.document
     ? { documentId: request.document.documentId, documentVersion: request.document.documentVersion,
       attachmentId: request.attachmentId ?? request.document.attachmentId, aclRevision: request.document.aclRevision }
@@ -166,9 +167,10 @@ export async function authorizePublicKnowledgeReadOn(
         if (!entry) return null;
       }
     }
-    if (now > authority.expiresAt) return null;
   }
+  if (!(clock.now() < row.expiresAt.getTime())) return null;
   return {
+    expiresAtMs: row.expiresAt.getTime(),
     scope: structuredClone(context.scope),
     actor: { actorKind: 'user', actorId: context.actor.userId },
     audience: context.audience,
@@ -199,9 +201,20 @@ export function createPublicAiKnowledgeSourceReader(input: {
         || context.audience !== 'operator' || context.scope.kind !== 'workspace' || context.scope.tenantId !== subject.tenantId
         || workspaceId !== undefined && context.scope.workspaceId !== workspaceId) throw unavailable();
     };
+    // 读取时限属于本次观察。授权续期不能改变已冻结的片段摘要和原操作键。
+    let until = Infinity;
+    const readDeadline = () => {
+      if (!(input.clock.now() < until)) throw unavailable();
+      return until;
+    };
     const authorization: KnowledgeAuthorizationPort = { async authorize(context, request) {
       check(context);
-      return input.authority.authorizeOn(native, context, request);
+      const grant = await input.authority.authorizeOn(native, context, request);
+      if (!grant) return null;
+      const expires = grant.expiresAtMs ?? Infinity;
+      if (!(input.clock.now() < expires)) throw unavailable();
+      until = Math.min(until, expires);
+      return grant;
     } };
     const repository = new PrismaKnowledgeRepository(bound, () => new Date(input.clock.now()));
     const content = new PrismaKnowledgeReadAdapter(tx, repository, authorization, input.clock);
@@ -209,12 +222,16 @@ export function createPublicAiKnowledgeSourceReader(input: {
       files: input.files, parser: new KnowledgeTextParser() });
     const sources = new KnowledgeSourceService(documents, content);
     const selectionAdapter = new PrismaKnowledgeSelectionAdapter(tx, repository, authorization);
-    return { subject, check, content, documents, sources, selectionAdapter };
+    function includeDocument(validUntil?: string) {
+      if (validUntil) until = Math.min(until, Date.parse(validUntil));
+    }
+    return { subject, check, content, documents, sources, selectionAdapter, includeDocument, readDeadline };
   };
-  const readOn = async (native: Tx, principal: AiKnowledgeSourceSubject, value: unknown): Promise<AiKnowledgeSourceSnapshot> => {
+  const readOn = async (native: Tx, principal: AiKnowledgeSourceSubject, value: unknown,
+    observeDeadline?: (until: number) => void): Promise<AiKnowledgeSourceSnapshot> => {
     const selection = selectionSchema.parse(value);
     if (!selection.length) return unselectedAiKnowledgeSources(selection);
-    const { subject, check, documents, sources } = bindOn(native, principal);
+    const { subject, check, documents, sources, includeDocument, readDeadline } = bindOn(native, principal);
     if (new Set(selection.map(source => requestFingerprint(source))).size !== selection.length
       || selection.some(source => source.scope.kind !== 'workspace' || source.scope.tenantId !== subject.tenantId)) throw unavailable();
     const chunks: AiKnowledgeChunkDraft[] = [];
@@ -231,6 +248,7 @@ export function createPublicAiKnowledgeSourceReader(input: {
         AND "workspaceId" = ${source.scope.workspaceId} AND "id" = ${source.documentId} FOR SHARE`;
       const head = await documents.load(context, source.documentId, 'snippet');
       if (locked.length !== 1 || Number(locked[0].revision) !== head.revision || locked[0].status !== 'published') throw unavailable();
+      includeDocument(head.document.validUntil);
       const chunk = await sources.readChunk(context, source);
       const current = await input.authority.resolveOn(native, structuredClone(subject), source.scope.workspaceId);
       check(current, source.scope.workspaceId);
@@ -248,6 +266,8 @@ export function createPublicAiKnowledgeSourceReader(input: {
     }
     const result = { selection, chunks };
     if (Buffer.byteLength(JSON.stringify(result), 'utf8') > 65536) throw new KnowledgeError('limit_exceeded');
+    const until = readDeadline();
+    if (Number.isFinite(until)) observeDeadline?.(until);
     return { ...result, hash: requestFingerprint(result) };
   };
   /** 返回经营空间内当前获权的已发布片段索引，不含正文；最终引用仍须经 readOn 与 revalidateOn。 */
@@ -260,7 +280,7 @@ export function createPublicAiKnowledgeSourceReader(input: {
   ): Promise<AiKnowledgeSelectablePage> => {
     const targetWorkspace = knowledgeId.parse(workspaceId);
     const cursor = after === undefined ? undefined : knowledgeId.parse(after);
-    const { subject, check, content, documents, selectionAdapter } = bindOn(native, principal);
+    const { subject, check, content, documents, selectionAdapter, includeDocument, readDeadline } = bindOn(native, principal);
     const context = structuredClone(await input.authority.resolveOn(native, structuredClone(subject), targetWorkspace));
     check(context, targetWorkspace);
     const before = contextKey(context);
@@ -283,6 +303,7 @@ export function createPublicAiKnowledgeSourceReader(input: {
           || record.document.documentVersion !== ref.documentVersion
           || record.document.aclRevision !== ref.aclRevision) throw unavailable();
         const listed = await content.listSources(context, record.document, Math.min(20, maxItems - items.length), resume?.chunkId);
+        if (listed.refs.length) includeDocument(record.document.validUntil);
         for (const source of listed.refs) {
           if (source.scope.kind !== 'workspace' || source.scope.tenantId !== subject.tenantId
             || source.scope.workspaceId !== targetWorkspace) throw unavailable();
@@ -305,7 +326,9 @@ export function createPublicAiKnowledgeSourceReader(input: {
     const current = await input.authority.resolveOn(native, structuredClone(subject), targetWorkspace);
     check(current, targetWorkspace);
     if (contextKey(current) !== before) throw unavailable();
-    return { workspaceId: targetWorkspace, items, nextAfter, nextChunk, partial, truncated: partial || nextAfter !== null };
+    const until = readDeadline();
+    return { workspaceId: targetWorkspace, items, nextAfter, nextChunk, partial, truncated: partial || nextAfter !== null,
+      ...(Number.isFinite(until) && { readUntilMs: until }) };
   };
   return Object.freeze({ readOn, listSelectableOn, async revalidateOn(native: Tx, principal: AiKnowledgeSourceSubject, original: AiKnowledgeSourceSnapshot) {
     original = structuredClone(original);

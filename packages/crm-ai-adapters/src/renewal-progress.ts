@@ -133,7 +133,7 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
           },
           async registerActions(tx, created) {
             if (created.scopeId !== scopeId || created.inputRef !== inputRef) throw conflict();
-            await registerRenewalActions(tx, scopeId, created.taskId, root.expiresAt, new Date(basis.visibleUntil));
+            await registerRenewalActions(tx, scopeId, created.taskId, root.expiresAt, original.retentionUntil);
           }
         } });
       const tasks = createPublicAiTaskPersistence({ db, actions: authority.actions, transactions, creation, clock,
@@ -180,8 +180,8 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
             || held.planHash !== result.manifest.planHash || held.expiresAt <= clock()) throw conflict();
           const { resultId, contentHash } = result;
           const draft = await appendRenewalDraftOn(tx, { scopeId, taskId, runId: run.id, ownerId, resultId, contentHash },
-            command, actionPolicyRevision, new Date(result.readUntil), clock());
-          if (held.expiresAt <= clock()) throw conflict();
+            command, actionPolicyRevision, original.retentionUntil, clock());
+          if (Math.min(held.expiresAt.getTime(), result.readUntil) <= clock().getTime()) throw conflict();
           return { state: 'draft_saved' as const, taskId, resultId, contentHash, draft };
         }), options));
     }

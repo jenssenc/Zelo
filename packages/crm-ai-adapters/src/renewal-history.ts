@@ -416,7 +416,11 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           }
           try {
             const page = await knowledgeReader.listSelectableOn(tx, subject, selectedWorkspaceId, query.after, query.afterChunk);
+            const checkedAt = clock();
+            if (page.readUntilMs !== undefined && page.readUntilMs <= checkedAt.getTime()) throw new KnowledgeError('unavailable');
             return { workspaces, selectedWorkspaceId: page.workspaceId, items: [...page.items],
+              ...(page.readUntilMs !== undefined && { readWindow: { checkedAt: checkedAt.toISOString(),
+                visibleUntil: new Date(page.readUntilMs).toISOString() } }),
               nextAfter: page.nextAfter, nextChunk: page.nextChunk, partial: page.partial, truncated: page.truncated, unavailable: false };
           } catch (error) {
             if (error instanceof KnowledgeError) {

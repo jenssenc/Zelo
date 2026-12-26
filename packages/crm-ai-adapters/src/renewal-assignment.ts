@@ -140,7 +140,10 @@ export function createRenewalAssignments(input: {
     const configuration = await input.configurationOn(tx);
     if (hash(configuration) !== hash(command.configuration)) throw conflict();
     await tasks.verifyAssignmentOn(tx, principal, command.customerId);
-    const original = await sources.readOn(tx, principal, command.customerId, knowledgeSelection, command.selection);
+    let visibleUntil = policy.expiresAt.getTime();
+    const original = await sources.readOn(tx, principal, command.customerId, knowledgeSelection, command.selection,
+      until => { visibleUntil = Math.min(visibleUntil, until); });
+    if (visibleUntil <= clock().getTime()) throw denied();
     if (original.objects.target.reference.revision !== String(command.expectedRevision)) throw conflict();
     // 交办时展示并冻结租户指定模型。旧记录缺少该字段时只显示原策略版本。
     const payload = { command, sourceHash: original.hash, entitlementRevision, roles, policyExpiresAt: policy.expiresAt.toISOString(),
@@ -148,16 +151,17 @@ export function createRenewalAssignments(input: {
     const authorizationBindingHash = taskModelIdentity(context);
     const inputHash = hash({ contractVersion, payload, authorizationBindingHash, scopeId: scope.id,
       policyHash: policy.configurationHash, policyRevision: policy.revision });
-    return { context, scopeId: scope.id, principal, policy, payload, authorizationBindingHash, inputHash, limits, original };
+    return { context, scopeId: scope.id, principal, policy, payload, authorizationBindingHash, inputHash, limits, original, visibleUntil };
   }
 
   async function prepare(authority: Authority, raw: CrmRenewalPreparation): Promise<CrmRenewalPreparationReview> {
     const command = CrmRenewalPreparationSchema.parse(raw);
-    const { policy, limits, inputHash, payload, original } = await db.$transaction(tx => currentOn(tx, authority, command),
+    const { policy, limits, inputHash, payload, original, visibleUntil } = await db.$transaction(tx => currentOn(tx, authority, command),
       { isolationLevel: 'ReadCommitted', maxWait: 2500, timeout: 5000 });
     const now = clock();
-    if (policy.expiresAt <= now) throw denied();
-    return { ...projectLimits(payload, limits, policy.revision, inputHash, now), knowledge: projectRenewalExcerpts(original.documents) };
+    if (visibleUntil <= now.getTime()) throw denied();
+    return { ...projectLimits(payload, limits, policy.revision, inputHash, now), visibleUntil: new Date(visibleUntil).toISOString(),
+      knowledge: projectRenewalExcerpts(original.documents) };
   }
 
   /** 历史正文走单独的当前权限和原来源复核。任何来源变化均不影响独立的元数据和原收据读取。 */
@@ -190,22 +194,26 @@ export function createRenewalAssignments(input: {
         if (await entitlementOn(tx, tenantId) !== payload.entitlementRevision) throw conflict();
         await tasks.verifyAssignmentOn(tx, principal, command.customerId);
       }
-      const original = await sources.readOn(tx, principal, command.customerId, command.knowledge ?? [], command.selection);
+      // 子任务和草稿沿用原保留期，短期知识授权只收窄本次正文交付。
+      const retentionUntil = task.actionPolicies[0].expiresAt;
+      let visibleUntil = retentionUntil.getTime();
+      const original = await sources.readOn(tx, principal, command.customerId, command.knowledge ?? [], command.selection,
+        until => { visibleUntil = Math.min(visibleUntil, until); });
       if (original.hash !== payload.sourceHash) throw conflict();
       const orders = projectCrmRenewalReview(original.objects, command.customerId, { expectedRevision: command.expectedRevision });
       await authority.readActionOn(tx, taskId, 'read_step_terminal');
-      const now = clock(), visibleUntil = task.actionPolicies[0].expiresAt;
-      if (visibleUntil <= now) throw denied();
+      const now = clock();
+      if (visibleUntil <= now.getTime()) throw denied();
       const basis = CrmRenewalBasisSchema.parse({ taskId, goal: command.goal, selection: command.selection, orders,
         ...(original.documents.selection.length ? { knowledge: projectRenewalExcerpts(original.documents) } : {}),
         operationId: renewalOperationId({ tenantId, ownerId, collaborationId: taskId, customerId: command.customerId }),
         customerName: original.objects.target.fields.name, limits: projectLimits(payload, limits, policyRevision, inputHash, now),
-        visibleUntil: visibleUntil.toISOString() });
+        visibleUntil: new Date(visibleUntil).toISOString() });
       // 只在同一原主体、目标、来源快照、技能、模型和预算下比较。办理方式、岗位清单由两次交办各自决定。
       const comparisonKey = payload.organizationModel && hash({ scopeId, authorizationBindingHash, policyHash, policyRevision,
         entitlementRevision: payload.entitlementRevision, model: payload.organizationModel, configuration: command.configuration,
         goal: command.goal, sourceHash: original.hash });
-      return { basis, original, root, principal, context, limits, inputRef, inputRevision: task.inputRevision, comparisonKey,
+      return { basis, original, root, principal, context, limits, inputRef, inputRevision: task.inputRevision, comparisonKey, retentionUntil,
         configuration: command.configuration, entitlementRevision: payload.entitlementRevision };
   }
   async function basisOn(tx: Tx, authority: Authority, taskId: string, resume = false) {
@@ -215,6 +223,7 @@ export function createRenewalAssignments(input: {
     return db.$transaction(async tx => {
       const { basis, root } = await originalOn(tx, authority, taskId);
       const grant = await observeAiCollaborationSessionOn(tx, root, authority, clock);
+      if (Date.parse(basis.visibleUntil) <= clock().getTime()) throw denied();
       return { ...basis, needsReauthorization: grant.state === 'renewal_required' && root.expiresAt > clock() };
     }, { isolationLevel: 'RepeatableRead', maxWait: 2500, timeout: 5000 });
   }

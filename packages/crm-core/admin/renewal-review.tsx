@@ -271,7 +271,8 @@ function AssignmentConfirmation({ command, until, current, assign }: {
     try {
       const review = CrmRenewalPreparationReviewSchema.parse(await runtime.request("/cores/crm/agent/renewals/prepare",
         { method: "post", data: draft, signal, retryAuthentication: false }));
-      const expires = Math.min(until, started + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, started + Date.parse(review.policyExpiresAt) - Date.parse(review.checkedAt));
+      const readUntil = Math.min(Date.parse(review.policyExpiresAt), review.visibleUntil ? Date.parse(review.visibleUntil) : Infinity);
+      const expires = Math.min(until, started + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, started + readUntil - Date.parse(review.checkedAt));
       const selected = command.knowledge ?? [];
       const excerpts = review.knowledge ?? [];
       if (excerpts.length !== selected.length || selected.some((ref, index) => {
@@ -313,13 +314,11 @@ function AssignmentConfirmation({ command, until, current, assign }: {
     }}>{en ? "Choose specialist checks" : "调整专业分工"}</Button>}
     {checked.draft.specialists && <Button onClick={clear}>{en ? "Reset roles" : "重选分工"}</Button>}
     <RenewalExcerpts items={checked.review.knowledge} />
-    <p>{command.knowledge?.length
-      ? (en
-        ? `Use the selected orders, customer record and ${command.knowledge.length} published knowledge excerpts. Review the proposal before creating a follow-up.`
-        : `本次使用所选订单、客户档案和 ${command.knowledge.length} 份已发布政策知识片段。创建本人待办前须审阅并批准具体内容。`)
-      : (en
-        ? "Use the selected orders and customer record. No policy documents selected. Review the proposal before creating a follow-up."
-        : "本次使用所选订单和客户档案，尚未选择政策知识。创建本人待办前须审阅并批准具体内容。")}</p>
+    <p>{en ? "The organization model receives your goal, customer type and stage, selected order references, dates and status. "
+      : "企业指定模型将按岗位接收交办目标、客户类型与阶段，以及所选订单标识、时间和状态。"}
+      {command.knowledge?.length ? (en ? "It also receives the published excerpts shown above. " : "模型还会收到上方已发布的知识摘录。")
+        : (en ? "No policy excerpts selected. " : "本次未选政策摘录。")}
+      {en ? "Creating a personal follow-up requires your approval." : "创建本人待办前须审阅并批准具体内容。"}</p>
     <ConfirmAction label={en ? "Assign follow-up plan" : "交办跟进计划"} prompt={en ? "Register this assignment?" : "按所选订单和上述预算登记任务？"}
       onConfirm={async () => {
         if (checked.signal.aborted || !current() || document.hidden || performance.now() >= checked.expires) throw Error("AI_SCOPE_CHANGED");
@@ -366,8 +365,9 @@ function KnowledgeSelection({ current, confirmation }: {
       const data = CrmRenewalKnowledgeCatalogSchema.parse(await runtime.request("/cores/crm/agent/renewals/knowledge-sources", {
         method: "post", data: workspaceId ? { workspaceId, ...history[history.length - 1] } : {}, signal
       }));
-      const until = started + ORIGINAL_TASK_DETAIL_READ_WINDOW_MS;
-      if (signal.aborted || !current() || document.hidden || performance.now() >= until) throw Error("AI_SCOPE_CHANGED");
+      const windowMs = data.readWindow ? Date.parse(data.readWindow.visibleUntil) - Date.parse(data.readWindow.checkedAt) : Infinity;
+      const until = started + Math.min(ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, windowMs);
+      if (signal.aborted || !current() || document.hidden || !(performance.now() < until)) throw Error("AI_SCOPE_CHANGED");
       if (data.unavailable || (workspaceId && data.selectedWorkspaceId !== workspaceId)
         || selected.some(ref => !data.workspaces.some(space => space.id === ref.scope.workspaceId))) setSelected([]);
       setCatalog(data); setPages(data.unavailable ? [{}] : history);

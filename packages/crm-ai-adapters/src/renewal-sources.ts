@@ -22,14 +22,15 @@ export function createCrmRenewalSources(input: {
 }) {
   const mapping = 'readOn' in input.mapping ? input.mapping : createCrmRenewalMappingReader(input.mapping);
   const knowledge = input.knowledge && createPublicAiKnowledgeSourceReader(input.knowledge);
-  const readOn = async (native: Tx, principal: Principal, customerId: string, selection: unknown, orders?: CrmRenewalSelection) => {
+  const readOn = async (native: Tx, principal: Principal, customerId: string, selection: unknown, orders?: CrmRenewalSelection,
+    observeDeadline?: (until: number) => void) => {
     principal = structuredClone(principal); customerId = CrmIdSchema.parse(customerId);
     const orderSelection = CrmRenewalSelectionSchema.optional().parse(orders);
     const knowledgeSelection = structuredClone(selection);
     const window = await mapping.readOn(native, principal, customerId);
     const objects = orderSelection ? selectCrmRenewalOrders(window, orderSelection) : window;
     const documents = knowledge
-      ? await knowledge.readOn(native, { tenantId: principal.tenantId, actorId: principal.subjectId }, knowledgeSelection)
+      ? await knowledge.readOn(native, { tenantId: principal.tenantId, actorId: principal.subjectId }, knowledgeSelection, observeDeadline)
       : unselectedAiKnowledgeSources(knowledgeSelection);
     // 知识读取期间也可能失权，交付前核回原客户及全部映射字段，不拼接不同版本。
     await mapping.revalidateOn(native, principal, window);
@@ -40,9 +41,10 @@ export function createCrmRenewalSources(input: {
     if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > 65536) throw new CrmError('state_conflict', '续租来源超过本次有界容量');
     return { ...snapshot, hash: requestFingerprint(snapshot) };
   };
-  return Object.freeze({ readOn, async revalidateOn(native: Tx, principal: Principal, original: Awaited<ReturnType<typeof readOn>>) {
+  return Object.freeze({ readOn, async revalidateOn(native: Tx, principal: Principal, original: Awaited<ReturnType<typeof readOn>>,
+    observeDeadline?: (until: number) => void) {
     original = structuredClone(original);
-    const current = await readOn(native, principal, original.customerId, original.documents.selection, original.orderSelection);
+    const current = await readOn(native, principal, original.customerId, original.documents.selection, original.orderSelection, observeDeadline);
     if (requestFingerprint(current) !== requestFingerprint(original)) throw new CrmError('revision_conflict', '续租来源或当前权限已变化');
     return current;
   } });

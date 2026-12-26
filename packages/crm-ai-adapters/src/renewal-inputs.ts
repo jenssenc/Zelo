@@ -189,7 +189,8 @@ export function createCrmRenewalInputParticipant(input: {
     let visibleUntil = readUntil;
     if (!object(value.sources)) throw denied();
     // Entire server snapshot is inherited. Model citations never enter this decision.
-    const snapshot = await sources.revalidateOn(native, principal(value), value.sources as unknown as SourceSnapshot);
+    const snapshot = await sources.revalidateOn(native, principal(value), value.sources as unknown as SourceSnapshot,
+      until => { visibleUntil = Math.min(visibleUntil, until); });
     const analyses: Analyses = [];
     for (const parent of value.parents) {
       const prior = await original(native, parent, value);

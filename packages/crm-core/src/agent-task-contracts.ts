@@ -69,6 +69,7 @@ export const CrmRenewalKnowledgeQuerySchema = z.object({
   afterChunk: CrmRenewalKnowledgeRefSchema.optional(),
 }).strict();
 export const CrmRenewalKnowledgeCatalogSchema = z.object({
+  readWindow: z.object({ checkedAt: timestamp, visibleUntil: timestamp }).strict().optional(),
   workspaces: z.array(z.object({ id: knowledgeId, name: z.string().min(1).max(256) }).strict()).max(50),
   selectedWorkspaceId: knowledgeId.nullable(),
   items: z.array(z.object({ title: z.string().min(1).max(256), source: CrmRenewalKnowledgeRefSchema }).strict()).max(60),
@@ -126,6 +127,7 @@ const knowledgeReferences = z.array(z.object({ documentId: z.string().min(1).max
   excerpt: z.string().min(1).max(2000).optional() }).strict()).max(6);
 export const CrmRenewalPreparationReviewSchema = z.object({
   reviewedHash: payloadHash, mode: CrmRenewalPreparationSchema.shape.mode,
+  visibleUntil: timestamp.optional(),
   supplementsPerRole: z.literal(1).optional(),
   knowledge: knowledgeReferences.optional(),
   organizationModel: renewalRoute.omit({ routeRef: true }).optional(),
