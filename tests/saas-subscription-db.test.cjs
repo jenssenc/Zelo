@@ -1,15 +1,10 @@
+"use strict";
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
+const test = require("node:test");
 require("reflect-metadata");
-require("ts-node").register({ transpileOnly: true, compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true } });
-const { PrismaClient } = require("@prisma/client");
-const { SubscriptionService } = require("../apps/api/src/modules/subscription/subscription.service");
-const runtime = require("../scripts/ops/runtime.cjs");
-const { redact } = require("../scripts/ops/dedicated-env.cjs");
-const root = path.resolve(__dirname, "..");
+const { withPlatformPostgres } = require("./fixtures/platform-pg17.cjs");
+const { SubscriptionService } = require("@rental-os/platform-server/subscription");
 const iso = (days) => new Date(Date.now() + days * 86400000).toISOString();
 const basis = { source: "historical_register", reason: "隔离测试库的模拟历史服务，非真实收费" };
 const provision = (extra = {}) => ({ ...basis, plan: "standard", expectedRevision: 0, startAt: iso(-10), endAt: iso(30), timeZone: "Asia/Shanghai", ...extra });
@@ -19,31 +14,10 @@ function oneConflict(results) {
   assert.equal(failure.reason.getStatus?.(), 409, "失败应为可理解的修订冲突");
 }
 
-async function main() {
-  const url = new URL(runtime.loadDatabaseUrl());
-  assert.ok(["localhost", "127.0.0.1"].includes(url.hostname), "只允许本机隔离库");
-  assert.equal(url.port || "5432", "5432");
-  const admin = runtime.requireAdminTarget({});
-  url.username = admin.user; url.password = admin.password; url.pathname = "/postgres"; url.search = "?connect_timeout=5";
-  const owner = new PrismaClient({ datasources: { db: { url: url.href } } });
-  const database = `rental_os_dedicated_subscription_${Date.now()}_${process.pid}`;
-  assert.match(database, /^rental_os_dedicated_subscription_\d+_\d+$/);
-  let created = false;
-  const clients = [];
-  const report = [];
-  try {
-    await owner.$executeRawUnsafe(`CREATE DATABASE "${database}" ENCODING 'UTF8'`);
-    created = true; url.pathname = `/${database}`;
-    const connect = () => { const client = new PrismaClient({ datasources: { db: { url: url.href } } }); clients.push(client); return client; };
-    const a = connect(); const b = connect();
-    const schema = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "apps/api/prisma/schema.prisma"), "--script"], { cwd: root, encoding: "utf8", env: { ...process.env, DATABASE_URL: url.href }, maxBuffer: 8 * 1024 * 1024 });
-    const tenantTable = schema.replace(/^--.*$/gm, "").split(";").find((sql) => sql.includes('CREATE TABLE "Tenant"'));
-    assert.ok(tenantTable); await a.$executeRawUnsafe(tenantTable);
-    for (const name of ["20260926060000_saas_subscription_foundation", "20260929130000_subscription_term_consistency"]) {
-      const sql = fs.readFileSync(path.join(root, "apps/api/prisma/migrations", name, "migration.sql"), "utf8").replace(/^--.*$/gm, "");
-      for (const statement of sql.split(";").map((s) => s.trim()).filter(Boolean)) await a.$executeRawUnsafe(statement);
-    }
-    report.push("基础与增量订阅迁移");
+test("PG17 订阅并发办理、原价与期限修订、回滚和重连", () =>
+  withPlatformPostgres(async connect => {
+    const report = ["公共订阅迁移与数据版本核对"];
+    const a = connect(), b = connect();
     const ids = Array.from({ length: 8 }, () => randomUUID());
     for (const [i, id] of ids.entries()) await a.tenant.create({ data: { id, code: `subscription-test-${i}`, name: `订阅专项测试 ${i}` } });
     const first = new SubscriptionService(a); const second = new SubscriptionService(b);
@@ -125,13 +99,5 @@ async function main() {
     const reconnect = connect(); const reloaded = await new SubscriptionService(reconnect).getTenantView(ids[1]);
     assert.equal(reloaded.overview.revision, 3); assert.equal(reloaded.overview.plan, "standard");
     report.push("新连接持久化重读");
-    console.log(JSON.stringify({ database, passed: report.length, checks: report, developmentDataWritten: false }, null, 2));
-  } catch (error) {
-    throw new Error(redact(error.stack || error.message, [admin.password, decodeURIComponent(url.password)]));
-  } finally {
-    await Promise.all(clients.map((client) => client.$disconnect()));
-    if (created) await owner.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
-    await owner.$disconnect();
-  }
-}
-main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+    console.log(JSON.stringify({ passed: report.length, checks: report, developmentDataWritten: false }, null, 2));
+  }));

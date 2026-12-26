@@ -155,6 +155,7 @@ jobs:
             tests/ai-native-task-list.test.cjs \
             tests/ai-native-task-list-composition.test.cjs \
             tests/ai-native-task-authorization-composition.test.cjs \
+            tests/file-storage-lifecycle.test.cjs \
             tests/enterprise-workflows.test.cjs tests/enterprise-consumers.test.cjs \
             tests/admin-sound.test.cjs \
             tests/ai-native-b16-governance.test.cjs \
@@ -206,6 +207,7 @@ jobs:
           node packages/crm-core/test/postgres.test.cjs
           node packages/multimodal-core/test/postgres-package.test.cjs
           node packages/multimodal-core/test/postgres.test.cjs
+          node --test --test-concurrency=1 tests/demo-requests-db.test.cjs tests/saas-subscription-db.test.cjs
           node tests/core-read-concurrency.test.cjs
           node --test tests/core-split-db-fault-isolation.test.cjs
           node --test tests/pg17-workspace-restore.test.cjs

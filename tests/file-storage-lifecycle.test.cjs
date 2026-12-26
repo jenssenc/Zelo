@@ -1,27 +1,17 @@
 const assert = require("node:assert/strict");
-const path = require("node:path");
-
+// 所有参加者共用同一棵树的 ALS、错误类型和文件公开出口，存储与外部请求由用例提供。
 process.env.NODE_ENV = "test";
-require("ts-node").register({
-  transpileOnly: true,
-  compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true }
-});
-
-const { FileStorageRuntimeService } = require(path.join(
-  __dirname,
-  "../apps/api/src/modules/integrations/file-storage.runtime.service"
-));
-
-const { FileBusinessAccessService } = require("../apps/api/src/modules/files/file-business-access.service");
-const { RentalCoreFactRepository } = require("../apps/api/src/modules/rental-core/rental-core-fact.repository");
-const { RentalBusinessFactRepository } = require("../apps/api/src/modules/rental-core/rental-business-fact.repository");
-const { CustomerOperationsService } = require("../apps/api/src/modules/platform/customer-operations.service");
-const { IntegrationsService } = require("../apps/api/src/modules/integrations/integrations.service");
-const { IntegrationsRepository } = require("../apps/api/src/modules/integrations/integrations.repository");
-const { runWithRequestIdentity, getRequestIdentity } = require("../apps/api/src/common/request-identity");
-const { ApiAuthGuard } = require("../apps/api/src/common/api-auth.guard");
-const { MembershipService } = require("../apps/api/src/modules/platform/membership.service");
-const { SharedCustomerRepository } = require("../apps/api/src/modules/platform/shared-customer.repository");
+const { loadRental } = require("./fixtures/ai-native/rental-workspace-source.cjs");
+const { FileStorageRuntimeService } = loadRental("@rental-os/rental-legacy-ai-server/runtime/rental-adapters/file-storage.runtime.service");
+const { RentalFileBusinessAccessService: FileBusinessAccessService } = loadRental("@rental-os/rental-core/file-access");
+const { createRentalApplicationRepositories } = loadRental("@rental-os/rental-core/application-repositories");
+const { CustomerOperationsService } = loadRental("@rental-os/rental-core/postgres-customer-governance");
+const { RentalIntegrationApplication: IntegrationsService } = loadRental("@rental-os/rental-core/integration-runtime");
+const { PostgresRentalIntegrationRepository: IntegrationsRepository } = loadRental("@rental-os/rental-core/postgres-integrations");
+const { runWithRequestIdentity, getRequestIdentity } = loadRental("@rental-os/platform-server/request-identity");
+const { Guard: ApiAuthGuard } = loadRental("@rental-os/rental-core/http-auth").createRentalAuthorization(loadRental("@rental-os/shared"));
+const { MembershipService } = loadRental("@rental-os/rental-core/postgres-membership");
+const { SharedCustomerRepository } = loadRental("@rental-os/rental-core/postgres-customer-master");
 
 const tenantId = "tenant-file-test";
 const secondTenantId = "tenant-file-test-2";
@@ -107,9 +97,9 @@ function assetRow(id, status = "pending_upload", assetTenantId = tenantId, asset
 
 const prisma = {
   $queryRaw: async query => {
-    if (query.sql.includes("FROM Tenant")) return [tenantId, secondTenantId].includes(query.values[0]) ? [{ id: query.values[0] }] : [];
-    const sql = query.sql.replace(/\s+/gu, " ").trim();
-    if (/^SELECT id FROM (file_upload_sessions|FileAsset) WHERE tenantId=\? AND id=\? (FOR UPDATE|LOCK IN SHARE MODE)$/u.test(sql)) {
+    if (query.sql.includes('FROM "Tenant"')) return [tenantId, secondTenantId].includes(query.values[0]) ? [{ id: query.values[0] }] : [];
+    const sql = query.sql.replace(/"id"/gu, "id").replace(/\s*=\s*/gu, "=").replace(/\s+/gu, " ").trim();
+    if (/^SELECT id FROM (file_upload_sessions|"FileAsset") WHERE "tenantId"=\? AND id=\? (FOR UPDATE|FOR SHARE)$/u.test(sql)) {
       assert.equal(query.values.length, 2);
       const rows = sql.includes("FROM file_upload_sessions") ? sessions : assets;
       const row = rows.get(query.values[1]);
@@ -203,13 +193,13 @@ const integrations = {
   runtimeConfig: async () => { if (beforeConfig) await beforeConfig(); return fileConfig; },
   assertEnabledInTransaction: async () => undefined
 };
-const access = new FileBusinessAccessService(prisma, new RentalCoreFactRepository(prisma),
-  new RentalBusinessFactRepository(prisma), new CustomerOperationsService(prisma, {}, {}));
+const { coreFacts, businessFacts } = createRentalApplicationRepositories({ database: prisma, configuration: { get: () => "postgresql" } });
+const access = new FileBusinessAccessService(prisma, coreFacts, businessFacts, new CustomerOperationsService(prisma, {}, {}));
 const runtime = new FileStorageRuntimeService(prisma, integrations, { record: async () => { if (duringAudit) await duringAudit(); } }, undefined, undefined, access);
 
 /** 原Rental删除入口、公共占用/结果事务和原键HEAD，运输仅使用明确内存应答。 */
 async function pendingFileDeleteBoundaries() {
-  const { fileStorageLocationHash } = require('@rental-os/platform-contracts/file-content-binding');
+  const { fileStorageLocationHash } = loadRental('@rental-os/platform-contracts/file-content-binding');
   const saved = { transaction: prisma.$transaction, deleteObject: runtime.deleteObject,
     objectRequest: runtime.objectRequest, fileConfig, beforeConfig, duringAudit, workspace: orders[0].workspaceId };
   function fixture(status = 'active') {
@@ -256,7 +246,7 @@ async function pendingFileDeleteBoundaries() {
 
   /** 公共应用消费登记的非Rental文件权威，Core、配置和运输使用明确夹具。 */
   function createPublicFixture(status) {
-    const { FileStorageApplication } = require('@rental-os/platform-server/files');
+    const { FileStorageApplication } = loadRental('@rental-os/platform-server/files');
     const state = fixture(status);
     Object.assign(state.asset, { businessModule: 'fixture-core', businessType: 'fixture_object',
       businessId: 'original-object', uploadScene: 'attachment' });
@@ -465,7 +455,7 @@ async function pendingFileDeleteBoundaries() {
     await assert.rejects(publicReceipt.application.createUploadSession(tenantId, publicReceipt.request), /原上传会话在续签期间已变化/u);
     assert.deepEqual(publicReceipt.state.requests, []);
 
-    const { assertOriginalFileUploadSnapshot } = require('../packages/platform-server/dist/modules/files');
+    const { assertOriginalFileUploadSnapshot } = loadRental('@rental-os/platform-server/files');
     const observed = { session: structuredClone(sessions.get(publicReceipt.grant.sessionId)) };
     await assert.rejects(assertOriginalFileUploadSnapshot(structuredClone(observed),
       async () => structuredClone(observed),
@@ -582,7 +572,7 @@ async function pendingFileDeleteBoundaries() {
 
 /** 原宿主创建入口续签知识上传，使用真实签名器及明确的知识授权和存储夹具。 */
 async function knowledgeUploadRenewalBoundaries() {
-  const { requestFingerprint } = require("@rental-os/platform-contracts/request-fingerprint");
+  const { requestFingerprint } = loadRental("@rental-os/platform-contracts/request-fingerprint");
   const savedAssets = [...assets];
   const savedSessions = [...sessions];
   const owner = {
@@ -691,10 +681,10 @@ async function knowledgeUploadRenewalBoundaries() {
     assert.equal(signatures, 1);
     assert.ok(grant.uploadUrl);
     assert.deepEqual(lockedQueries, [
-      "SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE",
+      'SELECT id FROM "Tenant" WHERE id=? FOR SHARE',
       "original-config-lock",
-      "SELECT id FROM file_upload_sessions WHERE tenantId=? AND id=? FOR UPDATE",
-      "SELECT id FROM FileAsset WHERE tenantId=? AND id=? FOR UPDATE"
+      'SELECT id FROM file_upload_sessions WHERE "tenantId"=? AND id=? FOR UPDATE',
+      'SELECT id FROM "FileAsset" WHERE "tenantId"=? AND id=? FOR UPDATE'
     ]);
 
     const changes = [
@@ -755,10 +745,10 @@ async function knowledgeUploadRenewalBoundaries() {
 
 /** 普通Controller和原Runtime的同键续签，当前Core权威与仓储使用明确的离线夹具。 */
 async function ordinaryUploadRenewalBoundaries() {
-  const { FilesController } = require("@rental-os/rental-core/http-files");
-  const { createRentalBusinessTenantFence } = require("@rental-os/rental-core/postgres-business-fence");
-  const { requestFingerprint } = require("@rental-os/platform-contracts/request-fingerprint");
-  const { fileStorageLocationHash } = require("@rental-os/platform-contracts/file-content-binding");
+  const { FilesController } = loadRental("@rental-os/rental-core/http-files");
+  const { createRentalBusinessTenantFence } = loadRental("@rental-os/rental-core/postgres-business-fence");
+  const { requestFingerprint } = loadRental("@rental-os/platform-contracts/request-fingerprint");
+  const { fileStorageLocationHash } = loadRental("@rental-os/platform-contracts/file-content-binding");
   const savedAssets = [...assets], savedSessions = [...sessions];
   const nativeNow = Date.now;
   const request = {
@@ -887,9 +877,9 @@ async function ordinaryUploadRenewalBoundaries() {
 /** The real public cleanup and presigner, with only transactional storage and
  * object transport replaced. Moving the clock never edits a persisted claim. */
 async function expiredCleanupBoundaries() {
-  const { FileStorageCleanup, FileStoragePrimitives } = require('@rental-os/platform-server/files');
-  const { requestFingerprint } = require('@rental-os/platform-contracts/request-fingerprint');
-  const { fileStorageLocationHash } = require('@rental-os/platform-contracts/file-content-binding');
+  const { FileStorageCleanup, FileStoragePrimitives } = loadRental('@rental-os/platform-server/files');
+  const { requestFingerprint } = loadRental('@rental-os/platform-contracts/request-fingerprint');
+  const { fileStorageLocationHash } = loadRental('@rental-os/platform-contracts/file-content-binding');
   const NativeDate = Date;
   let time = NativeDate.now();
   globalThis.Date = class extends NativeDate {
@@ -1456,7 +1446,7 @@ void runWithRequestIdentity(operatorIdentity, async () => {
       ? { id: where.id, tenantId, customerType: 'personal' } : null },
     customerMembership: { findUnique: async () => ({ id: 'membership-file', status: 'active' }) },
     customerMembershipQualificationType: { findFirst: async ({ where }) => matches(qualificationType, where) ? qualificationType : null },
-    $queryRaw: async sql => { if (sql.sql.includes("FROM Tenant")) return prisma.$queryRaw(sql);
+    $queryRaw: async sql => { if (sql.sql.includes('FROM "Tenant"')) return prisma.$queryRaw(sql);
       const id = sql.values[1]; const row = assets.get(id);
       return row && row.tenantId === sql.values[0] ? [structuredClone(row)] : []; },
     customerMembershipReview: {
@@ -1631,7 +1621,7 @@ void runWithRequestIdentity(operatorIdentity, async () => {
     assert.equal(assets.get(expiryChanged.fileAssetId).storageKey, expiryStorageKey);
     console.log('文件冻结在原占用和 PUT 前拒绝 Date 快照变化');
 
-    const { freezeFileUploadContent } = require('@rental-os/platform-server/files');
+    const { freezeFileUploadContent } = loadRental('@rental-os/platform-server/files');
     const controlledSource = await create('immutable-controlled-source-length');
     const controlledAsset = structuredClone(assets.get(controlledSource.fileAssetId));
     const controlledSession = structuredClone(sessions.get(controlledSource.sessionId));
@@ -1768,7 +1758,7 @@ void runWithRequestIdentity(operatorIdentity, async () => {
     console.log('completed staging cleanup waits for original expiry, preserves evidence and observes uncertain DELETE/COMMIT without resending');
     runtime.objectRequest = originalObjectRequest; fileConfig = undefined;
   }
-  const { RENTAL_EXCHANGE_INSPECTION_MEDIA_SCENE: scene } = require('../packages/shared/dist');
+  const { RENTAL_EXCHANGE_INSPECTION_MEDIA_SCENE: scene } = loadRental('@rental-os/shared');
   const declaration = { ...input, fileName:'condition.png', mimeType:'image/png', sizeBytes:68, uploadScene:scene, idempotencyKey:'exchange-image-original' };
   await assert.rejects(runtime.createUploadSession(tenantId, declaration), /专用/u);
   const owner = { businessType:'rental_order', businessId:orderId, uploadScene:scene, workspaceId, actorUserId:'operator', exchangeInspectionSourceId:'source-original' };
@@ -1780,9 +1770,9 @@ void runWithRequestIdentity(operatorIdentity, async () => {
   const dedicated = new FileStorageRuntimeService(dedicatedDb, { runtimeConfig:async () => structuredClone(config), assertEnabledInTransaction:async () => undefined });
   const plan = await dedicated.planExchangeInspectionUpload(tenantId,declaration,owner);
   assert.ok(plan.uploadUrl); await dedicated.persistExchangeInspectionUpload(dedicatedDb,tenantId,plan);
-  const { requestFingerprint } = require('../apps/api/src/modules/rental-core/rental-idempotency.repository');
-  const originalFetch=globalThis.fetch, originalEgress=require('../apps/api/src/common/outbound-url').assertOutboundUrl;
-  const egress=require('../apps/api/src/common/outbound-url'); egress.assertOutboundUrl=async url=>new URL(url);
+  const { requestFingerprint } = loadRental('@rental-os/platform-contracts/request-fingerprint');
+  const originalFetch=globalThis.fetch, originalEgress=loadRental('@rental-os/platform-server/outbound-url').assertOutboundUrl;
+  const egress=loadRental('@rental-os/platform-server/outbound-url'); egress.assertOutboundUrl=async url=>new URL(url);
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7x8AAAAASUVORK5CYII=','base64');
   assert.equal(png.length,68); let byteRequests=0, frozenWrites=0, frozenReads=0;
   globalThis.fetch=async (url, init) => {
@@ -1830,11 +1820,10 @@ void runWithRequestIdentity(operatorIdentity, async () => {
     await assert.rejects(dedicated.inspectExchangeInspectionUpload(tenantId,second.assetId,{...owner,exchangeInspectionSourceId:'source-second'},second.configRowHash,second.storageLocationHash));
     assert.equal(assets.get(second.assetId).status,'pending_upload');
     configRow.updatedAt=new Date(1); await assert.rejects(dedicated.persistExchangeInspectionUpload(dedicatedDb,tenantId,second),/配置/u);
-    const { IntegrationsRepository }=require('../apps/api/src/modules/integrations/integrations.repository'); let listWhere;
+    let listWhere;
     const repository=new IntegrationsRepository({ fileAsset:{findMany:async ({where})=>{listWhere=where;return [];} } });
     await repository.listFiles(tenantId,{uploadScene:scene}); assert.equal(listWhere.NOT.uploadScene,scene);
     await assert.rejects(repository.createFile(declaration,tenantId),/专用/u);
-    const { IntegrationsService }=require('../apps/api/src/modules/integrations/integrations.service');
     const service=new IntegrationsService({get:()=> 'memory'},repository); await assert.rejects(service.createFile(declaration),/专用/u);
     assert.ok(requestFingerprint(proof));
   } finally { globalThis.fetch=originalFetch; egress.assertOutboundUrl=originalEgress; }
