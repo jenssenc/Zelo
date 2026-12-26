@@ -14,7 +14,7 @@ import { PortalBreadcrumb as Breadcrumb } from "./breadcrumb";
 import {
   ApplicantAccessFailure, ShipperAccountApplicationSchema, myApplications,readApplicationAccess,readApplicationVersion,type ApplicationVersion,
   submitShipperAccountApplication, readShipperAccountApplication, type ApplicationProgress,
-  type ShipperApplicationResult,
+  type ShipperAccountApplicationInput, type ShipperApplicationResult,
 } from "./reserved-api";
 import { ChannelContact } from "./channel";
 import {lostApplicant,type ApplicantSession} from "./applicant-session";
@@ -56,6 +56,17 @@ const ONBOARDING_STEPS: StepperStep[] = [
 const progressLabel = { submitted:"申请已提交，等待审核", returned:"请补充申请资料", rejected:"本次申请已驳回", approved:"资料已核准，账号与绑定待核实", bound:"已核实原开通记录" };
 const customerRoles={administrator:"客户管理员",business:"业务经办",finance:"财务",viewer:"查看人员"};
 const rejectionReason = {identity:"主体信息未通过核验",contact:"无法核实联系人身份",business:"申请业务不符合入驻条件"};
+function ApplicationDetails({ fields }: { fields: ShipperAccountApplicationInput }) {
+  return <div style={{ overflowWrap:"anywhere", whiteSpace:"pre-wrap" }}>
+    <p>{labels[fields.applicantType]}　{fields.entityName} {fields.registrationCode}</p>
+    <p>联系人　{fields.contactName} · {fields.phone} {fields.email}</p>
+    <p>{fields.applicantType === "carrier" ? "经营范围与服务能力" : "主要运输需求"}　{fields.businessSummary}</p>
+    {fields.authorizationBasis && <p>经办人授权　{fields.authorizationBasis}</p>}
+    {fields.qualificationBasis && <p>经营资质　{fields.qualificationBasis}</p>}
+    {fields.serviceCode && <p>指定建档企业信用代码　{fields.serviceCode}</p>}
+  </div>;
+}
+
 const reasonLabel = {identity:"主体信息",contact:"联系方式",business:"业务说明"};
 const qualifications={valid_record:"有有效资质记录，具体业务另核许可范围",pending:"待核验",no_valid_record:"暂无有效资质记录",unavailable:"当前不可查"};
 const publication={visible:"当前可见",not_visible:"当前未展示",unavailable:"当前不可查"};
@@ -166,14 +177,20 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<ShipperApplicationResult | null>(null);
   const [version,showVersion]=useState<ApplicationVersion>();
+  const [review, setReview] = useState<ShipperAccountApplicationInput>();
+  const [fieldError, setFieldError] = useState<{ name:string; message:string }>();
+  const invalid = (name:string) => fieldError?.name === name ? fieldError.message : undefined;
   const editing = !operationId && [entityName,applicantType==="individual"?"":registrationCode,serviceCode,authorizationBasis,qualificationBasis,contactName,phone,email,businessSummary].some(Boolean);
   const clearFields = () => {
+    setReview(undefined); setFieldError(undefined);
     setAuthorizationBasis(""); setQualificationBasis("");
     setEntityName(""); setRegistrationCode(""); setServiceCode(""); setContactName(""); setPhone(""); setEmail(""); setBusinessSummary("");
   };
 
   const clearFeedback = () => {
     if (error) setError(undefined);
+    if (fieldError) setFieldError(undefined);
+    if (result?.status === "rejected") setResult(null);
   };
 
   const refresh = async (key: string, selected?: NonNullable<typeof list>["rows"][number]) => {
@@ -229,9 +246,9 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
     } catch { if(active.current)setError("原件未核实或版本已变化，请重新查询最新进度。"); }
     finally {pending.current=false;if(active.current)setSubmitting(false);}
   };
-  const handleSubmit = async (event: FormEvent) => {
+  const previewApplication = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canSubmit || pending.current || operationId && !previous) return;
+    if (!canSubmit || review || pending.current || operationId && !previous) return;
     const parsed = ShipperAccountApplicationSchema.safeParse({
       applicantType,
       entityName,
@@ -244,12 +261,23 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
       email: email.trim() || undefined,
       businessSummary,
     });
+    clearFeedback();
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "请完整填写开户申请信息");
+      const issue = parsed.error.issues[0];
+      const name = String(issue?.path[0] ?? "");
+      const field = event.currentTarget.elements.namedItem(name);
+      if (field instanceof HTMLElement) {
+        setFieldError({name, message: issue.message});
+        field.focus();
+      } else setError(issue?.message ?? "请完整填写开户申请信息");
       return;
     }
-    setError(undefined);
+    setReview(parsed.data);
+  };
+  const submitReviewed = async () => {
+    if (!canSubmit || !review || pending.current || operationId && !previous) return;
     pending.current = true;
+    setError(undefined);
     setSubmitting(true);
     let submitted: string | undefined;
     try {
@@ -257,35 +285,40 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
       const op = crypto.randomUUID();
       sessionStorage.setItem(savedKey,op);
       submitted = op;
+      setReview(undefined);
       setOperationId(op);
       setPrevious(undefined);
       setResult(null);
-      const res = await submitShipperAccountApplication(parsed.data,op,previous,life.current.signal,applicant);
+      const res = await submitShipperAccountApplication(review,op,previous,life.current.signal,applicant);
       if(!active.current)return;
       if(res.status==="unverified"){stop();return;}
       if (res.status==="recorded" && res.existingOperation) {
         sessionStorage.setItem(savedKey,res.existingOperation);
         setOperationId(res.existingOperation);
         setList(undefined);
-        clearFields();
       }
       if (res.status === "rejected") {
         if (previous) sessionStorage.setItem(savedKey,operationId);
         else sessionStorage.removeItem(savedKey);
         setOperationId(operationId);
         setPrevious(previous);
-      }
+      } else clearFields();
       setResult(res);
     } catch {
       if (!active.current) return;
-      if (submitted) setResult({ status: "unknown", message: "未核实提交结果，请保留本次提交编号并查询进度，暂勿重复提交。" });
+      if (submitted) {
+        clearFields();
+        setResult({ status: "unknown", message: "未核实提交结果，请保留本次提交编号并查询进度，暂勿重复提交。" });
+      }
       else setError("无法保存本次提交编号，未发出申请。请检查会话存储后重试。");
     } finally { pending.current = false; if (active.current) setSubmitting(false); }
   };
 
   return (
     <div>
-      <ApplicationHeader onBackHome={onBackHome} />
+      <ApplicationHeader onBackHome={onBackHome && (() => {
+        if (!pending.current && (!(editing || previous) || window.confirm("离开后本次填写的资料不会保存，是否返回首页？"))) onBackHome();
+      })} />
       <section className="mm-section">
         <div className="mm-container">
           <div className="mm-split-main-aside">
@@ -321,12 +354,7 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
                     <h3>第 {version.revision} 版 · {progressLabel[version.state]}</h3>
                     <p>提交于 {new Date(version.submittedAt).toLocaleString("zh-CN")} · 更新于 {new Date(version.updatedAt).toLocaleString("zh-CN")}</p>
                     {version.reason && <p>{version.state==="rejected"?rejectionReason[version.reason]:"需补充"+reasonLabel[version.reason]}</p>}
-                    <p>{version.submitted.entityName} {version.submitted.registrationCode}</p>
-                    <p>联系人 {version.submitted.contactName} · {version.submitted.phone} {version.submitted.email}</p>
-                    <p>业务说明　{version.submitted.businessSummary}</p>
-                    {version.submitted.authorizationBasis && <p>经办授权　{version.submitted.authorizationBasis}</p>}
-                    {version.submitted.qualificationBasis && <p>资质依据　{version.submitted.qualificationBasis}</p>}
-                    {version.submitted.serviceCode && <p>指定服务企业　{version.submitted.serviceCode}</p>}
+                    <ApplicationDetails fields={version.submitted} />
                     {version.revision>1 && <Button type="button" variant="ghost" onClick={()=>readVersion(version.revision-1)}>上一版</Button>}
                     {version.revision<version.currentRevision && <Button type="button" variant="ghost" onClick={()=>readVersion(version.revision+1)}>下一版</Button>}
                     <Button type="button" variant="ghost" onClick={()=>showVersion(undefined)}>收起资料</Button>
@@ -368,15 +396,35 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
               ) : !canSubmit ? (
                 <><Alert tone="info" title="目前只可查询原申请">可用原提交编号查询进度。当前不能提交新申请或补件。</Alert>
                   {error && <Alert tone="danger" title="查询未完成">{error}</Alert>}</>
+              ) : review ? (
+                <section className="mm-form-stack" aria-label="申请资料预览">
+                  <h2 tabIndex={-1} ref={heading => { heading?.focus(); }}>核对{previous ? "补件资料" : "开户申请"}</h2>
+                  {previous && <p>申请编号　{previous.applicationNo} · 按第 {previous.revision} 版补充</p>}
+                  <ApplicationDetails fields={review} />
+                  {review.serviceCode && <Alert tone="info" title="核对指定建档企业">
+                    确认后，平台将在核准时向上述企业提供货主名称、单位代码、联系人和电话用于建档。
+                  </Alert>}
+                  <p>请核对资料和申请身份。提交后须经审核，账号开通和实际业务权限另行核实。</p>
+                  {error && <Alert tone="danger" title="提交未发出">{error}</Alert>}
+                  <div className="mm-apply-options">
+                    <Button type="button" disabled={submitting} variant="secondary" onClick={() => {
+                      if (!pending.current) { clearFeedback(); setReview(undefined); }
+                    }}>返回修改</Button>
+                    <Button type="button" loading={submitting} onClick={submitReviewed}>
+                      <UserPlus size={15} />{previous ? "确认提交补件" : "确认提交开户申请"}
+                    </Button>
+                  </div>
+                </section>
               ) : (
-                <form className="mm-form-stack" onSubmit={handleSubmit} inert={submitting}>
+                <form className="mm-form-stack" onSubmit={previewApplication} inert={submitting}>
                   {previous ? <><p>正在补充原申请，请按原{labels[applicantType]}资料填写。</p>
                     <Button type="button" variant="ghost" disabled={submitting} onClick={()=>{
-                      if(pending.current)return;
+                      if(pending.current || !window.confirm("确定放弃本次修改并返回原申请吗？"))return;
                       clearFields();setPrevious(undefined);setError(undefined);setResult(null);
                     }}>放弃本次编辑，回到原申请</Button>
                   </> : <ApplicantChoice value={applicantType} change={next => {
-                    if (next === applicantType) return;
+                    if (next === applicantType || pending.current) return;
+                    if (editing && !window.confirm("切换申请类型将清空主体资料与业务说明，保留联系人信息。是否继续？")) return;
                     setApplicantType(next);
                     setEntityName(""); setRegistrationCode(""); setServiceCode("");
                     setAuthorizationBasis(""); setQualificationBasis(""); setBusinessSummary("");
@@ -386,7 +434,7 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
                   <Input
                     label={applicantType !== "individual" ? "企业法定名称" : "个人姓名"}
                     placeholder={applicantType !== "individual" ? "请输入营业执照上的企业全称" : "请输入真实姓名"}
-                    value={entityName}
+                    name="entityName" error={invalid("entityName")} value={entityName}
                     onChange={event => {
                       setEntityName(event.target.value);
                       clearFeedback();
@@ -397,7 +445,7 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
                     <Input
                       label="本单位统一社会信用代码"
                       placeholder="18 位统一社会信用代码"
-                      value={registrationCode}
+                      name="registrationCode" error={invalid("registrationCode")} value={registrationCode}
                       onChange={event => {
                         setRegistrationCode(event.target.value);
                         clearFeedback();
@@ -407,14 +455,14 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
 
                   {applicantType !== "carrier" && <>
                     <Input label="指定建档的物流企业信用代码（选填）" placeholder="请使用对方提供的 18 位统一社会信用代码"
-                      value={serviceCode} onChange={event=>{setServiceCode(event.target.value);clearFeedback();}}/>
+                      name="serviceCode" error={invalid("serviceCode")} value={serviceCode} onChange={event=>{setServiceCode(event.target.value);clearFeedback();}}/>
                     <p>填写即同意在核准后将本次货主名称、单位代码、联系人及电话提供给该企业建档。留空不向企业分享这些资料。建档后仍需另行核实账号与岗位。</p>
                   </>}
                   <div className="mm-grid-2">
                     <Input
                       label="业务联系人"
                       placeholder="联系人姓名"
-                      value={contactName}
+                      name="contactName" error={invalid("contactName")} value={contactName}
                       onChange={event => {
                         setContactName(event.target.value);
                         clearFeedback();
@@ -425,7 +473,7 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
                       type="tel"
                       inputMode="tel"
                       placeholder="用于接收审核通知"
-                      value={phone}
+                      name="phone" error={invalid("phone")} value={phone}
                       onChange={event => {
                         setPhone(event.target.value);
                         clearFeedback();
@@ -437,7 +485,7 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
                     label="业务联系邮箱（选填）"
                     type="email"
                     placeholder="name@company.com"
-                    value={email}
+                    name="email" error={invalid("email")} value={email}
                     onChange={event => {
                       setEmail(event.target.value);
                       clearFeedback();
@@ -448,20 +496,21 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
                     label={applicantType==="carrier"?"经营范围与服务能力":"主要运输需求说明"}
                     placeholder={applicantType==="carrier"?"请简述运输方式、服务范围及可提供的物流服务":"请简述主要起讫地、常见货类及预计发运频次"}
                     rows={3}
-                    value={businessSummary}
+                    name="businessSummary" error={invalid("businessSummary")} value={businessSummary}
                     onChange={event => {
                       setBusinessSummary(event.target.value);
                       clearFeedback();
                     }}
                   />
 
-                  {applicantType!=="individual" && <Textarea label="经办人授权依据" rows={2} value={authorizationBasis}
+                  {applicantType!=="individual" && <Textarea label="经办人授权依据" rows={2} name="authorizationBasis" error={invalid("authorizationBasis")} value={authorizationBasis}
                     placeholder="请填写授权单位、经办人职责及可核实的授权文件编号"
                     onChange={event=>{setAuthorizationBasis(event.target.value);clearFeedback();}}/>}
-                  {applicantType==="carrier" && <Textarea label="经营资质依据" rows={2} value={qualificationBasis}
+                  {applicantType==="carrier" && <Textarea label="经营资质依据" rows={2} name="qualificationBasis" error={invalid("qualificationBasis")} value={qualificationBasis}
                     placeholder="请填写与申报范围对应的资质名称、签发单位及核验依据"
                     onChange={event=>{setQualificationBasis(event.target.value);clearFeedback();}}/>}
                   <p>请勿填写个人证件号码、银行账号或密码。本页仅登记核验依据，不上传证照，也不授予经营资格。</p>
+                  <p>提交前可预览并返回修改。当前未接入草稿保存，离开本页后未提交的资料不会保留。</p>
 
                   {error && (
                     <Alert tone="danger" title="请完善申请信息">
@@ -477,10 +526,11 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
 
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", paddingTop: 6 }}>
                     <Button type="submit" variant="primary" size="md" loading={submitting}>
-                      <UserPlus size={15} />
-                      提交开户申请
+                      {previous ? "预览补件资料" : "预览申请资料"}
                     </Button>
-                    {applicantType !== "carrier" && <Button type="button" variant="ghost" size="sm" onClick={onEnterLogin}>
+                    {applicantType !== "carrier" && <Button type="button" variant="ghost" size="sm" onClick={() => {
+                      if (!pending.current && (!(editing || previous) || window.confirm("离开后本次填写的资料不会保存，是否继续？"))) onEnterLogin();
+                    }}>
                       已有货主账号？直接登录 <PortalEnterIcon size={14} />
                     </Button>}
                   </div>

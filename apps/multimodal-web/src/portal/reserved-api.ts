@@ -69,19 +69,20 @@ export async function fetchPublicTracking(query: PublicTrackingQuery, signal?: A
 
 const originalApplication = z.object({
   applicantType: z.enum(["enterprise", "individual", "carrier"]),
-  entityName: z.string().trim().min(2, "请填写企业名称或个人姓名").max(120),
+  entityName: z.string().trim().min(2, "请填写企业名称或个人姓名").max(120,"主体名称最多填写 120 字"),
   registrationCode: z.string().trim().regex(/^[0-9A-HJ-NPQRTUWXY]{18}$/, "请核对统一社会信用代码").optional(),
   serviceCode: z.string().trim().regex(/^[0-9A-HJ-NPQRTUWXY]{18}$/, "请核对指定物流企业的统一社会信用代码").optional(),
-  authorizationBasis: z.string().trim().min(2,"请填写经办人授权依据").max(500).optional(),
-  qualificationBasis: z.string().trim().min(2,"请填写物流企业资质依据").max(500).optional(),
-  contactName: z.string().trim().min(2, "请填写联系人姓名").max(60),
+  authorizationBasis: z.string().trim().min(2,"请填写经办人授权依据").max(500,"授权依据最多填写 500 字").optional(),
+  qualificationBasis: z.string().trim().min(2,"请填写物流企业资质依据").max(500,"资质依据最多填写 500 字").optional(),
+  contactName: z.string().trim().min(2, "请填写联系人姓名").max(60,"联系人姓名最多填写 60 字"),
   phone: z.string().trim().regex(/^\+?[0-9][0-9 -]{5,30}$/, "请填写有效联系电话"),
-  email: z.string().trim().email("请填写有效邮箱地址").max(191).optional(),
-  businessSummary: z.string().trim().min(6, "请简要说明主要业务需求").max(500),
+  email: z.string().trim().email("请填写有效邮箱地址").max(191,"邮箱地址最多填写 191 字").optional(),
+  businessSummary: z.string().trim().min(6, "请用至少 6 字说明业务需求或经营范围").max(500,"业务说明最多填写 500 字"),
 }).strict();
-export const ShipperAccountApplicationSchema=originalApplication.refine(row => row.applicantType === "individual" || !!row.registrationCode, "请填写本单位统一社会信用代码")
-  .refine(row => (row.applicantType !== "individual") === Boolean(row.authorizationBasis), "请核对本单位经办人授权依据")
-  .refine(row => (row.applicantType === "carrier") === Boolean(row.qualificationBasis), "请核对物流企业资质依据")
+export const ShipperAccountApplicationSchema=originalApplication.refine(row => row.applicantType === "individual" || !!row.registrationCode,
+    { path:["registrationCode"], message:"请填写本单位统一社会信用代码" })
+  .refine(row => (row.applicantType !== "individual") === Boolean(row.authorizationBasis), {path:["authorizationBasis"],message:"请核对本单位经办人授权依据"})
+  .refine(row => (row.applicantType === "carrier") === Boolean(row.qualificationBasis), {path:["qualificationBasis"],message:"请核对物流企业资质依据"})
   .refine(row => row.applicantType !== "individual" || !row.registrationCode, "个人申请不填写统一社会信用代码")
   .refine(row => !row.serviceCode || row.applicantType === "individual" || row.applicantType === "enterprise" && !!row.registrationCode,
     "指定建档企业时，单位货主须填写本单位统一社会信用代码");
@@ -183,8 +184,13 @@ export async function submitShipperAccountApplication(input: ShipperAccountAppli
   const result=applicant ? await authenticatedRequest(applicant,operationId,signal,body)
     : await applicationRequest(path,{method:"POST",signal,body:JSON.stringify(body)});
   if(result.status==="recorded" && result.existingOperation && result.value.applicantType===input.applicantType
-    && result.value.state!=="rejected" && result.existingOperation!==operationId
-    && (!previous || result.value.applicationNo === previous.applicationNo && result.value.revision >= previous.revision)) return result;
+    && result.value.state!=="rejected" && result.existingOperation!==operationId) {
+    // 补正修改主体代码后可能命中本人另一份在办申请。原服务未写入新号，不能用它替换退补申请。
+    if (previous && result.value.applicationNo !== previous.applicationNo) return {
+      status:"rejected", message:"该主体另有在办申请，本次补件未保存。请核对主体代码，或退出补件后从「我的申请」查看另一份申请。"
+    } as const;
+    if (!previous || result.value.revision >= previous.revision) return result;
+  }
   if (result.status==="recorded" && (result.existingOperation || result.value.applicantType!==input.applicantType
     || result.value.revision!==(previous?.revision??0)+1 || previous && result.value.applicationNo!==previous.applicationNo))
     return {status:"unknown", message:"回执与原申请不一致，请按本次提交编号核对，暂勿重复提交。"} as const;

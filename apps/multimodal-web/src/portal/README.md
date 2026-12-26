@@ -34,7 +34,7 @@
 
 首页、栏目页和登录页使用本地 WebP 照片，来源为 [集装箱码头](https://unsplash.com/photos/cargo-ship-loaded-with-colorful-containers-at-a-busy-port-4ZornyPnGlA)、[铁路与田野](https://unsplash.com/photos/an-aerial-view-of-a-train-on-the-tracks-cMGuoMtCdw8)、[货运列车](https://unsplash.com/photos/a-freight-train-travels-through-a-dry-rural-landscape-q2QWsSe26mA)、[公路运输](https://unsplash.com/photos/trucks-drive-on-a-highway-at-sunset-qms-kprAgJM)、[海上货轮](https://unsplash.com/photos/an-aerial-view-of-a-cargo-ship-in-the-ocean-0A7YwYhZhWw)。使用与分发遵循 [Unsplash 许可](https://unsplash.com/license)。
 
-[申请开户](register-page.tsx) 先选货主或物流企业，货主再选企业或个人。登录客户和站点申请人各沿原身份读取自己的申请。重复递件返回 existing 时切回原提交编号，补件沿原申请号和修订。提交前保存本次操作号，结果未知时保留查询入口并锁定重提，重新进入后仍从同一申请人分区读取。身份未核实或服务未开放时只显示材料说明，不能查询他人申请或创建本地成功记录。
+[申请开户](register-page.tsx) 先选货主或物流企业，货主再选企业或个人。登录客户和站点申请人各沿原身份读取自己的申请。资料校验定位到字段，提交前可预览和返回修改。原接点没有开户草稿保存，预览仅在本页保留。重复递件返回 existing 时切回原提交编号，补件沿原申请号和修订。补件命中另一份在办申请时保留当前表单，提示查阅本人申请，不能合并两份资料。提交前保存本次操作号，结果未知时保留查询入口并锁定重提，重新进入后仍从同一申请人分区读取。身份未核实或服务未开放时只显示材料说明，不能查询他人申请或创建本地成功记录。
 
 [登录页](login-page.tsx) 使用原客户密码会话及改密动作。短信登录和找回密码显示底座身份接点待接通，账号问题可联系本站客服。[现场签收](quick-sign-page.tsx) 引导货主登录原客户中心，从本人原交付批次核对数量、办理签收和读取回执。短信身份核验及免登录签收仍待正式宿主接入。
 
