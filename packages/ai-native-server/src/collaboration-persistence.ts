@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { aiTaskAccessFromContext } from './runtime/task-owner-access';
 import { lockTaskTransition, recordTaskTransition, taskTransitionSelect, type TaskTransitionCommand } from './runtime/task-transition-commit';
 import type { AiCollaborationNodeId, AiCollaborationPlan, AiCollaborationPlanNode } from '@rental-os/platform-contracts/ai-collaboration';
+import { AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { z } from 'zod';
 import type { createPublicTenantTaskAuthority } from './public-tenant-task-authority';
@@ -411,9 +412,40 @@ export function createPublicAiCollaborationPersistence(input: {
    * 等待人工时释放空闲槽，等待外部核对时保留未知调用和原准入占用。 */
   async function assertDispatchCapacity(tx: Tx, row: Collaboration, taskId: string, now: Date) {
     const policy = readAiCollaborationOriginalPolicy(row);
+    // 旧任务可能已从审批等待恢复，却没有领到派发。只有原分析完成、待办从未启动、
+    // 两层租约均已结束且无占用证据，才按空闲计数。再次领取仍须重新核权和抢占并发。
+    const settled: Prisma.AiGatewayAccountingReceiptWhereInput = {
+      state: 'dispatched', usageHash: { not: null }, inputTokens: { not: null }, outputTokens: { not: null },
+      reservation: { status: 'settled', dispatchState: 'completed', ledger: { some: { kind: { in: ['settle', 'reconcile'] } } } }
+    };
+    const released: Prisma.AiGatewayAccountingReceiptWhereInput = {
+      state: 'cancelled', usageHash: null,
+      reservation: { status: 'released', dispatchState: 'not_dispatched', ledger: { some: { kind: 'release' } } }
+    };
+    const idleApproval: Prisma.AiTaskWhereInput = {
+      cancelRequestedAt: null,
+      collaborationDispatches: { some: { nodeId: 'coordinator:1', leaseExpiresAt: { lte: now } } },
+      executionBudget: { is: { reservedSteps: 0n, reservedCalls: 0n, reservedActiveMs: 0n, reservedOutputBytes: 0n } },
+      runs: { none: { sequence: { not: 1 } }, some: {
+        sequence: 1, status: 'RUNNING', endedAt: null,
+        OR: [{ leaseOwnerId: null, leaseExpiresAt: null }, { leaseOwnerId: { not: null }, leaseExpiresAt: { lte: now } }],
+        preparations: { none: { completedAt: null } }, overheads: { none: { completedAt: null } },
+        executionCharges: { none: { status: { in: ['RESERVED', 'UNKNOWN'] } } },
+        steps: { some: { sequence: 2, toolCode: 'crm.customer-task.create-self', toolVersion: '1',
+          status: 'PENDING', effect: 'NONE', revision: 1, errorCode: null, resultRef: null,
+          executionCharges: { none: {} }, executionPhases: { none: {} }, gatewayInvocations: { none: {} }, resultArtifacts: { none: {} },
+          proposalActions: { some: { proposalVersion: { currentFor: { some: { status: 'CONFIRMED' } },
+            approvals: { some: { decision: 'APPROVED' } } } } } } }
+      } },
+      steps: { some: { sequence: 1, toolCode: AI_TEXT_MODEL_STEP_CODE, toolVersion: AI_TOOL_DRAFT_VERSION,
+          status: 'SUCCEEDED', effect: 'NONE', resultRef: { not: null },
+          gatewayInvocations: { some: { accountingReceipts: { some: settled } },
+            none: { accountingReceipts: { none: { OR: [settled, released] } } } } },
+        none: { OR: [{ sequence: { gt: 2 } }, { proposalActions: { some: { consumptions: { some: {} } } } }] } }
+    };
     const active: Prisma.AiTaskWhereInput = { scopeId: row.scopeId, id: { not: taskId },
       sceneCode: template.id, sceneVersion: String(template.version), OR: [
-        { status: 'RUNNING' },
+        { status: 'RUNNING', NOT: idleApproval },
         { runs: { some: { leaseOwnerId: { not: null }, leaseExpiresAt: { gt: now } } } },
         { steps: { some: { OR: [{ status: { in: ['RUNNING', 'UNKNOWN'] } }, { effect: 'POSSIBLE' }] } } },
         // WAITING_EXTERNAL 也可能是准入应答丢失，步骤还在 PENDING。只有原步骤已有结论才可释放。
@@ -424,7 +456,7 @@ export function createPublicAiCollaborationPersistence(input: {
         ] } } },
         { status: 'QUEUED', collaborationDispatches: { some: { leaseExpiresAt: { gt: now } } } }
       ] };
-    const tenantActive = await tx.aiTask.count({ where: active });
+    const tenantActive = await tx.aiTask.count({ where: active, take: policy.maxTenantConcurrent });
     if (tenantActive >= policy.maxTenantConcurrent) throw unavailable();
     if (tenantActive < policy.maxConcurrent) return;
     const rootActive = await tx.aiTask.count({ where: { AND: [active, { OR: [
@@ -453,7 +485,7 @@ export function createPublicAiCollaborationPersistence(input: {
   /** A human decision can release only a still untouched successor. Never
    * promote a running, charged or ambiguous business operation into new work. */
   async function assertPendingApproval(tx: Tx, row: Collaboration, expected: z.infer<typeof approvedVersion>,
-    status: 'RUNNING' | 'WAITING_CONFIRMATION' = 'RUNNING') {
+    status: 'RUNNING' | 'WAITING_CONFIRMATION' = 'RUNNING', taskRevision?: number) {
     const { proposalId, proposalRevision, reviewedPayloadHash } = expected;
     const key = { scopeId: row.scopeId, taskId: row.rootTaskId };
     const [analysis, pending, extra] = await tx.aiStep.findMany({ where: key, orderBy: { sequence: 'asc' }, take: 3 });
@@ -468,7 +500,7 @@ export function createPublicAiCollaborationPersistence(input: {
       || !await tx.aiProposal.findFirst({ where: { ...key, id: proposalId, status: 'CONFIRMED', currentRevision: proposalRevision,
         currentVersion: { payloadHash: reviewedPayloadHash, expiresAt: approval.expiresAt, actions: { some: {
           sequence: 1, actionId: pending.actionId, requestFingerprint: pending.requestFingerprint } } } }, select: { id: true } })
-      || !await tx.aiTask.findFirst({ where: { id: row.id, scopeId: row.scopeId, status, cancelRequestedAt: null } })
+      || !await tx.aiTask.findFirst({ where: { id: row.id, scopeId: row.scopeId, status, revision: taskRevision, cancelRequestedAt: null } })
       || !await tx.aiRun.findFirst({ where: { ...key, id: pending.runId, status: 'RUNNING', sequence: 1,
         actorKind: 'USER', actorId: row.ownerId, leaseOwnerId: null, leaseExpiresAt: null, endedAt: null,
         preparations: { none: { completedAt: null } }, overheads: { none: { completedAt: null } },
@@ -476,11 +508,11 @@ export function createPublicAiCollaborationPersistence(input: {
       || await tx.aiApprovalConsumption.findFirst({ where: key })
       || await tx.aiTaskResultArtifact.findFirst({ where: { ...key, stepId: pending.id }, select: { id: true } })
       || await tx.aiTaskExecutionCharge.findFirst({ where: { ...key, OR: [{ stepId: pending.id }, { status: { in: ['RESERVED', 'UNKNOWN'] } }] } })) throw conflict();
+    return approval.expiresAt;
   }
 
-  // The resume transaction can commit before the approved Step is claimed. Only an
-  // idle, untouched original can return to that waiting point. Keep its decision,
-  // operation key and Run. The caller still checks every ledger before resuming.
+  // 旧宿主可能只恢复了任务，新宿主也可能在领取后、启动前中断。
+  // 只把未启动的原步骤恢复到等待点，保留原决定、操作键和 Run。
   async function restoreApprovalWait(tx: Tx, row: Collaboration, expected?: z.infer<typeof approvedVersion>) {
     const { scopeId, rootTaskId: taskId } = row;
     const task = await tx.aiTask.findFirst({ where: { scopeId, id: taskId, status: 'RUNNING' }, select: { revision: true } });
@@ -682,7 +714,7 @@ export function createPublicAiCollaborationPersistence(input: {
         if (!task || !scope?.tenantId
           || await aiTaskHasUnsettledExecution(tx, scopeId, taskId, { tenantId: scope.tenantId, kind: 'TENANT', workspaceId: null })) throw conflict();
         const lease = await holdIdleRun(tx, root, grant.expiresAt, 'RUNNING');
-        // 批准后恢复和领取是两笔事务。先检查并发，避免两个等待中的负责人同时转为运行、相互占槽。
+        // 兼容分开恢复的旧宿主。恢复本身也必须经过并发检查。
         if (from === 'WAITING_CONFIRMATION') await assertDispatchCapacity(tx, root, taskId, clock());
         const resumed = await transitionOn(tx, lease, command.taskRevision, 'running');
         const saved = await participant(tx, resumed);
@@ -814,9 +846,13 @@ export function createPublicAiCollaborationPersistence(input: {
         await change(tx, root, {});
       });
     },
-    async claimDispatch(value: unknown, approved?: z.infer<typeof approvedVersion>) {
+    async claimDispatch(value: unknown, approved?: z.infer<typeof approvedVersion>,
+      approvalCheck?: { status: 'WAITING_CONFIRMATION' | 'RUNNING'; taskRevision: number; verifyApprovedOn(tx: Tx): Promise<void> }) {
       const command = parse(dispatchClaim, value);
       const expected = approved === undefined ? undefined : parse(approvedVersion, approved);
+      if (approvalCheck && (!expected || command.reconcile || typeof approvalCheck.verifyApprovedOn !== 'function')) throw denied();
+      const status = approvalCheck ? parse(z.enum(['WAITING_CONFIRMATION', 'RUNNING']), approvalCheck.status) : 'RUNNING';
+      const taskRevision = approvalCheck && parse(uint, approvalCheck.taskRevision);
       return transact(command.collaborationId, async tx => {
         const row = await locked(tx, command.collaborationId, 'read_metadata');
         const plan = await planOn(tx, row), node = plan?.nodes.find(item => item.nodeId === command.nodeId);
@@ -826,9 +862,10 @@ export function createPublicAiCollaborationPersistence(input: {
         } } });
         if (!original || original.dispatchKey !== node.dispatchKey) throw conflict();
         await authority.actionOn(tx, original.taskId, 'read_metadata');
+        let approvalDeadline: Date | undefined;
         if (expected) {
           if (node.nodeId !== 'coordinator:1' || original.taskId !== row.id) throw denied();
-          await assertPendingApproval(tx, row, expected);
+          approvalDeadline = await assertPendingApproval(tx, row, expected, status, taskRevision);
         }
         const purpose = expected ? 'new_work' as const : row.cancelRequestedAt || row.expiresAt <= clock()
           ? 'original_only' as const : await dispatchPurpose(tx, row, original.taskId);
@@ -885,6 +922,20 @@ export function createPublicAiCollaborationPersistence(input: {
           || original.fence !== BigInt(command.expectedFence)
           || original.holderId !== command.holderId && original.leaseExpiresAt > now) throw conflict();
         if (purpose === 'new_work') await assertDispatchCapacity(tx, row, original.taskId, now);
+        if (approvalCheck && taskRevision) {
+          // 同一原生事务完成复权、恢复和领取。任何一步不成立，任务仍停在原审批等待点。
+          const caller = await authority.actionOn(tx, row.id, 'transition_task');
+          if (caller.scope.kind !== 'tenant' || status === 'WAITING_CONFIRMATION' && await aiTaskHasUnsettledExecution(tx, row.scopeId, row.id,
+            { kind: 'TENANT', tenantId: caller.scope.tenantId, workspaceId: null })) throw conflict();
+          await approvalCheck.verifyApprovedOn(tx);
+          if (status === 'WAITING_CONFIRMATION') {
+            const held = await holdIdleRun(tx, row, until, 'RUNNING');
+            const resumed = await transitionOn(tx, held, taskRevision, 'running');
+            await releaseIdleRun(tx, row.scopeId, held, resumed.lease.revision);
+          }
+          if ((await currentGrant(tx, row)).id !== grantId || until <= clock()) throw denied();
+        }
+        if (approvalDeadline && approvalDeadline <= clock()) throw denied();
         const changed = await tx.aiCollaborationDispatch.updateMany({ where: { scopeId: row.scopeId,
           collaborationId: row.id, nodeId: original.nodeId, fence: original.fence, holderId: original.holderId,
           leaseExpiresAt: original.leaseExpiresAt }, data: { fence: nextFence, holderId: command.holderId, leaseExpiresAt: until, grantId } });

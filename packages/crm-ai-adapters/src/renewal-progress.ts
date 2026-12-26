@@ -204,21 +204,17 @@ export async function advanceRenewal(host: Host, taskId: string, command: CrmRen
       await runtime.propose(command);
       return;
     }
-    if (command.action === 'execute' && task?.status === 'WAITING_CONFIRMATION') {
-      await collaboration.continueCoordinator({ taskId, expectedRevision: revision, taskRevision: command.taskRevision,
-        from: 'WAITING_CONFIRMATION' }, async (tx, current) => {
-        await followup.verifyApprovedOn(tx, taskId, command);
-        return { result: null, taskRevision: current.taskRevision, runRevision: current.lease.revision };
-      });
-      revision++;
-      dispatch = await dispatchFor(node);
-      if (!dispatch) throw conflict();
-    }
     if (analyzing && (run.status !== 'QUEUED' || !run.fencingToken.isZero())) throw conflict();
+    const status = task?.status;
+    if (command.action === 'execute' && status !== 'WAITING_CONFIRMATION' && status !== 'RUNNING') throw conflict();
     const claim = await collaboration.claimDispatch({ collaborationId: taskId, expectedRevision: revision, nodeId: node.nodeId,
       holderId, leaseExpiresAt: leaseDeadline(), planRevision, expectedFence: String(dispatch.fence) },
       command.action === 'execute' ? { proposalId: command.proposalId, proposalRevision: command.proposalRevision,
-        reviewedPayloadHash: command.reviewedPayloadHash } : undefined);
+        reviewedPayloadHash: command.reviewedPayloadHash } : undefined,
+      command.action === 'execute' ? {
+        status: status === 'WAITING_CONFIRMATION' ? status : 'RUNNING', taskRevision: command.taskRevision,
+        verifyApprovedOn: tx => followup.verifyApprovedOn(tx, taskId, command),
+      } : undefined);
     if (claim.replayed || claim.purpose !== 'new_work') throw conflict();
     revision = claim.revision;
     const result = await runtime.run(claim, command.action === 'execute');
