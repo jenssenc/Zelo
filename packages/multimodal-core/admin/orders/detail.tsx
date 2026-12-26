@@ -202,6 +202,14 @@ function OrderDetail() {
     id: "source", kind: "navigate", label: "查看原询价", permissions: permit("orders:read"), disabled: editor.dirty || editor.busy || operation.unknown,
     to: destination("orders-quote-inquiry", { enterpriseId, sourceQuoteId: recordId, recordId: document.value.inquiryId })
   });
+  // 整券返还后，当前券可能已用于另一份报价。只从本单保留的原占用进入。
+  const reservation = document?.kind === "order" || document?.kind === "quote" ? document.value.benefitReservation : null;
+  if (reservation && reservation.enterpriseId === enterpriseId && query.fetchStatus === "idle" && can("benefits:read")
+    && (kind === "order" ? reservation.orderId === recordId : reservation.quoteId === recordId)) {
+    actions.push({ id: "benefit-history", kind: "navigate", label: "优惠分摊与返还", permissions: permit("benefits:read"),
+      disabled: editor.busy || editor.dirty || operation.unknown || operation.busy,
+      to: destination("benefits-reservation", { enterpriseId, recordId: reservation.id }) });
+  }
   if (document?.kind === "order" && document.value.kind === "transport" && !query.error) {
     const disabled = query.isFetching || editor.busy || editor.dirty || operation.unknown || operation.busy;
     if (can("settlements:read")) actions.push({ id: "contract-closeout", kind: "navigate", label: "结单核对", permissions: permit("settlements:read"), disabled,

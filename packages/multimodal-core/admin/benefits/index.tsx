@@ -275,7 +275,7 @@ function BenefitsReservationDetail() {
   return <BenefitsReservationDetailView key={JSON.stringify([queryKey, params])} />;
 }
 function BenefitsReservationDetailView() {
-  const { params, navigate } = useBenefitsNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest(), session = useCoreSession();
+  const { params, navigate, can } = useBenefitsNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest(), session = useCoreSession();
   const query = useQuery({ queryKey: [...queryKey, "benefits-reservation", enterpriseId, recordId], queryFn: async ({ signal }) => {
     const value = BenefitReservationViewSchema.parse(await request(benefitPath(enterpriseId, `reservations/${recordId}`), { signal })), { reservation } = value;
     if (reservation.tenantId !== session.data?.tenantId || reservation.enterpriseId !== enterpriseId || reservation.id !== recordId
@@ -284,7 +284,21 @@ function BenefitsReservationDetailView() {
     return value;
   } });
   const value = query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" ? query.data : undefined;
-  return <RecordDetailLayout title="原报价权益分摊" onBack={() => navigate("benefits-enterprise", { enterpriseId })}
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回权益", slot: "navigation", to: destination("benefits-enterprise", { enterpriseId }) }];
+  if (value && can("orders:read")) {
+    const { quoteId, orderId } = value.reservation;
+    actions.push({ id: "quote", kind: "navigate", label: "查看原报价", permissions: permit("orders:read"),
+      to: destination("orders-detail", { enterpriseId, kind: "quote", recordId: quoteId }) });
+    if (orderId) actions.push({ id: "order", kind: "navigate", label: "查看原合同", permissions: permit("orders:read"),
+      to: destination("orders-detail", { enterpriseId, kind: "order", recordId: orderId }) });
+  }
+  const snapshot = value?.reservation.snapshot;
+  const names = new Map(snapshot?.calculation.lines.map(line => [line.lineId, line.snapshot?.charge.name]));
+  const coupons = new Map(snapshot?.couponSnapshots.map(coupon => [coupon.id, coupon.rule]));
+  const fee = (lineId: string) => <DataTableText primary={names.get(lineId) ?? "原费用"} secondary={lineId} />;
+  const returns = value?.returns.flatMap(record => record.lines.map(line => ({ record, line })));
+  return <RecordDetailLayout title="优惠分摊与返还" onBack={() => navigate("benefits-enterprise", { enterpriseId })}
+    header={<CorePage title="优惠分摊与返还" actions={actions}>{null}</CorePage>}
     status={value && <StatusPill tone={value.reservation.state === "consumed" ? "success" : value.reservation.state === "reserved" ? "warning" : "neutral"}>{value.reservation.state === "reserved" ? "报价占用中" : value.reservation.state === "consumed" ? "已转订单" : "未成交释放"}</StatusPill>}
     facts={value ? [
       { key: "quote", label: "原报价", value: <><ShortCode value={value.reservation.quoteId} /> <TabularText>{`v${value.reservation.quoteRevision}`}</TabularText></> },
@@ -295,16 +309,32 @@ function BenefitsReservationDetailView() {
     {query.fetchStatus === "paused" && <Alert type="info" title="权益资料读取已暂停" description="恢复连接后请重新读取当前资料。" />}
     <QueryState transitionKey={JSON.stringify([queryKey, params, query.fetchStatus, query.isPlaceholderData])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordDetailStack>
       <ListSection title="原费用行分摊"><Table rowKey="lineId" dataSource={value.reservation.snapshot.lines} pagination={false} columns={[
-        { title: "原费用行", dataIndex: "lineId", ...columnRole.code(160), render: value => <ShortCode value={value} /> },
+        { title: "原费用行", dataIndex: "lineId", ...columnRole.primary(168), render: fee },
         { title: "原含税额", key: "original", ...columnRole.money(132), render: (_, row) => <DataTableMoney formatted={`CNY ${row.original.gross}`} /> },
         { title: "本行优惠", key: "discount", ...columnRole.money(132), render: (_, row) => <DataTableMoney formatted={`CNY ${row.discountGross}`} /> },
         { title: "折后未税／税额／含税", key: "after", ...columnRole.primary(220), render: (_, row) => <TabularText>{`${row.discounted.net} / ${row.discounted.tax} / ${row.discounted.gross}`}</TabularText> }
       ]} /></ListSection>
-      <ListSection title="取消及减量记录"><Table rowKey="id" dataSource={value.returns} pagination={false} columns={[
-        { title: "原确认来源", dataIndex: "sourceId", ...columnRole.code(152), render: value => <ShortCode value={value} /> },
-        { title: "逐行处理", key: "lines", ...columnRole.primary(260), render: (_, row) => row.lines.map(line => `${line.lineId}：取消 ${line.cancelledGross}，去除原优惠 ${line.removedDiscountGross}，退款基数 ${line.refundBaseGross}`).join("；") },
-        { title: "返券", key: "restored", ...columnRole.compact(128), render: (_, row) => row.restoredCouponIds.length ? `${row.restoredCouponIds.length} 张按原规则返还` : "未重发券" },
-        { title: "依据", dataIndex: "evidence", ...columnRole.text(180) }
+      <ListSection title="原券抵扣"><Table dataSource={value.reservation.snapshot.allocations} rowKey={row => row.couponId + ":" + row.lineId} pagination={false} columns={[
+        { title: "原券与规则版本", key: "coupon", ...columnRole.primary(200), render: (_, row) => {
+          const rule = coupons.get(row.couponId);
+          return <DataTableText primary={rule ? rule.name + " · v" + rule.version : "原规则待核"} secondary={row.couponId} />;
+        } },
+        { title: "抵扣费用行", dataIndex: "lineId", ...columnRole.primary(168), render: fee },
+        { title: "抵扣额", key: "gross", ...columnRole.money(), render: (_, row) => <DataTableMoney formatted={"CNY " + row.gross} /> }
+      ]} /></ListSection>
+      <ListSection title="取消及减量记录"><Table rowKey={({ record, line }) => record.id + ":" + line.lineId} dataSource={returns} pagination={false} columns={[
+        { title: "办理时间 / 操作号", key: "source", ...columnRole.dateTime(162), render: (_, { record }) =>
+          <DataTableText primary={shortAt(record.createdAt)} secondary={<ShortCode value={record.sourceId} />} /> },
+        { title: "原费用行", key: "fee", ...columnRole.primary(168), render: (_, { line }) => fee(line.lineId) },
+        { title: "取消含税额", key: "cancelled", ...columnRole.money(), render: (_, { line }) => <DataTableMoney formatted={"CNY " + line.cancelledGross} /> },
+        { title: "撤销优惠", key: "removed", ...columnRole.money(), render: (_, { line }) => <DataTableMoney formatted={"CNY " + line.removedDiscountGross} /> },
+        { title: "退款基数", key: "base", ...columnRole.money(), render: (_, { line }) => <DataTableMoney formatted={"CNY " + line.refundBaseGross} /> },
+        { title: "本行涉及的券", key: "restored", ...columnRole.text(180), render: (_, { record, line }) => {
+          const parts = record.allocations.filter(part => part.lineId === line.lineId);
+          return parts.length ? parts.map(part => <DataTableText key={part.couponId} primary={coupons.get(part.couponId)?.name ?? "原券待核"}
+            secondary={"撤销 " + part.gross + " 元 · " + (record.restoredCouponIds.includes(part.couponId) ? "当次已返券" : "当次未返券")} />) : "未撤销优惠";
+        } },
+        { title: "依据", key: "evidence", ...columnRole.text(180), render: (_, { record }) => record.evidence }
       ]} /></ListSection>
       <Alert type="info" title="退款基数不代表资金已退" description="实际应收应付、退款占用和资金确认仍由原结算业务办理。" />
     </RecordDetailStack>}</QueryState>
