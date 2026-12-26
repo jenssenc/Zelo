@@ -97,8 +97,12 @@ function ReferenceButton({ kind, label, id, revision, facts = [], skills, resour
 export function useBusinessAgent(enabled: boolean, coreId: string | undefined, open: (value: boolean) => void, identity: string, inline: boolean) {
   const location = useLocation();
   const owner = useMemo(() => ({}), [enabled, identity, coreId, location.key, location.pathname, location.search, location.hash]);
-  const [picked, pick] = useState<{owner: object; value: Selection}>();
-  const active = useRef<object | undefined>(undefined);
+  const [picked, pick] = useState<{owner: object; value: Selection & { visit: object }}>();
+  const active = useRef<{ key: object } | undefined>(undefined);
+  const liveOwner = useRef<object | undefined>(owner);
+  const currentPage = () => liveOwner.current === owner && !document.hidden
+    && location.key === (window.history.state?.key ?? "default") && location.pathname === window.location.pathname
+    && location.search === window.location.search && location.hash === window.location.hash;
   const [items, setItems] = useState<Captured[]>([]);
   const kept = useRef<Captured[]>([]);
   const [focus, requestFocus] = useState(0);
@@ -113,8 +117,7 @@ export function useBusinessAgent(enabled: boolean, coreId: string | undefined, o
     if (!enabled) return null;
     const canAdd = (values: Selection[]) => new Set([...kept.current.filter(v => v.current()), ...values].map(v => v.locator)).size <= 10;
     return { coreId, controls: new Map(), canAdd, choose(values, ask) {
-      if (document.hidden || location.pathname !== window.location.pathname || location.search !== window.location.search
-        || location.hash !== window.location.hash || !values.length || !values.every(v => v.current())
+      if (!currentPage() || !values.length || !values.every(v => v.current())
         || new Set(values.map(v => v.locator)).size !== values.length) return;
       if (!canAdd(values)) { setLimit(true); open(true); return; }
       const merged = new Map(kept.current.filter(v => v.current()).map(v => [v.locator, v]));
@@ -124,44 +127,65 @@ export function useBusinessAgent(enabled: boolean, coreId: string | undefined, o
       }
       store([...merged.values()]);
       setLimit(false);
+      // Two controls can refer to different revisions of the same record.
+      // Replacing a tray item also retires the old selection and its inline chat.
+      if (active.current && !kept.current.some(item => item.key === active.current?.key)) {
+        active.current = undefined;
+        pick(undefined);
+      }
       if (ask && !editing.current) {
         // Batch selection is for inspection only. Never send one arbitrary member of a batch.
         const value = values.length === 1 ? values[0] : undefined;
-        active.current = value?.key;
-        pick(value && { owner, value: { ...value, current: () => active.current === value.key && value.current() } });
+        const visit = value && (active.current?.key === value.key ? active.current : { key: value.key });
+        active.current = visit;
+        pick(value && visit && { owner, value: { ...value, visit, current: () => active.current === visit && value.current() } });
         requestFocus(n => n + 1);
       }
       open(true);
     },
     retire(key) {
       if (kept.current.some(v => v.key === key)) { store(kept.current.filter(v => v.key !== key)); setLimit(false); }
-      if (active.current !== key) return;
+      if (active.current?.key !== key) return;
       active.current = undefined;
       pick(undefined);
     } };
   }, [owner, coreId, enabled, open]);
   useLayoutEffect(() => {
+    liveOwner.current = owner;
     active.current = undefined;
     pick(undefined); write(undefined); store([]); setLimit(false); requestFocus(0);
     if (enabled) open(false);
+    return () => { liveOwner.current = undefined; active.current = undefined; };
   }, [owner, open]);
   const selection = picked?.owner === owner && picked.value.current() ? picked.value : undefined;
   const local = draft?.owner === owner ? draft : undefined;
-  const changed = !!local?.text && local.source !== selection?.key;
-  return { bridge, selection, items: items.filter(v => v.current()), focus, limit,
+  // Returning to the same record after a replacement is a new selection.
+  // Keep the typed question, but require confirmation before reusing it.
+  const changed = !!local?.text && local.source !== selection?.visit;
+  const current = () => currentPage() && !editing.current && (selection ? selection.current() : !active.current);
+  useLayoutEffect(() => {
+    if (!local?.text) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [!!local?.text]);
+  return { bridge, selection, items: liveOwner.current === owner ? items.filter(v => v.current()) : [], focus, limit, current,
     remove: (key: object) => bridge?.retire(key), text: local?.text ?? "", changed,
-    recipient: local?.source === selection?.key ? local?.recipient : changed ? null : undefined,
+    recipient: local?.source === selection?.visit ? local?.recipient : changed ? null : undefined,
     chooseRecipient: (skill: AgentCapabilityPreset) => {
-      if (!changed) write({ owner, source: selection?.key, text: local?.text ?? "", recipient: skill });
+      if (!changed && current()) write({ owner, source: selection?.visit, text: local?.text ?? "", recipient: skill });
     },
-    setText: (text: string, skill?: AgentCapabilityPreset) => write(previous => {
-      if (!text) return undefined;
-      if (previous?.owner === owner && previous.text) return { ...previous, text };
-      return { owner, text, source: selection?.key, recipient: skill ?? null };
-    }),
+    setText: (text: string, skill?: AgentCapabilityPreset) => {
+      if (!currentPage() || selection && !selection.current()) return;
+      write(previous => {
+        if (!text) return undefined;
+        if (previous?.owner === owner && previous.text) return { ...previous, text };
+        return { owner, text, source: selection?.visit, recipient: skill ?? null };
+      });
+    },
     confirmReference: () => {
-      if (changed && local && (!selection || selection.current()))
-        write({ ...local, source: selection?.key, recipient: null });
+      if (changed && local && current())
+        write({ ...local, source: selection?.visit, recipient: null });
     } };
 }
 
@@ -257,9 +281,9 @@ export function BusinessAgentPanel({ context, pageTitle, roles, transfer, close,
     "what is the " + fact.label].some(phrase => normalizeField(phrase) === normalizeField(text)));
   const field = matches.length === 1 && text.trim() ? facts.indexOf(matches[0]) : -1;
   const check = (index: number, prompt: string) => {
-    if (selection?.current() && facts[index]) {
+    if (selection && context.current() && facts[index]) {
       setAnswer({ key: selection.key, question: prompt, index });
-      if (prompt === text) change("");
+      if (prompt === text && !context.changed) change("");
     }
   };
   return <section ref={panel} className="business-agent" aria-label={t("业务助手", "Business assistant")}>
@@ -335,7 +359,7 @@ export function BusinessAgentPanel({ context, pageTitle, roles, transfer, close,
       {warning && <p role="status">{warning}</p>}
       {field >= 0 ? <Button type="primary" disabled={context.changed} onClick={() => check(field, text)}>{t("本页核对", "Check here")}</Button>
         : unique.length > 0 && <Button type="primary" disabled={context.changed || matches.length > 1 || !selected || !question} onClick={() => {
-        if (context.changed || matches.length > 1 || !selected || !question || !usable(selected.skill) || selection && !selection.current()) return;
+        if (context.changed || matches.length > 1 || !selected || !question || !context.current() || !usable(selected.skill)) return;
         if (!transfer(selected.skill, question, target)) warn(t("该技能已有草稿或当前范围已变更。问题已保留，请先核对。", "A draft exists or access changed. Your question is still here."));
       }}>{selected?.skill.conversationScene ? t("带到对话核对", "Review in chat") : t("带到目标草稿", "Review draft")}</Button>}
     </footer>}

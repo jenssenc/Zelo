@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { coreNavigationEntries, corePageKey, corePageText } from "@rental-os/core-contracts";
 import { usePlatformApplication, type PlatformAgentPageProps } from "../../application-context";
 import { useCoreSession } from "../../core/useCoreSession";
+import { useOriginalTaskReadLifetime } from "../../core/useOriginalTaskReadLifetime";
 import { useLocale } from "../../app/locale";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { AGENT_CAPABILITIES_PATH, canManageAgentCapabilities } from "../agent-capabilities/client";
@@ -54,7 +55,7 @@ function useManualPages(roleId?: string) {
     const page = pages.get(key), scope = container(link), id = manualPageKey(role, link);
     if (!page || scope === null || destinations.get(key) !== page.path) return [];
     const current = () => epoch === runtime.currentSessionEpoch() && pages.get(key) === page && container(link) === scope
-      && role.skills.some(skill => skill.coreId === coreId && directory.isCurrent(skill))
+      && role.skills.some(skill => skill.coreId === coreId && directory.matchesPageScope(skill, pageId))
       && cores.canAccess(coreId, page.definition.permissions);
     if (!current()) return [];
     return [{ ...link, id, key, roleId: role.id, title: corePageText(page.definition.title, locale),
@@ -486,7 +487,7 @@ function BusinessRecordLinks({ role, manual }: {
     const current = () => scope !== null && epoch === runtime.currentSessionEpoch()
       && pages.get(entry.key) === page && cores.isCurrent(coreId) && scopeKey(coreId, pageId) === scope
       && cores.canAccess(coreId, page.definition.permissions) && role.skills.some(skill =>
-        skill.coreId === coreId && skill.requiredPages.includes(pageId) && directory.isCurrent(skill));
+        skill.coreId === coreId && skill.requiredPages.includes(pageId) && directory.matchesPageScope(skill, pageId));
     return [{ ...entry, available: current(), open() {
       if (!current()) { refresh(n => n + 1); return; }
       const href = coreWorkLocation(entry, { coreId, pageId }, pages, target => target === page && current());
@@ -544,7 +545,7 @@ function PrepareSkillGoal({ role, skill }: { role: AssistantProfile; skill: Agen
   const assignment = skill.tools?.some(tool => tool.effectLevel === "commit") && agentTaskSources?.find(source =>
     source.coreId === skill.coreId && source.taskBinding?.presetId === skill.id
       && source.taskBinding.templateVersion === skill.configuration?.templateVersion);
-  const transfer = usePreparationPage(skill);
+  const transfer = usePreparationPage(skill), lifetime = useOriginalTaskReadLifetime(runtime);
   const navigate = useNavigate(), { locale } = useLocale(), en = locale === "en-US";
   const [conflict, setConflict] = useState(false);
   const value = workspace.draft, example = corePageText(skill.prompt, locale);
@@ -552,17 +553,19 @@ function PrepareSkillGoal({ role, skill }: { role: AssistantProfile; skill: Agen
   const back = assistantPath(role.id), key = agentCapabilityKey(skill);
   const current = () => role.skills.includes(skill) && directory.isCurrent(skill) && (!skill.configuration || !!Panel);
   const openOriginal = async (taskId: string) => {
-    if (!assignment || !pages || !current() || document.hidden) throw Error("AI_SCOPE_CHANGED");
-    const destination = await resolveAgentTaskDestination(assignment, { taskId }, { pages, presets: [],
+    if (!assignment || !assignment.taskBinding || !pages || !current() || !transfer.current()) throw Error("AI_SCOPE_CHANGED");
+    const { scene } = assignment.taskBinding;
+    const destination = await resolveAgentTaskDestination(assignment, { taskId, sceneCode: scene.code, sceneVersion: scene.version }, { pages, presets: [],
       isCapabilityCurrent: directory.isCurrent, canReadPage: cores.canReadPage, subjectId: session.user?.id,
-      signal: runtime.currentSessionSignal(), current: () => current() && !document.hidden && directory.matchesPageScope(skill, assignment.pageId) });
+      signal: runtime.currentSessionSignal(), current: () => transfer.current() && lifetime.current() && current()
+        && directory.matchesPageScope(skill, assignment.pageId) });
     navigate(destination());
   };
   const openPage = (pageId: string, params: Record<string, string>, reference?: unknown) => {
     if (!pages || !current() || !directory.matchesPageScope(skill, pageId)) return;
     const href = coreWorkLocation(skill, { coreId: skill.coreId, pageId, params }, pages,
       page => page.definition.purpose !== "original_read" && cores.canAccess(skill.coreId, page.definition.permissions));
-    if (!href || !current() || document.hidden) return;
+    if (!href || !current() || !transfer.current()) return;
     if (reference === undefined) navigate(href);
     else transfer.open(pageId, href, reference);
   };
