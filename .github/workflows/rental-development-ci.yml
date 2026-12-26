@@ -26,6 +26,44 @@ env:
   BUILD_DIR: output/.tmp/rental-development-ci
 
 jobs:
+  ai-task-recovery-regression:
+    name: AI Native 原 Run 恢复与计时债务回归
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: 检出本次固定同仓源码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: 固定 Node 工具链
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.13.0
+      - name: 按原锁准备依赖及客户端消费的正式合同
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
+          npm run build -w @rental-os/core-contracts
+          npm run build -w @rental-os/shared
+      - name: 核原 Run 恢复、计时与当前 Rental 入口
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/output/.tmp"
+          test "$(realpath "$GITHUB_WORKSPACE/output/.tmp")" = "$GITHUB_WORKSPACE/output/.tmp"
+          task=$(mktemp -d "$GITHUB_WORKSPACE/output/.tmp/rental-ai-recovery.XXXXXXXX")
+          cleanup_ai_recovery() {
+            if [[ -f "$AI_OFFLINE_AUDIT" && ! -L "$AI_OFFLINE_AUDIT" ]]; then unlink "$AI_OFFLINE_AUDIT"; fi
+            rmdir "$task"
+          }
+          export DATABASE_URL='postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public'
+          export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/denied.log"
+          trap cleanup_ai_recovery EXIT
+          export TEMP="$task" TMP="$task" TMPDIR="$task" XDG_CACHE_HOME="$task"
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test tests/ai-native-plan-input-source.test.cjs
+          test ! -e "$AI_OFFLINE_AUDIT"
+
   workspace-evidence:
     name: 同仓三 Core PG17 迁移与真实宿主
     runs-on: ubuntu-24.04
