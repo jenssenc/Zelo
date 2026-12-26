@@ -1,7 +1,8 @@
 /** 负责人要求保留的双通道动态交互演示。所有材料为固定虚构样例，仅在当前身份内存按脚本驱动对话与右侧独立侧窗（成果工作区）实时联动，不调用模型、任务或业务接口。 */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useLocale } from "../../app/locale";
-import { usePlatformApplication, type PlatformAgentDemoSession, type PlatformAgentDemoStreamSource, type PlatformAgentDemoStreamTool } from "../../application-context";
+import { PlatformApplicationContext, usePlatformApplication, type PlatformAgentDemoSession, type PlatformAgentDemoStreamSource, type PlatformAgentDemoStreamTool } from "../../application-context";
 import { Alert, Button, Tabs } from "../../components/ui";
 import { ContentTransition } from "../../components/workspace/ContentTransition";
 import { useAgentWorkspaceControls } from "./AgentResultWorkspace";
@@ -37,6 +38,8 @@ export interface DemoActivityEntry {
 }
 
 export interface AgentDemoController {
+  available: boolean;
+  receiptCurrent(): boolean;
   phase: DemoPhase;
   scheme: DemoSchemeKind;
   revision: number;
@@ -54,6 +57,12 @@ export interface AgentDemoController {
 }
 
 const DEMO_CHAT_ID = "demo-multimodal";
+
+// In a composed host the shared router can only resolve a real capability.
+// Older single-chat hosts receive the explicit demoSession on the same port.
+function demoChat(options: React.ContextType<typeof PlatformApplicationContext>) {
+  return options?.agentDemoChat ?? (options?.agentContributions === undefined ? options?.agentWorkspaceChat : undefined);
+}
 
 function demoPause(ms: number, signal: AbortSignal) {
   if (signal.aborted) return Promise.reject(new DOMException("Stopped", "AbortError"));
@@ -89,16 +98,23 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
   onResetPanelClose?: () => void;
 }): AgentDemoController {
   const runtime = useAdminRuntime(), sessionScope = useAdminSession(), epoch = runtime.currentSessionEpoch();
-  const owner = JSON.stringify([sessionScope.sessionVerified, sessionScope.tenant?.tenantId, sessionScope.user, epoch]);
-  const live = useRef({ active, owner }); live.current = { active, owner };
+  const location = useLocation(), options = useContext(PlatformApplicationContext);
+  const params = new URLSearchParams(location.search);
+  const available = active && !!demoChat(options) && params.getAll("demo").length === 1 && params.get("demo") === "multimodal"
+    && !["task", "admission", "conversation", "capability", "role", "view"].some(name => params.has(name));
+  const visit = available ? location.key : undefined;
+  const owner = JSON.stringify([sessionScope.sessionVerified, sessionScope.tenant?.tenantId, sessionScope.user, epoch, visit]);
+  const live = useRef({ available, owner }); live.current = { available, owner };
   const mounted = useRef(false);
   const ownsSession = () => {
     const now = runtime.getSession();
     return mounted.current && live.current.owner === owner && !runtime.currentSessionSignal().aborted
-      && runtime.currentSessionEpoch() === epoch && now.sessionVerified && !!now.user
-      && owner === JSON.stringify([now.sessionVerified, now.tenant?.tenantId, now.user, epoch]);
+      && runtime.currentSessionEpoch() === epoch && now.sessionVerified && !!now.tenant?.tenantId && !!now.user?.id
+      && !now.user.isSaasAdmin && !now.user.mustChangePassword
+      && owner === JSON.stringify([now.sessionVerified, now.tenant.tenantId, now.user, epoch, visit]);
   };
-  const current = () => ownsSession() && live.current.active && !document.hidden;
+  const current = () => ownsSession() && live.current.available && !document.hidden
+    && window.location.pathname === location.pathname && window.location.search === location.search && window.location.hash === location.hash;
   const en = locale === "en-US";
   const t = useCallback((zh: string, english: string) => en ? english : zh, [en]);
   const [phase, setPhase] = useState<DemoPhase>("idle");
@@ -130,16 +146,9 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
     });
   }, [en]);
 
-  useEffect(() => {
-    if (!active) {
-      if (playback.current) setInterrupted(true);
-      generationRef.current += 1;
-      playback.current?.abort(); playback.current = null; queued.current = null; setQueuedPrompt(null);
-      stateRef.current = { ...stateRef.current, running: false };
-      setRunning(false);
-    }
-  }, [active]);
-  useEffect(() => {
+  // The conversation unmounts on leaving the demo, while its panel controller
+  // belongs to the shell. Retire both together, including queued decisions.
+  useLayoutEffect(() => {
     mounted.current = true;
     const stop = () => { if (playback.current) setInterrupted(true);
       generationRef.current++; playback.current?.abort(); playback.current = null;
@@ -155,7 +164,7 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
     document.addEventListener('visibilitychange', hidden);
     return () => { mounted.current = false; generationRef.current++; playback.current?.abort(); playback.current = null;
       signal.removeEventListener('abort', stop); document.removeEventListener('visibilitychange', hidden); };
-  }, [owner, runtime]);
+  }, [available, owner, runtime]);
 
   const appendActivity = useCallback((label: string, detail: string) => {
     setActivities(current => [...current, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, time: nowClockLabel(), label, detail }]);
@@ -166,7 +175,7 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
   }, []);
 
   const resetDemo = useCallback(() => {
-    if (!current()) return;
+    if (!current() || resetRef.current !== resetVersion) return;
     generationRef.current += 1;
     playback.current?.abort(); playback.current = null; queued.current = null;
     manualTab.current = false; opened.current = false;
@@ -182,17 +191,17 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
     setQueuedPrompt(null);
     setResetVersion(++resetRef.current);
     onResetPanelClose?.();
-  }, [en, onResetPanelClose, owner, runtime]);
+  }, [en, onResetPanelClose, owner, runtime, resetVersion]);
 
   const enqueueActionPrompt = useCallback((text: string) => {
-    if (!current() || stateRef.current.running || queued.current) return;
+    if (!current() || resetRef.current !== resetVersion || stateRef.current.running || queued.current) return;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     queued.current = id;
     setQueuedPrompt({ id, text, chatId: DEMO_CHAT_ID });
-  }, [owner, runtime]);
+  }, [owner, runtime, resetVersion]);
 
   const startExample = useCallback((kind: DemoSchemeKind = "rail") => {
-    if (stateRef.current.running) return;
+    if (stateRef.current.phase !== "idle" || stateRef.current.running) return;
     const prompt = kind === "express"
       ? t("为紧急订单 DEMO-001（平顶山→苏州，64吨工业卷材）优先按最快公路加急时效编排三段联运方案，生成草稿供我审核。",
         "Prepare an express road-priority 3-leg transport plan for urgent order DEMO-001 (64t coils) and pause for my review.")
@@ -204,21 +213,22 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
   const approvalPrompt = useCallback((rev: number) => t(
     `批准方案草稿 v${rev}，按受控规则生成三张分段运单并核验模拟回执。`,
     `Approve draft v${rev}: generate the three leg waybills via Core and verify the simulated receipt.`), [t]);
+  const reviewing = useCallback(() => phase === "awaiting_approval" && stateRef.current.phase === phase
+    && !stateRef.current.running && stateRef.current.revision === revision && stateRef.current.scheme === scheme,
+  [phase, revision, scheme]);
   const approveDraft = useCallback(() => {
-    if (stateRef.current.running || stateRef.current.phase !== "awaiting_approval" || stateRef.current.revision !== revision
-      || stateRef.current.scheme !== scheme) return;
-    enqueueActionPrompt(approvalPrompt(stateRef.current.revision));
-  }, [enqueueActionPrompt, approvalPrompt, revision, scheme]);
+    if (reviewing()) enqueueActionPrompt(approvalPrompt(revision));
+  }, [enqueueActionPrompt, approvalPrompt, revision, reviewing]);
 
   const requestExpressReplan = useCallback(() => {
-    if (stateRef.current.running || stateRef.current.phase !== "awaiting_approval") return;
-    const targetExpress = stateRef.current.scheme === "rail";
+    if (!reviewing()) return;
+    const targetExpress = scheme === "rail";
     enqueueActionPrompt(targetExpress
       ? t("客户要求提前至 40 小时内送达，请保留订单事实，局部重规划为干线公路加急联运方案供我重审。",
         "Customer tightened SLA to 40h. Keep order facts and partially re-plan to the express road option for re-approval.")
       : t("恢复按成本优先的公铁联运标准方案重新生成草稿供我审核。",
         "Switch back to the cost-optimal road–rail–road intermodal plan for review."));
-  }, [enqueueActionPrompt, t]);
+  }, [enqueueActionPrompt, reviewing, scheme, t]);
 
   const suggestions = useMemo(() => [
     {
@@ -247,18 +257,23 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
     const currentState = { ...stateRef.current };
     // Only the exact demo command approves the displayed revision. Merely
     // mentioning approval (including a refusal) must leave that draft intact.
+    // Replanning leaves the user's input intact. A short approval typed for
+    // v1 must not approve v2 when sent after the panel has changed.
+    const command = lastPrompt.replace(/[。.!！]$/u, "").toLowerCase();
     const isApprovalTurn = currentState.phase === "awaiting_approval"
-      && (/^(?:批准方案|approve)[。.!！]?$/iu.test(lastPrompt) || lastPrompt === approvalPrompt(currentState.revision));
-    const isReplanTurn = currentState.phase === "awaiting_approval" && !isApprovalTurn
+      && (currentState.revision === 1 && /^(?:批准方案|approve)$/u.test(command)
+        || command === "批准方案 v" + currentState.revision || command === "approve v" + currentState.revision
+        || lastPrompt === approvalPrompt(currentState.revision));
+    const chosenScheme: DemoSchemeKind = isApprovalTurn
+      ? currentState.scheme
+      : /加急|最快|40\s*小时|express|40h/iu.test(lastPrompt) ? "express" : "rail";
+    const isReplanTurn = currentState.phase === "awaiting_approval" && chosenScheme !== currentState.scheme
       && (/^(?:改用加急方案|switch to express)[。.!！]?$/iu.test(lastPrompt) || [
           t("客户要求提前至 40 小时内送达，请保留订单事实，局部重规划为干线公路加急联运方案供我重审。",
             "Customer tightened SLA to 40h. Keep order facts and partially re-plan to the express road option for re-approval."),
           t("恢复按成本优先的公铁联运标准方案重新生成草稿供我审核。",
             "Switch back to the cost-optimal road–rail–road intermodal plan for review."),
         ].includes(lastPrompt));
-    const chosenScheme: DemoSchemeKind = isApprovalTurn
-      ? currentState.scheme
-      : /加急|最快|40\s*小时|express|40h/iu.test(lastPrompt) ? "express" : "rail";
     const nextRevision = isApprovalTurn ? currentState.revision : isReplanTurn ? currentState.revision + 1 : 1;
 
     const sources: PlatformAgentDemoStreamSource[] = [
@@ -280,19 +295,29 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
 
     stateRef.current = { ...currentState, running: true };
     setRunning(true); setInterrupted(false);
-    if (!opened.current) { opened.current = true; onEnsurePanelOpen(); }
-
     try {
+      if (!opened.current) { opened.current = true; onEnsurePanelOpen(); }
+      if (currentState.phase === "verified") {
+        yield { type: "text", delta: t("此方案已完成模拟核验。可在成果区查看模拟回执，或点击重新演示。",
+          "This plan has been verified in the demo. View its simulated receipt in Results or replay the demo.") };
+        return;
+      }
+      if (currentState.phase !== "idle" && currentState.phase !== "awaiting_approval") {
+        setInterrupted(true);
+        yield { type: "text", delta: t("演示回放已中断。请点击重新演示，原步骤不会自动重做。",
+          "Playback stopped. Choose Replay demo to start again. No steps were repeated.") };
+        return;
+      }
       if (currentState.phase === "awaiting_approval" && !isApprovalTurn && !isReplanTurn) {
-        yield { type: "text", delta: t(`草稿 v${currentState.revision} 保持待审。请查看审批页，使用批准或重规划按钮；也可明确输入“批准方案”或“改用加急方案”。`,
-          `Draft v${currentState.revision} remains awaiting review. Use the review actions, or type 'Approve' or 'Switch to express'.`) };
+        yield { type: "text", delta: t(`草稿 v${currentState.revision} 保持待审。请在审批页选择批准或重规划，也可输入“批准方案 v${currentState.revision}”。`,
+          `Draft v${currentState.revision} is still pending. Use the review actions or type 'Approve v${currentState.revision}'.`) };
         return;
       }
       if (isApprovalTurn) {
         stateRef.current = { ...stateRef.current, phase: "executing" };
         setPhase("executing");
         followTab("results");
-        updateStep(3, "done", "人工已批");
+        updateStep(3, "done", t("人工已批", "Approved"));
         updateStep(4, "running");
         appendActivity(t(`人工批准方案 v${nextRevision}`, `Approved draft v${nextRevision}`),
           t("绑定当前草稿版本哈希，开始执行模拟 Core 拆单。", "Bound draft revision hash; starting simulated Core split."));
@@ -390,7 +415,7 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
           t("启动多式联运规划演示，右侧工作区开始同步构建方案。", "Started multimodal planning playback; syncing right workspace."));
       } else {
         setPhase("comparing");
-        updateStep(0, "done", "已冻结");
+        updateStep(0, "done", t("已冻结", "Unchanged"));
         updateStep(1, "running");
         updateStep(2, "pending");
         updateStep(3, "pending");
@@ -536,7 +561,7 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
     resetVersion,
     greeting: t("点击下方示例，体验对话跑动与右侧工作区实时生成方案", "Click an example below to run the live conversation & workspace demo"),
     placeholder: phase === "awaiting_approval"
-      ? t("可在右侧工作区直接批准，或输入“批准方案”/“改用加急方案”继续…", "Approve in the right panel, or type 'Approve' / 'Switch to express'…")
+      ? t(`在审批页核对方案，或输入“批准方案 v${revision}”继续…`, `Review the draft in the panel or type 'Approve v${revision}'…`)
       : t("点击上方示例开始，或输入演示要求（本地回放，不调用真实模型）…", "Click an example above or enter a demo instruction…"),
     suggestions,
     queuedPrompt,
@@ -544,7 +569,8 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
       if (!ownsSession() || resetRef.current !== resetVersion || !queuedPrompt || queued.current !== queuedPrompt.id) return;
       queued.current = null; setQueuedPrompt(null);
     },
-    canSend: text => current() && resetRef.current === resetVersion && !stateRef.current.running && Boolean(text.trim()),
+    canSend: text => current() && resetRef.current === resetVersion && !stateRef.current.running && Boolean(text.trim())
+      && (!queued.current || queued.current === queuedPrompt?.id && text === queuedPrompt.text),
     onStop: () => {
       if (!ownsSession() || resetRef.current !== resetVersion) return;
       if (playback.current) setInterrupted(true);
@@ -553,9 +579,12 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
       stateRef.current = { ...stateRef.current, running: false };
     },
     respond,
-  }), [phase, queuedPrompt, resetVersion, respond, suggestions, t]);
+  }), [phase, revision, queuedPrompt, resetVersion, respond, suggestions, t]);
 
   return {
+    available,
+    receiptCurrent: () => current() && resetVersion === resetRef.current && phase === "verified"
+      && stateRef.current.phase === phase && stateRef.current.revision === revision && stateRef.current.scheme === scheme,
     phase,
     scheme,
     revision,
@@ -575,22 +604,27 @@ export function useAgentMultimodalDemo({ active, locale, onEnsurePanelOpen, onRe
 
 export function AgentDemoConversation() {
   const { locale } = useLocale(), en = locale === "en-US";
-  const controls = useAgentWorkspaceControls(), options = usePlatformApplication();
-  const Chat = options.agentDemoChat ?? options.agentWorkspaceChat;
+  const controls = useAgentWorkspaceControls(), options = usePlatformApplication(), navigate = useNavigate();
+  const Chat = demoChat(options);
   const demo = controls.demoController;
+  if (!Chat || !demo?.available) return <main className="platform-agent-workbench">
+    <Alert type="info" title={en ? "Demo unavailable. Open it separately from the assistant directory." : "演示入口不可用，请从助手目录单独打开演示。"} />
+    <Button onClick={() => navigate("/agent?view=new")}>{en ? "All assistants" : "全部助手"}</Button>
+    <Button onClick={() => navigate("/work")}>{en ? "Business workbench" : "业务工作台"}</Button>
+  </main>;
   return <main className="platform-agent-workbench agent-demo" aria-label={en ? "Multimodal plan demo" : "多式联运方案演示"}>
     <header className="agent-demo-heading">
       <div className="agent-demo-heading-row">
         <div className="agent-demo-title-group">
           <span className="agent-demo-badge" data-tone="neutral">{en ? "Interactive Demo" : "交互演示"}</span>
         </div>
-        {demo && demo.phase !== "idle" && <Button size="small" type="text" onClick={demo.resetDemo}>
+        {demo.phase !== "idle" && <Button size="small" type="text" onClick={demo.resetDemo}>
           {en ? "Replay demo" : "重新演示"}
         </Button>}
       </div>
     </header>
     <section className="agent-chat-stage agent-demo-chat" aria-label={en ? "Demo conversation" : "演示对话"}>
-      {Chat && demo ? <Chat home={false} draft="" onDraftChange={() => undefined} demoSession={demo.session} /> : null}
+      <Chat home={false} draft="" onDraftChange={() => undefined} demoSession={demo.session} />
     </section>
   </main>;
 }
@@ -601,7 +635,12 @@ export function AgentDemoResults({ controller }: { controller: AgentDemoControll
   const [feedback, setFeedback] = useState("");
   const { phase, scheme, revision, running, interrupted, activeTab, setActiveTab, steps, activities } = controller;
 
-  useEffect(() => { setFeedback(""); }, [phase, scheme, revision]);
+  const feedbackId = useRef(0);
+  useLayoutEffect(() => {
+    setFeedback("");
+    return () => { feedbackId.current++; };
+  }, [phase, scheme, revision, controller.session.resetVersion]);
+  if (!controller.available) return <Alert type="info" title={text("当前未接入交互演示。", "Interactive demo unavailable.")} />;
 
   const express = scheme === "express";
   const totalFee = express ? "¥19,600" : "¥14,800";
@@ -642,22 +681,32 @@ export function AgentDemoResults({ controller }: { controller: AgentDemoControll
   ].join("\n");
 
   const handleCopy = async () => {
+    if (!controller.receiptCurrent()) return;
+    const id = ++feedbackId.current;
     try {
       await navigator.clipboard.writeText(printableSummary);
-      setFeedback(text("已复制方案摘要到剪贴板", "Copied plan summary to clipboard"));
+      if (id === feedbackId.current && controller.receiptCurrent()) setFeedback(text("已复制方案摘要到剪贴板", "Copied plan summary to clipboard"));
     } catch {
-      setFeedback(text("当前浏览器限制复制，请使用下载文本", "Clipboard unavailable; please use download"));
+      if (id === feedbackId.current && controller.receiptCurrent()) setFeedback(text("当前浏览器限制复制，请使用下载文本", "Clipboard unavailable; please use download"));
     }
   };
 
   const handleDownload = () => {
-    const url = URL.createObjectURL(new Blob([printableSummary], { type: "text/plain;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `DEMO-001-v${revision}.txt`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setFeedback(text("已下载演示方案文本", "Downloaded demo summary file"));
+    if (!controller.receiptCurrent()) return;
+    feedbackId.current++;
+    let url: string | undefined;
+    try {
+      url = URL.createObjectURL(new Blob([printableSummary], { type: "text/plain;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `DEMO-001-v${revision}.txt`;
+      link.click();
+      setFeedback(text("已请求下载演示方案，请查看浏览器下载记录。", "Download requested. Check your browser downloads."));
+    } catch {
+      setFeedback(text("未能发起下载，请复制方案摘要。", "Unable to start download. Copy the summary instead."));
+    } finally {
+      if (url) setTimeout(URL.revokeObjectURL.bind(URL), 1000, url);
+    }
   };
 
   return <div className="agent-demo-results">
@@ -793,7 +842,7 @@ export function AgentDemoResults({ controller }: { controller: AgentDemoControll
               </div>
             </section>}
 
-            {phase === "executing" && <div className="agent-demo-skeleton-row" role="status">
+            {phase === "executing" && !interrupted && <div className="agent-demo-skeleton-row" role="status">
               <span>{text("已收到批准，正在调用模拟 Core 生成分段运单并核对原收据…", "Approved; generating simulated leg waybills and reconciling receipt…")}</span>
             </div>}
 
@@ -867,9 +916,10 @@ export function AgentDemoResults({ controller }: { controller: AgentDemoControll
               </div>
             </div>
           ) : (
-            <Alert type="success" title={text(`已演示批准草稿版本 v${revision}`, `Approved draft v${revision} (simulated)`)}
-              description={text("正式系统中，批准记录绑定原草稿 payloadHash 与批准人身份；任何后续字段修改均会使旧批准失效。",
-                "In production, approval binds to payloadHash and actor authority; any edit invalidates prior approval.")} />
+            <Alert type={committed ? "success" : "info"} title={text(`已演示批准草稿版本 v${revision}`, `Approved draft v${revision} (simulated)`)}
+              description={committed ? text("已核对模拟回执。可在成果区查看本次演示结果。", "Simulated receipt verified. See Results.")
+                : interrupted ? text("回放已停止，尚未核验模拟回执。", "Playback stopped before receipt verification.")
+                : text("正在核验模拟回执。", "Checking the simulated receipt.")} />
           )}
         </section>,
       },
