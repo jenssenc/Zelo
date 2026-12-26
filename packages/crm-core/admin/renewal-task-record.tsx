@@ -9,7 +9,7 @@ import { CRM_CORE_ID, CrmIdSchema, CrmCustomerTaskCurrentSchema, CrmRenewalTaskR
   CRM_RENEWAL_SCENE, CRM_FOLLOWUP_TOOL, CrmRenewalPlanSchema, CrmRenewalVerificationSchema, CrmRenewalApprovalSnapshotSchema,
   CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema, CrmRenewalParticipantResultSchema, canPrepareCrmRenewalTakeover,
   CrmRenewalApprovalSnapshotQuerySchema, CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema,
-  crmRenewalProgressBlocker, type CrmRenewalProgressBlocker, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
+  crmRenewalBudgetBlocker, crmRenewalProgressBlocker, type CrmRenewalProgressBlocker, type CrmRenewalTaskRecord } from "@rental-os/crm-core/contracts";
 import { AgentTaskPlan, type AgentTaskPlanSource, CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, useCorePageHost, useCoreRequest, useLocale,
   useOriginalTaskReadExpiry, useOriginalTaskReadLifetime, useOriginalTaskReadRecorder, useOriginalTaskRoute } from "@rental-os/platform-admin/core";
 import { useAdminRuntime, useAdminSession } from "@rental-os/platform-admin/runtime";
@@ -366,7 +366,7 @@ function ResourceUsage({ task }: { task: CrmRenewalTaskRecord }) {
   </ListSection>;
 }
 
-function ParticipantAnalysis({ task, row, current, close }: { task: CrmRenewalTaskRecord; row: Participant;
+function ParticipantAnalysis({ task, row, progress, current, close }: { task: CrmRenewalTaskRecord; row: Participant; progress: Progress;
   current(): boolean; close(): void }) {
   const { request, queryKey } = useCoreRequest(), { locale } = useLocale(), en = locale === "en-US";
   const read = useQuery({ queryKey: [...queryKey, "renewal-analysis", task.taskId, task.collaborationRevision,
@@ -388,6 +388,11 @@ function ParticipantAnalysis({ task, row, current, close }: { task: CrmRenewalTa
     } });
   useOriginalTaskReadExpiry(read.data?.until ?? Infinity, close);
   const result = !read.isFetching && !read.error && read.data && read.data.until > performance.now() && current() ? read.data.data : undefined;
+  const maySupplement = progress.allowed && task.status === "queued" && task.supplementsPerRole === 1
+    && row.generation === 1 && !task.approval && !task.participants.some(item => item.role === row.role && item.generation === 2)
+    && task.planRevision === 1 + task.participants.filter(item => item.generation === 2).length
+    && task.participants.every(item => item.role === "coordinator" ? !item.dispatched : item.status === "succeeded")
+    && !crmRenewalBudgetBlocker({ ...task, participants: [...task.participants, { role: row.role, required: true, status: null }] }, true);
   const stages = { prospect: en ? "Prospect" : "潜在客户", customer: en ? "Customer" : "成交客户", inactive: en ? "Inactive" : "暂不经营" };
   return <div className="crm-uxd-stack">
     <div className="crm-uxd-row-actions">
@@ -411,6 +416,13 @@ function ParticipantAnalysis({ task, row, current, close }: { task: CrmRenewalTa
       ]} />}
       {result.role === "rental_analysis" && <RenewalEvidence orders={result.orders} selection={result.selection} knowledge={[]} />}
       {result.role === "policy_knowledge" && <RenewalExcerpts items={result.knowledge} />}
+      {maySupplement && <ConfirmAction disabled={progress.busy} label={en ? "Request a second check" : "请该岗位补充核对"}
+        prompt={en ? "Use one call from the original budget to check this analysis against its sources? Both versions will be kept."
+          : "从原预算使用一次模型调用，对照本岗位首版和原依据核对遗漏与矛盾？两版均会保留。"}
+        onConfirm={async () => {
+          if (!current() || !read.data || read.data.until <= performance.now()) throw Error("AI_SCOPE_CHANGED");
+          await progress.submit({ action: "supplement", participantTaskId: result.participantTaskId, resultId: result.resultId });
+        }} />}
     </>}
   </div>;
 }
@@ -750,7 +762,7 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
                 ? <div>{[row.taskId, row.runId, row.stepId].map((id, position) => id && <div key={position}>{id}</div>)}</div> : "—" },
             ]} />
           {participant && task.participants.includes(participant) && <ParticipantAnalysis key={participant.taskId}
-            task={task} row={participant} current={available} close={() => selectParticipant(undefined)} />}
+            task={task} row={participant} progress={progress} current={available} close={() => selectParticipant(undefined)} />}
         </ListSection>}
       </RecordDetailStack> : !query.isFetching && !query.error && <Alert type="info" title={text("请重新核对原任务", "Refresh the original task")} />}
     </QueryState>

@@ -81,7 +81,7 @@ export const CrmRenewalKnowledgeCatalogSchema = z.object({
 export type CrmRenewalKnowledgeCatalog = z.infer<typeof CrmRenewalKnowledgeCatalogSchema>;
 // 只收窄已注册的跟进模板。工具、审批方式和模型连接均由宿主绑定。
 export const CrmRenewalPolicyLimitsSchema = z.object({ customerAnalysis: z.boolean(), rentalAnalysis: z.boolean(),
-  policyKnowledge: z.boolean(),
+  policyKnowledge: z.boolean(), allowSupplements: z.boolean().optional(),
   wallMinutes: z.number().int().min(1).max(1440), queueSeconds: z.number().int().min(1).max(3600),
   tenantConcurrency: z.number().int().min(1).max(64), outputTokens: z.number().int().min(1).max(32768),
   contextBytes: z.number().int().min(1).max(1048576), activeSeconds: z.number().int().min(1).max(21600),
@@ -124,6 +124,7 @@ const knowledgeReferences = z.array(z.object({ documentId: z.string().min(1).max
   excerpt: z.string().min(1).max(2000).optional() }).strict()).max(6);
 export const CrmRenewalPreparationReviewSchema = z.object({
   reviewedHash: payloadHash, mode: CrmRenewalPreparationSchema.shape.mode,
+  supplementsPerRole: z.literal(1).optional(),
   knowledge: knowledgeReferences.optional(),
   organizationModel: renewalRoute.omit({ routeRef: true }).optional(),
   roles: z.array(z.enum(AI_COLLABORATION_ROLES)).min(1).max(4),
@@ -172,6 +173,8 @@ export const CrmRenewalDraftHistorySchema = z.object({ taskId: CrmIdSchema, resu
 const analysisVersion = taskVersion.extend({ resultId: CrmIdSchema, contentHash: payloadHash });
 export const CrmRenewalProgressSchema = z.discriminatedUnion("action", [
   taskVersion.extend({ action: z.literal("analyze") }),
+  taskVersion.extend({ action: z.literal("specialists") }),
+  taskVersion.extend({ action: z.literal("supplement"), participantTaskId: CrmIdSchema, resultId: CrmIdSchema }),
   taskVersion.extend({ action: z.literal("reconcile"), participantTaskId: CrmIdSchema,
     participantRevision: CrmRevisionSchema, runId: CrmIdSchema, stepId: CrmIdSchema,
     approval: proposal.extend({ runRevision: CrmRevisionSchema }).optional() }),
@@ -229,6 +232,7 @@ export const CrmRenewalTaskRecordSchema = z.object({
   shareUntil: timestamp.optional(),
   planCursor: z.string().regex(/^(0|[1-9][0-9]{0,19})$/).optional(),
   role: z.enum(AI_COLLABORATION_ROLES), mode: z.enum(["single", "multi"]), planRevision: z.number().int().min(0).max(8),
+  supplementsPerRole: z.literal(1).optional(),
   expiresAt: timestamp, collaborationRevision: CrmRevisionSchema, cancellationRequested: z.boolean(),
   settlement: z.enum(["unverified", "pending", "settled"]), hasAnalysis: z.boolean().optional(),
   grantState: z.enum(["current", "renewal_required", "unavailable"]).optional(),
@@ -274,7 +278,8 @@ const comparisonItem = CrmRenewalTaskRecordSchema.pick({ taskId: true, revision:
   settlement: true, modelUsage: true }).extend({
   outcome: z.enum(["recorded", "unknown", "unconfirmed"]), manualSaved: z.boolean(),
   approval: CrmRenewalTaskRecordSchema.shape.approval.unwrap().shape.state.nullable(),
-  roles: z.array(CrmRenewalTaskRecordSchema.shape.participants.element.pick({ role: true, status: true })).min(1).max(7),
+  roles: z.array(CrmRenewalTaskRecordSchema.shape.participants.element.pick({ role: true, status: true })
+    .extend({ generation: z.union([z.literal(1), z.literal(2)]).optional() })).min(1).max(7),
   createdAt: timestamp, firstStartMs: elapsed, approvalWaitMs: elapsed, elapsedMs: elapsed, activeMs: elapsed,
   analysis: CrmRenewalResultSchema.pick({ resultId: true, recommendation: true, actualModel: true }).extend({
     savedVersions: z.number().int().safe().nonnegative().nullable(),

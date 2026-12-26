@@ -67,7 +67,7 @@ export const CRM_AGENT_GOAL_HTTP = {
     response: CrmRenewalVerificationSchema, summary: "按原计划逐项核实销售助手方案与本人待办收据" },
   renewalProgress: { ...read, method: "POST", path: "agent/renewals/:taskId/progress", params: renewal,
     permission: "run", startsNewBusiness: true, body: CrmRenewalProgressSchema, response: CrmRenewalProgressReceiptSchema,
-    summary: "按原任务版本分析、保存草稿、提审、执行已批准待办、续签或核对指定原运行" },
+    summary: "按原版本分步分析、补充或汇总，保存草稿、提审、执行已批准待办、续签或核对原运行" },
   renewalControl: { ...read, permission: "run", method: "POST", path: "agent/renewals/:taskId/control", params: renewal,
     body: CrmRenewalControlSchema, response: CrmRenewalControlReceiptSchema, summary: "按当前版本暂停、人工接管或恢复原续租任务" },
   renewalManual: { ...read, resource: "task", permission: "create", method: "POST", path: "agent/renewals/:taskId/manual", params: renewal, startsNewBusiness: true,

@@ -32,7 +32,7 @@ export async function readRenewalUsageOn(tx: Tx, root: Root, tenantId: string, p
   const usage = await readAiCollaborationResourceBreakdown(tx, root, participants, limits);
   const ids = participants.flatMap(member => member.taskId ? [member.taskId] : []);
   const modelUsage = ids.includes(root.rootTaskId) ? await readAiCollaborationModelUsage(tx, root, ids, tenantId, limits.model) : null;
-  return { modelUsage, resourceUsage: usage?.total ?? null,
+  return { modelUsage, resourceUsage: usage?.total ?? null, supplementsPerRole: limits.supplementsPerRole,
     roleUsage: usage ? { roles: usage.roles, professional: usage.professional } : undefined };
 }
 
@@ -50,7 +50,8 @@ export async function readRenewalPlanOn(tx: Tx, root: Root) {
 }
 
 /** 原任务已核权。预检不发放执行资格，实际预占仍在 Gateway 和 Runner 原事务内裁定。 */
-export async function assertRenewalUsageOn(tx: Tx, scopeId: string, taskId: string, tenantId: string, requiresModel: boolean) {
+export async function assertRenewalUsageOn(tx: Tx, scopeId: string, taskId: string, tenantId: string, requiresModel: boolean,
+  supplement?: Exclude<Participant['role'], 'coordinator'>) {
   const root = await tx.aiCollaboration.findUnique({ where: { scopeId_id: { scopeId, id: taskId } } });
   if (!root || root.rootTaskId !== taskId || root.cancelRequestedAt) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
   const plan = await readRenewalPlanOn(tx, root);
@@ -64,32 +65,44 @@ export async function assertRenewalUsageOn(tx: Tx, scopeId: string, taskId: stri
     return { role: node.role, required: node.required, taskId: node.role === 'coordinator' ? taskId : row?.taskId,
       status: row ? CrmRenewalTaskRecordSchema.shape.status.parse(row.task.status.toLowerCase()) : null };
   });
+  if (supplement) {
+    if (participants.some(item => item.role === 'coordinator' ? item.status !== null : item.status !== 'succeeded')
+      || !participants.some(item => item.role === supplement)) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+    participants.push({ role: supplement, status: null, required: true });
+  }
   if (crmRenewalBudgetBlocker({ ...await readRenewalUsageOn(tx, root, tenantId, participants), participants }, requiresModel))
     throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 }
 
-// 每个启用岗位最多一次模型生成，负责人另有一个需审批的 CRM 步骤。
+// 专业补充需企业显式预留调用和步骤。两次分析共享原岗位时间与产出上限。
 // 公共策略要求预留正数专业资源，关闭全部专业岗位时模型额度严格为零。
 function configuration(limits: Enable['limits'], { routeRef, routeRevision }: Pick<Enable['route'], 'routeRef' | 'routeRevision'>) {
   const count = Number(limits.customerAnalysis) + Number(limits.rentalAnalysis) + Number(limits.policyKnowledge);
-  const pool = Math.max(1, count);
-  const resources = (slots: number, steps: number) => ({ steps, calls: slots,
+  const analyses = limits.allowSupplements ? 2 : 1;
+  const calls = count * analyses, pool = Math.max(1, count), professionalCalls = Math.max(1, calls);
+  const resources = (slots: number, steps: number, calls = slots) => ({ steps, calls,
     active_ms: slots * limits.activeSeconds * 1000, output_bytes: slots * limits.outputBytes });
-  const role = (enabled: boolean, steps: number) => ({ enabled, routeRef, routeRevision, allowOptionalFailure: false,
-    contextBytes: limits.contextBytes, outputTokens: limits.outputTokens, resources: resources(1, steps) });
+  const role = (enabled: boolean, coordinator = false) => {
+    const attempts = coordinator || !enabled ? 1 : analyses;
+    return { enabled, routeRef, routeRevision, allowOptionalFailure: false, contextBytes: limits.contextBytes,
+      outputTokens: limits.outputTokens, resources: resources(1, coordinator ? 2 : attempts, attempts) };
+  };
   return parseAiCollaborationPolicy({ contractVersion: 'ai-collaboration-policy-v1', defaultMode: 'single',
+    ...(limits.allowSupplements && { supplementsPerRole: 1 }),
     maxConcurrent: 1, maxTenantConcurrent: limits.tenantConcurrency, maxQueueMs: limits.queueSeconds * 1000,
     maxWallMs: limits.wallMinutes * 60000, maxLeaseMs: 30000, maxReadRetries: 0,
-    resources: { total: resources(1 + pool, 2 + pool), professionals: resources(pool, pool) },
-    model: { total: { unit: 'calls', value: 1 + count }, professionals: { unit: 'calls', value: count }, maximumReservations: 1 + pool },
-    roles: { coordinator: role(true, 2), customer_analysis: role(limits.customerAnalysis, 1),
-      rental_analysis: role(limits.rentalAnalysis, 1), policy_knowledge: role(limits.policyKnowledge, 1) },
+    resources: { total: resources(1 + pool, 2 + professionalCalls, 1 + professionalCalls),
+      professionals: resources(pool, professionalCalls, professionalCalls) },
+    model: { total: { unit: 'calls', value: 1 + calls }, professionals: { unit: 'calls', value: calls }, maximumReservations: 1 + professionalCalls },
+    roles: { coordinator: role(true, true), customer_analysis: role(limits.customerAnalysis),
+      rental_analysis: role(limits.rentalAnalysis), policy_knowledge: role(limits.policyKnowledge) },
     approval: 'original_member_original_policy', businessAction: 'crm_customer_task_create_self_v1' });
 }
 
 function editableLimits(policy: AiCollaborationPolicyConfiguration) {
   const lead = policy.roles.coordinator;
   const parsed = CrmRenewalPolicyLimitsSchema.safeParse({ customerAnalysis: policy.roles.customer_analysis.enabled,
+    ...(policy.supplementsPerRole && { allowSupplements: true }),
     rentalAnalysis: policy.roles.rental_analysis.enabled, policyKnowledge: policy.roles.policy_knowledge.enabled,
     tenantConcurrency: policy.maxTenantConcurrent,
     wallMinutes: policy.maxWallMs / 60000, queueSeconds: policy.maxQueueMs / 1000,

@@ -110,6 +110,7 @@ function Comparison({ data, status, decision }: Labels & { data: CrmRenewalCompa
     { name: text("运行状态", "Run"), value: item => status(item.status) },
     { name: text("交付核验", "Verified delivery"), value: delivery },
     { name: text("岗位进度", "Roles"), value: item => item.roles.map(row => renewalRoleNames[row.role][en ? 1 : 0]
+      + (row.generation === 2 ? text("（补充）", " (second check)") : "")
       + " · " + (row.status ? status(row.status) : text("未派发", "Not dispatched"))).join(" / ") },
     { name: text("审批", "Approval"), value: item => item.approval ? decision(item.approval) : "—" },
     { name: text("待办收据", "Follow-up receipt"), value: item => item.outcome === "recorded"

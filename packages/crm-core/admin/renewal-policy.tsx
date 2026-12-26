@@ -165,13 +165,21 @@ function PolicyForm({ value, timeZone, disabled, change, markDirty }: { value: C
     <RenewalOperations timeZone={timeZone} />
     {revision > 0 && !limits ? <Alert type="info" title={text("当前策略使用独立岗位额度，请在原配置入口维护。", "Manage these individual role limits in their original editor.")} />
       : route && <Form form={form} layout="vertical" onValuesChange={markDirty} initialValues={{
-        customerAnalysis: false, rentalAnalysis: false, policyKnowledge: false, ...limits, expiry: expiresAt ? taskWallTime(expiresAt, timeZone) : undefined }}>
-        <FormSection title={text("岗位与预算", "Roles and limits")} description={text("默认由销售助手独立办理。多人协作时每个岗位最多调用模型一次。",
-          "The sales assistant works alone by default. Each participating role can use one model call.")}>
+        customerAnalysis: false, rentalAnalysis: false, policyKnowledge: false, allowSupplements: false,
+        ...limits, expiry: expiresAt ? taskWallTime(expiresAt, timeZone) : undefined }}>
+        <FormSection title={text("岗位与预算", "Roles and limits")} description={text("每岗默认一次模型调用。允许补充后，每个专业岗位多预留一次调用，两次平分该岗的时长与成果字节上限。",
+          "Each role gets one call. Enabling a second check reserves one extra call per specialist and splits that role’s runtime and output allowance equally.")}>
           <div className="crm-uxd-form-grid">
             <Form.Item name="customerAnalysis" valuePropName="checked"><Checkbox disabled={disabled}>{text("客户分析", "Customer analysis")}</Checkbox></Form.Item>
             <Form.Item name="rentalAnalysis" valuePropName="checked"><Checkbox disabled={disabled}>{text("租赁分析", "Rental analysis")}</Checkbox></Form.Item>
             <Form.Item name="policyKnowledge" valuePropName="checked"><Checkbox disabled={disabled}>{text("政策知识", "Policy research")}</Checkbox></Form.Item>
+            <Form.Item name="allowSupplements" valuePropName="checked" dependencies={["customerAnalysis", "rentalAnalysis", "policyKnowledge", "outputBytes"]}
+              rules={[{ validator: async (_, enabled: boolean) => {
+                if (!enabled) return;
+                if (!form.getFieldValue("customerAnalysis") && !form.getFieldValue("rentalAnalysis") && !form.getFieldValue("policyKnowledge"))
+                  throw Error(text("请先选择专业岗位", "Select at least one specialist"));
+                if (form.getFieldValue("outputBytes") < 2) throw Error(text("两次分析至少需要 2 字节的额度", "Allow at least 2 bytes for two checks"));
+              } }]}><Checkbox disabled={disabled}>{text("允许本人要求各专业岗位补充一次", "Allow one manual second check per specialist")}</Checkbox></Form.Item>
             <Form.Item name="expiry" label={text("策略到期时间", "Policy expiry") + " · " + timeZone} rules={[{ required: true }, { validator: async (_, local?: string) => {
               if (!local) return;
               try { if (taskTimeFromZone(local, timeZone, expiresAt ?? undefined) > value.currentTime) return; } catch {}

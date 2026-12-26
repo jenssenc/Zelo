@@ -60,6 +60,7 @@ const storedInput = z.object({ command: CrmRenewalPreparationSchema, sourceHash:
 function projectLimits(payload: z.infer<typeof storedInput>, limits: AiCollaborationPolicyConfiguration,
   policyRevision: number, reviewedHash: string, checkedAt: Date): CrmRenewalPreparationReview {
   return { reviewedHash, mode: payload.command.mode, roles: payload.roles, policyRevision,
+    ...(payload.command.mode === 'multi' && limits.supplementsPerRole && { supplementsPerRole: limits.supplementsPerRole }),
     ...(payload.organizationModel && { organizationModel: payload.organizationModel }),
     policyExpiresAt: payload.policyExpiresAt, checkedAt: checkedAt.toISOString(), maxWallMs: limits.maxWallMs,
     maxQueueMs: limits.maxQueueMs, modelLimit: limits.model.total, resources: limits.resources.total };
@@ -74,6 +75,17 @@ export function initialProposal(roles: CrmRenewalPreparationReview['roles']): Ai
   return { contractVersion: AI_COLLABORATION_PLAN_VERSION, templateId: template.id, templateVersion: template.version,
     expectedRevision: 0, nodes: roles.map(role => ({ role, roleVersion: template.roles[role].version,
       generation: 1, required: true, dependsOn: role === 'coordinator' ? dependencies : [] })) };
+}
+
+/** 未收齐专业成果时只冻结依赖，等待中的输入不能交给模型。 */
+export function waitingRenewalInput(plan: AiCollaborationPlan, scopeId: string, tenantId: string, ownerId: string,
+  goalHash: string, sourceHash: string) {
+  const coordinator = plan.nodes.find(node => node.role === 'coordinator');
+  if (!coordinator?.dependsOn.length) throw conflict();
+  const inputRevision = plan.revision;
+  return { inputRevision, inputHash: hash({ contractVersion: 'crm-renewal-waiting-v1', scopeId, tenantId, ownerId,
+    collaborationId: plan.collaborationId, nodeId: coordinator.nodeId, planRevision: inputRevision, planHash: hash(plan),
+    inputRevision, goalHash, dependsOn: coordinator.dependsOn, sourceHash }) };
 }
 
 export function createRenewalAssignments(input: {
@@ -246,11 +258,10 @@ export function createRenewalAssignments(input: {
     function nodeInputs(plan: AiCollaborationPlan) {
       const planHash = hash(plan);
       return new Map(plan.nodes.map(node => {
+        if (node.dependsOn.length) return [node.nodeId, waitingRenewalInput(plan, scopeId, tenantId, ownerId, inputHash, initial.original.hash)] as const;
         const value = { scopeId, tenantId, ownerId, collaborationId: plan.collaborationId, nodeId: node.nodeId,
           planRevision: plan.revision, planHash, inputRevision: 1, goalHash: inputHash };
-        const evidence = node.dependsOn.length
-          ? { ...value, contractVersion: 'crm-renewal-waiting-v1', dependsOn: node.dependsOn, sourceHash: initial.original.hash }
-          : CrmRenewalSourceManifestSchema.parse({ ...value, contractVersion: 'crm-renewal-input-v1', sources: initial.original, parents: [] });
+        const evidence = CrmRenewalSourceManifestSchema.parse({ ...value, contractVersion: 'crm-renewal-input-v1', sources: initial.original, parents: [] });
         return [node.nodeId, { inputRevision: 1, inputHash: hash(evidence) }] as const;
       }));
     }

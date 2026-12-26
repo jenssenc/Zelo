@@ -188,7 +188,8 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
   const knowledgeReader = knowledge && createPublicAiKnowledgeSourceReader(knowledge);
   const assignments = createRenewalAssignments({ ...input, bodyDatabase, transactions, knowledge, clock });
   const capacity = new GatewayCapacityService({ maxConcurrent: 4, maxQueued: 32, maxQueuedPerTenant: 4, maxWaitMs: 15000 });
-  const childInputs = (root: string) => ['customer_analysis:1', 'rental_analysis:1', 'policy_knowledge:1'].map(node => childReference(root, node));
+  const childInputs = (root: string) => ['customer_analysis', 'rental_analysis', 'policy_knowledge']
+    .flatMap(role => [childReference(root, role + ':1'), childReference(root, role + ':2')]);
   // 本人交办仅能登记同一输入的根任务。审阅和停止分别绑定到选中的原任务。
   const taskAuthority = (permission?: Permission) => createPublicTenantTaskAuthority({ db, clock, auth: input.auth, principals: crm.principals,
     assertDataAvailable: input.assertDataAvailable, creationPermission: 'crm:agent:run',
@@ -529,8 +530,12 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         const sample = async (checked: Assignment, expected: number): Promise<CrmRenewalComparison['original']> => {
           const { root, basis } = checked;
           const record = await recordReader(bound, principal, root.id)(tx);
-          if (record.revision !== expected || record.role !== 'coordinator' || !record.participants.length
-            || record.participants.length !== basis.limits.roles.length) throw conflict();
+          const primary = record.participants.filter(row => row.generation === 1);
+          const supplements = record.participants.filter(row => row.generation === 2);
+          if (record.revision !== expected || record.role !== 'coordinator' || !primary.length
+            || primary.length !== basis.limits.roles.length || !basis.limits.roles.every(role => primary.some(row => row.role === role))
+            || supplements.some(row => !basis.limits.supplementsPerRole || row.role === 'coordinator'
+              || !basis.limits.roles.includes(row.role))) throw conflict();
           deadlines.push(Date.parse(record.visibleUntil), Date.parse(basis.visibleUntil));
           let analysis: CrmRenewalComparison['original']['analysis'] = null;
           if (record.hasAnalysis) {
@@ -548,7 +553,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           const { revision, mode, status, modelUsage, settlement, approval, business, control } = record;
           return { taskId: root.id, revision, mode, status, settlement, modelUsage, analysis, ...timing,
             outcome: business.state, manualSaved: control.manualSaved, approval: approval?.state ?? null,
-            roles: record.participants.map(item => ({ role: item.role, status: item.status })) };
+            roles: record.participants.map(({ role, status, generation }) => ({ role, status, generation })) };
         };
         const original = await sample(first, query.revision);
         const other = await sample(second, query.otherRevision);
@@ -908,6 +913,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           updatedAt: task.updatedAt.toISOString(), expiresAt: root.expiresAt.toISOString(), mode: root.mode, planRevision: root.planRevision,
           collaborationRevision: root.revision, cancellationRequested: Boolean(task.cancelRequestedAt || root.cancelRequestedAt), participants, ...effect,
           control, settlement, modelUsage, resourceUsage, roleUsage: usage?.roleUsage, hasAnalysis, grantState,
+          ...(root.mode === 'multi' && usage?.supplementsPerRole && { supplementsPerRole: usage.supplementsPerRole }),
           checkedAt: checkedAt.toISOString(), visibleUntil: visibleUntil.toISOString() });
     };
   }

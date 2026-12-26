@@ -312,9 +312,23 @@ export function RenewalPlan({ task, progress, current, showResult, showDrafts, d
     return () => { active.current = false; controller.abort(); };
   }, [showResult, task.taskId, task.revision]);
   if (task.status === "queued" && progress.allowed && !task.approval) {
-    return <ConfirmAction label={text("生成跟进方案", "Generate follow-up plan")} disabled={progress.busy}
-      prompt={text("按本次交办的分工和预算调用模型生成方案？待办需另行批准。", "Use the assigned roles and budget to generate a plan? The follow-up requires approval.")}
-      onConfirm={() => progress.submit({ action: "analyze" })} />;
+    const specialists = task.participants.filter(item => item.role !== "coordinator");
+    const pending = specialists.filter(item => item.status !== "succeeded");
+    const ready = specialists.length > 0 && !pending.length;
+    return <div className="crm-uxd-stack">
+      {ready && <p>{text("专业分析已完成，可在分工进度中查看各岗位依据。汇总后将锁定本次分工。",
+        "Review the completed analyses under role progress. Summarizing will lock the assignments.")}</p>}
+      <div className="crm-uxd-row-actions">
+        <ConfirmAction label={ready ? text("汇总跟进方案", "Summarize analyses") : text("生成跟进方案", "Generate follow-up plan")}
+          disabled={progress.busy} prompt={text("按本次交办的分工和预算调用模型生成方案？待办需另行批准。",
+            "Use the assigned roles and budget to generate a plan? The follow-up requires approval.")}
+          onConfirm={() => progress.submit({ action: "analyze" })} />
+        {pending.length > 0 && <ConfirmAction disabled={progress.busy} label={text("先做专业分析", "Run specialists first")}
+          prompt={text("按原预算完成尚未办理的专业分析，等我核对后再汇总？",
+            "Run the remaining analyses within the original budget and wait for my review before summarizing?")}
+          onConfirm={() => progress.submit({ action: "specialists" })} />}
+      </div>
+    </div>;
   }
   if (!(task.hasAnalysis ?? (task.approval || ["waiting_input", "succeeded", "partially_succeeded"].includes(task.status)))) return null;
   if (!visible || visible.until <= performance.now() || !current()) return <div className="crm-uxd-stack">

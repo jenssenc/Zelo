@@ -33,6 +33,8 @@ const policySchema = z.object({
   // Multi becomes a default only in a later policy version with accepted
   // comparison evidence. Explicit multi requests remain available here.
   defaultMode: z.literal('single'),
+  // Explicit opt-in on the frozen policy. Do not insert a default into older snapshots.
+  supplementsPerRole: z.literal(1).optional(),
   maxConcurrent: integer(3), maxTenantConcurrent: integer(64),
   maxQueueMs: integer(3600000), maxWallMs: integer(86400000),
   maxLeaseMs: integer(30000), maxReadRetries: z.number().int().min(0).max(3),
@@ -55,6 +57,13 @@ export function parseAiCollaborationPolicy(value: unknown): AiCollaborationPolic
     || policy.maxLeaseMs > policy.maxWallMs || policy.model.maximumReservations < policy.resources.total.calls
     || !sameUnit(policy.model.total, policy.model.professionals)
     || quantityAtoms(policy.model.professionals) >= quantityAtoms(policy.model.total)) throw invalid();
+  if (policy.supplementsPerRole) {
+    const specialists = AI_COLLABORATION_ROLES.filter(name => name !== 'coordinator' && policy.roles[name].enabled);
+    if (!specialists.length || specialists.some(name => {
+      const { steps, calls, active_ms, output_bytes } = policy.roles[name].resources;
+      return steps < 2 || calls < 2 || active_ms < 4 || output_bytes < 2;
+    })) throw invalid();
+  }
   for (const resource of Object.keys(policy.resources.total) as (keyof z.infer<typeof resources>)[]) {
     if (policy.resources.professionals[resource] >= policy.resources.total[resource]
       || policy.roles.coordinator.resources[resource] > policy.resources.total[resource] - policy.resources.professionals[resource]
