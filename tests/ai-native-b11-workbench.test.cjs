@@ -267,21 +267,28 @@ test('staff original receipt stays separate from failed draft linkage and late s
 
 test('pickup and return actual pages stay default-off and bind private hosts only to the current session', async () => {
   const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), ts = require('typescript');
-  let session = { tenant: { tenantId: 'tenant-1' }, user: { id: 'staff-1' }, currentWorkspaceId: 'space-1' }, version = 1;
+  const permissions = ['rental-os:order:view', 'rental-os:order:pickup', 'rental-os:order:return'];
+  let session = { tenant: { tenantId: 'tenant-1' }, user: { id: 'staff-1', permissions, tenantPermissions: permissions },
+    currentWorkspaceId: 'space-1' }, version = 1;
   const listeners = new Set(), exports = {};
-  const file = path.resolve('apps/staff-miniprogram/src/components/ai-native/inspection-page-binding.ts');
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { exports, require: () => ({ currentSession: () => session, contextVersion: () => version,
-      sessionEvents: { on: fn => { listeners.add(fn); return () => listeners.delete(fn); } } }) });
+  const runtime = { currentSession: () => session, contextVersion: () => version, isSignedIn: () => !!session,
+    can: code => session.user.permissions.includes(code), loadingState: () => ({}), blockedState: () => ({}), themeBehavior: {},
+    sessionEvents: { on: fn => { listeners.add(fn); return () => listeners.delete(fn); } } };
+  for (const name of ['inspection-page-binding', 'inspection-task-page-binding', 'inspection-handover-page']) {
+    const file = path.resolve('apps/staff-miniprogram/src/components/ai-native', name + '.ts');
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+      { exports, require: key => key === '../../core/session' ? runtime : exports });
+  }
   for (const stage of ['pickup', 'return']) {
     let page, shown = 0, attached = 0, detached = 0, bound;
-    const source = fs.readFileSync(`apps/staff-miniprogram/src/pages/${stage}/index.ts`, 'utf8').replace(/^import[^\n]*\n/gm, '');
-    vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText,
-      { Page: value => { page = value; }, themeBehavior: {}, loadingState: () => ({}), isSignedIn: () => true, ...exports });
+    const source = fs.readFileSync(`apps/staff-miniprogram/src/pages/${stage}/index.ts`, 'utf8');
+    vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText,
+      { Page: value => { page = value; }, exports: {}, require: key => key.includes('/ai-native/') ? exports : runtime });
     const child = { attachHost: host => { attached++; bound = host; }, attachReceiptHost: host => { attached++; bound = host; },
       detachHost: () => { detached++; bound = undefined; }, hostShow: async () => { shown++; }, hostHide: () => { shown--; } };
     const instance = { ...page, data: { ...page.data, id: 'order-1' }, order: {}, template: { id: 'template-1' },
-      setData(patch) { Object.assign(this.data, patch); }, selectComponent: () => child };
+      inspectionLoadedScope: exports.inspectionPageScopeKey(), setData(patch) { Object.assign(this.data, patch); },
+      selectComponent: selector => selector === '#ai-inspection-assist' ? child : null };
     instance.onShow(); assert.equal(attached, 0); assert.notEqual(instance.data.aiInspectionVisible, true);
     const host = { context: { audience: 'staff', tenantId: 'tenant-1', workspaceId: session.currentWorkspaceId, ownerId: 'staff-1' },
       target: { orderId: 'order-1', allocationId: 'allocation-1', templateId: 'template-1', stage },
@@ -336,7 +343,11 @@ test('staff inspection host consumes original draft, edits, evidence and submiss
   binding.attachHost(host); await binding.show(); assert.equal(calls.length, 0); assert.equal(view.phase, 'unavailable');
   host.serverEnabled = true;
   detail.state.candidates = [{ candidateId: 'candidate-1', fieldCode: 'reading', status: 'candidate',
-    value: { kind: 'number', value: 9 }, sources: [{ attachmentId: 'file-1', attachmentRevision: 1 }] }];
+    value: { kind: 'number', value: 9 }, confidence: 0.8, sources: [{ attachmentId: 'file-1', attachmentRevision: 1,
+      kind: 'image', region: { x: 0, y: 0, width: 1, height: 1 } }] }];
+  detail.candidateReviews = [{ candidateId: 'candidate-1', sourcesMatchDraftEvidence: true,
+    basis: { version: 'inspection-recognition-basis-1', status: 'recorded', referenceId: 'basis-1', sourceHash: 'a'.repeat(64) },
+    adoption: 'human_confirmation_required', reviewIssues: [], basisIssues: [] }];
   binding.attachHost(host); await binding.show();
   const candidateDefinition = load('apps/staff-miniprogram/src/components/ai-native/ai-inspection-draft/index.ts');
   const candidateComponent = mount(candidateDefinition, { items: view.items, readonly: false, candidateActions: true, revision: detail.revision });

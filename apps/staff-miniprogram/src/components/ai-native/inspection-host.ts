@@ -5,7 +5,7 @@ import type { AiInspectionActorScope, AiInspectionTarget, AiInspectionDraftState
   AiInspectionSavedCandidateReview } from "@rental-os/shared";
 import { boundedText } from "./display-format";
 import { inspectionSourceText, inspectionConfidenceLabel, inspectionCandidateStatusLabel } from "./inspection-candidate-display";
-import { validateInspectionWire, isInspectionSavedCandidateReview } from "./inspection-wire";
+import { validateInspectionWire, isInspectionSavedCandidateReview, isInspectionSource } from "./inspection-wire";
 import type { NativeAiHost } from "./ai-task-workbench/index";
 
 type InspectionDisplayTemplate = Pick<RentalInspectionTemplate, 'id' | 'version' | 'stage' | 'fields'>;
@@ -37,9 +37,12 @@ function reviewMessage(issue: AiInspectionRecognitionBasisIssueDraft): string {
     ? reviewReasons[issue.reason] : boundedText(issue.reason, 512);
   return `${reviewLabels[issue.code]}：${reason}`;
 }
-function candidateSources(candidate: AiInspectionDraftState['candidates'][number]): string[] {
+type SavedCandidate = AiInspectionDraftState['candidates'][number];
+function candidateSources(candidate: SavedCandidate): string[] {
   return candidate.sources.map(source => {
     const original = `${source.attachmentId} · 修订 ${source.attachmentRevision}`;
+    // 部分旧草稿只有附件修订，保留定位，缺失的区域或时段须由员工核实。
+    if (!isInspectionSource(source)) return original + ' · 原始位置待核实';
     if (source.kind === 'audio') return `${original} · 录音 ${(source.span.startMs / 1000).toFixed(2)}–${(source.span.endMs / 1000).toFixed(2)} 秒`;
     const region = source.region;
     return `${original} · 图片区域：左 ${(region.x * 100).toFixed(1)}%、上 ${(region.y * 100).toFixed(1)}%、宽 ${(region.width * 100).toFixed(1)}%、高 ${(region.height * 100).toFixed(1)}%`;
@@ -74,9 +77,11 @@ function savedCandidateReview(detail: InspectionHostDetail, candidateId: string)
   const matches = detail.candidateReviews.filter(review => review?.candidateId === candidateId);
   return matches.length === 1 && isInspectionSavedCandidateReview(matches[0]) ? matches[0] : undefined;
 }
-function canAdoptCandidate(review: AiInspectionSavedCandidateReview | undefined): boolean {
+function canAdoptCandidate(detail: InspectionHostDetail, candidate: SavedCandidate, review: AiInspectionSavedCandidateReview | undefined): boolean {
   return review?.adoption === 'human_confirmation_required' && review.sourcesMatchDraftEvidence === true
-    && review.basis.status === 'recorded' && review.reviewIssues.length === 0 && review.basisIssues.length === 0;
+    && review.basis.status === 'recorded' && review.reviewIssues.length === 0 && review.basisIssues.length === 0
+    && candidate.sources.length > 0 && candidate.sources.every(source => isInspectionSource(source)
+      && detail.state.evidence.some(ref => ref.attachmentId === source.attachmentId && ref.attachmentRevision === source.attachmentRevision));
 }
 function savedReviewMessages(review: AiInspectionSavedCandidateReview | undefined): string[] {
   if (!review) return ['当前候选复核尚不可用，请重读原稿；仍可人工更正或拒绝'];
@@ -240,7 +245,7 @@ export class StaffInspectionHostBinding {
           candidate: candidate?.status === "candidate" ? (candidate.value.kind === "photo" ? candidate.value.attachmentId : candidate.value.value) : null,
           candidateId: candidate?.candidateId ?? "",
           candidateActionable: candidate?.status === "candidate" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(candidate.candidateId),
-          candidateCanAccept: Boolean(candidate?.status === 'candidate' && canAdoptCandidate(review)),
+          candidateCanAccept: Boolean(candidate?.status === 'candidate' && canAdoptCandidate(d, candidate, review)),
           reviewMessages: candidate ? savedReviewMessages(review) : [],
           decision: d.state.fields[field.code]?.decision ?? "",
           humanValue: d.state.fields[field.code]?.value ?? null,
@@ -452,9 +457,7 @@ export class StaffInspectionHostBinding {
     const candidate = matches.length === 1 ? matches[0] : undefined;
     if (!candidate || candidate.candidateId !== candidateId || candidate.status !== "candidate"
       || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(candidateId)) return;
-    if (decision === "accepted" && (!canAdoptCandidate(savedCandidateReview(this.detail, candidateId))
-      || !candidate.sources.every(source => this.detail!.state.evidence.some(ref =>
-        ref.attachmentId === source.attachmentId && ref.attachmentRevision === source.attachmentRevision)))) return;
+    if (decision === "accepted" && !canAdoptCandidate(this.detail, candidate, savedCandidateReview(this.detail, candidateId))) return;
     try {
       const request: AiInspectionDraftEditRequest = { ...this.base("edit"), bindingFingerprint: this.detail.bindingFingerprint,
         edits: [{ fieldCode, candidateId, decision }] };

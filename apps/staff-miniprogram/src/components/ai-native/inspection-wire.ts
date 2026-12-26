@@ -34,6 +34,9 @@ export function validateInspectionTaskWire(operation: keyof typeof taskContracts
 export function isInspectionSavedCandidateReview(value: unknown): value is AiInspectionSavedCandidateReview {
   return validateRegisteredSchema('AiInspectionDraftReadResponse', value, 'candidateReviews');
 }
+export function isInspectionSource(value: unknown): boolean {
+  return validateRegisteredSchema('AiInspectionSourceDraft', value);
+}
 /** Only the original published upload observation, never a caller schema. */
 export function isStaffUploadObservationRequest(value: unknown): value is StaffUploadObservationRequest {
   return validateStaffUploadObservation('request', value);
