@@ -5,19 +5,20 @@ const { FormalKnowledgeAuthorizationAdapter, FormalMemoryAuthorizationAdapter } 
 const { PrismaKnowledgeActionPolicySource } = h.load('prisma-knowledge-policy.source');
 const { randomUUID } = require('node:crypto');
 const { KNOWLEDGE_POLICY_MANAGEMENT } = h.load('knowledge-policy-management.composition');
-const { AI_KNOWLEDGE_POLICY_MANAGEMENT_VERSION: managementVersion } = require('../packages/shared/src/ai-knowledge-policy-management-draft');
+const { AI_KNOWLEDGE_POLICY_MANAGEMENT_VERSION: managementVersion } = h.shared;
 
+const { prismaRuntime } = h.loadPackage('@rental-os/platform-server/prisma-runtime');
 function managementFixture(fileApplication = false) {
   const f = fixture(), { db } = f, { state } = db, clone = value => structuredClone(value);
-  const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-  const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
+  const { AuthService } = h.loadRuntime('rental-adapters/auth.service');
+  const { Guard: ApiAuthGuard } = h.loadPackage('@rental-os/rental-core/http-auth').createRentalAuthorization(h.shared);
   const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
   const actor = user({ id: 'user-1', tenantId: 'tenant-1', permissions: ['system:params:manage', 'synthetic-policy'] });
   const flags = { active: true, now: fileApplication ? Date.now() : h.now, lostCommit: false, lostPrepare: false, rejectCommit: false, lostClaim: false, loseTargetReply: false, writes: 0 };
   const auth = new AuthService({ getAuthSession: async () => flags.active ? { id: 'policy-session', userId: actor.id, audience: 'operator', currentWorkspaceId: 'space-1' } : undefined,
     findUserById: async () => actor, findWorkspaceScopedUser: async () => actor, listUserWorkspaces: async () => [] },
     { get: key => key === 'AUTH_TOKEN_SECRET' ? 'synthetic-policy-test-secret' : undefined });
-  const request = { audience: 'operator', requestId: 'policy-request', authorization: `Bearer ${auth.signAccessToken({ sub: actor.id, tid: actor.tenantId, sid: 'policy-session', aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 })}` };
+  const request = { audience: 'operator', requestId: 'policy-request', authorization: `Bearer ${auth.signAccessToken({ sub: actor.id, tid: actor.tenantId, sid: 'policy-session', wid: 'space-1', aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 })}` };
   const credentials = { current: async () => clone(request) }, guard = new ApiAuthGuard(auth);
   for (const name of ['policyAuthorities', 'policyPreparations', 'policyOperations', 'actionPolicies', 'policyTargets', 'assets', 'uploads']) state[name] = new Map();
   const match = (row, where) => Object.entries(where).every(([key, value]) => value instanceof Date ? row[key]?.getTime() === value.getTime() : row[key] === value);
@@ -31,7 +32,7 @@ function managementFixture(fileApplication = false) {
       async findUniqueOrThrow({ where }) { const row = await api.findFirst({ where }); if (!row) throw Error('missing'); return row; },
       async findUnique({ where }) { return api.findFirst({ where: where.tenantId_workspaceId_actorKind_actorId_audience_domain_action_resourceKey ?? where }); },
       async create({ data }) {
-        const plain = { ...data, beforeJson: data.beforeJson === require('../apps/api/node_modules/@prisma/client').Prisma.JsonNull ? null : data.beforeJson };
+        const plain = { ...data, beforeJson: data.beforeJson === prismaRuntime.JsonNull ? null : data.beforeJson };
         const key = name === 'actionPolicies' ? JSON.stringify([data.tenantId,data.workspaceId,data.actorKind,data.actorId,data.audience,data.domain,data.action,data.resourceKey]) : data.id;
         if (state[name].has(key)) throw Error('duplicate');
         if (name === 'policyTargets' && [...state[name].values()].some(row => row.documentId === data.documentId || row.operationKey === data.operationKey && row.managerId === data.managerId)) throw Error('duplicate target');
@@ -56,7 +57,7 @@ function managementFixture(fileApplication = false) {
   db.businessWorkspace = { findFirst: async () => ({ id: 'space-1', tenantId: 'tenant-1', status: 'ACTIVE' }) };
   db.user = { findFirst: async ({ where }) => where.id === actor.id ? clone(actor) : null };
   db.workspaceMember = { findFirst: async ({ where }) => ({ ...where, isActive: flags.active }) };
-  db.aiKnowledgeAcl = { findFirst: async () => null }; db.$queryRaw = async () => [];
+  db.aiKnowledgeAcl = { findFirst: async () => null };
   const transaction = db.$transaction; let queue = Promise.resolve();
   db.$transaction = callback => {
     const next = queue.then(async () => {
@@ -78,6 +79,7 @@ function managementFixture(fileApplication = false) {
   if (fileApplication) {
     const config = { id: 'file-config', capability: 'file', provider: 's3_compatible', settings: { endpoint: 'https://objects.example.test', bucket: 'synthetic-bucket', region: 'us-east-1', forcePathStyle: true },
       credentials: { accessKeyId: 'synthetic-access', secretAccessKey: 'synthetic-secret' } };
+    deps.operationLogs = f.operationLogs;
     deps.integrations = { runtimeConfig: async () => clone(config), assertEnabledInTransaction: async () => {} };
     deps.objectIO = { egress: async url => url, transport: async () => new Response(text, { headers: { 'content-type': 'text/plain', 'content-length': String(text.length) } }) };
   }
@@ -109,10 +111,10 @@ test('HTTP policy consumer uses current auth, exact targets and safe root refusa
   const { KnowledgePolicyManagementController } = h.load('knowledge-policy-management.controller');
   const { KnowledgePolicyManagementHttpModule } = h.load('knowledge-policy-management-http.module');
   const f = managementFixture(), controller = new KnowledgePolicyManagementController(f.manage);
-  const { ApiAuthGuard, requiredPermissions, UNMATCHED_ROUTE_PERMISSION } = require('../apps/api/src/common/api-auth.guard');
-  const { isStaffBusinessRouteAllowed } = require('../apps/api/src/common/staff-api-policy');
-  const { runWithRequestIdentity } = require('../apps/api/src/common/request-identity');
-  const { AI_KNOWLEDGE_POLICY_HTTP_DRAFT, AI_KNOWLEDGE_MANAGEMENT_HTTP_DRAFT } = require('../packages/shared/src');
+  const { Guard: ApiAuthGuard, requiredPermissions, UNMATCHED_ROUTE_PERMISSION } = h.loadPackage('@rental-os/rental-core/http-auth').createRentalAuthorization(h.shared);
+  const { isStaffBusinessRouteAllowed } = h.loadRuntime('rental-adapters/staff-api-policy');
+  const { runWithRequestIdentity } = h.loadPackage('@rental-os/platform-server/request-identity');
+  const { AI_KNOWLEDGE_POLICY_HTTP_DRAFT, AI_KNOWLEDGE_MANAGEMENT_HTTP_DRAFT } = h.shared;
   const guard = new ApiAuthGuard(f.auth);
   const enter = (path, authorization = f.request.authorization) => runWithRequestIdentity({}, () => guard.canActivate({
     switchToHttp: () => ({ getRequest: () => ({ method: 'POST', url: `/api${path}`, headers: { authorization } }) }) }));
@@ -158,10 +160,10 @@ test('HTTP policy consumer uses current auth, exact targets and safe root refusa
   const bad = new KnowledgePolicyManagementController({ ...f.manage, bindTarget: async () => ({ ...prepared, unexpected: true }) });
   await assert.rejects(bad.bindTarget(request, { authorityId: root.id, operationKey: spec.operationKey, sessionId: 'session', expectedRevision: 1, confirm: 'bind_knowledge_upload' }),
     error => error.getStatus() === 409 && error.getResponse().nextAction === 'read_original_policy_target');
-  const { OPENAPI_DOCUMENT } = require('../apps/api/src/contracts/openapi-document');
-  const contracts = require('../packages/shared/src').AI_KNOWLEDGE_TARGET_HTTP_CONTRACTS;
+  const paths = h.loadPackage('@rental-os/rental-core/http-openapi').buildPaths(h.loadRuntime('contracts/http-openapi').AI_HTTP_OPERATIONS);
+  const contracts = h.shared.AI_KNOWLEDGE_TARGET_HTTP_CONTRACTS;
   for (const [action, contract] of Object.entries(contracts)) {
-    const operation = OPENAPI_DOCUMENT.paths[`/api/${AI_KNOWLEDGE_POLICY_HTTP_DRAFT.basePath}/${AI_KNOWLEDGE_POLICY_HTTP_DRAFT[action]}`].post;
+    const operation = paths[`/api/${AI_KNOWLEDGE_POLICY_HTTP_DRAFT.basePath}/${AI_KNOWLEDGE_POLICY_HTTP_DRAFT[action]}`].post;
     assert.equal(operation.responses['200'].content['application/json'].schema.properties.data.$ref, `#/components/schemas/${contract.response}`);
   }
   assert.equal((await controller.read(request, { authorityId: root.id })).state, 'not_configured');
@@ -195,8 +197,8 @@ test('prepared first document produces exact policies and request-bound manageme
   const { HumanKnowledgeModule } = h.load('human-knowledge.module');
   const { HumanKnowledgeManagementRequestFactory } = h.load('human-knowledge-management.composition');
   const { HumanKnowledgeManagementController } = h.load('human-knowledge-management.controller');
-  const { AI_KNOWLEDGE_MANAGEMENT_HTTP_SCHEMAS: schemas } = require('../packages/shared/src/ai-knowledge-management-http-draft');
-  const { aiLeafToOpenApi30 } = require('../apps/api/src/contracts/ai-leaf-openapi');
+  const { AI_KNOWLEDGE_MANAGEMENT_HTTP_SCHEMAS: schemas } = h.shared;
+  const { aiLeafToOpenApi30 } = h.loadPackage('@rental-os/rental-core/http-openapi');
   const validators = require('./fixtures/ai-native/contract-consumer.cjs').validatorsFor(schemas, {});
   for (const [name, schema] of Object.entries(schemas)) assert.doesNotThrow(() => aiLeafToOpenApi30(schema, name));
   assert.equal(aiLeafToOpenApi30(schemas.AiKnowledgeManagementBeginUploadResponseDraft).properties.uploadHeaders.maxProperties, 32);
@@ -222,7 +224,22 @@ test('prepared first document produces exact policies and request-bound manageme
   let reads = 0;
   const transport = f.deps.objectIO.transport;
   f.deps.objectIO.transport = (...args) => { reads++; return transport(...args); };
-  const { FileStorageRuntimeService } = require('../apps/api/src/modules/integrations/file-storage.runtime.service');
+  const { FileStorageRuntimeService } = h.loadRuntime('rental-adapters/file-storage.runtime.service');
+  const frozen = new Map();
+  t.mock.method(FileStorageRuntimeService.prototype, 'objectRequest', async (url, init) => {
+    const key = decodeURIComponent(new URL(url).pathname);
+    assert.match(key, /[.]committed\//u);
+    if (init.method === 'PUT') {
+      assert.equal(frozen.has(key), false);
+      assert.deepEqual(Buffer.from(init.body), f.text);
+      frozen.set(key, Buffer.from(init.body));
+      return new Response(null, { status: 200 });
+    }
+    assert.equal(init.method, 'GET');
+    const bytes = frozen.get(key);
+    assert.ok(bytes);
+    return new Response(bytes, { headers: { 'content-type': 'text/plain', 'content-length': String(bytes.length) } });
+  });
   t.mock.method(FileStorageRuntimeService.prototype, 'objectExists', async () => {
     assert.fail('knowledge completion must use its bounded content read, not an ambient HEAD');
   });
@@ -231,7 +248,7 @@ test('prepared first document produces exact policies and request-bound manageme
     document: { documentVersion: 'first-v1', operationId: 'first-create', title: 'First real document', validFrom: new Date(f.flags.now).toISOString() },
     expiresAt: new Date(f.flags.now + 7200000).toISOString() };
   const publication = require('./fixtures/ai-native/contract-consumer.cjs').validatorsFor(
-    require('../packages/shared/src/ai-entry-management-draft-schemas').AI_ENTRY_MANAGEMENT_DRAFT_SCHEMAS, {});
+    h.shared.AI_ENTRY_MANAGEMENT_DRAFT_SCHEMAS, h.shared.AI_CLIENT_ENTRY_HTTP_SCHEMAS);
   assert.equal(publication.AiKnowledgePreparationTargetSpecDraft(spec), true);
   assert.equal(publication.AiKnowledgePreparationTargetSpecDraft({ ...spec, upload: { ...spec.upload, storageKey: 'caller-key' } }), false);
   const root = f.authority('upload', preparedUploadResource(spec), 'knowledge', { preparationTarget: spec,
@@ -337,16 +354,21 @@ test('prepared first document produces exact policies and request-bound manageme
 
   // Revision and tombstone policies use the existing explicit server-provisioned path, not caller grants.
   const revision = { documentVersion: 'first-v1', expectedRevision: withdrawn.revision, aclRevision: 1, targetVersion: 'first-v2' };
-  const nextAsset = { ...structuredClone(asset), id: 'next-attachment', metadata: { ...asset.metadata, knowledgeRevision: revision } };
-  f.state.assets.set(nextAsset.id, nextAsset);
-  const nextUpload = { ...structuredClone(f.state.uploads.get(started.sessionId)), id: 'next-upload', fileAssetId: nextAsset.id,
-    idempotencyKey: h.load('human-knowledge-upload.service').knowledgeUploadKey('first-doc', 'first-v2') };
-  f.state.uploads.set(nextUpload.id, nextUpload);
-  const nextResource = { ...docResource, documentVersion: 'first-v2', attachmentId: nextAsset.id };
   const provision = async (action, resource) => f.db.aiKnowledgeActionPolicy.create({ data: { id: randomUUID(),
     tenantId: 'tenant-1', workspaceId: 'space-1', actorKind: 'user', actorId: 'user-1', audience: 'operator', domain: 'knowledge',
     action, resource, resourceKey: h.load('knowledge-validation').fingerprint(resource), enabled: true, revision: 1,
     expiresAt: new Date(f.flags.now + 3600000), requiredPermissions: ['synthetic-policy'] } });
+  const { knowledgeUploadRequest } = h.load('human-knowledge-upload.service');
+  const { idempotencyKey } = knowledgeUploadRequest(spec.upload, revision);
+  const { documentId, fileName, mimeType, sizeBytes } = spec.upload;
+  await provision('upload', { upload: { documentId, idempotencyKey, fileName, mimeType, sizeBytes, revision } });
+  const selected = { documentId: 'first-doc', expectedRevision: withdrawn.revision, targetVersion: 'first-v2' };
+  const nextUpload = await uploads.beginRevision({ ...spec.upload, ...selected });
+  const nextAttachment = await uploads.completeRevision({ ...selected, sessionId: nextUpload.sessionId });
+  const nextAsset = f.state.assets.get(nextAttachment.attachmentId);
+  assert.notEqual(nextAsset.id, asset.id);
+  assert.equal(frozen.size, 2);
+  const nextResource = { ...docResource, documentVersion: 'first-v2', attachmentId: nextAsset.id };
   for (const resource of [{}, docResource, { ...docResource, attachmentId: nextAsset.id }, nextResource]) await provision('revise', resource);
   await provision('read_metadata', nextResource);
   for (const resource of [{}, nextResource]) await provision('delete', resource);
@@ -356,6 +378,7 @@ test('prepared first document produces exact policies and request-bound manageme
   assert.equal((await receipt('first-parse')).document.documentVersion, 'first-v2');
   await assert.rejects(inputs.openSource(oldSource));
   const preserved = { assets: f.state.assets.size, chunks: f.state.chunks.size };
+  assert.ok(preserved.chunks > 0);
   f.db.responseError = Error('synthetic committed deletion reply lost');
   await assert.rejects(command('delete', { documentId: 'first-doc', expectedRevision: revised.revision, operationId: 'first-delete' }), errorCode('AI_RESULT_UNKNOWN'));
   f.db.responseError = null;
@@ -364,7 +387,9 @@ test('prepared first document produces exact policies and request-bound manageme
   assert.equal(deleted.receipt, 'recorded'); assert.equal(deleted.document.publication, 'deleted');
   assert.equal(deleted.document.indexJob.status, 'pending'); assert.equal(deleted.document.physicalIndexDeletion, 'not_verified');
   assert.equal(f.state.operations.size, operationsBeforeRead); assert.equal(reads, readsBeforeDeletionReceipt);
-  assert.deepEqual({ assets: f.state.assets.size, chunks: f.state.chunks.size }, preserved);
+  assert.equal(f.state.assets.size, preserved.assets);
+  assert.equal(f.state.chunks.size, 0);
+  assert.ok([...f.state.erasures.values()].some(row => row.resourceId === 'first-doc' && row.kind === 'knowledge' && row.state === 'erased'));
   const findOperation = f.db.aiKnowledgeOperation.findFirst;
   const revoked = t.mock.method(f.db.aiKnowledgeOperation, 'findFirst', async (...args) => {
     const result = await findOperation(...args); f.actor.permissions = ['system:params:manage']; return result;
@@ -441,17 +466,17 @@ test('prepared first document produces exact policies and request-bound manageme
   await assert.rejects(f.manage.prepare(f.request, { ...f.command(root), requiredPermissions: ['escalated'] }));
   const { prepared, result } = await f.apply(f.command(root));
   const published = require('./fixtures/ai-native/contract-consumer.cjs').validatorsFor(
-    require('../packages/shared/src/ai-entry-management-draft-schemas').AI_ENTRY_MANAGEMENT_DRAFT_SCHEMAS, {});
+    h.shared.AI_ENTRY_MANAGEMENT_DRAFT_SCHEMAS, h.shared.AI_CLIENT_ENTRY_HTTP_SCHEMAS);
   const { lifecycle, ...domainReceipt } = result;
   assert.equal(published.AiKnowledgePolicyManagementReceiptDraft(domainReceipt), true,
     JSON.stringify(published.AiKnowledgePolicyManagementReceiptDraft.errors));
   assert.equal(published.AiKnowledgePolicyManagementReceiptDraft({ ...domainReceipt, executionPermission: true }), false);
   const http = require('./fixtures/ai-native/contract-consumer.cjs').validatorsFor(
-    require('../packages/shared/src/ai-knowledge-policy-management-draft').AI_KNOWLEDGE_POLICY_MANAGEMENT_HTTP_SCHEMAS, {});
+    h.shared.AI_KNOWLEDGE_POLICY_MANAGEMENT_HTTP_SCHEMAS, h.shared.AI_ENTRY_MANAGEMENT_DRAFT_SCHEMAS);
   assert.equal(http.AiKnowledgePolicyHttpReceiptDraft(result), true, JSON.stringify(http.AiKnowledgePolicyHttpReceiptDraft.errors));
   assert.equal(http.AiKnowledgePolicyHttpReceiptDraft({ ...result, executionPermission: true }), false);
   assert.deepEqual(lifecycle, { state: 'not_applicable', semantics: 'target_review_not_execution_permission' });
-  const components = require('../apps/api/src/contracts/ai-leaf-components').AI_LEAF_COMPONENT_SCHEMAS;
+  const components = h.loadRuntime('contracts/ai-leaf-components').AI_LEAF_COMPONENT_SCHEMAS;
   assert.ok(components.AiKnowledgePolicyHttpReceiptDraft);
   assert.ok(components.AiKnowledgeLifecycleTargetDraft);
   const read = { operationKey: prepared.operationKey, changeHash: prepared.changeHash };

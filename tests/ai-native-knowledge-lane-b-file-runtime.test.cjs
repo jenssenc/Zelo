@@ -6,12 +6,10 @@ const { composeKnowledgeFileApplication, KNOWLEDGE_SCENE_OPTIONS } = h.load('kno
 const { HumanKnowledgeModule } = h.load('human-knowledge.module');
 const { HumanKnowledgeUploadService, knowledgeUploadRequest } = h.load('human-knowledge-upload.service');
 const { fingerprint } = h.load('knowledge-validation');
-const { composeOriginalSceneKnowledge } = require('../apps/api/src/modules/ai-native/scenes/original-scene-knowledge');
-const { RentalFileStorageApplication } = require('@rental-os/rental-core/file-application-runtime');
-const { PlatformOperationLogService } = require('@rental-os/platform-server/operation-log');
-const { retentionModelTools } = require('../apps/api/src/modules/ai-native/privacy/retention-model-sources');
-const { TenantKnowledgeObjectReader } = require('../apps/api/src/modules/integrations/knowledge-object-reader');
-const { Prisma } = require('../apps/api/node_modules/@prisma/client');
+const { composeOriginalSceneKnowledge } = h.loadRuntime('scenes/original-scene-knowledge');
+const { RentalFileStorageApplication } = h.loadPackage('@rental-os/rental-core/file-application-runtime');
+const { TenantKnowledgeObjectReader } = h.loadRuntime('integrations/knowledge-object-reader');
+const { prismaRuntime: Prisma } = h.loadPackage('@rental-os/platform-server/prisma-runtime');
 test.after(() => assert.deepEqual(h.attempts, []));
 
 test('knowledge file adapter requires workspace context and does not expose URLs', async () => {
@@ -65,62 +63,7 @@ function fileFixture() {
         if (state.afterBody) state.afterBody(); controller.close(); } }),
         { headers: { 'content-type': 'text/plain', 'content-length': String(text.length) } }); } };
   const owner = { tenantId: 'tenant-1', workspaceId: 'space-1' };
-  const scope = { ...owner, id: 'scope-1', kind: 'WORKSPACE', scopeKey: 'workspace:8:tenant-1:7:space-1' };
-  db.aiScope = { async findFirst({ where }) { return match(scope, where) ? clone(scope) : null; } };
-  db.$queryRaw = async query => {
-    const sql = query.sql.replace(/\s+/g, ' ').trim();
-    if (sql === 'SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE') {
-      assert.deepEqual(query.values, [owner.tenantId]);
-      return [{ id: owner.tenantId }];
-    }
-    assert.equal(sql, "SELECT id FROM ai_scopes WHERE id = ? AND kind = 'workspace' AND tenantId = ? AND workspaceId = ? FOR UPDATE");
-    assert.deepEqual(query.values, [scope.id, owner.tenantId, owner.workspaceId]);
-    return [{ id: scope.id }];
-  };
-  // The lifecycle fixture has no tasks, effect reservations or copied model inputs.
-  const empty = where => ({ async findMany(input) {
-    assert.deepEqual(input.where, where);
-    assert.equal(input.take, 51);
-    return [];
-  } });
-  const open = statuses => ({ scopeId: scope.id, status: { in: statuses } });
-  db.aiTask = empty({ scopeId: scope.id, status: { notIn: ['SUCCEEDED', 'PARTIALLY_SUCCEEDED', 'FAILED', 'CANCELLED'] } });
-  db.aiStep = empty({ scopeId: scope.id, OR: [{ status: { in: ['RUNNING', 'UNKNOWN'] } }, { effect: 'POSSIBLE' }] });
-  db.aiApprovalConsumption = empty(open(['RESERVED', 'UNKNOWN']));
-  db.aiTaskExecutionCharge = empty(open(['RESERVED', 'UNKNOWN']));
-  db.aiBudgetReservation = empty({ ...open(['reserved', 'pending_reconciliation']), scopeKind: 'WORKSPACE' });
-  db.aiInvocationAdmission = empty({ ...owner, status: { notIn: ['completed', 'cancelled', 'revoked'] } });
-  db.aiUsageReservation = empty({ ...owner, status: { in: ['reserved', 'unknown', 'pending_reconciliation'] } });
-  db.aiTaskActionInput = empty({ scopeId: scope.id, toolCode: { in: [...retentionModelTools] } });
-  db.aiKnowledgeChunk.deleteMany = async ({ where }) => {
-    assert.deepEqual(where, { version: { documentId: 'doc-1', document: owner } });
-    const document = db.state.documents.get(where.version.documentId);
-    let count = 0;
-    for (const [id, chunk] of db.state.chunks) {
-      if (document && match(document, owner) && db.state.versions.get(chunk.versionId)?.documentId === document.id) {
-        db.state.chunks.delete(id);
-        count++;
-      }
-    }
-    return { count };
-  };
-  db.aiDataErasure.updateMany = async ({ where, data }) => {
-    const row = db.state.erasures.get(where.id);
-    if (!row || !match(row, where)) return { count: 0 };
-    assert.equal(data.state, 'erased');
-    assert.deepEqual(data.revision, { increment: 1 });
-    Object.assign(row, { state: data.state, erasedAt: clone(data.erasedAt), revision: row.revision + 1 });
-    return { count: 1 };
-  };
-  db.state.audit = [];
-  db.operationLog = { async create({ data }) {
-    assert.equal(data.tenantId, owner.tenantId);
-    assert.equal(data.workspaceId, owner.workspaceId);
-    assert.equal(data.userId, 'user-1');
-    db.state.audit.push(clone(data));
-  } };
-  const operationLogs = new PlatformOperationLogService(db);
-  const deps = { ...f.ports, db, integrations, objectIO, operationLogs };
+  const deps = { ...f.ports, db, integrations, objectIO, operationLogs: f.operationLogs };
   function allow(action, resource = {}, workspaceId = 'space-1', domain = 'knowledge') {
     const key = { tenantId: 'tenant-1', workspaceId, actorKind: 'user', actorId: 'user-1', audience: 'operator', domain, action, resourceKey: fingerprint(resource) };
     grants.set(JSON.stringify(key), { ...key, resource: clone(resource), revision: 1, enabled: true, expiresAt: new Date(h.now + 3600000), requiredPermissions: ['synthetic-policy'] });
@@ -147,9 +90,9 @@ test('memory management request uses persisted human consent and fails closed wi
   assert.throws(() => HumanKnowledgeModule.registerMemoryManagementRequests({ enabled: true }), { code: 'unavailable' });
   const controller = new HumanMemoryManagementController(new HumanMemoryManagementRequestFactory(deps));
   const request = { headers: { authorization: 'Bearer synthetic-session' } };
-  const { requiredPermissions } = require('../apps/api/src/common/api-auth.guard');
+  const { requiredPermissions } = h.loadPackage('@rental-os/rental-core/http-auth').createRentalAuthorization(h.shared);
   assert.deepEqual(requiredPermissions('POST', '/ai-native/memory-management/consent/revoke'), ['system:params:manage']);
-  const { AI_LEAF_COMPONENT_SCHEMAS } = require('../apps/api/src/contracts/ai-leaf-components');
+  const { AI_LEAF_COMPONENT_SCHEMAS } = h.loadRuntime('contracts/ai-leaf-components');
   assert.equal(AI_LEAF_COMPONENT_SCHEMAS.AiMemoryManagementConfirmRequestDraft.additionalProperties, false);
   const memoryId = 'memory-http', owner = { actorKind: 'user', actorId: 'user-1' };
   const expiresAt = new Date(h.now + 3600000).toISOString();
@@ -259,8 +202,8 @@ test('management request uploads use the original file policy and close request 
   const f = fileFixture();
   const { HumanKnowledgeManagementRequestFactory } = h.load('human-knowledge-management.composition');
   const { HumanKnowledgeManagementController } = h.load('human-knowledge-management.controller');
-  const { requiredPermissions } = require('../apps/api/src/common/api-auth.guard');
-  const { AI_KNOWLEDGE_MANAGEMENT_HTTP_DRAFT: paths } = require('../packages/shared/src/ai-knowledge-management-http-draft');
+  const { requiredPermissions } = h.loadPackage('@rental-os/rental-core/http-auth').createRentalAuthorization(h.shared);
+  const { AI_KNOWLEDGE_MANAGEMENT_HTTP_DRAFT: paths } = h.shared;
   const factory = new HumanKnowledgeManagementRequestFactory(f.deps), controller = new HumanKnowledgeManagementController(factory);
   const request = { headers: { authorization: 'Bearer synthetic-session' } };
   assert.deepEqual(requiredPermissions('POST', `/${paths.basePath}/${paths.beginRevisionUpload}`), ['system:params:manage']);
@@ -506,7 +449,7 @@ test('revision uploads preserve frozen source identity, reject retargeting and c
   prototype.objectExists = async () => { throw Error('observation must not access storage'); };
   try {
     const observed = await http.observeRevisionUpload(requestHeader, completion);
-    const schemas = require('../packages/shared/src/ai-knowledge-management-http-draft').AI_KNOWLEDGE_MANAGEMENT_HTTP_SCHEMAS;
+    const schemas = h.shared.AI_KNOWLEDGE_MANAGEMENT_HTTP_SCHEMAS;
     const validate = require('./fixtures/ai-native/contract-consumer.cjs').validatorsFor(schemas, {}).AiKnowledgeManagementObserveUploadResponseDraft;
     assert.equal(validate(observed), true, JSON.stringify(validate.errors));
     assert.equal(observed.status, 'completed'); assert.equal(observed.fileAssetId, a.fileAssetId);

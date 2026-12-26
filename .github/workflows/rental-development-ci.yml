@@ -124,6 +124,22 @@ jobs:
             tests/ai-native-events-contracts.test.cjs \
             tests/ai-native-automation-policy-request-bound.test.cjs \
             tests/ai-native-automation-request-bound.test.cjs \
+            tests/ai-native-knowledge-lane-b-context-package.test.cjs \
+            tests/ai-native-knowledge-lane-b-file-runtime.test.cjs \
+            tests/ai-native-knowledge-lane-b-formal-authorization.test.cjs \
+            tests/ai-native-knowledge-lane-b-formal-composition.test.cjs \
+            tests/ai-native-knowledge-lane-b-index-resume.test.cjs \
+            tests/ai-native-knowledge-lane-b-input-composition.test.cjs \
+            tests/ai-native-knowledge-lane-b-management.test.cjs \
+            tests/ai-native-knowledge-lane-b-preparation.test.cjs \
+            tests/ai-native-knowledge-lane-b-publication-readiness.test.cjs \
+            tests/ai-native-knowledge-lane-b-version-lifecycle.test.cjs \
+            tests/ai-native-knowledge-lane-b-versions.test.cjs \
+            tests/ai-native-knowledge-persistent-content.test.cjs \
+            tests/ai-native-memory-lane-b-change-preview.test.cjs \
+            tests/ai-native-memory-lane-b-operation-recovery.test.cjs \
+            tests/ai-native-memory-lane-b-preferences.test.cjs \
+            tests/ai-native-memory-lane-b-resume.test.cjs \
             tests/ai-native-gateway-routing.test.cjs \
             tests/ai-native-retention-pages.test.cjs \
             tests/ai-native-b03-composition-factory.test.cjs \

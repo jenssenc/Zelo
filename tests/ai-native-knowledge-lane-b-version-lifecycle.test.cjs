@@ -30,7 +30,7 @@ test('declared parser capability and rejected input correct through a new immuta
 });
 test('unknown parsing must be reconciled instead of overwritten by a new version', async () => {
   const { ports } = fixture();
-  const api = new HumanKnowledgeService({ ...ports, files: { read: async () => { throw new KnowledgeError('unavailable'); } } });
+  const api = new HumanKnowledgeService({ ...ports, files: { ...ports.files, read: async () => { throw new KnowledgeError('unavailable'); } } });
   await api.create(h.draft());
   await assert.rejects(api.parse({ documentId: 'doc-1', expectedRevision: 1, operationId: 'parse-1' }), { code: 'unavailable' });
   await assert.rejects(api.revise(2, h.draft({ documentVersion: 'v2', operationId: 'revise-1' })), { code: 'result_unknown' });
@@ -39,10 +39,10 @@ test('unknown parsing must be reconciled instead of overwritten by a new version
 
 test('managed successor and tombstone grants bind reviewed commands and original receipts', async t => {
   const { ports, db } = fixture(), { state } = db, { randomUUID } = require('node:crypto');
-  const { AuthService } = require('../apps/api/src/modules/auth/auth.service');
-  const { ApiAuthGuard } = require('../apps/api/src/common/api-auth.guard');
+  const { AuthService } = h.loadRuntime('rental-adapters/auth.service');
+  const { Guard: ApiAuthGuard } = h.loadPackage('@rental-os/rental-core/http-auth').createRentalAuthorization(h.shared);
   const { user } = require('./fixtures/ai-native/authorization-baseline.cjs');
-  const { Prisma } = require('../apps/api/node_modules/@prisma/client');
+  const { prismaRuntime: Prisma } = h.loadPackage('@rental-os/platform-server/prisma-runtime');
   const { HumanKnowledgePolicyManagementService } = h.load('human-knowledge-policy-management.service');
   const { PrismaKnowledgeActionPolicySource } = h.load('prisma-knowledge-policy.source');
   const { FormalKnowledgeAuthorizationAdapter } = h.load('formal-knowledge-authorization.adapter');
@@ -53,7 +53,7 @@ test('managed successor and tombstone grants bind reviewed commands and original
   const auth = new AuthService({ getAuthSession: async () => ({ id: 'lifecycle-session', userId: actor.id, audience: 'operator', currentWorkspaceId: 'space-1' }),
     findUserById: async () => actor, findWorkspaceScopedUser: async () => actor, listUserWorkspaces: async () => [] },
     { get: key => key === 'AUTH_TOKEN_SECRET' ? 'synthetic-lifecycle-secret' : undefined });
-  const token = auth.signAccessToken({ sub: actor.id, tid: actor.tenantId, sid: 'lifecycle-session', aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 });
+  const token = auth.signAccessToken({ sub: actor.id, tid: actor.tenantId, sid: 'lifecycle-session', wid: 'space-1', aud: 'operator', exp: Math.floor(Date.now() / 1000) + 600 });
   const credentials = { current: async () => ({ authorization: `Bearer ${token}`, audience: 'operator', requestId: 'lifecycle-request' }) };
   const clock = () => new Date(h.now), match = (row, where) => Object.entries(where).every(([key, value]) => row[key] === value);
   const delegate = name => {
@@ -86,13 +86,13 @@ test('managed successor and tombstone grants bind reviewed commands and original
   db.businessWorkspace = { findFirst: async () => ({ id: 'space-1', tenantId: 'tenant-1', status: 'ACTIVE' }) };
   db.user = { findFirst: async () => structuredClone(actor) };
   db.workspaceMember = { findFirst: async ({ where }) => ({ ...where, isActive: true }) };
-  db.aiKnowledgeAcl = { findFirst: async () => null }; db.$queryRaw = async () => [];
+  db.aiKnowledgeAcl = { findFirst: async () => null };
   const { createKnowledgePolicyManagementFactory } = h.load('knowledge-policy-management.composition');
   const { KnowledgePolicyManagementController } = h.load('knowledge-policy-management.controller');
-  const { AI_KNOWLEDGE_POLICY_MANAGEMENT_HTTP_SCHEMAS: schemas } = require('../packages/shared/src/ai-knowledge-policy-management-draft');
-  const { AI_ENTRY_MANAGEMENT_DRAFT_SCHEMAS: requestSchemas } = require('../packages/shared/src/ai-entry-management-draft-schemas');
-  const { aiLeafToOpenApi30 } = require('../apps/api/src/contracts/ai-leaf-openapi');
-  const validators = require('./fixtures/ai-native/contract-consumer.cjs').validatorsFor({ ...requestSchemas, ...schemas }, {});
+  const { AI_KNOWLEDGE_POLICY_MANAGEMENT_HTTP_SCHEMAS: schemas } = h.shared;
+  const { AI_ENTRY_MANAGEMENT_DRAFT_SCHEMAS: requestSchemas } = h.shared;
+  const { aiLeafToOpenApi30 } = h.loadPackage('@rental-os/rental-core/http-openapi');
+  const validators = require('./fixtures/ai-native/contract-consumer.cjs').validatorsFor({ ...requestSchemas, ...schemas }, h.shared.AI_CLIENT_ENTRY_HTTP_SCHEMAS);
   for (const [name, schema] of Object.entries(schemas)) assert.doesNotThrow(() => aiLeafToOpenApi30(schema, name));
   const valid = (name, value) => { assert.equal(validators[name](value), true, JSON.stringify(validators[name].errors)); return value; };
   const application = createKnowledgePolicyManagementFactory({ enabled: true, db, auth, guard: new ApiAuthGuard(auth), clock });

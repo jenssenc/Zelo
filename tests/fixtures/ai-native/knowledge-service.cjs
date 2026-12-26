@@ -1,6 +1,5 @@
 'use strict';
-// Original mixed-host fixtures require an explicitly prepared independent Rental
-// workspace. Public ACL consumers use knowledge-public.cjs and the public factory.
+// 同仓从当前 Rental 正式出口加载，显式选择双仓时仍核对独立来源和原版依赖。
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -11,29 +10,37 @@ const block = (object, key) => { object[key] = () => { attempts.push(key); throw
 block(net.Socket.prototype, 'connect'); block(globalThis, 'fetch');
 for (const object of [dns, require('node:dns/promises')]) for (const key of Object.keys(object)) if (/^(lookup|resolve|reverse)/.test(key) && typeof object[key] === 'function') block(object, key);
 block(require('node:tls'), 'connect'); block(require('node:dgram'), 'createSocket');
-assert.ok(process.env.AI_NATIVE_TEST_SOURCE_ROOT,
-  'Knowledge compatibility tests require AI_NATIVE_TEST_SOURCE_ROOT from prepare:rental-workspace --profile full --fresh-ai --with-tests (or a fixed historical AI workspace)');
-const root = fs.realpathSync(path.resolve(process.env.AI_NATIVE_TEST_SOURCE_ROOT));
 const { createControllerSourceLoader, checkedPath } = require('../../../scripts/controller-sources.cjs');
-const receipt = JSON.parse(fs.readFileSync(checkedPath(root, 'development.workspace.json'), 'utf8'));
-assert.equal(receipt.format, 'nativark-core-development-source-2');
-assert.equal(receipt.profile, 'full'); assert.equal(receipt.mode, 'development');
-assert.equal(receipt.host, 'rental'); assert.equal(receipt.ai, true);
-assert.equal(receipt.verification?.suite, 'rental-original');
-for (const source of [receipt.platform?.source, receipt.core?.source]) {
-  assert.match(source?.commit ?? '', /^[a-f0-9]{40}$/u);
-  assert.ok(source?.repository, 'Prepared test sources need their original repository identity');
+const independent = process.env.AI_NATIVE_TEST_SOURCE_ROOT !== undefined;
+const root = independent ? fs.realpathSync(path.resolve(process.env.AI_NATIVE_TEST_SOURCE_ROOT)) : path.resolve(__dirname, '../../..');
+if (independent) {
+  const receipt = JSON.parse(fs.readFileSync(checkedPath(root, 'development.workspace.json'), 'utf8'));
+  assert.equal(receipt.format, 'nativark-core-development-source-2');
+  assert.equal(receipt.profile, 'full'); assert.equal(receipt.mode, 'development');
+  assert.equal(receipt.host, 'rental'); assert.equal(receipt.ai, true);
+  assert.equal(receipt.verification?.suite, 'rental-original');
+  for (const source of [receipt.platform?.source, receipt.core?.source]) {
+    assert.match(source?.commit ?? '', /^[a-f0-9]{40}$/u);
+    assert.ok(source?.repository, 'Prepared test sources need their original repository identity');
+  }
+  assert.notEqual(receipt.platform.source.repository.toLowerCase(), receipt.core.source.repository.toLowerCase());
+  for (const [directory, name] of [['ai-native-server', '@rental-os/ai-native-server'], ['shared', '@rental-os/shared']]) {
+    const manifest = JSON.parse(fs.readFileSync(checkedPath(root, `packages/${directory}/package.json`), 'utf8'));
+    assert.equal(manifest.name, name); assert.equal(manifest.version, '0.1.0', 'Mixed fixtures require the independent compatibility package');
+  }
+} else {
+  assert.equal(process.env.DATABASE_URL, 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public');
+  assert.ok(process.env.AI_OFFLINE_WRITE_ROOT && !process.env.AI_NATIVE_TEST_TOOLCHAIN_ROOT);
+  assert.equal(require(checkedPath(root, 'packages/rental-legacy-ai-server/package.json')).name, '@rental-os/rental-legacy-ai-server');
 }
-assert.notEqual(receipt.platform.source.repository.toLowerCase(), receipt.core.source.repository.toLowerCase());
-for (const [directory, name] of [['ai-native-server', '@rental-os/ai-native-server'], ['shared', '@rental-os/shared']]) {
-  const manifest = JSON.parse(fs.readFileSync(checkedPath(root, `packages/${directory}/package.json`), 'utf8'));
-  assert.equal(manifest.name, name); assert.equal(manifest.version, '0.1.0', 'Mixed fixtures require the independent compatibility package');
-}
+const runtime = independent ? '@rental-os/ai-native-server/runtime/' : '@rental-os/rental-legacy-ai-server/runtime/';
 const dependencyDirectory = path.join(path.resolve(process.env.AI_NATIVE_TEST_TOOLCHAIN_ROOT || root), 'node_modules');
 const loader = createControllerSourceLoader(root, dependencyDirectory);
 const from = path.join(root, 'package.json');
-const shared = loader.load(loader.resolveSource(from, '@rental-os/shared', true));
-const knowledgeEntry = name => loader.resolveSource(from, `@rental-os/ai-native-server/runtime/knowledge/${name}`, true);
+const loadPackage = name => loader.load(loader.resolveSource(from, name, true));
+const loadRuntime = name => loadPackage(runtime + name);
+const shared = loadPackage('@rental-os/shared');
+const knowledgeEntry = name => loader.resolveSource(from, runtime + 'knowledge/' + name, true);
 const dir = path.dirname(knowledgeEntry('knowledge.module'));
 const load = name => loader.load(knowledgeEntry(name));
 const clone = value => value === undefined ? undefined : structuredClone(value);
@@ -67,8 +74,7 @@ function retainedRepository(h) {
   const { createTaskInputStore } = require('./task-input-store.cjs');
   const { PrismaKnowledgeRepository } = load('prisma-knowledge.repository');
   const { createPrismaKnowledgeRetention } = load('prisma-knowledge-retention');
-  const { aiPersistenceScopeColumns } = loader.load(loader.resolveSource(from,
-    '@rental-os/ai-native-server/runtime/persistence-scope', true));
+  const { aiPersistenceScopeColumns } = loadRuntime('persistence-scope');
   const source = createTaskInputStore({
     aiScope: [{ id: 'knowledge-scope', ...aiPersistenceScopeColumns(scope) }],
     aiTask: [], aiStep: [], aiRun: [], aiApprovalConsumption: [], aiTaskExecutionCharge: [],
@@ -253,4 +259,4 @@ function memoryHarness(f = harness()) {
 }
 const memoryProposal = overrides => ({ memoryId: 'memory-1', operationId: 'propose-1', expiresAt: '2026-10-04T00:00:00Z', preference: { kind: 'locale', value: 'zh-CN' }, ...overrides });
 const memoryChange = (operation, expectedRevision, extra = {}) => ({ draftVersion: shared.AI_KNOWLEDGE_DRAFT_VERSION, memoryId: 'memory-1', expectedRevision, operation, ...extra });
-module.exports = { load, root, clone, key, scope, now, context, draft, harness, parsed, published, typecheck, attempts, shared, MemoryRepository, retrieval, source, query, memoryHarness, memoryProposal, memoryChange };
+module.exports = { load, loadPackage, loadRuntime, root, clone, key, scope, now, context, draft, harness, parsed, published, typecheck, attempts, shared, MemoryRepository, retrieval, source, query, memoryHarness, memoryProposal, memoryChange };
