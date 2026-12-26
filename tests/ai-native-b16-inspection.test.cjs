@@ -1,15 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
-const vm = require('node:vm');
-const root = path.resolve(__dirname, '..');
-const file = path.join(root, 'apps/admin/src/features/ai-native/inspection-draft-display.ts');
-const output = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-const mod = {};
-vm.runInNewContext(output, { exports: mod, require, console });
+// 历史订单和检查展示件沿固定原件，仍在使用的提案通过现行出口加载。
+const { loadFeature } = require('./fixtures/ai-native/b04-render.cjs');
+const mod = loadFeature('inspection-draft-display.ts');
 test('inspection draft preserves candidate, human correction, source and missing states', () => {
   const rows = mod.toInspectionDraftRows([{ key: 'vin', label: 'VIN', candidate: 'CANDIDATE', sourceLabel: '照片 1' }, { key: 'mileage', label: '里程', humanValue: '100', sourceLabel: '人工输入' }, { key: 'hours', label: '工时' }]);
   assert.deepEqual(rows.map(row => row.state), ['candidate_only', 'human_value', 'empty']);

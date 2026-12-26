@@ -1,6 +1,25 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict');
-const load = () => require('../apps/api/src/modules/ai-native/evaluation/offline-threat-suite.cjs');
+// 仅核退役前的筛选与计数规则。历史 CLI 不获得启动测试进程的能力。
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+const root = path.resolve(__dirname, '..');
+const name = 'apps/api/src/modules/ai-native/evaluation/offline-threat-suite.cjs';
+const source = execFileSync('git', ['show', '322c9d43cce484296da025404b11e298525029cd:' + name],
+  { cwd: process.env.AI_ADMIN_HISTORY_ROOT || root, encoding: 'utf8' });
+const load = () => {
+  const original = { exports: {} };
+  require('node:vm').runInNewContext(source, {
+    module: original, __dirname: path.dirname(path.join(root, name)),
+    require(id) {
+      if (id === 'node:path') return path;
+      if (id === 'node:fs') return { realpathSync: require('node:fs').realpathSync };
+      if (id === 'node:child_process') return { spawn: () => assert.fail('Historical CLI must stay offline') };
+      throw new Error('Unexpected dependency: ' + id);
+    }
+  });
+  return original.exports;
+};
 test('offline runner only selects frozen real-entry suites, never arbitrary commands or paths', () => {
   const tool = load();
   assert.ok(tool.selectSuites(['knowledge-access']).every(row => row.file === 'tests/ai-native-knowledge-access.test.cjs'));

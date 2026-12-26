@@ -46,6 +46,34 @@ jobs:
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
           npm run build -w @rental-os/core-contracts
           npm run build -w @rental-os/shared
+      - name: 核当前 Rental 组件、操作反馈、原始文本和品牌
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-concurrency=2 tests/admin-branding.test.cjs \
+            tests/ai-native-b04-{cancel-recovery,human-confirm-shell,knowledge-sources,memory-preferences,missing-fields,model-text,proposal-preview,service-summary,task-views}.test.cjs \
+            tests/ai-native-b05-{event-reducer,ui-arc}.test.cjs tests/ai-native-b09-admin-{memory,source}-actions.test.cjs \
+            tests/ai-native-lane-b-render-security.test.cjs
+      - name: 取退役宿主的展示件和离线规则原件
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 322c9d43cce484296da025404b11e298525029cd
+          path: output/.tmp/ai-admin-history
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/admin/src/features/ai-native/ReadOnlyBoard.tsx
+            /apps/admin/src/features/ai-native/*Card.tsx
+            /apps/admin/src/features/ai-native/*-display.ts
+            /apps/admin/src/features/ai-native/submission-gate.ts
+            /apps/admin/src/features/ai-native/responsive.css
+            /apps/admin/src/features/ai-native/ResponsiveAiPanel.tsx
+            /apps/admin/src/features/ai-native/B07OfflineDemo.tsx
+            /apps/admin/src/features/copilot/archive/ai-side-panel/side-panel.css
+            /apps/admin/src/components/AppShell.tsx
+            /apps/admin/config/copilotArchiveStyles.ts
+            /apps/admin/vite.config.ts
+            /apps/api/src/modules/ai-native/evaluation/offline-threat-suite.cjs
       - name: 仅取固定 C01 与 C02 合同原件
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -71,22 +99,34 @@ jobs:
           export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/denied.log"
           trap cleanup_ai_recovery EXIT
           export TEMP="$task" TMP="$task" TMPDIR="$task" XDG_CACHE_HOME="$task"
+          export AI_ADMIN_HISTORY_ROOT="$GITHUB_WORKSPACE/output/.tmp/ai-admin-history"
+          test "$(git -C "$AI_ADMIN_HISTORY_ROOT" rev-parse HEAD)" = 322c9d43cce484296da025404b11e298525029cd
+          echo '历史展示件与当前出口兼容性，不作为当前实页验收'
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
+            tests/admin-copilot-style-boundary.test.cjs tests/ai-native-b04-{composition,responsive}.test.cjs \
+            tests/ai-native-b04-capability-usage.test.mjs tests/ai-native-b05-submission-gate.test.mjs \
+            tests/ai-native-b05-composition.test.cjs tests/ai-native-b07-w12-demo.test.cjs \
+            tests/ai-native-b16-{facts,inspection,scenarios}.test.cjs tests/ai-native-lane-b-threat-runner.test.cjs
           export AI_CONTRACT_HISTORY_ROOT="$GITHUB_WORKSPACE/output/.tmp/ai-contract-history"
           node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=1 \
             tests/ai-native-contract-consumer.test.cjs tests/ai-native-leaf-publication.test.cjs \
             tests/ai-native-plan-input-source.test.cjs
           test ! -e "$AI_OFFLINE_AUDIT"
-      - name: 清理本次固定合同检出
+      - name: 清理本次固定历史检出
         if: always()
         shell: bash
         run: |
-          dir="$GITHUB_WORKSPACE/output/.tmp/ai-contract-history"
-          if [[ -d "$dir" ]]; then
-            test "$(realpath "$dir")" = "$dir"
-            test "$(git -C "$dir" rev-parse HEAD)" = 96f8cbbd3a5cd43163f08226b9a9fa70fe9d3f74
-            rm -rf -- "$dir"
-            test ! -e "$dir"
-          fi
+          cleanup_history() {
+            local dir="$GITHUB_WORKSPACE/output/.tmp/$1"
+            if [[ -d "$dir" ]]; then
+              test "$(realpath "$dir")" = "$dir"
+              test "$(git -C "$dir" rev-parse HEAD)" = "$2"
+              rm -rf -- "$dir"
+              test ! -e "$dir"
+            fi
+          }
+          cleanup_history ai-contract-history 96f8cbbd3a5cd43163f08226b9a9fa70fe9d3f74
+          cleanup_history ai-admin-history 322c9d43cce484296da025404b11e298525029cd
 
   workspace-evidence:
     name: 同仓三 Core PG17 迁移与真实宿主

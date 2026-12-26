@@ -1,22 +1,12 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
-const vm = require('node:vm');
+// 历史订单和检查展示件沿固定原件，仍在使用的提案通过现行出口加载。
+const { loadFeature } = require('./fixtures/ai-native/b04-render.cjs');
 const scenarios = require('./fixtures/ai-native/b16-scenarios.cjs');
-const root = path.resolve(__dirname, '..');
-function load(relative) {
-  const output = ts.transpileModule(fs.readFileSync(path.join(root, relative), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const mod = {};
-  vm.runInNewContext(output, { exports: mod, require, console });
-  return mod;
-}
-const facts = load('apps/admin/src/features/ai-native/order-facts-display.ts');
-const proposal = load('apps/admin/src/features/ai-native/proposal-preview-state.ts');
-const inspection = load('apps/admin/src/features/ai-native/inspection-draft-display.ts');
-
+const facts = loadFeature('order-facts-display.ts');
+const proposal = loadFeature('proposal-preview-state.ts');
+const inspection = loadFeature('inspection-draft-display.ts');
 test('cross-context same task id remains scoped by host projection', () => {
   assert.notEqual(scenarios.contexts[0].tenantId, scenarios.contexts[1].tenantId);
   assert.notEqual(scenarios.contexts[0].workspaceId, scenarios.contexts[1].workspaceId);

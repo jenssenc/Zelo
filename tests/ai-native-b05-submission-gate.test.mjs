@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SubmissionGate } from '../apps/admin/src/features/ai-native/submission-gate.ts';
+import fixture from './fixtures/ai-native/b04-render.cjs';
+// 原展示件已退役，仅验证固定历史版本。
+const { SubmissionGate } = fixture.loadFeature('submission-gate.ts');
 test('gate deduplicates while pending and propagates rejection', async () => { const gate = new SubmissionGate(); gate.begin('p1:r1'); let calls = 0, release; const pending = new Promise(resolve => { release = resolve; }); const operation = () => { calls++; return pending; }; const first = gate.submit('p1:r1', operation); const second = gate.submit('p1:r1', operation); assert.strictEqual(first, second); assert.equal(calls, 0); release('done'); assert.deepEqual(await first, { status: 'applied', value: 'done' }); assert.equal(calls, 1); await assert.rejects(gate.submit('p1:r1', async () => { throw new Error('host failed'); }), /host failed/); });
 test('late result is stale after identity changes and does not become applied', async () => { const gate = new SubmissionGate(); gate.begin('p1:r1'); let release; const pending = new Promise(resolve => { release = resolve; }); const request = gate.submit('p1:r1', () => pending); gate.begin('p2:r1'); release('old result'); assert.deepEqual(await request, { status: 'stale', value: 'old result' }); await assert.rejects(gate.submit('p1:r1', async () => 'wrong'), /identity changed/); });
