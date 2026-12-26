@@ -8,6 +8,7 @@ import { AI_EXECUTION_CONTEXT_SCHEMAS, AI_GATEWAY_DRAFT_SCHEMAS, AI_GATEWAY_MODE
   type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { AiCollaborationPlan, AiCollaborationPlanNode } from '@rental-os/platform-contracts/ai-collaboration';
 import { AI_TEXT_MODEL_STEP_CODE, AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
+import { isGatewayConfig, isGatewayIntent, prepareGatewayTextIntent } from '@rental-os/platform-server/ai-gateway';
 import { bindAiBodyStorageTransaction, type AiTaskResultSourceAuthority } from '@rental-os/ai-native-server/task-persistence';
 import { taskModelInputBindingSchema, taskModelIdentity, type AiTenantModelSourceAuthority } from '@rental-os/ai-native-server/public-tenant-gateway';
 import { isStrictAiTaskTransactionBoundary, withRequiredHeldAiTaskTransaction, type AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
@@ -277,6 +278,24 @@ export function createCrmRenewalInputParticipant(input: {
     await validate(native, step.taskId, stored.manifest, 'work');
   } };
   return Object.freeze({ resultSources, modelSources, prepareFollowupOn, revalidateSourcesOn, assertReviewInputOn,
+    /** 原账只比较已登记的输入、成员和派发。这里的封存内容不可向用户返回或再次发给模型。 */
+    async readSettlementOn(tx: Tx, scopeId: string, taskId: string, runId: string, registrationRef: string, maxOutputTokens: number) {
+      const step = await reader(tx).aiStep.findFirst({ where: { scopeId, taskId, runId, sequence: 1 } });
+      if (!step?.inputRef || step.toolCode !== AI_TEXT_MODEL_STEP_CODE || step.toolVersion !== AI_TOOL_DRAFT_VERSION) throw denied();
+      const stored = await readAction(tx, { scopeId, taskId, runId, inputRef: step.inputRef, fingerprint: step.requestFingerprint });
+      const { row, body, manifest } = stored;
+      const { node, readUntil } = await location(tx, taskId, manifest, 'read');
+      const context = await current(tx, taskId, manifest, 'read');
+      if (manifest.scopeId !== scopeId || row.registrationRef !== registrationRef || body.mode !== 'invoke'
+        || body.identityHash !== taskModelIdentity(context) || !isGatewayIntent(body.intent) || !isGatewayConfig(body.configuration)
+        || body.configuration.serviceMode !== 'tenant_managed' || body.configuration.tenantId !== manifest.tenantId
+        || step.actionId !== aiStepActionId(aiPersistenceScopeColumns(context.scope), taskId, registrationRef)
+        || !object(manifest.sources) || !digest.safeParse(manifest.sources.hash).success) throw denied();
+      const { hash: sourceHash, ...snapshot } = manifest.sources;
+      const { intentHash } = prepareGatewayTextIntent(body.intent, { sceneCode: CRM_RENEWAL_SCENE.code, maxOutputTokens }, 'invoke');
+      if (sourceHash !== hash(snapshot) || intentHash !== step.requestFingerprint || readUntil <= clock().getTime()) throw denied();
+      return { manifest, sourceHash, node, readUntil, intentHash, inputHash: hash(body), inputId: row.id };
+    },
     async readAnalysisOn(tx: Tx, scopeId: string, taskId: string) {
       const [step, extra] = await reader(tx).aiStep.findMany({ where: { scopeId, taskId,
         toolCode: AI_TEXT_MODEL_STEP_CODE, toolVersion: AI_TOOL_DRAFT_VERSION }, take: 2 });

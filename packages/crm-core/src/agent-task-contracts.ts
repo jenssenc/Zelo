@@ -185,13 +185,13 @@ export const CrmRenewalDraftHistorySchema = z.object({ taskId: CrmIdSchema, resu
   latestRevision: CrmRenewalDraftVersionSchema.shape.revision, drafts: drafts.min(1),
   checkedAt: timestamp, visibleUntil: timestamp }).strict();
 const analysisVersion = taskVersion.extend({ resultId: CrmIdSchema, contentHash: payloadHash });
+export const CrmRenewalSettlementSchema = taskVersion.extend({ action: z.literal("reconcile"), participantTaskId: CrmIdSchema,
+  participantRevision: CrmRevisionSchema, runId: CrmIdSchema, stepId: CrmIdSchema });
 export const CrmRenewalProgressSchema = z.discriminatedUnion("action", [
   taskVersion.extend({ action: z.literal("analyze") }),
   taskVersion.extend({ action: z.literal("specialists") }),
   taskVersion.extend({ action: z.literal("supplement"), participantTaskId: CrmIdSchema, resultId: CrmIdSchema }),
-  taskVersion.extend({ action: z.literal("reconcile"), participantTaskId: CrmIdSchema,
-    participantRevision: CrmRevisionSchema, runId: CrmIdSchema, stepId: CrmIdSchema,
-    approval: proposal.extend({ runRevision: CrmRevisionSchema }).optional() }),
+  CrmRenewalSettlementSchema.extend({ approval: proposal.extend({ runRevision: CrmRevisionSchema }).optional() }),
   analysisVersion.extend({ action: z.literal("save_draft"), base: CrmRenewalDraftVersionSchema.nullable(), fields: draftFields }),
   analysisVersion.extend({ action: z.literal("propose"), draft: CrmRenewalDraftVersionSchema.optional(), command: followup }),
   taskVersion.extend({ action: z.literal("execute"), ...proposal.shape }),

@@ -43,7 +43,7 @@ export type RenewalRunHost = { db: PrismaClient; transactions: AiTaskTransaction
   receiptOn(tx: Tx, taskId: string, scopeId: string): Promise<{ operationId: string; taskId: string } | null> };
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-const analysis = { registrationRef: 'renewal-analysis', toolCode: AI_TEXT_MODEL_STEP_CODE, toolVersion: AI_TOOL_DRAFT_VERSION,
+export const analysis = { registrationRef: 'renewal-analysis', toolCode: AI_TEXT_MODEL_STEP_CODE, toolVersion: AI_TOOL_DRAFT_VERSION,
   operation: 'external_unknown' } as const;
 const followupStep = { registrationRef: CRM_RENEWAL_REGISTRATION_REF, toolCode: CRM_RENEWAL_AI_TOOL.code,
   toolVersion: CRM_RENEWAL_AI_TOOL.version, operation: 'idempotent' } as const;
@@ -92,7 +92,13 @@ function analysisIntent({ original, node, parents, runId, manifest }: RenewalRun
   return { intent, fingerprint: prepareGatewayTextIntent(intent, policy, 'invoke').intentHash };
 }
 
-export function createRenewalRun(host: RenewalRunHost) {
+type SettlementHost = Omit<RenewalRunHost, 'original' | 'parents'> & {
+  original: Awaited<ReturnType<ReturnType<typeof createRenewalAssignments>['bindingOn']>>;
+  settlement: Awaited<ReturnType<RenewalRunHost['followup']['sources']['readSettlementOn']>>;
+  checkResumeOn(tx: Tx): Promise<void>;
+};
+
+export function createRenewalRun(host: RenewalRunHost | SettlementHost) {
   const { db, authority, taskId, runId, node, transactions, clock, original, collaboration, followup, manifest } = host;
   const { root, principal, limits } = original, { scopeId } = root;
   const role = limits.roles[node.role], lead = node.role === 'coordinator';
@@ -107,14 +113,21 @@ export function createRenewalRun(host: RenewalRunHost) {
       maxOutputBytes: resources.output_bytes }),
     bindingHash: hash({ taskId, runId, steps, policy: root.policyHash, input: hash(manifest), subject: taskModelIdentity(original.context) }) };
   if (steps.length > resources.steps || !role.enabled) throw unavailable();
-  const goal = renewalGoal(host, selected);
-  const goalHash = hash(goal.plan);
+  const settlement = 'settlement' in host ? host.settlement : undefined;
+  const goal = 'settlement' in host ? undefined : renewalGoal(host, selected);
+  const goalHash = goal && hash(goal.plan);
   // 旧 Run 按原有封存摘要继续核验。已发布目标的 Run 必须逐次匹配本次复读的原依据。
   function verifyGoal(plan: Pick<AiTaskRunnerPlan, 'goalPlan'>) {
-    if (!plan.goalPlan || hash(plan.goalPlan) !== goalHash) throw denied();
+    if (!plan.goalPlan) throw denied();
+    if (settlement) {
+      const { source, rootTaskId, deadline } = plan.goalPlan.goal;
+      if (rootTaskId !== taskId || deadline !== root.expiresAt.toISOString() || source.inputRef !== host.inputRef
+        || source.inputHash !== (lead ? root.confirmedInputHash : hash(manifest))
+        || source.inputRevision !== (lead ? original.inputRevision : manifest.inputRevision)) throw denied();
+    } else if (hash(plan.goalPlan) !== goalHash) throw denied();
   }
   const current = async (id: string, write: boolean, tx?: Tx) => {
-    if (id !== taskId) throw denied();
+    if (id !== taskId || write && settlement) throw denied();
     const operation = write ? 'transition_task' : 'read_step_terminal';
     const context = tx ? await authority.actionOn(tx, id, operation) : await authority.actions.resolve(id, operation);
     if (taskModelIdentity(context) !== taskModelIdentity(original.context)) throw denied();
@@ -129,7 +142,7 @@ export function createRenewalRun(host: RenewalRunHost) {
     return { authorityHash: selected.bindingHash, policyVersion: 'renewal:' + root.policyRevision, expiresAt: root.expiresAt.toISOString() };
   }
   const planAuthority = { authorize: proof, authorizePreparation: proof,
-    async prepareGoalPlan() { return goal.plan; },
+    async prepareGoalPlan() { if (!goal) throw denied(); return goal.plan; },
     async authorizeGoalPlan(plan: Readonly<AiTaskRunnerPlan>) { verifyGoal(plan); } };
   const admitsTool = (code: string, version: string) => steps.some(step => step.toolCode === code && step.toolVersion === version);
   async function registration(command: AiStepRegistrationCommand, write: boolean, tx?: Tx) {
@@ -150,10 +163,17 @@ export function createRenewalRun(host: RenewalRunHost) {
       || write && row.expiresAt <= clock()) throw denied();
     if (step === analysis && !write) {
       // 输入的派发期限只约束新调用。原账始终按冻结意图、来源和当前主体核对。
-      const body = taskModelInputBindingSchema.parse(row.payload), expected = analysisIntent(host);
-      if (body.mode !== 'invoke' || body.identityHash !== taskModelIdentity(context) || hash(body.sourceManifest) !== hash(manifest)
-        || hash(body.intent) !== hash(expected.intent) || row.fingerprint !== expected.fingerprint) throw denied();
+      const body = taskModelInputBindingSchema.parse(row.payload);
+      if (body.mode !== 'invoke' || body.identityHash !== taskModelIdentity(context) || hash(body.sourceManifest) !== hash(manifest)) throw denied();
+      if ('settlement' in host) {
+        if (row.id !== host.settlement.inputId || hash(body) !== host.settlement.inputHash
+          || row.fingerprint !== host.settlement.intentHash) throw denied();
+      } else {
+        const expected = analysisIntent(host);
+        if (hash(body.intent) !== hash(expected.intent) || row.fingerprint !== expected.fingerprint) throw denied();
+      }
     } else if (step === analysis) {
+      if ('settlement' in host) throw denied();
       const body = await readPublicTenantModelInput(reader, { ...key, id: row.id, inputRef: row.id,
         toolCode: row.toolCode, toolVersion: row.toolVersion, actionId: '', requestFingerprint: row.fingerprint }, context, scene, clock);
       if (hash(body.sourceManifest) !== hash(manifest) || body.prepared.intentHash !== analysisIntent(host).fingerprint) throw denied();
@@ -193,7 +213,10 @@ export function createRenewalRun(host: RenewalRunHost) {
         if (artifact.outcome !== 'SUCCEEDED' || !receipt || hash(receipt) !== artifact.contentHash) throw unavailable();
         return hash(receipt);
       }
-      if (!artifact) return (await readPublicTenantModelInput(reader, step, context, scene, clock)).prepared.intentHash;
+      if (!artifact) {
+        if (settlement) throw denied();
+        return (await readPublicTenantModelInput(reader, step, context, scene, clock)).prepared.intentHash;
+      }
       if (!artifact.completeMeasurement) return null;
       const call = charges.find(row => row.resource === 'CALLS');
       const invocation = call?.gatewayInvocationId && await reader.aiGatewayInvocation.findFirst({ where: { id: call.gatewayInvocationId,
@@ -216,7 +239,7 @@ export function createRenewalRun(host: RenewalRunHost) {
     transition: new Evidence(db, authority.actions, { ...planAuthority, resolveOriginal: registrations.resolveOriginal }, clock) });
 
   async function propose(command: Extract<CrmRenewalProgress, { action: 'propose' }>) {
-    if (!lead) throw denied();
+    if (!lead || settlement) throw denied();
     return collaboration.continueCoordinator({ taskId, from: 'WAITING_INPUT', expectedRevision: command.expectedRevision,
       taskRevision: command.taskRevision }, async (tx, { lease, taskRevision }) => {
       const result = await followup.sources.readAnalysisOn(tx, scopeId, taskId);
@@ -241,13 +264,14 @@ export function createRenewalRun(host: RenewalRunHost) {
     const live = tx && !write ? await authority.readActionOn(tx, taskId, 'read_step_terminal') : await current(taskId, write, tx);
     if (!row || row.actorId !== principal.subjectId || row.sceneCode !== scene.sceneCode || row.stepId !== association.stepId
       || row.taskId !== taskId || row.runId !== runId || row.actionId !== association.actionId || row.configurationHash !== hash(association.config)
-      || row.intentHash !== analysisIntent(host).fingerprint || row.priceVersion !== priceVersion
+      || row.intentHash !== ('settlement' in host ? host.settlement.intentHash : analysisIntent(host).fingerprint) || row.priceVersion !== priceVersion
       || taskModelIdentity(live) !== taskModelIdentity(context)) throw denied();
-    return { entitled: write, expiresAt: write ? new Date(Math.min(root.expiresAt.getTime(), row.expiresAt.getTime())) : new Date(original.basis.visibleUntil),
+    const readUntil = 'settlement' in host ? host.settlement.readUntil : Date.parse(host.original.basis.visibleUntil);
+    return { entitled: write, expiresAt: write ? new Date(Math.min(root.expiresAt.getTime(), row.expiresAt.getTime())) : new Date(readUntil),
       authorizationKey: hash({ action, invocation: row.id, registration: row.registrationHash, input: hash(manifest), policy: root.policyHash }) };
   };
   async function run(claim: Claim, execute: boolean, recovery?: Recovery) {
-    if (claim.purpose !== (recovery ? 'original_only' : 'new_work') || claim.nodeId !== node.nodeId || claim.taskId !== taskId
+    if (!!settlement !== !!recovery || claim.purpose !== (recovery ? 'original_only' : 'new_work') || claim.nodeId !== node.nodeId || claim.taskId !== taskId
       || execute && (!lead || recovery) || recovery && (recovery.participantTaskId !== taskId || recovery.runId !== runId)) throw denied();
     const dispatch = bindPublicAiCollaborationDispatchAuthority({ original: authority, collaboration, claim });
     const budgets = createPublicAiCollaborationBudgets({ db, transactions });
@@ -321,6 +345,7 @@ export function createRenewalRun(host: RenewalRunHost) {
     };
     return transactions.withAiTaskTransactionAuthority(dispatch, async () => {
       if (recovery) return runner.run({ ...command(), recovery: true });
+      if ('settlement' in host || !goal) throw denied();
       if (execute) return runner.continuePending(command());
       const subject = { scopeKind: 'TENANT' as const, tenantId: principal.tenantId, actorId: principal.subjectId };
       const route = await gateway.resolveRoute(subject, ['text']);
@@ -344,6 +369,7 @@ export function createRenewalRun(host: RenewalRunHost) {
     });
   }
   async function reconcile(claim: Claim, recovery: Recovery) {
+    if (!('settlement' in host)) throw denied();
     // 已取消且未获准开始的步骤没有计量票据。沿原围栏重新核账，不能交给 Runner 补跑。
     if (claim.pendingCancellation) {
       if (!root.cancelRequestedAt || claim.purpose !== 'original_only') throw denied();
@@ -365,6 +391,7 @@ export function createRenewalRun(host: RenewalRunHost) {
     // 新的表单等待须在释放租约后独立核实，不能把核对请求当作授权。
     if (analysisOnly && root.expiresAt > clock()) {
       await collaboration.restoreInputWait(claim, async tx => {
+        await host.checkResumeOn(tx);
         const saved = await followup.sources.readAnalysisOn(tx, scopeId, taskId);
         if (saved.runId !== runId || hash(saved.manifest) !== hash(manifest) || saved.readUntil <= clock().getTime()) throw denied();
       });

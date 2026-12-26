@@ -60,7 +60,7 @@ type Options = Pick<Parameters<typeof createPublicTenantTaskAuthority>[0], 'auth
 };
 type Bound = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
 type Permission = { kind: 'assign'; inputRef: string } | { kind: 'stop' | 'manual' | 'control' | 'progress'; taskId: string }
-  | { kind: 'reconcile'; taskId: string; participantTaskId: string }
+  | { kind: 'reconcile'; taskId: string; participantTaskId: string; settlementOnly: boolean }
   | { kind: 'review'; taskId: string; rejection?: Parameters<Reader['decide']>[3] };
 const denied = () => new CrmError('denied', '当前成员无法读取原续租任务');
 const conflict = () => new CrmError('state_conflict', '原任务依据不一致，请核对原记录');
@@ -235,7 +235,8 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
       const member = { tenantId: context.scope.tenantId, subjectId: context.actor.userId, audience: 'operator' as const };
       const release = (permission.kind === 'progress' || permission.kind === 'reconcile')
         && reference.kind === 'task_control' && reference.operation === 'release_run';
-      const lease = release ? await members.human(tx, member, 'read', 'original_receipt') : await members.human(tx, member, 'run');
+      const lease = release ? await members.human(tx, member, 'read', 'original_receipt')
+        : await members.human(tx, member, 'run', permission.kind === 'reconcile' && permission.settlementOnly ? 'original_receipt' : 'business');
       // 停止和释放本人原 Run 均不依赖新工作所需的付费能力或已撤下的模板。
       if (!release && (permission.kind === 'review' || permission.kind === 'progress')) {
         await input.configurationOn(tx);
@@ -441,7 +442,8 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
           if (business.state !== 'recorded') return null;
           return { operationId: business.receipt.operationId, taskId: business.receipt.taskId };
         } }, taskId, command), command.action === 'reconcile'
-          ? { kind: 'reconcile', taskId, participantTaskId: command.participantTaskId } : { kind: 'progress', taskId });
+          ? { kind: 'reconcile', taskId, participantTaskId: command.participantTaskId, settlementOnly: !command.approval }
+          : { kind: 'progress', taskId });
     },
     plan(request, principal, taskId) {
       return withMember(request, principal, async bound => {
@@ -633,7 +635,7 @@ export function createCrmRenewalHistory(input: Options): Reader & Pick<ReturnTyp
         const result = settle ? await collaboration.settleInterruptedStop({ collaborationId: taskId, expectedRevision, settle })
           : await collaboration.cancel({ collaborationId: taskId, expectedRevision });
         return { taskId: result.collaborationId, revision: result.revision, cancellationRequested: true as const };
-      }, settle ? { kind: 'reconcile', taskId, participantTaskId: settle.participantTaskId } : { kind: 'stop', taskId });
+      }, settle ? { kind: 'reconcile', taskId, participantTaskId: settle.participantTaskId, settlementOnly: true } : { kind: 'stop', taskId });
     },
     review(request, principal, taskId) {
       return withMember(request, principal, bound => approvals(bound, principal, taskId).review(taskId), { kind: 'review', taskId });

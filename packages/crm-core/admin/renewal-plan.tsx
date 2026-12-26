@@ -38,6 +38,7 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
   const canRenew = authorized && (!blocker || blocker === "reauthorize") && (["queued", "waiting_input", "waiting_confirmation"].includes(task.status)
     || task.status === "running" && task.approval?.state === "approved" && task.approval.expiresAt > task.checkedAt);
   async function submit(action: Action<CrmRenewalProgress>) {
+    const settlement = action.action === "reconcile" && !action.approval;
     const permitted = action.action === "reconcile" ? canReconcile : action.action === "reauthorize" ? canRenew
       : action.action === "save_draft" ? canDraft : allowed;
     if (!task || !permitted || !available() || running.current) throw Error("AI_SCOPE_CHANGED");
@@ -46,7 +47,7 @@ export function useRenewalProgress(task: CrmRenewalTaskRecord | undefined, curre
     setBusy(true);
     setFailed(false);
     try {
-      const receipt = CrmRenewalProgressReceiptSchema.parse(await request(path(task.taskId) + "/progress", {
+      const receipt = CrmRenewalProgressReceiptSchema.parse(await request(path(task.taskId) + (settlement ? "/settlement" : "/progress"), {
         method: "post", retryAuthentication: false, data }));
       if (receipt.taskId !== task.taskId || !current()) throw Error("AI_RESULT_UNKNOWN");
       if (action.action === "save_draft") {

@@ -164,8 +164,8 @@ export function createRenewalAssignments(input: {
       knowledge: projectRenewalExcerpts(original.documents) };
   }
 
-  /** 历史正文走单独的当前权限和原来源复核。任何来源变化均不影响独立的元数据和原收据读取。 */
-  async function originalOn(tx: Tx, authority: Authority, taskId: string, resume = false) {
+  /** 封存登记只用于比对原目标和派发凭据。正文交付或新工作另核现行技能和每一项来源。 */
+  async function bindingOn(tx: Tx, authority: Authority, taskId: string) {
       const context = await authority.readActionOn(tx, taskId, 'read_step_terminal');
       if (context.scope.kind !== 'tenant' || context.actor.kind !== 'user' || context.audience !== 'operator') throw denied();
       const tenantId = context.scope.tenantId, ownerId = context.actor.userId;
@@ -187,15 +187,23 @@ export function createRenewalAssignments(input: {
       const { authorizationBindingHash, policyHash, policyRevision } = row;
       const payload = storedInput.parse(row.payload), { command } = payload;
       if (hash({ contractVersion, payload, authorizationBindingHash, scopeId, policyHash, policyRevision }) !== inputHash
-        || command.mode !== root.mode || !matchesCrmRenewalRoles(command, { roles: payload.roles, mode: command.mode })
-        || hash(await input.configurationOn(tx)) !== hash(command.configuration)) throw conflict();
+        || command.mode !== root.mode || !matchesCrmRenewalRoles(command, { roles: payload.roles, mode: command.mode })) throw conflict();
       const principal = { tenantId, subjectId: ownerId, audience: 'operator' as const };
+      const retentionUntil = task.actionPolicies[0].expiresAt;
+      if (retentionUntil <= clock()) throw denied();
+      return { context, principal, root, payload, limits, inputRef, inputRevision: task.inputRevision, retentionUntil };
+  }
+  async function originalOn(tx: Tx, authority: Authority, taskId: string, resume = false) {
+      const { context, principal, root, payload, limits, inputRef, inputRevision, retentionUntil } = await bindingOn(tx, authority, taskId);
+      const { command } = payload, { tenantId, subjectId: ownerId } = principal;
+      const { scopeId, policyRevision, policyHash, confirmedInputHash: inputHash } = root;
+      const authorizationBindingHash = taskModelIdentity(context);
+      if (hash(await input.configurationOn(tx)) !== hash(command.configuration)) throw conflict();
       if (resume) {
         if (await entitlementOn(tx, tenantId) !== payload.entitlementRevision) throw conflict();
         await tasks.verifyAssignmentOn(tx, principal, command.customerId);
       }
       // 子任务和草稿沿用原保留期，短期知识授权只收窄本次正文交付。
-      const retentionUntil = task.actionPolicies[0].expiresAt;
       let visibleUntil = retentionUntil.getTime();
       const original = await sources.readOn(tx, principal, command.customerId, command.knowledge ?? [], command.selection,
         until => { visibleUntil = Math.min(visibleUntil, until); });
@@ -213,7 +221,7 @@ export function createRenewalAssignments(input: {
       const comparisonKey = payload.organizationModel && hash({ scopeId, authorizationBindingHash, policyHash, policyRevision,
         entitlementRevision: payload.entitlementRevision, model: payload.organizationModel, configuration: command.configuration,
         goal: command.goal, sourceHash: original.hash });
-      return { basis, original, root, principal, context, limits, inputRef, inputRevision: task.inputRevision, comparisonKey, retentionUntil,
+      return { basis, original, root, principal, context, limits, inputRef, inputRevision, comparisonKey, retentionUntil,
         configuration: command.configuration, entitlementRevision: payload.entitlementRevision };
   }
   async function basisOn(tx: Tx, authority: Authority, taskId: string, resume = false) {
@@ -348,5 +356,5 @@ export function createRenewalAssignments(input: {
     if (receipt.state !== 'registered' || receipt.receipt.taskId !== result.taskId) throw conflict();
     return receipt.receipt;
   }
-  return { prepare, assign, lookup, basis, basisOn, originalOn, entitlementOn };
+  return { prepare, assign, lookup, basis, basisOn, originalOn, bindingOn, entitlementOn };
 }

@@ -369,6 +369,15 @@ export class CrmController {
       return result.data;
     });
   }
+  @Post(CRM_HTTP.renewalSettlement.path) @HttpCode(200)
+  renewalSettlement(@Req() request: IncomingMessage, @Param() params: unknown, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalSettlement, { taskId } = route.params.parse(params);
+      const result = route.response.safeParse(await this.renewalRuntime().progress(request, who, taskId, route.body.parse(body)));
+      if (!result.success || result.data.taskId !== taskId) throw new ServiceUnavailableException("请核对原运行");
+      return result.data;
+    });
+  }
   @Post(CRM_HTTP.renewalControl.path) @HttpCode(200)
   renewalControl(@Req() request: IncomingMessage, @Param() params: unknown, @Body() body: unknown) {
     return this.invoke(async who => {

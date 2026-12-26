@@ -33,14 +33,15 @@ export function reviseRenewalPlan(plan: AiCollaborationPlan, supplement?: AiColl
   return { proposal, next };
 }
 
-export async function readRenewalStagesOn(tx: Prisma.TransactionClient, { root, basis, limits }: Assignment) {
+export async function readRenewalStagesOn(tx: Prisma.TransactionClient, { root, limits }: Pick<Assignment, 'root' | 'limits'>,
+  assignment: Pick<Assignment['basis']['limits'], 'mode' | 'roles'>) {
   const { scopeId, id: collaborationId, planRevision } = root;
   const versions = await tx.aiCollaborationPlan.findMany({ where: { scopeId, collaborationId, revision: { lte: planRevision } },
     orderBy: { revision: 'asc' }, take: 6, select: { revision: true, content: true, contentHash: true } });
   // 首版、最多三个岗位各追加一次、最终汇总。
   if (!planRevision || planRevision > 5 || versions.length !== planRevision) throw conflict();
-  let plan = prepareAiCollaborationPlan({ collaborationId, rootCreationKey: root.creationKey, mode: basis.limits.mode,
-    currentPlan: null, dispatchedNodes: new Set(), proposal: initialProposal(basis.limits.roles) });
+  let plan = prepareAiCollaborationPlan({ collaborationId, rootCreationKey: root.creationKey, mode: assignment.mode,
+    currentPlan: null, dispatchedNodes: new Set(), proposal: initialProposal(assignment.roles) });
   const inputs = new Map<AiCollaborationNodeId, AiCollaborationPlan>();
   let ready = plan.mode === 'single';
   for (const [index, version] of versions.entries()) {
