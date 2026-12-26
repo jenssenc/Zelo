@@ -339,8 +339,8 @@ assert.equal(reward[0].amount, 100);
 assert.equal((await business.listBenefitAccounts(tenantId, (await context()), "member_001"))[0].pointsBalance, 100, "points rewards must be applied to the tenant benefit account");
 // 奖励幂等已改为以数据库为准（RC-04）：判重查 rental_reward_ledger_entries 的
 // (tenantId, idempotencyKey) 唯一约束与派生子键前缀，而这里注入的是吸收式 stub（读返回空）。
-// 在 stub 上断言幂等只会测到"重写了一遍查询逻辑的假实现"，因此该断言迁至
-// tests/postgres-e2e.test.cjs 第 42 节，用"重启清空内存后同键再发"证伪内存判重。
+// 重启后同键重试的断言保存在 tests/legacy-checkout/postgres-e2e.test.cjs.txt 第 42 节。
+// 此处只验证奖励变化，不把历史用例计入当前数据库幂等覆盖范围。
 await business.reverseReward(tenantId, (await context()), reward[0].id, "测试撤销");
 assert.equal((await business.listRewards(tenantId, (await context())))[0].status, "reversed");
 assert.equal((await business.listBenefitAccounts(tenantId, (await context()), "member_001"))[0].pointsBalance, 0, "reversing a reward must reverse the applied benefit");

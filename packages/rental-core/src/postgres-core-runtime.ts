@@ -372,8 +372,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     private readonly stateRepository?: RentalStateRepository<TTransaction>,
     // CORE-EXT-02B：capability Hook 运行时。可选是为了让不涉及能力的单测继续用
     // 两三个参数直接构造本服务；生产装配里 Nest 必然注入。
-    // postgres-e2e 会断言 Hook 确实执行，因此「装配里漏掉它」会让 E2E 变红，
-    // 不会变成一个静默不跑 Hook 的部署。
+    // 原 postgres-e2e 已随旧宿主归档。独立的 Hook 判定用例不能证明当前宿主装配。
     private readonly hooks?: CapabilityHookRuntime<TTransaction>,
     // SHARED-QUAL-01：领取与续租必须重新解析当前会员事实。可选仅为保留
     // 直接构造 RentalCoreService 的内存单测；生产 AppModule 必须注入。

@@ -1,7 +1,7 @@
 "use strict";
-const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), test = require("node:test");
+const assert = require("node:assert/strict"), test = require("node:test");
 const index = require("./fixtures/ai-native/evidence-index.cjs");
-const root = path.resolve(__dirname, "..");
+const { readEvidence } = require("./fixtures/ai-native/committed-evidence.cjs");
 
 test("metadata index has distinct evidence levels and unique tool/fact rows without execution claims", () => {
   assert.equal(index.purpose, "metadata_index_only");
@@ -25,26 +25,23 @@ test("metadata index has distinct evidence levels and unique tool/fact rows with
   }
 });
 
-test("committed source references are local existing paths with resolvable text anchors", () => {
+test("source references resolve to blobs and text anchors at their recorded commits", () => {
   const byId = new Map(index.sources.map(source => [source.id, source]));
   assert.equal(byId.size, index.sources.length);
   for (const source of index.sources) {
     assert.match(source.commit, /^[a-f0-9]{40}$/u);
     assert.equal(source.commit, index.commits[source.slice]);
-    assert.equal(path.isAbsolute(source.path), false);
-    const absolute = path.resolve(root, source.path);
-    assert.ok(absolute.startsWith(root + path.sep));
-    assert.ok(fs.statSync(absolute).isFile());
-    if (source.anchor) assert.ok(fs.readFileSync(absolute, "utf8").includes(source.anchor));
+    const text = readEvidence(source);
+    if (source.anchor) assert.ok(text.includes(source.anchor));
   }
   for (const row of index.rows) {
     for (const evidence of row.evidence) for (const id of evidence.sources) assert.ok(byId.has(id));
     for (const ref of row.evidenceRefs) {
       assert.ok(byId.has(ref.sourceId));
-      assert.ok(fs.readFileSync(path.join(root, byId.get(ref.sourceId).path), "utf8").includes(ref.anchor), ref.anchor);
+      assert.ok(readEvidence(byId.get(ref.sourceId)).includes(ref.anchor), ref.anchor);
     }
   }
-  // Paths and anchors do not establish commit object contents, historical execution, or business safety.
+  // 原始文本仍不能证明当时已运行或通过业务验收。
 });
 
 test("index contains no handlers/functions, metrics or runnable command payloads", () => {

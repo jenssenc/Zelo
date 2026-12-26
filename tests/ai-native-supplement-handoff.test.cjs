@@ -1,17 +1,13 @@
 "use strict";
-const test = require("node:test"), assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const test = require("node:test"), assert = require("node:assert/strict");
 const index = require("./fixtures/ai-native/supplement-handoff.cjs");
-const root = path.resolve(__dirname, "..");
+const { readEvidence } = require("./fixtures/ai-native/committed-evidence.cjs");
 test("supplement handoff resolves historical commits and source/record paths without running business suites", () => {
   assert.equal(index.suites.length, 12); assert.equal(new Set(index.suites.map(row => row.name)).size, 12);
   for (const suite of index.suites) {
     assert.match(suite.commit, /^[a-f0-9]{40}$/u);
     for (const reference of [suite.test, suite.record]) {
-      assert.equal(path.isAbsolute(reference), false); assert.equal(reference.split(/[\\/]/u).includes(".."), false);
-      assert.ok(fs.statSync(path.join(root, reference)).isFile());
-      // Read-only Git object existence, NOT replaying the referenced implementation or verification.
-      execFileSync("git", ["cat-file", "-e", `${suite.commit}:${reference}`], { cwd: root, stdio: "pipe" });
+      assert.ok(readEvidence({ commit: suite.commit, path: reference }).length > 0, reference);
     }
   }
 });

@@ -1,16 +1,18 @@
 "use strict";
 // Evidence metadata only. Loading this fixture does not import or execute business tests.
-const base = "docs/历史归档/整理前快照-20261016/docs/开发任务/附件/AI原生系统协作切片/";
+const base = "docs/开发任务/附件/AI原生系统协作切片/";
 const levels = ["static", "type_check", "unit", "contract", "real_database", "browser", "wechat_host", "real_device", "real_model", "external_payment", "production_canary"];
 const commits = {
   S01: "a8cdd30742d0d17a5f36050e2726f984fa88a336",
   S02: "a9cd10c548ceb13325324f62011ca99a33f19cba",
+  probeCorrection: "0451fa0a52c03bb350e4e3d8835500e015ff5466",
   S03: "47e425b21009d831a18f29779f44ae1e34b4ce84",
   S04: "de52ea74c632e0120141558451694415ac0580a3"
 };
 const sources = [
   { id: "inventory", slice: "S01", path: "apps/api/src/modules/ai-native/tool-baseline.ts", anchor: "AI_TOOL_BASELINE", kind: "source" },
   { id: "inventory-tests", slice: "S01", path: "tests/ai-native-tool-baseline.test.cjs", anchor: "reuse candidates match actual decorated routes", kind: "test" },
+  { id: "probe-tests", slice: "probeCorrection", path: "tests/ai-native-fact-baseline.test.cjs", kind: "test" },
   ...[ ["S02", "fact", "AIN-01-S02-20261002-codex.md"], ["S03", "authorization", "AIN-01-S03-20261002-codex.md"],
     ["S04", "history-context", "AIN-01-S04-20261003-codex.md"] ].flatMap(([slice, name, record]) => [
     { id: `${slice}-tests`, slice, path: `tests/ai-native-${name}-baseline.test.cjs`, kind: "test" },
@@ -61,7 +63,9 @@ rows.push(
   row("fact-refund", "payment.refund", "PaymentRuntimeService.applyProviderRefundOutcome", ["synthetic-tenant"], ["tenant", "workspace"], ["funding-source", "outcome"],
     [ref("S02-tests", "provider success with internal funding failure")], "Controlled funding dependency; no actual provider or ledger acceptance"),
   row("fact-ai-mock", "legacy.ai.connection", "PlatformService.testAiConnection", ["synthetic-tenant"], ["tenant"], ["model-source"],
-    [ref("S02-tests", "legacy AI connection entry is fail-closed until the real Gateway probe is assembled")], "Historical mock success was not real_model evidence; the current source rejects the uncomposed legacy probe. This index reruns neither behavior."),
+    [ref("S02-tests", "legacy AI connection success is explicitly mock"),
+      ref("probe-tests", "legacy AI connection entry is fail-closed until the real Gateway probe is assembled")],
+    "The original mock success and subsequent refusal are historical evidence. This index runs neither behavior and measures no model."),
   row("fact-history", "historical.basis", "RentalBusinessService.quoteOrderExtension; RentalCoreService.listInspectionTemplates", ["synthetic-tenant"], ["workspace", "order-history"], ["historical-source"],
     [ref("S02-tests", "KNOWN GAP: legacy order without inspection snapshots"), ref("S04-tests", "KNOWN GAP: invalid historical timezone")], "Current inspection fallback and non-structured history errors; not repaired", true)
 );

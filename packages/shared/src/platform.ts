@@ -32,7 +32,7 @@ export enum OrderMainStatus {
  *
  * 这是该状态机唯一的成文规格：生产代码把转移规则分散在
  * `rental-os.service.ts` 的各个 action 处理器里，没有集中定义。
- * 本表由已隔离的 `tests/e2e-order-flow.test.cjs` 提炼而来，键集与
+ * 本表由已隔离的 `tests/legacy-checkout/e2e-order-flow.test.cjs.txt` 提炼而来，键集与
  * `OrderMainStatus` 完全一致，可供 ORDER-01 在服务端集中校验非法转移时引用。
  *
  * 空数组表示终态。
