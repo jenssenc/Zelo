@@ -13,7 +13,7 @@ export type DraftAttachmentAction = 'upload' | 'check' | 'recover';
 type Observation = AiConversationFileReceipt['status'];
 export type DraftAttachment = { uploadKey: string; fileName: string; mimeType: string; sizeBytes: number; file?: File;
   attempt?: 'begin' | 'put' | 'complete'; observed?: Observation; sessionId?: string; fileAssetId?: string;
-  reference?: AiTaskAttachmentReferenceDraft };
+  checksum?: string; reference?: AiTaskAttachmentReferenceDraft };
 export type DraftAttachments = { scope?: AiConversationFileDraft; items: readonly DraftAttachment[] };
 
 export function readDraftAttachments(value: DraftFields, scene: string | undefined): DraftAttachments | undefined {
@@ -56,6 +56,7 @@ export async function operateDraftAttachment({ api, action, scope, item, signal,
       return;
     }
     if (receipt.fileName !== item.fileName || receipt.mimeType !== item.mimeType || receipt.sizeBytes !== item.sizeBytes
+      || receipt.status === 'completed' && item.checksum && receipt.reference.contentHash !== item.checksum
       || item.sessionId && item.sessionId !== receipt.sessionId || item.fileAssetId && item.fileAssetId !== receipt.fileAssetId)
       throw Error('AI_REVISION_CONFLICT');
     advance({ ...item, sessionId: receipt.sessionId, fileAssetId: receipt.fileAssetId, observed: receipt.status,
@@ -74,7 +75,7 @@ export async function operateDraftAttachment({ api, action, scope, item, signal,
     const sessionId = item.sessionId;
     if (!sessionId || item.observed !== 'freeze_pending') throw Error('AI_RESULT_UNKNOWN');
     advance({ ...item, attempt: 'complete', observed: undefined, reference: undefined });
-    const receipt = await api.complete({ ...scope, sessionId, recover: true }, signal);
+    const receipt = await api.complete({ ...scope, sessionId, recover: true, ...(item.checksum && { checksum: item.checksum }) }, signal);
     observe(receipt);
     if (receipt.status !== 'completed') throw Error('AI_RESULT_UNKNOWN');
     return;
@@ -82,10 +83,14 @@ export async function operateDraftAttachment({ api, action, scope, item, signal,
 
   const file = item.file;
   if (!file || !canUploadDraftAttachment(item)) throw Error('AI_RESULT_UNKNOWN');
+  // 首次请求前固定用户选中的字节。即使 PUT 或完成应答失联，仍能核对原文件。
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const checksum = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  if (item.checksum && item.checksum !== checksum) throw Error('AI_REVISION_CONFLICT');
   // A resumed begin uses the already-observed original session and a fresh
   // URL. It is allowed only while this browser has never tried its PUT.
   const resuming = item.attempt === 'begin';
-  advance({ ...item, attempt: 'begin', observed: undefined, reference: undefined });
+  advance({ ...item, checksum, attempt: 'begin', observed: undefined, reference: undefined });
   const receipt = resuming ? await read() : await api.begin({ ...scope, uploadKey: item.uploadKey,
     fileName: item.fileName, mimeType: item.mimeType, sizeBytes: item.sizeBytes }, signal);
   observe(receipt);
@@ -97,7 +102,7 @@ export async function operateDraftAttachment({ api, action, scope, item, signal,
     credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
   if (!uploaded.ok) throw Error('AI_RESULT_UNKNOWN');
   advance({ ...item, attempt: 'complete' });
-  const completed = await api.complete({ ...scope, sessionId: receipt.sessionId }, signal);
+  const completed = await api.complete({ ...scope, sessionId: receipt.sessionId, checksum }, signal);
   observe(completed);
   if (completed.status !== 'completed') throw Error('AI_RESULT_UNKNOWN');
 }

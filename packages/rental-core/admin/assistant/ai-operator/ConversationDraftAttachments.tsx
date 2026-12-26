@@ -11,7 +11,7 @@ import { canUploadDraftAttachment, draftAttachmentMaxBytes, draftAttachmentNeeds
 import { useOperator } from './OperatorContext';
 
 const observations: Record<NonNullable<DraftAttachment['observed']>, [string, string]> = {
-  completed: ['原上传已确认，等待绑定和读取', 'Original upload confirmed, awaiting binding and reading'],
+  completed: ['原上传已确认，仅保存在草稿中', 'Upload confirmed, held in the draft only'],
   pending_upload: ['原文件会话等待上传', 'The original file session is awaiting upload'],
   upload_unavailable: ['原上传暂不可继续，已保留上传记录', 'This upload cannot continue right now. Its reference is retained'],
   freeze_pending: ['原文件正在冻结，待确认完成', 'Original file freeze needs confirmation'],
@@ -25,6 +25,8 @@ function attachmentStatus(item: DraftAttachment, action?: DraftAttachmentAction 
   if (action === 'check') return ['正在核对原上传', 'Checking the original upload'];
   if (action === 'recover' || action === 'upload' && item.attempt === 'complete') return ['正在确认原文件', 'Confirming the original file'];
   if (action === 'upload') return item.attempt === 'put' ? ['正在上传文件', 'Uploading the file'] : ['正在准备原上传', 'Preparing the original upload'];
+  if (item.observed === 'pending_upload' && item.attempt !== 'begin')
+    return ['已尝试上传，尚未取得完成回执。请稍后核对原上传。', 'Upload attempted. Check the original receipt again later.'];
   if (item.observed) return observations[item.observed];
   return item.attempt ? ['附件状态待核对', 'File status needs verification'] : ['已选择，待上传', 'Selected, awaiting upload'];
 }
@@ -138,8 +140,8 @@ export function ConversationDraftAttachments() {
       }} /></div>}
     {currentPicker?.error && <p role="alert" className="operator-caption">{currentPicker.error}</p>}
     {items.length > 0 && <>
-      <p className="operator-caption">{label('当前只支持准备草稿附件。发送文字前请从草稿移除文件。',
-        'You can prepare draft files here. Remove the files before sending the text.')}</p>
+      <p className="operator-caption">{label('当前会话仅支持草稿上传和核对，模型无法读取附件。发送文字前请移除附件，原文件仍保留。',
+        'Files stay in the draft and are unavailable to the model. Remove them before sending text. Uploaded originals are retained.')}</p>
       <ul>{items.map(item => {
         const busy = operator.draftFileWork === item.uploadKey;
         const uploadAllowed = canUploadDraftAttachment(item);
@@ -155,7 +157,7 @@ export function ConversationDraftAttachments() {
             {(uploadAllowed || busy && operator.draftFileAction === 'upload') && <ActionButton type="button" variant="secondary" disabled={!canPrepare}
               label={item.attempt ? label('继续原上传', 'Continue the original upload') : label('上传文件', 'Upload file')}
               successLabel={label('原上传已确认', 'Original upload confirmed')} onAction={() => operator.actOnDraftFile(item.uploadKey, 'upload')} />}
-            {item.attempt && <ActionButton type="button" variant="secondary" disabled={!canPrepare}
+            {item.attempt && <ActionButton type="button" variant="secondary" disabled={!operator.canCheckDraftFile(item)}
               label={label('核对原上传', 'Check the original upload')} successLabel={label('已读取原上传状态', 'Original upload status read')}
               onAction={() => operator.actOnDraftFile(item.uploadKey, 'check')} />}
             {(item.observed === 'freeze_pending' || busy && operator.draftFileAction === 'recover') && <ActionButton type="button" variant="secondary" disabled={!canPrepare}

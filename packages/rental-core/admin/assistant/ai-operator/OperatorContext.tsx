@@ -524,9 +524,16 @@ function useOperatorState(workbench?: OperatorWorkbenchBinding) {
   };
   const canPrepareDraftFiles = () => {
     const frame = native.frame(activeId), conversationId = workbenchRef.current?.conversationId;
+    const scope = readDraftAttachments(workbenchRef.current?.contextDraft?.read(), scene)?.scope;
+    if (scope && (scope.conversationId !== frame?.conversationId || scope.expectedRevision !== frame.observation?.revision)) return false;
     return canEditDraftFiles() && !(!conversationId && scene && pendingSubmissions(scene).length)
       && (frame ? frame.readyForNext === true && !frame.taskRead && !frame.requestedAdmissionKey
       && (!conversationId || frame.conversationId === conversationId) : !conversationId);
+  };
+  const canCheckDraftFile = (item: DraftAttachment) => {
+    const binding = workbenchRef.current, draft = readDraftAttachments(binding?.contextDraft?.read(), scene);
+    return Boolean(canEditDraftFiles() && item.attempt && draft?.scope && draft.items.includes(item)
+      && draft.scope.conversationId === (binding?.conversationId ?? native.frame(activeId)?.conversationId));
   };
   const draftClearReason = (): 'unavailable' | 'busy' | 'unknown' | null => {
     if (!sharedDraft || !scene || !enabled || !current() || refs.current.activeId !== activeId
@@ -617,23 +624,28 @@ function useOperatorState(workbench?: OperatorWorkbenchBinding) {
     const draftContext = workbenchRef.current?.contextDraft, api = aiConversationDraftFilesApi;
     const originalDraft = readDraftAttachments(draftContext?.read(), scene);
     const item = originalDraft?.items.find(file => file.uploadKey === uploadKey);
-    if (!api || !scene || !originalDraft || !item || !canPrepareDraftFiles()
-      || (action === 'upload' ? !canUploadDraftAttachment(item) : !originalDraft.scope)) throw Error('AI_SCOPE_CHANGED');
-    if (originalDraft.scope && native.frame(activeId)?.conversationId !== originalDraft.scope.conversationId)
-      throw Error(taskReadLabel('请先读取草稿所属的原对话。', 'Read the conversation that holds this draft first.'));
+    if (!api || !scene || !originalDraft || !item) throw Error('AI_SCOPE_CHANGED');
+    const checkOnly = action === 'check';
+    const allowed = checkOnly ? canCheckDraftFile(item) : canPrepareDraftFiles()
+      && (action === 'upload' ? canUploadDraftAttachment(item) : !!originalDraft.scope);
+    if (!allowed) throw Error('AI_SCOPE_CHANGED');
     const { signal, selected, finish } = beginDraftFileWork(uploadKey, action);
-    const tracked = trackDraft(activeId, signal);
+    const tracked = checkOnly ? undefined : trackDraft(activeId, signal);
     try {
-      if (!workbenchRef.current?.conversationId && !tracked) throw Error('AI_SCOPE_CHANGED');
-      const original = await native.prepareFileDraft(activeId, scene, signal, () => {
-        if (!selected() || !draftContext) throw Error('AI_SCOPE_CHANGED');
-        draftContext.update(value => ({ ...value, scene, originalSubmissionChatId: activeId }));
-        if (submissionChatId(draftContext.read(), scene) !== activeId) throw Error('AI_SCOPE_CHANGED');
-      });
-      if (!selected()) throw Error('AI_SCOPE_CHANGED');
-      const scope = originalDraft.scope ?? { draftVersion: original.draftVersion, conversationId: original.conversationId,
-        admissionKey: id(), expectedRevision: original.revision };
-      if (scope.conversationId !== original.conversationId || scope.expectedRevision !== original.revision) throw Error('AI_REVISION_CONFLICT');
+      // 已推进的会话仍可按原草稿修订查回执。核对不准备新会话，也不迁移输入。
+      let scope = originalDraft.scope;
+      if (!checkOnly) {
+        if (!workbenchRef.current?.conversationId && !tracked) throw Error('AI_SCOPE_CHANGED');
+        const original = await native.prepareFileDraft(activeId, scene, signal, () => {
+          if (!selected() || !draftContext) throw Error('AI_SCOPE_CHANGED');
+          draftContext.update(value => ({ ...value, scene, originalSubmissionChatId: activeId }));
+          if (submissionChatId(draftContext.read(), scene) !== activeId) throw Error('AI_SCOPE_CHANGED');
+        });
+        scope ??= { draftVersion: original.draftVersion, conversationId: original.conversationId,
+          admissionKey: id(), expectedRevision: original.revision };
+        if (scope.conversationId !== original.conversationId || scope.expectedRevision !== original.revision) throw Error('AI_REVISION_CONFLICT');
+      }
+      if (!selected() || !scope) throw Error('AI_SCOPE_CHANGED');
       await operateDraftAttachment({ api, action, scope, item, signal, update: (previous, value) => {
         if (!selected()) throw Error('AI_SCOPE_CHANGED');
         updateDraftFiles(draft => {
@@ -1194,7 +1206,7 @@ function useOperatorState(workbench?: OperatorWorkbenchBinding) {
     pendingSubmissionCount: workbench && !workbench.conversationId && scene ? pendingSubmissions(scene).length : 0, recoverPendingSubmission,
     draftFilesEnabled: Boolean(aiConversationDraftFilesApi && sharedDraft),
     draftFileLocation, draftFiles, draftFileWork: draftFileWork?.uploadKey, draftFileAction: draftFileWork?.action,
-    canEditDraftFiles, canPrepareDraftFiles, canRemoveDraftFile, addDraftFiles, removeDraftFile, actOnDraftFile,
+    canEditDraftFiles, canPrepareDraftFiles, canCheckDraftFile, canRemoveDraftFile, addDraftFiles, removeDraftFile, actOnDraftFile,
     canDownloadDraftFile, canOpenDraftFileDownload, readDraftFileDownload, orderSearchDraft, draftClearReason, clearGoalDraft,
     retract: () => withdraw('当前权限或来源已变化，请重新核对原请求。', true), canSend, sendBlocker, sendAvailable: (text: string) => sendBlocker(text) === null, history, historyPage: historyPage?.scene === scene ? historyPage : null, openNative, readOriginal, matchesWorkbenchLocation, identity, current, notice, orderId, setOrderId, orderQuestion, setOrderQuestion, openingSections, setOpeningSections, native,
     sharedGoalDraft: Boolean(sharedDraft),

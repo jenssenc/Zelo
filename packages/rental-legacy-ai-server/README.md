@@ -62,6 +62,8 @@
 
 `file-read` 可在会话修订推进、被占用、归档或 Core 已确认停新时按原上传键或上传会话查询。读取同时核原会话修订、受理键及当前本人、空间和 Core 权限。未过期但当前不能续传时，回执为 `upload_unavailable`，保留原定位并省略上传地址。只有仍空闲的准确原草稿且 Core 接收新工作时，原上传流程才可续签地址。`file-history` 在已确认停新时也可读取原受理中的附件资料。
 
+在原对话的[草稿附件](../rental-core/admin/assistant/ai-operator/ConversationDraftAttachments.tsx)中选择「核对原上传」可直接查询原修订的回执。新上传在浏览器保留所选字节的 SHA-256，完成和恢复时交给原文件服务核对。回执摘要不一致时保留原定位，停止交付下载链接。
+
 标准会话宿主只有在发布配置的 `conversations.draftFiles` 明确为 `true` 时才装配原租户文件集成和原操作日志。Rental 单 Core 和组合后台从[实际 API 的原会话能力读取](../../apps/rental-api/src/ai-assistant-host.ts)发现这些文件入口。读取核当前企业成员、经营空间和 Core 状态。上传与下载仍需原组织配置和当前资源权限；下载审计成功后才可交付链接。带附件的模型发送另需原场景材料读取与目的地授权。
 
 Rental 营运工作空间的[原步骤开始](src/runtime/task-step-transition.repository.ts)、[原工具调用开始](src/runtime/runner/task-run-evidence.repository.ts)、[模型预算派发](src/runtime/budget/prisma-budget-ledger.repository.ts)与[明确接管操作](src/runtime/task-center-control-fence.ts)共用原 Task 事务锁。[审批建单](src/runtime/prisma-approval-consumption.repository.ts)、[通知设置](src/runtime/approval-execution/prisma-approved-settings.participant.ts)和[普通会员姓名修改](src/runtime/approval-execution/prisma-approved-profile.participant.ts)在各自的原业务事务中检查同一围栏，再写入业务对象及收据。已暂停、已接管或已取消的 Task 不派发这些新动作；原有收据与已在途结果仍沿原权限、原操作键查询和结清。浏览器接管命令仍需其余宿主接点和真实并发核验后开放。
