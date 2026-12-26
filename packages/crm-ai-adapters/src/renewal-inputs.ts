@@ -153,9 +153,12 @@ export function createCrmRenewalInputParticipant(input: {
     const intent = action.body.intent;
     if (!invocation || invocation.taskId !== taskId || invocation.runId !== step.runId || invocation.actionId !== step.actionId
       || invocation.actorId !== run.actorId || invocation.stepFingerprint !== step.requestFingerprint
+      || invocation.intentHash !== step.requestFingerprint || action.body.mode !== 'invoke'
       || invocation.sceneCode !== CRM_RENEWAL_SCENE.code || invocation.mode !== action.body.mode
-      || !object(intent) || intent.requestId !== invocation.callId || payload.requestId !== invocation.callId
+      || !isGatewayIntent(intent) || intent.requestId !== invocation.callId || payload.requestId !== invocation.callId
       || invocation.priceVersion !== action.body.priceVersion || invocation.maxOutputTokens !== intent.maxOutputTokens
+      || prepareGatewayTextIntent(intent, { sceneCode: invocation.sceneCode, maxOutputTokens: invocation.maxOutputTokens },
+        action.body.mode).intentHash !== invocation.intentHash
       || invocation.configurationHash !== hash(payload.actual) || hash(invocation.configuration) !== invocation.configurationHash
       || payload.actual.serviceMode !== 'tenant_managed') throw denied();
     const actualModel = { observationVersion: AI_GATEWAY_MODEL_OBSERVATION_VERSION, source: 'original_gateway_result',
