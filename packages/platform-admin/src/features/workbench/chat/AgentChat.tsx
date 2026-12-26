@@ -52,6 +52,8 @@ export type AiChatProps = {
   onQueuedPromptUsed?: () => void;
 };
 const noVersions: ChatNode[] = [];
+type LocalInput = { text: string; attachments: ChatAttachment[] };
+const emptyInput: LocalInput = { text: '', attachments: [] };
 
 type ChatContentLinks = 'web' | 'sources' | 'none';
 export type AgentChatPresentation = {
@@ -118,7 +120,7 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
         : text(`执行摘要 · ${message.thoughtFor ?? 1}秒`, `Activity summary · ${message.thoughtFor ?? 1}s`);
     const body = <ChatMarkdown content={message.content} sources={message.sources} streaming={message.status === 'streaming'}
       onCopy={onCopy} visibleText={hosted} links={links} />;
-    const saveEdit = () => { if (!busy && edit.trim() && onEdit(message, edit.trim())) setEditing(false); };
+    const saveEdit = () => { if (!busy && edit.trim() && onEdit(message, edit)) setEditing(false); };
     const openEdit = () => {
       if (editDraftLabel) { onEdit(message, message.content); return; }
       setEdit(message.content); setEditing(true);
@@ -128,11 +130,11 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
       {editing ? <div className="chat-edit"><textarea aria-label="编辑消息" autoFocus value={edit} onChange={event => setEdit(event.target.value)} onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); cancelEdit(); }
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); saveEdit(); }
-      }} /><div><button onClick={cancelEdit}>取消</button><button onClick={saveEdit} disabled={busy || !edit.trim()}>保存并发送</button></div></div> : <>
+      }} /><div><button onClick={cancelEdit}>{text('取消', 'Cancel')}</button><button onClick={saveEdit} disabled={busy || !edit.trim()}>{text('放入输入框', 'Use as draft')}</button></div></div> : <>
         {message.role === 'user' ? <div className="chat-user-body"><div className="chat-bubble"><ChatMarkdown content={message.content} onCopy={onCopy} links={hosted ? 'none' : 'web'} />
           {!!message.attachments?.length && <div className="chat-attachments">{message.attachments.map(file => <span className="chat-file" key={file.id}>{file.preview ? <img src={file.preview} alt="" /> : <FileText size={15} />}<span>{file.name}</span></span>)}</div>}
         </div></div> : <div className="chat-assistant-body">
-          <div className="chat-reasoning"><ModelMark model={message.model} /><Fold label={summaryLabel} busy={message.status === 'thinking' && !message.thoughtFor}><p>{message.reasoning || (hosted ? text('任务步骤与事实来源见工作区。', 'See the results workspace for steps and sources.') : '正在整理本地示例…')}</p></Fold></div>
+          <div className="chat-reasoning"><ModelMark model={message.model} /><Fold label={summaryLabel} busy={message.status === 'thinking' && !message.thoughtFor}><p>{links === 'sources' && message.reasoning || text('任务步骤与事实来源见工作区。', 'See the results workspace for steps and sources.')}</p></Fold></div>
           {!!message.tools?.length && <div className="chat-tools">{message.tools.map(tool => <ToolCall key={tool.id} tool={tool} linkSources={links !== 'none'} />)}</div>}
           {renderText ? renderText(message, body) : body}
           {message.status === 'stopped' && <p className="chat-state-label">{hosted ? text('已停止接收原回复', 'Stopped receiving the reply') : '已停止'}</p>}
@@ -167,9 +169,23 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     const selectedId = host.selectedModel ?? localModel.id;
     const model = availableModels.find(item => item.id === selectedId) ?? unavailableModel;
     const disabled = blocked || host.readOnly === true || typeof respond !== 'function' || typeof host.canSend !== 'function';
-    const [localDraft, setLocalDraft] = useState(''), [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+    // Resolve the input during render. A passive reset leaves a frame where
+    // the previous chat's attachments and text belong to the new recipient.
+    const [inputs, setInputs] = useState(() => new Map<string | null, LocalInput>());
+    const input = inputs.get(activeId) ?? emptyInput;
+    const attachments = host.attachments === true ? input.attachments : emptyInput.attachments;
+    const editInput = useCallback((change: (previous: LocalInput) => LocalInput) => setInputs(previous => {
+      const next = new Map(previous), value = change(previous.get(activeId) ?? emptyInput);
+      if (value.text || value.attachments.length) next.set(activeId, value);
+      else next.delete(activeId);
+      return next;
+    }), [activeId]);
+    const setLocalDraft = useCallback((value: string) => editInput(old => ({ ...old, text: value })), [editInput]);
+    const setAttachments = (change: (files: ChatAttachment[]) => ChatAttachment[]) =>
+      editInput(old => ({ ...old, attachments: change(old.attachments) }));
     const [editConflict, setEditConflict] = useState(false);
-    const draft = host?.composer?.value ?? localDraft;
+    const draft = host.composer?.value ?? input.text;
+    const tooLong = host.maxInputLength !== undefined && draft.length > host.maxInputLength;
     const setDraft = host?.composer?.onChange ?? setLocalDraft;
     const changeDraft = (value: string) => { setEditConflict(false); setDraft(value); };
     const liveComposer = useRef({ activeId, draft, setDraft, mounted: false });
@@ -179,7 +195,9 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     }, [activeId, draft, setDraft]);
     const [menu, setMenu] = useState<'chats' | 'models' | null>(null), [announcement, setAnnouncement] = useState(host.notice);
     const [busy, setBusy] = useState(false), [atBottom, setAtBottom] = useState(true);
-    const flight = useRef<(() => void) | null>(null), root = useRef<HTMLElement>(null), thread = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null), files = useRef<HTMLInputElement>(null);
+    const flight = useRef<{ chatId: string; cancel(): void } | null>(null);
+    const root = useRef<HTMLElement>(null), thread = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null), files = useRef<HTMLInputElement>(null);
+    const picker = useRef<HTMLInputElement | null>(null);
     const chatsButton = useRef<HTMLButtonElement>(null), modelsButton = useRef<HTMLButtonElement>(null);
     const modelPopup = useRef<HTMLDivElement>(null), modelFocus = useRef(false);
     const scrollPositions = useRef(new Map<string, { top: number; follow: boolean }>());
@@ -215,12 +233,12 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     }, [chat?.nodes]);
     const mutate = useCallback((id: string, update: (value: ChatConversation) => ChatConversation) => setChats(previous => previous.map(value => value.id === id ? update(value) : value)), [setChats]);
     const cancelReply = useCallback(() => {
-      const cancel = flight.current;
-      if (!cancel) return false;
+      const pending = flight.current;
+      if (!pending) return false;
       // Invalidate this response before aborting its transport. A late iterator
       // must not alter a replacement reply or another conversation's node.
       flight.current = null;
-      cancel();
+      pending.cancel();
       return true;
     }, []);
     const stop = useCallback(() => {
@@ -255,7 +273,24 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
       const element = composer.current;
       if (element) { element.style.height = 'auto'; element.style.height = `${Math.min(element.scrollHeight, 160)}px`; }
     }, [draft]);
-    useEffect(() => { if (!host?.composer) setLocalDraft(''); setAttachments([]); setMenu(null); }, [activeId]);
+    useLayoutEffect(() => {
+      if (flight.current && flight.current.chatId !== activeId) stop();
+      setMenu(null);
+    }, [activeId, stop]);
+    useEffect(() => {
+      if (!inputs.size || host.demoSourceLinks) return;
+      const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+      window.addEventListener('beforeunload', warn);
+      return () => window.removeEventListener('beforeunload', warn);
+    }, [inputs.size, host.demoSourceLinks]);
+    useLayoutEffect(() => {
+      const dismiss = () => {
+        picker.current = null;
+        if (document.hidden) { setMenu(null); stop(); }
+      };
+      document.addEventListener('visibilitychange', dismiss);
+      return () => { picker.current = null; document.removeEventListener('visibilitychange', dismiss); };
+    }, [activeId, disabled, host.attachments, stop]);
     useEffect(() => { setEditConflict(false); }, [activeId, draft]);
     const saveScroll = useCallback(() => {
       if (activeId && thread.current) scrollPositions.current.set(activeId, { top: thread.current.scrollTop, follow: follow.current });
@@ -326,8 +361,16 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
           return node?.status === 'thinking' || node?.status === 'streaming' ? updateNode(value, id, { status: 'stopped' }) : value;
         });
       };
-      flight.current = cancel;
-      const ownsReply = () => flight.current === cancel && !abort.signal.aborted;
+      const pending = { chatId: targetChat.id, cancel };
+      flight.current = pending;
+      const ownsReply = () => flight.current === pending && !abort.signal.aborted;
+      const markPending = (message: string) => {
+        mutate(targetChat.id, value => {
+          const node = value.nodes.find(item => item.id === id);
+          return node ? updateNode(value, id, applyEvent(node, { type: 'pending', message })) : value;
+        });
+        setAnnouncement(message);
+      };
       const displayModel = host?.pendingReplyModel ?? chosenModel;
       mutate(targetChat.id, value => appendNode(value, { id, parent, role: 'assistant', content: '', model: displayModel, status: 'thinking', tools: [], sources: [] }));
       setBusy(true);
@@ -338,6 +381,8 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
         host?.onReplyStarted?.(targetChat.id, id);
         for await (const event of respond(context, { signal: abort.signal, model: chosenModel, chatId: targetChat.id })) {
           if (!ownsReply()) return false;
+          // Only the fictional demo supplies scripted progress in these events.
+          if (!host.demoSourceLinks && (event.type === 'reasoning' || event.type === 'reasoning-end')) continue;
           if (event.type === 'text' && event.delta.trim()) receivedText = true;
           mutate(targetChat.id, value => {
             const message = value.nodes.find(node => node.id === id);
@@ -350,49 +395,77 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
         if (!ownsReply() || endedWithStatus) return false;
         if (!receivedText) {
           const notice = host.language === 'en-US' ? 'No reply received. Check the original task.' : '未收到回复，请核对原任务。';
-          mutate(targetChat.id, value => updateNode(value, id, { status: 'pending', notice }));
-          setAnnouncement(notice);
+          markPending(notice);
           return false;
         }
         mutate(targetChat.id, value => updateNode(value, id, { status: 'done' }));
         setAnnouncement(`Reply finished`);
         return true;
-      } catch (error) {
+      } catch {
         if (!ownsReply()) return false;
-        mutate(targetChat.id, value => updateNode(value, id, { status: 'error', error: error instanceof Error ? error.message : 'Unable to complete this reply.' }));
-        setAnnouncement('Reply failed');
+        // A transport exception cannot settle the submission or prove a failure.
+        const notice = host.demoSourceLinks
+          ? host.language === 'en-US' ? 'Demo interrupted. Replay the example.' : '演示已中断，请重新演示。'
+          : host.language === 'en-US' ? 'Reply interrupted. Check the original task before sending again.' : '回复中断，请先核对原任务再发送。';
+        markPending(notice);
         return false;
       } finally {
-        if (flight.current === cancel) { flight.current = null; setBusy(false); }
+        if (flight.current === pending) { flight.current = null; setBusy(false); }
       }
-    }, [mutate, respond, host.language, host?.onReplyStarted, host?.pendingReplyModel, followLatest]);
-    const send = (text = draft) => {
-      if (disabled || flight.current || (!text.trim() && !attachments.length) || model.disabled || !host.canSend(text)) return;
-      let target = chat;
-      if (!target) { target = fromMessages(uid(), text.trim().slice(0, 42) || 'Attachments', []); setChats(previous => [target!, ...previous]); setActiveId(target.id); }
+    }, [mutate, respond, host.language, host.demoSourceLinks, host?.onReplyStarted, host?.pendingReplyModel, followLatest]);
+    const send = (prompt?: string) => {
+      const text = prompt ?? draft, filesToSend = prompt === undefined ? attachments : [];
+      if (disabled || document.hidden || !liveComposer.current.mounted || liveComposer.current.activeId !== activeId
+        || flight.current || (!text.trim() && !filesToSend.length) || model.disabled || store && !chat
+        || host.maxInputLength !== undefined && text.length > host.maxInputLength || !host.canSend(text)) return;
+      const target = chat ?? fromMessages(uid(), text.trim().slice(0, 42) || 'Attachments', []);
+      if (!chat) {
+        setChats(previous => [target, ...previous]); setActiveId(target.id);
+        if (prompt === undefined && inputs.has(activeId)) setInputs(previous => {
+          const next = new Map(previous); next.delete(activeId); next.set(target.id, input); return next;
+        });
+      }
       const path = messages;
       const user: ChatNode = { id: uid(), role: 'user', parent: path.at(-1)?.id ?? ROOT,
-        content: host?.preserveInput ? text : text.trim(), attachments };
+        content: host?.preserveInput ? text : text.trim(), attachments: filesToSend };
       mutate(target.id, value => appendNode(value, user));
       const retain = host.composer?.retainUntilReply ?? !host.demoSourceLinks, hostSettles = host?.composer?.settlement === 'host';
-      if (!retain) setDraft('');
-      setAttachments([]);
-      void run(target, user.id, [...path, user], model).then(completed => {
+      // Panel commands have their own text. They never consume the draft.
+      const settle = () => {
+        if (prompt !== undefined) return;
         const current = liveComposer.current;
-        // A rejected/unknown send keeps its input. Only the same still-selected
-        // dialogue can clear unchanged text after its original reply finishes.
-        if (retain && !hostSettles && completed && current.mounted && current.activeId === target.id && current.draft === text) current.setDraft('');
+        if (host.composer && !hostSettles && current.mounted && current.activeId === target.id && current.draft === text) current.setDraft('');
+        if (input !== emptyInput) setInputs(previous => {
+          const entry = previous.get(target.id);
+          if (!entry) return previous;
+          const next = new Map(previous);
+          if (entry === input) next.delete(target.id);
+          else if (filesToSend.length) {
+            const remaining = entry.attachments.filter(file => !filesToSend.includes(file));
+            if (entry.text || remaining.length) next.set(target.id, { ...entry, attachments: remaining });
+            else next.delete(target.id);
+          } else return previous;
+          return next;
+        });
+      };
+      if (!retain) settle();
+      void run(target, user.id, [...path, user], model).then(completed => {
+        if (retain && completed && liveComposer.current.mounted) settle();
       });
-      composer.current?.focus();
+      if (prompt === undefined) composer.current?.focus();
     };
     const consumedPrompt = useRef<string | null>(null);
+    const queuedSend = useRef({ send, queuedPrompt, onQueuedPromptUsed });
+    useLayoutEffect(() => { queuedSend.current = { send, queuedPrompt, onQueuedPromptUsed }; });
     useEffect(() => {
       if (!queuedPrompt || queuedPrompt.chatId !== activeId || consumedPrompt.current === queuedPrompt.id) return;
       // Defer until the mount commits. StrictMode's rehearsal cleanup must not
       // abort the only copy of a queued automation demo before it can be retried.
       const frame = requestAnimationFrame(() => {
+        const latest = queuedSend.current;
+        if (latest.queuedPrompt?.id !== queuedPrompt.id || latest.queuedPrompt.chatId !== activeId) return;
         consumedPrompt.current = queuedPrompt.id;
-        send(queuedPrompt.text); onQueuedPromptUsed?.();
+        latest.send(latest.queuedPrompt.text); latest.onQueuedPromptUsed?.();
       });
       return () => cancelAnimationFrame(frame);
     }, [queuedPrompt?.id, activeId]);
@@ -438,8 +511,6 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
       if (id && id === activeId) return;
       saveScroll();
       stop();
-      if (!host.composer) setLocalDraft('');
-      setAttachments([]);
       setActiveId(id);
       setAnnouncement(id ? 'Conversation opened' : '新对话');
       if (!id) onNewChat?.();
@@ -456,11 +527,11 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
         editDraftLabel={host.editAsDraft?.label} originalReplyLabel={host.originalReplyLabel} renderText={host.renderText} />;
     }), [messages, versions, pickVersion, editMessage, host.onRetry, retry, copy, feedback, busy, disabled, host.readOnly, english,
       host.demoSourceLinks, host.editAsDraft?.label, host.originalReplyLabel, host.renderText]);
-    const hostedEmpty = () => host?.emptyState?.({ hasDraft: Boolean(draft.trim()), disabled: disabled || busy,
+    const hostedEmpty = () => host?.emptyState?.({ hasDraft: Boolean(draft || attachments.length), disabled: disabled || busy,
       fill: value => {
-        if (disabled || busy || draft.trim() || !value.trim() || host?.maxInputLength !== undefined && value.length > host.maxInputLength) return;
+        if (disabled || busy || liveComposer.current.activeId !== activeId || liveComposer.current.draft || attachments.length || !value.trim()) return;
         changeDraft(value); composer.current?.focus();
-      }, send: value => { if (!disabled && !busy && !draft.trim()) send(value); } });
+      }, send: value => { if (!disabled && !busy && !liveComposer.current.draft && !attachments.length) send(value); } });
     return <section ref={root} className={`ai-chat ${className}`} aria-label="AI chat" style={style} onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); if (menu) closeMenu(); else if (busy) stopFromControl(); }
     }}>
@@ -486,18 +557,23 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
             pauseFollowing(event.currentTarget);
         }} onScroll={event => trackScroll(event.currentTarget)}>
         <div className="chat-column" key={activeId ?? 'empty'}>{turns.length ? turns
-        : hostedEmpty() ?? <div className="chat-empty"><h2>{greeting}</h2><div className="chat-suggestions">{suggestions.slice(0, 3).map(suggestion => <button key={suggestion.label} onClick={() => send(suggestion.prompt ?? suggestion.label)}>{suggestion.icon === 'database' ? <Database size={17} /> : suggestion.icon === 'search' ? <Search size={17} /> : <Zap size={17} />}<span>{suggestion.label}</span><ArrowUp size={14} /></button>)}</div></div>}</div></div>
+        : hostedEmpty() ?? <div className="chat-empty"><h2>{greeting}</h2><div className="chat-suggestions">{suggestions.slice(0, 3).map(suggestion => <button key={suggestion.label}
+          disabled={disabled || busy || Boolean(draft || attachments.length)} onClick={() => {
+            if (!disabled && !busy && !liveComposer.current.draft && liveComposer.current.activeId === activeId && !attachments.length) {
+              changeDraft(suggestion.prompt ?? suggestion.label); composer.current?.focus();
+            }
+          }}>{suggestion.icon === 'database' ? <Database size={17} /> : suggestion.icon === 'search' ? <Search size={17} /> : <Zap size={17} />}<span>{suggestion.label}</span><ArrowUp size={14} /></button>)}</div></div>}</div></div>
         {!atBottom && messages.length > 0 && <button className="chat-jump" aria-label={text('回到最新消息', 'Jump to latest message')} onClick={followLatest}><ArrowDown size={16} /></button>}
       </div>
       <div className="chat-composer-wrap"><form className="chat-composer" onSubmit={event => { event.preventDefault(); send(); }}>
         {host?.composerContext && <div className="chat-composer-context">{host.composerContext}</div>}
         {host?.composerControls}
         {!!attachments.length && <div className="chat-attachments">{attachments.map(file => <span key={file.id} className="chat-file">{file.preview ? <img src={file.preview} alt="" /> : <FileText size={16} />}<span>{file.name}</span><button type="button" aria-label={`Remove ${file.name}`} onClick={() => setAttachments(previous => previous.filter(item => item.id !== file.id))}><X size={13} /></button></span>)}</div>}
-        <div className="chat-input-row"><textarea ref={composer} rows={2} disabled={disabled} maxLength={host?.maxInputLength} aria-label={text('消息', 'Message')} placeholder={placeholder} value={draft} onChange={event => { changeDraft(event.target.value); }} onKeyDown={event => {
+        <div className="chat-input-row"><textarea ref={composer} rows={2} disabled={disabled} aria-invalid={tooLong || undefined} aria-label={text('消息', 'Message')} placeholder={placeholder} value={draft} onChange={event => { changeDraft(event.target.value); }} onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
         }} /></div><div className="chat-composer-toolbar"><button type="button" className="chat-icon" aria-label={text('添加附件', 'Add attachments')}
           title={host.attachments !== true ? text('此对话暂不支持附件', 'Attachments unavailable in this conversation') : text('附件仅保存在本地', 'Attachments stay on this device')}
-          disabled={disabled || host.attachments !== true} onClick={() => files.current?.click()}><Plus size={20} /></button><span className="chat-composer-scope">{host.scope}</span><div className="chat-composer-end"><div className="chat-menu-anchor" data-chat-menu="models"><button type="button" ref={modelsButton} className="chat-model-button" aria-label={text(`模型：${model.name}`, `Model: ${model.name}`)} aria-expanded={menu === 'models'} aria-haspopup="menu" aria-controls={menu === 'models' ? menuId : undefined} onClick={() => { if (menu !== 'models') host?.onModelMenuOpen?.(); setMenu(menu === 'models' ? null : 'models'); }}><ModelMark model={model} /><span>{model.name}</span><ChevronDown size={12} /></button>
+          disabled={disabled || host.attachments !== true} onClick={() => { picker.current = files.current; picker.current?.click(); }}><Plus size={20} /></button><span className="chat-composer-scope">{host.scope}</span><div className="chat-composer-end"><div className="chat-menu-anchor" data-chat-menu="models"><button type="button" ref={modelsButton} className="chat-model-button" aria-label={text(`模型：${model.name}`, `Model: ${model.name}`)} aria-expanded={menu === 'models'} aria-haspopup="menu" aria-controls={menu === 'models' ? menuId : undefined} onClick={() => { if (menu !== 'models') host?.onModelMenuOpen?.(); setMenu(menu === 'models' ? null : 'models'); }}><ModelMark model={model} /><span>{model.name}</span><ChevronDown size={12} /></button>
           {menu === 'models' && <div ref={modelPopup} id={menuId} className="chat-menu chat-model-menu" role="menu" tabIndex={-1} aria-label="模型"
             onKeyDown={menuKeys} onFocusCapture={() => { modelFocus.current = true; }}
             onBlurCapture={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) modelFocus.current = false; }}>
@@ -506,8 +582,11 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
             if (host?.selectedModel === undefined) setModel(item);
             setMenu(null); setAnnouncement(`${item.name} selected`); modelsButton.current?.focus();
           }}><ModelMark model={item} /><span><strong>{item.name}</strong><small>{item.note}</small></span>{item.id === model.id && <Check size={14} />}</button>)}{host?.modelActions}</div>}
-        </div><button className="chat-send" type={busy ? 'button' : 'submit'} aria-label={busy ? text('停止回复', 'Stop reply') : text('发送消息', 'Send message')} disabled={disabled || (!busy && (model.disabled || (!draft.trim() && !attachments.length) || Boolean(host?.sendAvailable && !host.sendAvailable(draft))))} onClick={busy ? stopFromControl : undefined}>{busy ? <Square size={13} fill="currentColor" /> : <ArrowUp size={18} />}</button></div></div>
+        </div><button className="chat-send" type={busy ? 'button' : 'submit'} aria-label={busy ? text('停止回复', 'Stop reply') : text('发送消息', 'Send message')} disabled={disabled || (!busy && (tooLong || model.disabled || (!draft.trim() && !attachments.length) || Boolean(host?.sendAvailable && !host.sendAvailable(draft))))} onClick={busy ? stopFromControl : undefined}>{busy ? <Square size={13} fill="currentColor" /> : <ArrowUp size={18} />}</button></div></div>
         <input ref={files} type="file" multiple className="sr-only" disabled={disabled || host.attachments !== true} tabIndex={-1} aria-label="Choose attachments" onChange={event => {
+          const valid = event.currentTarget === picker.current && event.currentTarget === files.current;
+          picker.current = null;
+          if (!valid || disabled || !host.attachments || document.hidden) { event.currentTarget.value = ''; return; }
           const picked = [...(event.target.files ?? [])].map(file => {
             const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
             if (preview) objectUrls.current.push(preview);
@@ -515,7 +594,9 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
           });
           setAttachments(previous => [...previous, ...picked]); event.target.value = ''; setAnnouncement('Files attached locally. Nothing uploaded.');
         }} />
-      </form><div className="chat-notice">{editConflict && host?.editAsDraft ? host.editAsDraft.conflict
+      </form><div className="chat-notice" role="status">{tooLong
+        ? text('输入已超过 ' + host.maxInputLength + ' 字符，请缩短后再发送。', 'Shorten the message to ' + host.maxInputLength + ' characters before sending.')
+        : editConflict && host?.editAsDraft ? host.editAsDraft.conflict
         : host.notice}</div></div>
       <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
     </section>;
