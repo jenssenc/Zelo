@@ -94,7 +94,7 @@ export const ReportOutputSchema = z.object({ query: ReportQuery, generatedAt: z.
   metrics: z.array(ReportMetric), financial: CoreFinancialSummary, capacities: z.array(ReportCapacitySummary), performance: z.array(ReportPerformanceSummary),
   // 只随本次计算保存。历史快照缺项不能用当前账或已舍入的百分比倒推。
   financialBasis: z.object({ grossProfit: SignedSettlementMoney.nullable(), comparisonRevenue: SignedSettlementMoney.nullable(),
-    samePeriodLastYear: z.boolean() }).strict().optional(),
+    samePeriodLastYear: z.boolean(), costPeriod: ReportReference.extend({ kind: z.literal("period"), id: ReportingId }).optional() }).strict().optional(),
   receivables: ReceivableBreakdown.optional(),
   modeRows: z.array(ReportRow), transferRows: z.array(ReportRow), stationGroups: z.array(ReportStationGroup).optional(),
   aggregates: z.array(ReportAggregate), orderComposition: ReportOrderComposition,

@@ -8,6 +8,7 @@ import { activeDirectCosts, assertRevenueRegions, chargeAmounts, moneyCents, net
 import type { Charge, ChargeAdjustment, CostAllocation, RevenueRecognition } from "../settlements/contracts";
 import { CostTaxBasisSchema, type CostTaxBasis } from "../settlements/charge-history";
 import { CostPeriodProjection } from "../settlements/cost-periods/contracts";
+import { directCostBasisLabels, directCostCategoryLabels } from "../settlements/direct-cost-basis/contracts";
 import { CoreFinancialSummary, type CoreFinancialSummary as FinancialSummary, type ReportQuery, type ReportReference, type ReportRow } from "./contracts";
 import type { ReportingBusinessFact, ReportingDataset } from "./sources";
 import type { ReportingStore } from "./ports";
@@ -234,7 +235,10 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
           fingerprints.push(["direct-cost", enterpriseId, entry, allocation]);
           costCompleteness(business); cost += moneyCents(allocation.amount);
           if (entry.taxStatus === "estimated" && moneyCents(allocation.amount) > 0n) { costComplete = false; estimated += moneyCents(allocation.amount); missing.push("部分自营成本仍为暂估"); }
-          costRows.push(reportRow(`${entry.id}:${allocation.business.id}`, entry.category, allocation.amount, "CNY", reportReference(enterpriseId, "cost", entry.id, entry.revision), entry.occurredAt, business?.originRegion ?? null));
+          costRows.push(reportRow(`${entry.id}:${allocation.business.id}`, directCostCategoryLabels[entry.category], allocation.amount, "CNY",
+            reportReference(enterpriseId, "cost", entry.id, entry.revision), entry.occurredAt, business?.originRegion ?? null,
+            [{ label: "分摊依据", value: directCostBasisLabels[entry.basis] },
+              { label: "税务口径", value: entry.amount === "0.00" ? "已归零" : entry.taxStatus === "estimated" ? "含税暂估" : "已核可抵税额" }]));
         }
     }
     for await (const rows of financialPages(dataset.tenantId, enterpriseId, (offset, limit) => store.invoices.books(enterpriseId, { offset, limit }))) {

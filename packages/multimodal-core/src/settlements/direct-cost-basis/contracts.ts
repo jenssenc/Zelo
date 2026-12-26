@@ -5,6 +5,8 @@ import { BillingEvidence, BillingMoney } from "../../billing/contracts";
 import { BusinessReference, CostAllocationFields, SettlementId } from "../contracts";
 
 export const DIRECT_COST_BASIS_STORAGE = "direct_cost_basis" as const;
+export const directCostCategoryLabels = { labour: "人工", fuel: "燃油", toll: "通行", handling: "装卸", other: "其他直接成本" };
+export const directCostBasisLabels = { ratio: "经确认固定比例", weight: "实际重量", volume: "实际体积", distance: "实际里程" };
 const Version = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 const ExpectedVersion = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 const Fingerprint = z.string().regex(/^[a-f0-9]{64}$/u);

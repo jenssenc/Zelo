@@ -10,7 +10,9 @@ export function reportReferenceKey(reference: ReportReference) {
 export function reportOutputReferences(output: ReportOutput) {
   const records = [...output.metrics.flatMap(metric => metric.rows), ...(output.receivables?.separateRows ?? []), ...output.capacities, ...output.performance, ...output.modeRows,
     ...output.transferRows, ...(output.stationGroups ?? []), ...output.trips, ...output.aggregates, output.orderComposition, ...output.trips.flatMap(trip => trip.consumption)];
-  return [...new Map(records.flatMap(row => row.references).map(reference => [reportReferenceKey(reference), reference])).values()];
+  const references = records.flatMap(row => row.references);
+  if (output.financialBasis?.costPeriod) references.push(output.financialBasis.costPeriod);
+  return [...new Map(references.map(reference => [reportReferenceKey(reference), reference])).values()];
 }
 export function reportSnapshotReferences(value: ReportSnapshot) {
   return reportOutputReferences(value.output);

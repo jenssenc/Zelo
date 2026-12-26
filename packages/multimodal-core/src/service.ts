@@ -740,7 +740,8 @@ export class MultimodalService {
         return { store, native: multimodalNative(store), tenantId: access.tenantId, ...store.costPeriods };
       }
     }).costPeriods;
-    const reportingSources = createMultimodalReportingSources(() => this, createFinancialReferenceReader(settlementAuthority, invoiceAuthority));
+    const reportingSources = createMultimodalReportingSources(() => this,
+      createFinancialReferenceReader(settlementAuthority, invoiceAuthority, this.directCostBasis));
     const reportingNative: ChargeHistorySourceOptions["nativeIn"] = (store, access) => multimodalNative(financeContext(store, access).store);
     const history = createChargeHistoryReportingSources({ nativeIn: reportingNative, referenceIn: reportingSources.reference,
       assertReceiptIn: (store, access, receipt) => this.settlements.assertReceipt(store, access, receipt) });

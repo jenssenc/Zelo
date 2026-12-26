@@ -3,9 +3,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
 import { Alert, Button, ListSection, Pagination, QueryState, RecordFacts, Table } from "@rental-os/platform-admin/ui";
-import { PeriodDataSchema, PeriodPage, ReportPage, sameReportReference, type PeriodData, type ReportReference } from "../../src/reporting/contracts";
+import { PeriodDataSchema, PeriodPage, ReportPage, sameReportReference, type PeriodData, type PeriodLedgerReview, type ReportReference } from "../../src/reporting/contracts";
 import { assertReportSnapshotScope, reportSnapshotReferences } from "../../src/reporting/receipts";
-import { columnRole, shortAt, ShortCode } from "../list-ui";
+import { columnRole, ShortCode } from "../list-ui";
 import { periodCategoryLabels, reportPath, reportTime, useReportingNavigation } from "./shared";
 
 const readPolicy = { gcTime: 0, retry: false, refetchOnMount: "always", refetchOnWindowFocus: false, meta: { liveRefresh: false } } as const;
@@ -20,6 +20,7 @@ export function usePeriodHistory(period?: PeriodData) {
       const { enterpriseId, tenantId, replacesId } = period;
       const previous = replacesId ? PeriodDataSchema.parse(await request(reportPath(enterpriseId, "periods/" + replacesId), { signal })) : undefined;
       if (previous && (previous.id !== replacesId || previous.id === period.id || previous.enterpriseId !== enterpriseId || previous.tenantId !== tenantId
+        || previous.from !== period.from || previous.until !== period.until || previous.timeZone !== period.timeZone
         || previous.state !== "confirmed" || !previous.confirmedAt)) throw new Error("无法核实被替代的原确认版本");
       const next = PeriodPage.parse(await request(reportPath(enterpriseId, "periods"), {
         params: { state: "confirmed", replacesId: anchor, offset: 0, limit: 1 }, signal
@@ -75,7 +76,7 @@ function PeriodReports({ period }: { period: PeriodData }) {
         { title: "报告名称", dataIndex: "title", ...columnRole.primary(200) },
         { title: "报告版本", ...columnRole.compact(98), render: (_, row) => "第 " + row.revision + " 版" },
         { title: "数据截止", ...columnRole.dateTime(166), render: (_, row) => reportTime(row.query.cutoff, row.query.timeZone) },
-        { title: "生成时间", ...columnRole.dateTime(166), render: (_, row) => shortAt(row.output.generatedAt) },
+        { title: "生成时间", ...columnRole.dateTime(166), render: (_, row) => reportTime(row.output.generatedAt, row.query.timeZone) },
         { title: "操作", ...columnRole.actions(108), render: (_, row) => <Button onClick={() => navigate("reporting-report", { enterpriseId, recordId: row.id })}>查看原报告</Button> }
       ]} />}
       {page && (current > 1 || page.total > limit) && <Pagination current={current} pageSize={limit} total={page.total} showSizeChanger={false} onChange={setCurrent} />}
@@ -83,7 +84,27 @@ function PeriodReports({ period }: { period: PeriodData }) {
   </ListSection>;
 }
 
-export function PeriodHistory({ period, history }: { period: PeriodData; history: ReturnType<typeof usePeriodHistory> }) {
+// 草稿只对比刚刚预检的原账。已确认版本只使用两次确认时各自保存的金额。
+function LedgerComparison({ previous, period, review }: { previous: PeriodData; period: PeriodData; review?: PeriodLedgerReview }) {
+  const draft = period.state === "draft";
+  const before = previous.reconciliation, after = draft ? review : period.reconciliation;
+  if (draft && !review) return null;
+  const rows = [
+    { label: "账内未税收入", before: before?.revenueNet, after: after?.revenueNet },
+    { label: "账内业务成本", before: before?.cost, after: after?.cost },
+    { label: "其中暂估成本", before: before?.estimatedCost, after: after?.estimatedCost }
+  ];
+  const amount = (value: string | null | undefined) => value === undefined ? "未留存" : value ?? "待核实";
+  return <ListSection title="业务账对比"><Table rowKey="label" dataSource={rows} pagination={false} columns={[
+    { title: "项目", dataIndex: "label", ...columnRole.primary(148) },
+    { title: "原确认版（元）", dataIndex: "before", ...columnRole.money(132), render: amount },
+    { title: draft ? "草稿预检（元）" : "更正确认版（元）", dataIndex: "after", ...columnRole.money(148), render: amount },
+    { title: "核对结果", ...columnRole.status(106), render: (_, row) => row.before == null || row.after == null ? "待核实"
+      : row.before === row.after ? "一致" : "有变化" }
+  ]} /></ListSection>;
+}
+
+export function PeriodHistory({ period, history, review }: { period: PeriodData; history: ReturnType<typeof usePeriodHistory>; review?: PeriodLedgerReview }) {
   const { navigate } = useReportingNavigation(), [selected, setSelected] = useState<string>();
   const ready = history.isSuccess && history.isFetchedAfterMount && history.fetchStatus === "idle" && !history.isPlaceholderData;
   const { previous, successor } = ready ? history.data : {};
@@ -106,7 +127,8 @@ export function PeriodHistory({ period, history }: { period: PeriodData; history
       ]} /></ListSection>
       {successor && <Alert type="info" title="原期间已被替代，后续更正请从已确认的新版本办理" />}
       {source && <PeriodReports key={source.id} period={source} />}
-      {previous && <ListSection title="已保存的来源差异"><Table rowKey="source" dataSource={changes(previous, period)} pagination={{ pageSize: 5 }}
+      {previous && <LedgerComparison previous={previous} period={period} review={review} />}
+      {previous && <ListSection title="已保存的补充明细差异"><Table rowKey="source" dataSource={changes(previous, period)} pagination={{ pageSize: 5 }}
         locale={{ emptyText: "两版补充明细一致" }} columns={[
           { title: "来源凭据", dataIndex: "source", ...columnRole.primary(156) },
           { title: "原确认版", ...columnRole.text(248), render: (_, row) => itemText(row.left) },

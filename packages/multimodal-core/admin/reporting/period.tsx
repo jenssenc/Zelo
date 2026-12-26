@@ -8,7 +8,7 @@ import { ReportingReceiptSchema } from "../../src/reporting/receipt-contracts";
 import { businessWeekWindow } from "../../src/reporting/time-window";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { RecordFacts, RecordDetailStack, Table as ReadTable, ListSection } from "@rental-os/platform-admin/ui";
-import { shortAt, columnRole } from "../list-ui";
+import { columnRole } from "../list-ui";
 import { destination, options, reportTime, periodCategoryLabels, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
 import { periodAmount, periodImportChanges, periodImportItems, periodImportTemplate, previewPeriodImport, type PeriodImportRow } from "./period-import";
 import { PeriodHistory, usePeriodHistory } from "./period-history";
@@ -27,12 +27,12 @@ function PeriodReview({ period }: { period: PeriodData }) {
     { key: "reason", label: "退补原因", value: request.text, wide: true },
     { key: "returned", label: "退回版本", value: "第 " + request.revision + " 版" },
     { key: "by", label: "退回人", value: request.by },
-    { key: "at", label: "退回时间", value: shortAt(request.at) },
+    { key: "at", label: "退回时间", value: reportTime(request.at, period.timeZone) },
     ...(reply ? [
       { key: "reply", label: "补正说明", value: reply.text, wide: true },
       { key: "revision", label: "补正版本", value: "第 " + reply.revision + " 版" },
       { key: "replyBy", label: "补正人", value: reply.by },
-      { key: "replyAt", label: "补正时间", value: shortAt(reply.at) }
+      { key: "replyAt", label: "补正时间", value: reportTime(reply.at, period.timeZone) }
     ] : [])
   ]} /></ListSection>;
 }
@@ -178,13 +178,13 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
         <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
           {value && value.id === recordId && value.enterpriseId === enterpriseId && <RecordDetailStack>
             <ListSection title="期间与核对依据"><RecordFacts items={[
-              { key: "window", label: "损益期间", value: reportTime(value.from, value.timeZone) + " 至 " + reportTime(value.until, value.timeZone) + "（不含）" },
+              { key: "window", label: "损益期间", value: reportTime(value.from, value.timeZone) + " 至 " + reportTime(value.until, value.timeZone) + "（不含） · " + value.timeZone },
               { key: "state", label: "确认状态", value: periodStatus(value) },
               { key: "revision", label: "资料版本", value: "v" + value.revision },
               { key: "basis", label: "会计及税务口径", value: value.accountingBasis },
               { key: "currency", label: "币种", value: value.currency },
               { key: "confirmedBy", label: "确认人", value: value.confirmedBy ?? "—" },
-              { key: "confirmedAt", label: "确认时间", value: shortAt(value.confirmedAt, "—") },
+              { key: "confirmedAt", label: "确认时间", value: value.confirmedAt ? reportTime(value.confirmedAt, value.timeZone) : "—" },
               { key: "evidence", label: "来源依据", value: value.evidence, wide: true }
             ]} /></ListSection>
             <PeriodReview period={value} />
@@ -226,7 +226,7 @@ function PeriodForm({ context }: { context?: ReportingAdminContext }) {
         <Input.TextArea aria-label="退补原因" placeholder="请注明待核对的来源凭据、差异和需要补充的资料" maxLength={2000}
           disabled={reviewBlocked} value={returnReason} onChange={event => setReturnReason(event.target.value)} />
       </FormSection>}
-      {loaded && !changed && <><PeriodReview period={loaded} /><PeriodHistory period={loaded} history={history} /></>}
+      {loaded && !changed && <><PeriodReview period={loaded} /><PeriodHistory period={loaded} history={history} review={ledger} /></>}
       {reviewable && !canReadLedger && <Alert type="info" title="原账预检需要结算读取权，当前仅可确认补充资料" />}
       {reviewable && canReadLedger && <ListSection title="期间原账预检" extra={
         <Button disabled={check.fetchStatus !== "idle"} onClick={() => void check.refetch()}>重新预检</Button>}>

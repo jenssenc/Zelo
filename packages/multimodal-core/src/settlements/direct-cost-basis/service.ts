@@ -5,7 +5,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../../contracts";
 import { CostAllocationSchema, SettlementId, type BusinessReference, type CostAllocation } from "../contracts";
 import type { SettlementAccess, SettlementSources, SettlementStore } from "../ports";
-import { activeDirectCosts, settlementConflict, splitDirectCost } from "../ledger";
+import { activeDirectCosts, moneyCents, positiveMoney, settlementConflict, splitDirectCost } from "../ledger";
 import { completeCostReversalsIn } from "../cost-reversals/history";
 import { ConfirmDirectCostBasis, DirectCostBasisFields, DirectCostBasisHistory, DirectCostBasisHistoryQuery,
   DirectCostBasisPreparation, DirectCostBasisView, PrepareDirectCostBasis, directCostBasisProjection, directCostBasisPublicReceipt,
@@ -68,6 +68,11 @@ export class DirectCostBasisService {
     for (const item of value.fields.items) await this.business(context, item.business);
     return value;
   }
+  private async assertOriginal(joined: DirectCostBasisJoined, value: DirectCostBasisRecord) {
+    const original = await joined.repository.operation(value.operationId);
+    if (original.status !== "recorded" || requestFingerprint(assertDirectCostBasisReceipt(original.receipt).value) !== requestFingerprint(value))
+      settlementConflict("成本依据版本缺少同Native独立原收据");
+  }
   private async historyIn(context: DirectCostBasisContext, joined: DirectCostBasisJoined, basisId: string) {
     const latest = await joined.repository.latest(context.enterprise.id, basisId), result: DirectCostBasisRecord[] = [], ids = new Set<string>();
     let total: number | undefined;
@@ -82,9 +87,7 @@ export class DirectCostBasisService {
         if (value.basisId !== basisId || value.version !== total - offset - index || ids.has(value.id)
           || value.fields.externalReference !== latest?.fields.externalReference)
           settlementConflict("成本依据原引用、完整版本或索引不一致");
-        const original = await joined.repository.operation(value.operationId);
-        if (original.status !== "recorded" || requestFingerprint(assertDirectCostBasisReceipt(original.receipt).value) !== requestFingerprint(value))
-          settlementConflict("成本依据版本缺少同Native独立原收据");
+        await this.assertOriginal(joined, value);
         ids.add(value.id); result.push(value);
       }
       if (offset + page.rows.length === total) break;
@@ -94,16 +97,34 @@ export class DirectCostBasisService {
       settlementConflict("成本依据更正缺少相同原引用的连续前版");
     return { latest: result[0], records: result };
   }
+  private assertPosting(record: DirectCostBasisRecord, cost: CostAllocation) {
+    const fields = record.fields;
+    if (cost.tenantId !== record.tenantId || cost.enterpriseId !== record.enterpriseId || cost.sourceId !== record.id
+      || cost.amount !== record.costAmount || cost.category !== fields.category || cost.taxStatus !== fields.taxStatus || cost.basis !== fields.basis
+      || cost.remainderBusinessId !== fields.remainderBusinessId || cost.occurredAt !== fields.occurredAt
+      || requestFingerprint(cost.items) !== requestFingerprint(fields.items)) settlementConflict("已落原成本与核准费用依据不一致");
+  }
+  /** 报表下钻按成本原来源取整笔税额。后来的核准版本不能替换历史，跨业务分摊也不能逐行重复计税。 */
+  async postingTaxIn(store: SettlementStore, access: SettlementAccess, cost: CostAllocation) {
+    if (!access.principal || cost.tenantId !== access.tenantId) return denied();
+    const context = await this.context(access.principal, store, access, cost.enterpriseId), joined = this.joined(context);
+    const raw = await joined.repository.record(cost.enterpriseId, cost.sourceId);
+    if (!raw) { await this.finish(context, joined); return; }
+    const record = await this.authority(context, raw);
+    this.assertPosting(record, cost);
+    await this.assertOriginal(joined, record);
+    await this.finish(context, joined);
+    const { grossAmount, inputTax, deductibleTax } = record.fields;
+    const nonDeductibleTax = inputTax !== null && deductibleTax !== null ? positiveMoney(moneyCents(inputTax) - moneyCents(deductibleTax)) : null;
+    return { version: record.version, grossAmount, inputTax, deductibleTax, nonDeductibleTax };
+  }
   private async postedIn(context: DirectCostBasisContext, records: readonly DirectCostBasisRecord[]) {
     const costs: CostAllocation[] = [];
     for (const record of records) {
       const raw = await context.store.settlements.costBySource(context.enterprise.id, record.id);
       if (!raw) continue;
-      const cost = CostAllocationSchema.parse(raw), fields = record.fields;
-      if (cost.tenantId !== record.tenantId || cost.enterpriseId !== record.enterpriseId || cost.sourceId !== record.id
-        || cost.amount !== record.costAmount || cost.category !== fields.category || cost.taxStatus !== fields.taxStatus || cost.basis !== fields.basis
-        || cost.remainderBusinessId !== fields.remainderBusinessId || cost.occurredAt !== fields.occurredAt
-        || requestFingerprint(cost.items) !== requestFingerprint(fields.items)) settlementConflict("已落原成本与核准费用依据不一致");
+      const cost = CostAllocationSchema.parse(raw);
+      this.assertPosting(record, cost);
       costs.push(cost);
     }
     const complete = await completeCostReversalsIn(context, this.options.runner, costs);

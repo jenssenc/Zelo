@@ -15,6 +15,13 @@ type Indicator = typeof indicators[number];
 type Group = ReportOutput["aggregates"][number];
 const money = (value: string | null) => value === null ? "待核" : value + " 元";
 
+function unavailableAmount(value: ReportOutput, id: Indicator) {
+  if (id === "year_over_year") return "无可比数据";
+  if (id === "gross_margin" && value.financial.cost === null) return "成本待齐";
+  if ((id === "net_profit" || id === "taxes") && Object.keys(value.query.filter).length) return "仅整期可查";
+  return id === "taxes" ? "实缴资料待补" : "待核";
+}
+
 function basis(value: ReportOutput, metric: ReportMetric) {
   const { financial, financialBasis, query } = value;
   switch (metric.id) {
@@ -31,13 +38,14 @@ function basis(value: ReportOutput, metric: ReportMetric) {
       { key: "revenue", label: "确认未税收入（分母）", value: money(financial.revenueNet) },
       { key: "cost", label: "同口径业务成本", value: money(financial.cost) },
       { key: "gross", label: "业务毛利（分子）", value: financialBasis ? money(financialBasis.grossProfit) : "原报告未分别留存" },
-      { key: "estimated", label: "其中暂估成本", value: money(financial.estimatedCost) }
+      { key: "estimated", label: "其中暂估成本", value: money(financial.estimatedCost) },
+      ...(financialBasis?.costPeriod ? [{ key: "review", label: "期间核对", value: "整期已核齐，仅列筛选范围的原分摊金额", wide: true }] : [])
     ];
     case "net_profit": return [
       { key: "revenue", label: "账内未税收入", value: money(financial.revenueNet) },
       { key: "cost", label: "账内业务成本", value: money(financial.cost) },
       { key: "gross", label: "业务毛利", value: financialBasis ? money(financialBasis.grossProfit) : "原报告未分别留存" },
-      { key: "profit", label: "完整期间净利润", value: money(metric.value) }
+      { key: "profit", label: "完整期间净利润", value: metric.value === null ? unavailableAmount(value, "net_profit") : money(metric.value) }
     ];
     case "year_over_year": return [
       { key: "current", label: "本期未税收入", value: money(financial.revenueNet) },
@@ -47,7 +55,7 @@ function basis(value: ReportOutput, metric: ReportMetric) {
         + reportTime(query.comparison.until, query.timeZone) + "（不含）", wide: true }] : [])
     ];
     case "taxes": return [
-      { key: "paid", label: "确认实缴税费", value: metric.value === null ? "实缴资料待补" : money(metric.value) },
+      { key: "paid", label: "确认实缴税费", value: metric.value === null ? unavailableAmount(value, "taxes") : money(metric.value) },
       { key: "invoice", label: "销项蓝红票税额净值", value: money(financial.invoiceTax) }
     ];
     case "revenue_share": return [{ key: "total", label: "所选范围未税收入", value: money(financial.revenueNet) }];
@@ -192,14 +200,13 @@ export function FinancialDashboard({ value }: { value: ReportOutput }) {
     <div className={styles.overviewGrid} role="group" aria-label="财务指标">
       {indicators.map(id => {
         const metric = metrics.get(id);
-        const unknown = id === "year_over_year" ? "无可比数据" : id === "taxes" ? "实缴资料待补" : "待核";
         return <button type="button" key={id} className={styles.kpiCard} data-active={selected === id || undefined}
           aria-pressed={selected === id} disabled={!metric} onClick={() => select(id)}>
           <span className={styles.kpiLabel}>{metricLabels[id]}
             {metric && metric.status !== "ready" && (metric.value !== null || metric.status === "unavailable") &&
               <DataTableStatus variant="soft" tone="warning">{metric.status === "unavailable" ? "未接入" : "待核"}</DataTableStatus>}
           </span>
-          <strong className={styles.kpiValue}>{metric ? metric.value ?? unknown : "原报告未列"}
+          <strong className={styles.kpiValue}>{metric ? metric.value ?? unavailableAmount(value, id) : "原报告未列"}
             {metric?.value != null && <span className={styles.kpiUnit}>{metric.unit === "CNY" ? "元" : metric.unit}</span>}
           </strong>
           <span className={styles.kpiMeta}>{id === "taxes" ? "销项票税净额 " + money(value.financial.invoiceTax) : metric?.timeBasis}</span>

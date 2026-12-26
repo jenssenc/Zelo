@@ -7,6 +7,8 @@ import { invoiceBookDocumentSource, invoiceBookMatchAt } from "../invoices/docum
 import { assertInvoiceReceiptAuthority } from "../invoices/read-authority";
 import type { SettlementContextRunner } from "../settlements/context";
 import { assertCostReadIn } from "../settlements/cost-reversals/history";
+import { directCostBasisLabels, directCostCategoryLabels } from "../settlements/direct-cost-basis/contracts";
+import type { DirectCostBasisService } from "../settlements/direct-cost-basis/service";
 import { assertSettlementReceiptAuthority } from "../settlements/receipt-authority";
 import type { ReportingSources } from "./ports";
 import { submittedStatement } from "./receivables";
@@ -17,7 +19,8 @@ export function invoiceReportVersion(match: InvoiceMatch, source: Awaited<Return
   return String(at) + "." + requestFingerprint({ matchId: match.id, revision: match.revision, source });
 }
 
-export function createFinancialReferenceReader(settlements: SettlementContextRunner, invoices: InvoiceContextRunner): ReportingSources["reference"] {
+export function createFinancialReferenceReader(settlements: SettlementContextRunner, invoices: InvoiceContextRunner,
+  costs: Pick<DirectCostBasisService, "postingTaxIn">): ReportingSources["reference"] {
   return async (store, access, reference) => {
     const { enterpriseId, id, version, kind } = reference;
     if (!access.principal || access.principal.audience !== "operator" || access.principal.tenantId !== access.tenantId
@@ -65,8 +68,14 @@ export function createFinancialReferenceReader(settlements: SettlementContextRun
         const value = await repository.cost(enterpriseId, id);
         if (!value || !matches(value)) return;
         await assertCostReadIn(context, settlements, value);
-        return detail({ 成本类别: value.category, 原成本金额: value.amount, 分摊依据: value.basis, 分摊业务数: String(value.allocations.length),
-          税务口径: value.taxStatus === "estimated" ? "暂估" : "已核实", 发生时间: value.occurredAt });
+        const zero = value.amount === "0.00" && value.replacesId;
+        const tax = zero ? undefined : await costs.postingTaxIn(store, access, value);
+        return detail({ 成本类别: directCostCategoryLabels[value.category], 原成本金额: value.amount, 币种: "CNY",
+          分摊依据: directCostBasisLabels[value.basis], 分摊业务数: String(value.allocations.length), 发生时间: value.occurredAt,
+          税务口径: zero ? "原成本已归零" : value.taxStatus === "estimated" ? "按含税额暂估" : "已核实",
+          ...(tax ? { 原核准版本: String(tax.version), 整笔含税金额: tax.grossAmount, 整笔进项税额: tax.inputTax,
+            整笔可抵扣税额: tax.deductibleTax, 整笔不可抵扣税额: tax.nonDeductibleTax }
+            : { 原税务依据: zero ? "按归零前原成本查阅" : "原版未留存税额明细" }) });
       }
       case "revenue": {
         const value = await repository.revenue(enterpriseId, id);

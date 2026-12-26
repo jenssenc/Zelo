@@ -5,7 +5,7 @@ import { PeriodLedgerReview, type PeriodData, type ReportQuery } from "./contrac
 import type { FinancialData } from "./finance";
 import type { ReportingContext, ReportingSources } from "./ports";
 import type { ReportingDataset } from "./sources";
-import { reportingConflict } from "./rules";
+import { businessKey, reportingConflict } from "./rules";
 
 interface LedgerInput {
   context: ReportingContext;
@@ -61,12 +61,27 @@ export async function reviewPeriodLedger(input: LedgerInput, read: ReportingSour
   return { ledger, review };
 }
 
-export async function currentPeriodLedger(input: LedgerInput) {
+export async function currentPeriodLedger(input: LedgerInput, selection?: FinancialData) {
   const { period, financial } = input;
-  if (!period.businessReview) return financial.summary;
+  const original = selection?.summary ?? financial.summary;
+  if (!period.businessReview) return { summary: original };
   const { ledger, businesses } = await periodScope(input);
   const saved = period.reconciliation;
-  if (period.confirmedBy && !ledger.missing.length && period.businessReview.businessCount === businesses.length
-    && saved?.fingerprint === ledger.fingerprint && saved.cost === ledger.cost && saved.revenueNet === ledger.revenueNet) return ledger;
-  return { ...financial.summary, cost: null, missing: [...financial.summary.missing, "核账后原费用或合同范围已变化，请追加期间更正确认"] };
+  if (!period.confirmedBy || ledger.missing.length || period.businessReview.businessCount !== businesses.length
+    || saved?.fingerprint !== ledger.fingerprint || saved.cost !== ledger.cost || saved.revenueNet !== ledger.revenueNet)
+    return { summary: { ...original, cost: null, missing: [...original.missing, "核账后原费用或合同范围已变化，请追加期间更正确认"] } };
+  if (!selection) return { summary: ledger };
+
+  // 整期核账只证明这些原合同已核齐。筛选后仍取命中合同各自的原分摊行，不能按收入占比拆整期成本。
+  const covered = new Set(businesses.map(business => businessKey(period.enterpriseId, business)));
+  const { review } = selection;
+  if (review.missing.length || review.cost === null || original.revenueNet === null || !review.businesses.length
+    || review.businesses.some(row => !covered.has(businessKey(row.enterpriseId, row.business)))) return { summary: original };
+  const summary = { ...original, cost: review.cost, missing: review.missing,
+    fingerprint: requestFingerprint({ period: period.id, revision: period.revision, ledger: ledger.fingerprint, selection: original.fingerprint }) };
+  // 仅企业原报告须按本次核账版回查影响范围，外部统计仍按原明细授权投影。
+  const { access } = input.context;
+  const costPeriod = access.supervisionRead || access.operationsRead ? undefined
+    : { kind: "period" as const, enterpriseId: period.enterpriseId, id: period.id, version: String(period.revision) };
+  return { summary, costPeriod };
 }

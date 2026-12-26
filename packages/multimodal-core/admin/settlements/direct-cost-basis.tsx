@@ -12,13 +12,12 @@ import { AllocateDirectCost, CostAllocationSchema, type BusinessReference, type 
 import { SettlementReceiptSchema, type SettlementReceipt } from "../../src/settlements/receipt-contracts";
 import { ConfirmDirectCostBasis, DirectCostBasisFields, DirectCostBasisHistory, DirectCostBasisPreparation,
   DirectCostBasisReceipt, DirectCostBasisReceiptLookup, DirectCostBasisView, PrepareDirectCostBasis,
+  directCostCategoryLabels as categoryLabels, directCostBasisLabels as basisLabels,
   type DirectCostBasisPublicRecord } from "../../src/settlements/direct-cost-basis/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at, destination, permit, settlementPath, useSettlementNavigation } from "./shared";
 
 const createPage = "settlement-direct-cost-basis-create", viewPage = "settlement-direct-cost-basis", postingPage = "settlement-direct-cost-post";
-const categoryLabels = { labour: "人工", fuel: "燃油", toll: "通行", handling: "装卸", other: "其他直接成本" };
-const basisLabels = { ratio: "经确认固定比例", weight: "实际重量", volume: "实际体积", distance: "实际里程" };
 type Values = { externalReference: string; description: string; category: keyof typeof categoryLabels; grossAmount: string;
   inputTax?: string; deductibleTax?: string; taxStatus: "verified" | "estimated"; taxEvidence?: string; occurredAt?: Dayjs;
   evidence: string; basis: keyof typeof basisLabels; measurementUnit?: "kg" | "tonne" | "m3" | "km";

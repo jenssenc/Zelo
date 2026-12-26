@@ -187,10 +187,17 @@ export class MultimodalReportingService {
       if (current[0]) policies.set(enterpriseId, current[0]);
     }
     const metrics = operationalMetrics(data, query);
-    const periods = enterpriseIds.length === 1 && !Object.keys(query.filter).length && (supervision || canReadPeriod(context))
+    const matchingPeriods = enterpriseIds.length === 1 && (supervision || canReadPeriod(context))
       ? activePeriods(await context.store.reporting.confirmedPeriods(enterpriseIds[0]), query.cutoff).filter(value => value.from === query.from && value.until === query.until && value.timeZone === query.timeZone) : [];
-    if (periods.length > 1) reportingConflict("同一核算期存在多份有效确认，请核对更正关系");
-    const summary = periods.length ? await currentPeriodLedger({ context, query, dataset: data, financial, period: periods[0] }) : financial.summary;
+    if (matchingPeriods.length > 1) reportingConflict("同一核算期存在多份有效确认，请核对更正关系");
+    const period = matchingPeriods[0], filtered = Object.keys(query.filter).length > 0;
+    // 期间凭据与实缴税费仅属于整期。筛选统计在原截止点复核整期版本，只取本次合同的账内成本。
+    const periods = filtered ? [] : matchingPeriods;
+    const applyReview = period?.businessReview && (!filtered || financial.review.businesses.length && financial.review.cost !== null);
+    const { summary, costPeriod } = applyReview ? await currentPeriodLedger(
+      filtered ? await this.periodLedger(context, period, query.cutoff) : { context, query, dataset: data, financial, period },
+      filtered ? financial : undefined
+    ) : { summary: financial.summary, costPeriod: undefined };
     const profit = periodProfit(periods[0], summary, query);
     const metric = (id: ReportMetric["id"], label: string, unit: string, value: string | null, timeBasis: string, rows: ReportMetric["rows"], missing: string[] = []): ReportMetric =>
       ({ id, label, unit, value, timeBasis, rows, missing, status: missing.length || value === null ? "incomplete" : "ready" });
@@ -232,14 +239,15 @@ export class MultimodalReportingService {
           facts: [...row.facts, { label: "未税净额（元）", value: row.value }] })), [...revenueMissing, ...noDenominator, ...(shareBy === "region" ? regionalMissing : [])]),
       metric("year_over_year", "收入同比", "%", yearOverYear, "本期与上年同期按相同筛选和币种核对确认收入", comparisonRows, comparisonMissing),
       metric("taxes", "票据税额与实际税费", "CNY", profit.taxes, "原票开具时间；实际税费单独来自已确认期间资料", [...financial.invoiceRows, ...periodRows.filter(row => row.category === "tax_paid").map(({ category: _category, ...row }) => row)],
-        [...(profit.taxes === null ? ["同口径实际已缴税费尚未核实完整，票面税额不等于已缴税费"] : []), ...(summary.invoiceTax === null ? ["票据税额来源尚未完整核实"] : [])]),
+        [...(profit.taxes === null ? [filtered ? "实缴税费按企业整期确认，筛选范围只列原票税额" : "同口径实际已缴税费尚未核实完整，票面税额不等于已缴税费"] : []),
+          ...(summary.invoiceTax === null ? ["票据税额来源尚未完整核实"] : [])]),
       metric("revenue_trend", "收入趋势", "CNY", summary.revenueNet, "收入确认时间按业务时区分" + (query.revenueInterval === "month" ? "月" : "日"), financial.revenueRows, revenueMissing),
       metric("regional_revenue", "区域收入", "CNY", summary.revenueNet, "按确认时间和财务登记的归属净额汇总，冲减扣回原地区", financial.regionalRows,
         [...revenueMissing, ...regionalMissing]));
     const output = ReportOutputSchema.parse({ query, generatedAt: this.clock().toISOString(), definitionVersion: "multimodal-v0.2",
       scope: { tenantId: context.access.tenantId, enterpriseIds, audience: "operator", supervision }, metrics, financial: summary,
       receivables,
-      financialBasis: { grossProfit: gross === null ? null : signedMoney(gross), comparisonRevenue, samePeriodLastYear: comparable },
+      financialBasis: { grossProfit: gross === null ? null : signedMoney(gross), comparisonRevenue, samePeriodLastYear: comparable, ...(costPeriod && { costPeriod }) },
       ...resourceReports(data, query, policies), aggregates: reportAggregates(metrics, query), orderComposition: orderComposition(data, query), trips: tripReports(data, query),
       missing: [...new Set([...data.missing, ...summary.missing, ...Object.keys(data.coverage).flatMap(key => coverageMissing(data, key as keyof typeof data.coverage))])] });
     if (!supervision) {
@@ -456,10 +464,10 @@ export class MultimodalReportingService {
       await context.store.reporting.savePeriod(value, parsed.expectedRevision); return { kind: "period", value };
     });
   }
-  private async periodLedger(context: Context, period: PeriodData) {
+  private async periodLedger(context: Context, period: PeriodData, cutoff = this.clock().toISOString()) {
     const enterpriseIds = [period.enterpriseId];
     const query = ReportQuery.parse({ from: period.from, until: period.until, timeZone: period.timeZone,
-      cutoff: this.clock().toISOString(), filter: {}, comparison: null });
+      cutoff, filter: {}, comparison: null });
     validateQuery(query, this.clock());
     const dataset = await this.dataset(context, enterpriseIds, query);
     const financial = await collectFinancial(financialPagesIn(context, enterpriseIds), enterpriseIds, query, dataset,
