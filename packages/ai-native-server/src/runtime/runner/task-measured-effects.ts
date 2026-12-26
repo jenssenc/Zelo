@@ -11,7 +11,7 @@ import type { AiTaskRunnerObservedResult } from './ai-task-runner.ports';
 import type { TaskRunEvidenceRepository } from './task-run-evidence.repository';
 import type { TaskInputContext, TaskInputReader } from '../task-input/task-input-context.ports';
 export interface AiTaskExecutionAuthorization {
-  authorize(taskId: string): Promise<AiExecutionContext>;
+  authorize(taskId: string, transaction?: Prisma.TransactionClient): Promise<AiExecutionContext>;
 }
 
 type NativeEffectBinding = { db: PrismaClient; tasks: Pick<TaskPersistenceRepository, 'resolveAccess'>;
@@ -42,9 +42,13 @@ export interface TaskRegisteredExecutor<Answer = TaskInputAnswer> {
   resolve(toolCode: string, toolVersion: string): Promise<{
     operation: AiTaskRunnerStepPlan['operation'];
     phase?: 'confirmation';
+    /** Same-database idempotent Core writes only. Use the supplied transaction
+     * for every write and receipt. No external I/O or independent commit. */
+    commitWithResult?: true;
     /** Must call the current-authorized business application/Gateway, never a
      * provider SDK or caller-selected HTTP/SQL/terminal. No default executor. */
-    execute(input: { taskId: string; runId: string; stepId: string; actionId: string; inputRef: string; fingerprint: string; lease: AiTaskRunnerLease; clarifications?: readonly TaskInputContext<Answer>[] }, signal: AbortSignal): Promise<AiTaskRunnerObservedResult>;
+    execute(input: { taskId: string; runId: string; stepId: string; actionId: string; inputRef: string; fingerprint: string; lease: AiTaskRunnerLease; clarifications?: readonly TaskInputContext<Answer>[] },
+      signal: AbortSignal, transaction?: Prisma.TransactionClient): Promise<AiTaskRunnerObservedResult>;
   } | null>;
 }
 
@@ -128,7 +132,9 @@ export class TaskMeasuredEffects<Answer = TaskInputAnswer> implements AiTaskRunn
     if (!tool || tool.operation !== binding.plan.operation || typeof tool.execute !== 'function') throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
     // Capture the validated registered method before persistence/policy awaits.
     // A shared registry object's later mutation must not swap the executable.
-    const execute = tool.execute.bind(tool), phase = tool.phase;
+    const execute = tool.execute.bind(tool), phase = tool.phase, commitWithResult = tool.commitWithResult;
+    if (commitWithResult !== undefined && (commitWithResult !== true || binding.plan.operation !== 'idempotent'
+      || useNative || this.inputs || phase !== undefined || continuation || prepare)) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
     if (useNative && phase !== undefined) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
     if (phase !== undefined && (phase !== 'confirmation' || binding.plan.operation !== 'idempotent'
       || !this.acceptsConfirmation(binding.plan.toolCode))) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
@@ -140,25 +146,26 @@ export class TaskMeasuredEffects<Answer = TaskInputAnswer> implements AiTaskRunn
     // no-submission witness; a missing or later uncertain phase stays unknown.
     if (continuation?.decision === 'rejected') return this.evidence.recoverResult(binding.lease, binding.step.id);
     try { this.diagnostic?.({ phase: 'capture_enter', elapsedMs: 0, state: 'returned', native: useNative }); } catch {}
-    return this.evidence.capture(binding.lease, binding.step.id, signal, async () => {
+    return this.evidence.capture(binding.lease, binding.step.id, signal, async transaction => {
+      if (!!transaction !== !!commitWithResult) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
       const clarifications = this.inputs ? structuredClone(await this.inputs.readForStep(binding.lease, binding.plan.registrationRef)) : undefined;
       if (signal.aborted) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
       await this.observed('execution_read', useNative, async () => {
         const read = async (tx?: Prisma.TransactionClient) => {
-          const context = structuredClone(tx ? await this.nativeReads!.actionOn(tx, binding.lease.taskId)
-            : await this.executionAuthorization.authorize(binding.lease.taskId));
+          const context = structuredClone(useNative && tx ? await this.nativeReads!.actionOn(tx, binding.lease.taskId)
+            : await this.executionAuthorization.authorize(binding.lease.taskId, tx));
           const current = aiTaskAccessFromContext(context, binding.lease.taskId, this.wall());
           if (current.bindingKey !== binding.access.bindingKey) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
           await this.evidence.assertExecutable(binding.lease, tx);
         };
         if (useNative) await this.observation(binding.lease, read);
-        else await read();
+        else await read(transaction);
       });
       if (signal.aborted) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
       return execute({ taskId: binding.lease.taskId, runId: binding.lease.runId, stepId: binding.step.id,
         actionId: binding.step.actionId, inputRef, fingerprint: binding.step.requestFingerprint,
-        lease: structuredClone(binding.lease), ...(clarifications ? { clarifications } : {}) }, signal);
-    }, continuation ?? phase, prepare);
+        lease: structuredClone(binding.lease), ...(clarifications ? { clarifications } : {}) }, signal, transaction);
+    }, continuation ?? phase, prepare, commitWithResult ? binding.plan.registrationRef : undefined);
   }
   async reconcile(plan: AiTaskRunnerStepPlan, signal: AbortSignal, lease?: AiTaskRunnerLease) {
     if (signal.aborted) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');

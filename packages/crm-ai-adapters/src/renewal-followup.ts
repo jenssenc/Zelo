@@ -7,7 +7,7 @@ import { AI_PROPOSAL_DRAFT_VERSION, type AiProposalPayloadDraft } from '@rental-
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { createAiProposalBinding, createPublicAiApprovalPersistence, AiApprovalRepositoryError,
   type AiApprovalDecisionInput, type AiApprovalPrincipal } from '@rental-os/ai-native-server/approval-persistence';
-import { bindPublicAiCollaborationDispatchAuthority, type createPublicAiCollaborationPersistence } from '@rental-os/ai-native-server/collaboration-persistence';
+import type { createPublicAiCollaborationPersistence } from '@rental-os/ai-native-server/collaboration-persistence';
 import type { createPublicTenantTaskAuthority } from '@rental-os/ai-native-server/public-tenant-task-authority';
 import { AiTaskRepositoryError } from '@rental-os/ai-native-server/task-errors';
 import type { TaskRegisteredExecutor } from '@rental-os/ai-native-server/task-measured-effects';
@@ -237,42 +237,42 @@ export function createCrmRenewalFollowup(input: Options) {
   // 执行资格来自本次领取，不能由批准页恢复。计量开始标记已持久化才允许进入 CRM。
   function executor(claim: Awaited<ReturnType<Collaboration['claimDispatch']>>): TaskRegisteredExecutor {
     if (claim.purpose !== 'new_work' || claim.nodeId !== 'coordinator:1' || claim.taskId !== claim.collaborationId) throw denied();
-    const transaction = bindPublicAiCollaborationDispatchAuthority({ original: authority, collaboration, claim });
-    async function execute(invocation: Invocation, signal: AbortSignal) {
+    async function execute(invocation: Invocation, signal: AbortSignal, tx?: Tx) {
       const { taskId, runId, lease, stepId, actionId, inputRef, fingerprint, clarifications } = structuredClone(invocation);
-      if (signal.aborted || clarifications?.length || taskId !== claim.taskId || runId !== lease.runId
+      if (!tx || signal.aborted || clarifications?.length || taskId !== claim.taskId || runId !== lease.runId
         || taskId !== lease.taskId || lease.holderId !== claim.holderId) throw denied();
-      return transactions.withAiTaskTransactionAuthority(transaction, () => db.$transaction(tx =>
-        transactions.withAiTaskTransaction(tx, { kind: 'task', taskId }, async () => {
-          const record = await registered(tx, taskId, 'RUNNING');
-          const { step, scopeId, value, payload, payloadHash } = record;
-          if (step.id !== stepId || step.inputRef !== inputRef || step.actionId !== actionId || step.runId !== runId
-            || step.requestFingerprint !== fingerprint || step.effect !== 'POSSIBLE') throw denied();
-          const head = await verifyProposal(tx, record);
-          if (head.status !== 'CONFIRMED' || head.currentRevision !== payload.revision) throw denied();
-          const markers = await bindAiBodyStorageTransaction(bodyDatabase, tx).aiTaskResultArtifact.findMany({ where: { scopeId, taskId, stepId }, take: 2 });
-          const marker = markers[0];
-          if (markers.length !== 1 || marker.runId !== runId || marker.actionId !== actionId || marker.stepFingerprint !== fingerprint
-            || marker.leaseOwnerId !== lease.holderId || marker.fencingToken.toFixed(0) !== lease.fencingToken
-            || marker.outcome !== 'RUNNING' || marker.completeMeasurement || marker.outputBytes !== 0n || marker.activeMs !== 0n
-            || marker.contentHash !== hash({}) || hash(marker.payload) !== marker.contentHash) throw denied();
-          const principal: AiApprovalPrincipal = { actorKind: 'user', actorId: value.ownerId, audience: 'operator', scopeId };
-          const decision = { scopeId, taskId, proposalId: payload.proposalId, proposalRevision: payload.revision };
-          const approved = await tx.aiApproval.findFirst({ where: { ...decision, actorKind: 'USER', actorId: value.ownerId,
-            audience: 'OPERATOR', decision: 'APPROVED', payloadHash } });
-          if (!approved || approved.issuedAt > clock() || approved.expiresAt <= clock() || approved.expiresAt.toISOString() !== payload.expiresAt) throw denied();
-          await approval.verifyDecisionOn(tx, { ...decision, decision: 'approved', payload, reviewedPayloadHash: payloadHash }, principal);
-          const context = await authority.actionOn(tx, taskId, 'transition_task');
-          if (signal.aborted) throw denied();
-          const receipt = await crm.executeOn(tx, { ...decision, context, approvalId: approved.id, actionId,
-            businessIdempotencyKey: value.command.operationId, actionFingerprint: fingerprint,
-            lease: { runId, holderId: lease.holderId, revision: lease.revision, fencingToken: lease.fencingToken } }, value);
-          if (signal.aborted) throw denied();
-          return { kind: 'succeeded' as const, payload: { operationId: receipt.operationId, taskId: receipt.taskId } };
-        }), options));
+      // 原 Runner 的计量事务持有同一派发和租约。审批消费、本人待办和步骤凭据一起提交。
+      return withRequiredHeldAiTaskTransaction(transactions, tx, { kind: 'task', taskId }, async () => {
+        await collaboration.assertDispatchOn(tx, claim, { kind: 'task', taskId });
+        const record = await registered(tx, taskId, 'RUNNING');
+        const { step, scopeId, value, payload, payloadHash } = record;
+        if (step.id !== stepId || step.inputRef !== inputRef || step.actionId !== actionId || step.runId !== runId
+          || step.requestFingerprint !== fingerprint || step.effect !== 'POSSIBLE') throw denied();
+        const head = await verifyProposal(tx, record);
+        if (head.status !== 'CONFIRMED' || head.currentRevision !== payload.revision) throw denied();
+        const markers = await bindAiBodyStorageTransaction(bodyDatabase, tx).aiTaskResultArtifact.findMany({ where: { scopeId, taskId, stepId }, take: 2 });
+        const marker = markers[0];
+        if (markers.length !== 1 || marker.runId !== runId || marker.actionId !== actionId || marker.stepFingerprint !== fingerprint
+          || marker.leaseOwnerId !== lease.holderId || marker.fencingToken.toFixed(0) !== lease.fencingToken
+          || marker.outcome !== 'RUNNING' || marker.completeMeasurement || marker.outputBytes !== 0n || marker.activeMs !== 0n
+          || marker.contentHash !== hash({}) || hash(marker.payload) !== marker.contentHash) throw denied();
+        const principal: AiApprovalPrincipal = { actorKind: 'user', actorId: value.ownerId, audience: 'operator', scopeId };
+        const decision = { scopeId, taskId, proposalId: payload.proposalId, proposalRevision: payload.revision };
+        const approved = await tx.aiApproval.findFirst({ where: { ...decision, actorKind: 'USER', actorId: value.ownerId,
+          audience: 'OPERATOR', decision: 'APPROVED', payloadHash } });
+        if (!approved || approved.issuedAt > clock() || approved.expiresAt <= clock() || approved.expiresAt.toISOString() !== payload.expiresAt) throw denied();
+        await approval.verifyDecisionOn(tx, { ...decision, decision: 'approved', payload, reviewedPayloadHash: payloadHash }, principal);
+        const context = await authority.actionOn(tx, taskId, 'transition_task');
+        if (signal.aborted) throw denied();
+        const receipt = await crm.executeOn(tx, { ...decision, context, approvalId: approved.id, actionId,
+          businessIdempotencyKey: value.command.operationId, actionFingerprint: fingerprint,
+          lease: { runId, holderId: lease.holderId, revision: lease.revision, fencingToken: lease.fencingToken } }, value);
+        if (signal.aborted) throw denied();
+        return { kind: 'succeeded' as const, payload: { operationId: receipt.operationId, taskId: receipt.taskId } };
+      });
     }
     return { async resolve(code, version) {
-      return code === tool.code && version === tool.version ? { operation: 'idempotent', execute } : null;
+      return code === tool.code && version === tool.version ? { operation: 'idempotent', commitWithResult: true, execute } : null;
     } };
   }
   return Object.freeze({ publishOn, proposeOn, review, decide, verifyApprovedOn, executor, sources });

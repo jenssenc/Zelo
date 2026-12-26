@@ -88,13 +88,14 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
   }
 
   /** Internal registered-tool boundary. Callback data is saved, not its claimed
-   * outputBytes/timing. No DB transaction is held during the tool wait. Callback
-   * and signal come from the server's bounded runner, never an HTTP/model field.
+   * outputBytes/timing. External waits run outside the transaction. A registered
+   * local write can share the final transaction with its measured receipt.
    */
   async capture(lease: AiTaskRunnerLease, stepId: string, signal: AbortSignal,
-    execute: () => Promise<AiTaskRunnerObservedResult>, phase?: 'confirmation' | AiTaskRunnerConfirmationContinuation,
-    prepare?: () => Promise<void>): Promise<AiTaskRunnerEffectResult> {
-    if (phase !== undefined) throw unavailable();
+    execute: (transaction?: Tx) => Promise<AiTaskRunnerObservedResult>, phase?: 'confirmation' | AiTaskRunnerConfirmationContinuation,
+    prepare?: () => Promise<void>, localRegistration?: string): Promise<AiTaskRunnerEffectResult> {
+    const commitWithResult = localRegistration !== undefined;
+    if (phase !== undefined || commitWithResult && (prepare || !originalEvidenceReaders.has(this))) throw unavailable();
     // Current authorization, charge reads and the original marker COMMIT are
     // active work too. Start before those waits so recreation cannot make this
     // prefix free; a new confirmation invocation still excludes human waiting.
@@ -110,10 +111,11 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
       await this.held(db, lease, access, false, 'work', native);
       const step = await db.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: stepId, status: 'RUNNING', resultRef: null } });
       if (!step) throw denied();
+      if (commitWithResult && step.effect !== 'POSSIBLE') throw denied();
       if (prepare && (typeof prepare !== 'function' || step.effect !== 'POSSIBLE')) throw denied();
       const charges = await db.aiTaskExecutionCharge.findMany({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId,
         actionId: step.actionId, stepFingerprint: step.requestFingerprint }, take: 6 });
-      if (!taskStepChargesValid(charges) || prepare && (charges.length !== 3 || charges.some(c => c.gatewayInvocationId !== null))
+      if (!taskStepChargesValid(charges) || (prepare || commitWithResult) && (charges.length !== 3 || charges.some(c => c.gatewayInvocationId !== null))
         || charges.some(c => !readyCharge(c)
           || c.leaseOwnerId !== lease.holderId || c.fencingToken.toFixed(0) !== lease.fencingToken)) throw unavailable();
       if (charges.some(c => c.resource === 'CALLS' || c.gatewayInvocationId)
@@ -129,19 +131,29 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     // A durable started marker precedes the callback. Its unique generation key
     // prevents two instances executing while neither has a completed artifact.
     // COMMIT acknowledgement loss leaves an incomplete marker, not retry permission.
-    await this.locked(lease, async (tx, currentAccess) => {
+    const checkStart = async (tx: Tx, currentAccess: typeof access) => {
       if (currentAccess.scopeId !== access.scopeId || currentAccess.bindingKey !== access.bindingKey) throw denied();
-      await this.currentPlan(tx, lease, access.scopeId, false, tx);
+      const plan = await this.currentPlan(tx, lease, access.scopeId, false, tx);
       const current = await tx.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: stepId,
         status: 'RUNNING', resultRef: null, revision: step.revision, actionId: step.actionId, requestFingerprint: step.requestFingerprint } });
       if (!current) throw denied();
+      if (commitWithResult) {
+        const registered = plan.steps[current.sequence - 1];
+        if (registered?.operation !== 'idempotent' || registered.registrationRef !== localRegistration
+          || registered.toolCode !== current.toolCode || registered.toolVersion !== current.toolVersion
+          || current.effect !== 'POSSIBLE' || current.inputRef !== step.inputRef) throw denied();
+      }
       // Re-read under the run lock rather than granting execution from the
       // pre-lock charge snapshot. Resource mutations use the same lock order.
       const lockedCharges = await tx.aiTaskExecutionCharge.findMany({ where: { scopeId: access.scopeId, taskId: lease.taskId,
         runId: lease.runId, stepId, actionId: current.actionId, stepFingerprint: current.requestFingerprint }, take: 6 });
       if (lockedCharges.length !== charges.length || !taskStepChargesValid(lockedCharges) || lockedCharges.some(c => !readyCharge(c)
         || c.leaseOwnerId !== lease.holderId || c.fencingToken.toFixed(0) !== lease.fencingToken
-        || !charges.some(before => before.chargeId === c.chargeId && before.resource === c.resource && before.requestFingerprint === c.requestFingerprint))) throw denied();
+        || !charges.some(before => before.chargeId === c.chargeId && before.resource === c.resource
+          && before.amount === c.amount && before.requestFingerprint === c.requestFingerprint))) throw denied();
+    };
+    await this.locked(lease, async (tx, currentAccess) => {
+      await checkStart(tx, currentAccess);
       await tx.aiTaskResultArtifact.create({ data: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId, id: ref,
         actionId: step.actionId, stepFingerprint: step.requestFingerprint, leaseOwnerId: lease.holderId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken),
         outcome: 'RUNNING', payload: {}, contentHash: requestFingerprint({}), outputBytes: 0n, activeMs: 0n, completeMeasurement: false } });
@@ -166,19 +178,27 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
       });
       if (signal.aborted) throw unavailable();
     }
-    const result = structuredClone(await execute()), ended = this.monotonic(), elapsed = ended - started;
-    if (signal.aborted || !Number.isFinite(elapsed) || elapsed < 0 || elapsed > 86400000
-      || !['succeeded', 'failed', 'unknown'].includes(result.kind)
-      || result.kind === 'failed' && !/^[A-Z][A-Z0-9_]{0,127}$/u.test(result.errorCode ?? '')) throw unavailable();
-    const encoded = JSON.stringify(result.payload); if (typeof encoded !== 'string') throw unavailable();
-    const outputBytes = Buffer.byteLength(encoded, 'utf8');
-    if (outputBytes > 16777216) throw new AiTaskExecutionBudgetError('AI_RUN_LIMIT');
-    const activeMs = BigInt(Math.ceil(elapsed));
-    const timeCharge = charges.find(charge => charge.resource === 'ACTIVE_MS');
-    if (!timeCharge || activeMs > timeCharge.amount) throw unavailable();
-    if (result.kind === 'paused') throw unavailable();
-    this.toolActivityObserver?.(structuredClone(lease), timeCharge.chargeId, started, ended);
-    await this.locked(lease, async (tx, currentAccess) => {
+    const measure = async (tx?: Tx) => {
+      if (signal.aborted) throw unavailable();
+      const result = structuredClone(await execute(tx)), ended = this.monotonic(), elapsed = ended - started;
+      if (signal.aborted || !Number.isFinite(elapsed) || elapsed < 0 || elapsed > 86400000
+        || !['succeeded', 'failed', 'unknown'].includes(result.kind)
+        || result.kind === 'failed' && !/^[A-Z][A-Z0-9_]{0,127}$/u.test(result.errorCode ?? '')
+        || result.kind === 'paused' || commitWithResult && result.kind !== 'succeeded') throw unavailable();
+      const encoded = JSON.stringify(result.payload);
+      if (typeof encoded !== 'string') throw unavailable();
+      const outputBytes = Buffer.byteLength(encoded, 'utf8');
+      if (outputBytes > 16777216) throw new AiTaskExecutionBudgetError('AI_RUN_LIMIT');
+      const activeMs = BigInt(Math.ceil(elapsed));
+      const timeCharge = charges.find(charge => charge.resource === 'ACTIVE_MS');
+      if (!timeCharge || activeMs > timeCharge.amount) throw unavailable();
+      if (commitWithResult && !charges.some(c => c.resource === 'OUTPUT_BYTES' && c.amount >= BigInt(outputBytes)))
+        throw new AiTaskExecutionBudgetError('AI_RUN_LIMIT');
+      this.toolActivityObserver?.(structuredClone(lease), timeCharge.chargeId, started, ended);
+      return { result, outputBytes, activeMs };
+    };
+    const save = async (tx: Tx, currentAccess: typeof access, measured: Awaited<ReturnType<typeof measure>>) => {
+      const { result, outputBytes, activeMs } = measured;
       if (currentAccess.scopeId !== access.scopeId || currentAccess.bindingKey !== access.bindingKey) throw denied();
       await this.currentPlan(tx, lease, access.scopeId, true);
       const current = await tx.aiStep.findFirst({ where: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, id: stepId,
@@ -189,7 +209,22 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
         outcome: result.kind.toUpperCase() as AiStepStatus, errorCode: result.kind === 'failed' ? result.errorCode : null, payload: result.payload, contentHash: requestFingerprint(result.payload),
         outputBytes: BigInt(outputBytes), activeMs, completeMeasurement: result.kind !== 'unknown' } });
       if (saved.count !== 1) throw conflict();
-    }, 'settle');
+      return measured;
+    };
+    // A lost COMMIT reply must leave both the Core receipt and the measured
+    // result, or neither. Recovery never invokes this callback a second time.
+    const captureLocal = () => this.locked(lease, async (tx, currentAccess) => {
+      await checkStart(tx, currentAccess);
+      const measured = await measure(tx);
+      await save(tx, currentAccess, measured);
+      if (signal.aborted) throw unavailable();
+      return measured;
+    });
+    const captureExternal = async () => {
+      const measured = await measure();
+      return this.locked(lease, (tx, currentAccess) => save(tx, currentAccess, measured), 'settle');
+    };
+    const { result, outputBytes } = await (commitWithResult ? captureLocal() : captureExternal());
     if (this.nativeScope) {
       try { await this.withRunObservation(lease, native => this.held(native ?? this.db, lease, access, false, 'settle', native)); }
       catch { throw new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN'); }

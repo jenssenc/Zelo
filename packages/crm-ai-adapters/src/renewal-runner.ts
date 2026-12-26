@@ -263,9 +263,9 @@ export function createRenewalRun(host: RenewalRunHost) {
     const business = execute ? followup.executor(claim) : undefined;
     const measured = createPublicAiTaskMeasuredRunnerPorts({ db, transactions, scopes: authority.resourceScopes,
       actions: authority.actions, planAuthority, collaborationBudget: budgets.resourceBudget, wall: clock,
-      execution: { authorize(id) {
+      execution: { authorize(id, tx) {
         if (recovery) throw denied();
-        return current(id, true);
+        return current(id, true, tx);
       } }, invocations: gateway.invocations, dispatchEvidence: gateway.dispatchEvidence,
       toolCatalog: { async resolve(code, version) { return admitsTool(code, version) ? { modelCall: code === analysis.toolCode } : null; } },
       tools: { async resolve(code, version) {
