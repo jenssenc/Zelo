@@ -544,6 +544,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                           <dt>{label('等待处理', 'Waiting')}</dt>
                           <dd>{`${item.waitingCount} ${label('项', 'items')}`}</dd>
                           {!!coverage?.awaiting && <dd>{label('待派发触发记录', 'Triggers awaiting dispatch')} · {coverage.awaiting}</dd>}
+                          {!!coverage?.interrupted && <dd>{label('派发前已暂停或撤销', 'Paused or revoked before dispatch')} · {coverage.interrupted}</dd>}
                           {coverage?.firstDeadline && <dd>{label('最早派发截止', 'Earliest dispatch deadline')} · {new Date(coverage.firstDeadline).toLocaleString(locale)}</dd>}
                         </div>
                       </dl>
@@ -580,12 +581,13 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                       </div>
                     </div>
 
-                    {coverage && (coverage.missed > 0 || coverage.unverified > 0 || coverage.partial) && (
+                    {coverage && (coverage.missed > 0 || coverage.unverified > 0 || coverage.partial || coverage.historyTruncated) && (
                       <Alert type="warning" title={label('巡检覆盖有缺口', 'Incomplete watch coverage')}
                         description={[
                           coverage.missed > 0 && label('已过窗口未见派发 ' + coverage.missed + ' 次', coverage.missed + ' missed dispatches'),
                           coverage.unverified > 0 && label('待核对 ' + coverage.unverified + ' 项', coverage.unverified + ' unverified triggers'),
                           coverage.partial && label('仅覆盖当前可见范围', 'Limited to visible sources'),
+                          coverage.historyTruncated && label('仅核对近期生效记录', 'Limited to recent active periods'),
                         ].filter(Boolean).join(' · ')} />
                     )}
                     <div className={styles.actions}>

@@ -90,6 +90,52 @@ export async function readDelegationWakeupOn(tx: Database, mandate: Readonly<AiD
   return record;
 }
 
+/** 只在本人已获原收据读权的同一事务中调用。用连续的成功修订还原生效区间，
+ * 便于回看暂停前的触发。历史区间不能用作补派授权。 */
+export async function readDelegationActivePeriodsOn(tx: Database, mandate: Readonly<AiDelegationMandateDraft>) {
+  if ('$transaction' in tx || !validateAiDelegationMandateDraft(mandate)) throw Error('AI_DELEGATION_INVALID_SCOPE');
+  const { tenantId, mandateId, principal } = mandate;
+  const { definitionHash, state: current } = parts(mandate);
+  const limit = 32;
+  // 单次创建后没有发生过控制，直接沿用原头。拒绝回执不会推进修订，也不应占用历史窗口。
+  const rows = current.revision === 1 ? [] : await tx.$queryRaw<Pick<Row, 'id' | 'module' | 'versionNo' | 'content'>[]>
+    `SELECT "id", "module", "versionNo", "content" FROM "SystemParameterSet"
+     WHERE "tenantId" = ${tenantId} AND "status" = 'effective' AND "module" LIKE 'ai-delegation-operation:%'
+       AND "content"->>'schema' = 'delegation-operation-1' AND "content"->>'mandateId' = ${mandateId}
+       AND "content"->'rejection' IS NULL
+     ORDER BY "content"#>'{state,revision}' DESC, "id" LIMIT ${limit}`;
+  const mismatch = () => Error('AI_DELEGATION_RECEIPT_MISMATCH');
+  if (current.revision > 1 && rows.length !== Math.min(current.revision, limit)) throw mismatch();
+  const states = rows.map((row, index) => {
+    const op = receipt.parse(row.content);
+    const coordinate = coordinates(tenantId, 'operation', op.operationId);
+    const { state } = op;
+    const action = state.revision === 1 ? 'create' : state.status === 'active' ? 'resume'
+      : state.status === 'paused' ? 'pause' : 'revoke';
+    if (op.tenantId !== tenantId || op.mandateId !== mandateId || op.subjectId !== principal.userId
+      || op.audience !== principal.audience || op.definitionHash !== definitionHash || op.rejection || op.action !== action
+      || row.id !== coordinate.id || row.module !== coordinate.module || row.versionNo !== 1
+      || state.revision !== current.revision - index || !validateAiDelegationMandateDraft({ ...mandate, ...state })
+      || state.status === 'expired' || state.revision === 1 && (state.status !== 'active' || state.updatedAt !== mandate.createdAt)
+      || index === 0 && requestFingerprint(state) !== requestFingerprint(current)) throw mismatch();
+    return state;
+  }).reverse();
+  if (!states.length) states.push(current);
+  const periods: { revision: number; start: number; end: number }[] = [];
+  const expires = Date.parse(mandate.expiresAt);
+  for (const [index, state] of states.entries()) {
+    const next = states[index + 1];
+    const changed = Date.parse(state.updatedAt);
+    if (changed < Date.parse(mandate.createdAt) || next && (Date.parse(next.updatedAt) < changed
+      || state.status === 'revoked' || state.status === next.status)) throw mismatch();
+    if (state.status !== 'active') continue;
+    const start = Math.max(changed, Date.parse(mandate.validFrom));
+    const end = next ? Math.min(expires, Date.parse(next.updatedAt)) : expires;
+    if (start < end) periods.push({ revision: state.revision, start, end });
+  }
+  return { periods, truncated: states[0].revision > 1 };
+}
+
 /** The original mandate head serializes even the first event for this mandate.
  * Persist only the idempotency reference. Task, Run, usage, matching candidates,
  * trigger authority and any open coalescing window remain with their owners. */

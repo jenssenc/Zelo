@@ -7,7 +7,8 @@ import { AI_DELEGATION_MANDATE_VERSION, validateAiDelegationMandateDraft,
 import type { PlatformPrincipalAuthority, PlatformPrincipalLease } from '@rental-os/platform-server/principal';
 import { dueAutomationSchedule, previewAutomationSchedule } from '@rental-os/platform-server/automation';
 import { createAiEventWakeupBridge, createPrismaDelegationMandateStore, createPrismaDelegationWakeupStore,
-  runDelegatedReadOn, readDelegationWakeupRecord, type DelegationMandateService } from '@rental-os/ai-native-server/delegation';
+  runDelegatedReadOn, readDelegationWakeupRecord, readDelegationActivePeriodsOn,
+  type DelegationMandateService } from '@rental-os/ai-native-server/delegation';
 import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 import { CRM_RENEWAL_PRESET, CRM_RENEWAL_READ, CRM_RENEWAL_WATCH_TRIGGERS } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, type createCrmRenewalMappingReader } from '@rental-os/crm-core/collaboration';
@@ -60,9 +61,9 @@ function periodEnd(window: Mandate['budget']['periodWindow'], start: Date) {
 }
 
 const activeSince = (m: Mandate) => Math.max(Date.parse(m.updatedAt), Date.parse(m.validFrom));
-function calendar(m: Mandate) {
+function calendar(m: Mandate, startsAt = activeSince(m)) {
   return { kind: 'daily', timeZone: 'Asia/Shanghai', weekdays: [1, 2, 3, 4, 5], localTime: '09:00',
-    startsAt: new Date(activeSince(m)).toISOString(), endsAt: new Date(m.expiresAt).toISOString(),
+    startsAt: new Date(startsAt).toISOString(), endsAt: new Date(m.expiresAt).toISOString(),
     catchUp: 'latest', catchUpHours: 15, catchUpLimit: 1, missingTime: 'skip', repeatedTime: 'earlier', overlap: 'queue_one' };
 }
 
@@ -173,13 +174,14 @@ export async function watchOccupancy(tx: Tx, mandate: Mandate) {
 }
 
 // 按原订单的完成时刻限定事件范围，历史结算或其他版本不会挤占本次窗口。
-async function settlementWindow(tx: Tx, m: Mandate, observation: Observation, now: Date, host: RenewalWatchHost) {
+async function settlementWindow(tx: Tx, m: Mandate, observation: Observation, now: Date, host: RenewalWatchHost,
+  eligible = (at: number) => at >= activeSince(m)) {
   const trigger = m.triggerAllowlist[0];
   if (trigger.kind !== 'domain_event') throw denied();
   const completed = observation.sources.filter(({ source }) => {
     const at = source.fields.completedAt;
     return source.fields.status === 'completed' && typeof at === 'string'
-      && Date.parse(at) >= activeSince(m) && Date.parse(at) <= now.getTime();
+      && eligible(Date.parse(at)) && Date.parse(at) <= now.getTime();
   });
   const matches: { row: Event & { replayUntil: Date }; source: Observation['sources'][number]['source'] }[] = [];
   if (!completed.length) return { matches, unverified: 0 };
@@ -289,36 +291,45 @@ async function originalRounds(tx: Tx, m: Mandate, rows: WatchRow[]) {
   });
 }
 
-/** 只比对触发、原派发和已结束的核对步骤，不补跑。时刻表只看本次生效以来最近七天，
- * 订单事件只看当前获权的显式关系。缺事件、缺回执和错过窗口分别展示。 */
+/** 只比对触发、原派发和已结束的核对步骤，不补跑。时刻表最多回看七天，
+ * 订单事件只看当前获权的显式关系。暂停和撤销不抹去先前的漏检。 */
 export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observation?: Observation, host?: RenewalWatchHost) {
   const trigger = m.triggerAllowlist[0];
-  // 读取原生效状态。自然到期只关闭未来派发，保留到期前最后一段的漏检证据。
+  if (!watchable(m)) return;
+  const { periods, truncated } = await readDelegationActivePeriodsOn(tx, m);
+  const last = periods.at(-1);
+  if (!last) return;
   const expires = Date.parse(m.expiresAt);
-  const through = new Date(Math.min(now.getTime(), expires - 1));
-  if (m.status !== 'active' || !watchable(m) || through.getTime() < activeSince(m)) return;
-  const since = trigger.kind === 'schedule' ? Math.max(activeSince(m), through.getTime() - 7 * day) : activeSince(m);
+  const through = new Date(Math.min(now.getTime(), last.end - 1));
+  const since = trigger.kind === 'schedule' ? Math.max(periods[0].start, through.getTime() - 7 * day) : periods[0].start;
+  if (through.getTime() < since) return;
+  const activeAt = (at: number) => periods.find(period => period.start <= at && at < period.end);
   const from = new Date(since).toISOString();
   const coverage = { from, through: through.toISOString(), nextAt: null as string | null, firstDeadline: null as string | null,
-    awaiting: 0, missed: 0, unverified: 0, firstGapAt: null as string | null, partial: observation?.mappingCoverage !== 'complete' };
-  const expected = new Map<string, { at: string; deadline: number }>();
+    awaiting: 0, missed: 0, interrupted: 0, unverified: 0, firstGapAt: null as string | null,
+    partial: observation?.mappingCoverage !== 'complete', historyTruncated: truncated && since === periods[0].start };
+  const expected = new Map<string, { at: string; deadline: number; period: typeof last }>();
   if (trigger.kind === 'schedule') {
-    const timetable = calendar(m);
-    const next = previewAutomationSchedule(timetable, coverage.through, new Date(now.getTime() + 7 * day).toISOString(), 1);
-    coverage.nextAt = next.occurrences[0]?.at ?? null;
-    const due = schedule(m, now);
+    const timetable = calendar(m, since);
+    if (m.status === 'active' && now.getTime() < expires) {
+      const next = previewAutomationSchedule(calendar(m), coverage.through, new Date(now.getTime() + 7 * day).toISOString(), 1);
+      coverage.nextAt = next.occurrences[0]?.at ?? null;
+    }
     const recent = previewAutomationSchedule(timetable, new Date(since - 1).toISOString(), coverage.through);
     for (const slot of recent.occurrences) {
+      const at = Date.parse(slot.at), period = activeAt(at);
+      if (!period) continue;
       const key = trigger.scheduleId + ':' + slot.localDate;
-      const deadline = key === due?.eventKey ? Date.parse(slot.at) + timetable.catchUpHours * 3600000 : 0;
-      expected.set(key, { at: slot.at, deadline });
+      expected.set(key, { at: slot.at, deadline: at + timetable.catchUpHours * 3600000, period });
     }
   } else {
     if (!observation?.sources.length || !host) return;
-    const { matches, unverified } = await settlementWindow(tx, m, observation, through, host);
+    const { matches, unverified } = await settlementWindow(tx, m, observation, through, host, at => !!activeAt(at));
     coverage.unverified = unverified;
     for (const { row } of matches) {
-      expected.set(row.id, { at: row.occurredAt.toISOString(), deadline: row.replayUntil.getTime() });
+      const period = activeAt(row.occurredAt.getTime());
+      if (!period) throw denied();
+      expected.set(row.id, { at: row.occurredAt.toISOString(), deadline: row.replayUntil.getTime(), period });
     }
   }
   if (!expected.size) return coverage;
@@ -326,11 +337,14 @@ export async function readWatchCoverage(tx: Tx, m: Mandate, now: Date, observati
   for (const { record, round } of await originalRounds(tx, m, records)) {
     const slot = expected.get(record.eventKey)!;
     if (!slot) throw denied();
-    if (!round || record.occurredAt !== slot.at) coverage.unverified++;
+    if (!round || round.task.policyRevision !== slot.period.revision || record.occurredAt !== slot.at) coverage.unverified++;
     expected.delete(record.eventKey);
   }
   for (const slot of expected.values()) {
-    if (slot.deadline > now.getTime() && expires > now.getTime()) {
+    // 成员在补检窗口关闭前主动停止，与到期仍未派发分开。恢复只处理恢复时刻后的事件。
+    if (slot.period.end < expires && slot.period.end < slot.deadline) {
+      coverage.interrupted++;
+    } else if (slot.deadline > now.getTime() && slot.period.end > now.getTime()) {
       coverage.awaiting++;
       const deadline = new Date(Math.min(slot.deadline, expires)).toISOString();
       if (!coverage.firstDeadline || deadline < coverage.firstDeadline) coverage.firstDeadline = deadline;

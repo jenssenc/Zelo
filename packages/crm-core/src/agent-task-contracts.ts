@@ -454,6 +454,7 @@ export const CrmRenewalMandateItemSchema = z.object({
   canResume: z.boolean().optional(),
   coverage: z.object({ from: timestamp, through: timestamp, nextAt: timestamp.nullable(), firstDeadline: timestamp.nullable().optional(),
     awaiting: z.number().int().nonnegative(), missed: z.number().int().nonnegative(), unverified: z.number().int().nonnegative(),
+    interrupted: z.number().int().nonnegative().optional(), historyTruncated: z.boolean().optional(),
     firstGapAt: timestamp.nullable(), partial: z.boolean() }).strict().optional(),
   mandate: CrmRenewalMandateDraftSchema,
   waitState: z.enum(["waiting_event", "waiting_schedule", "waiting_budget", "waiting_human_approval", "waiting_external_receipt",
