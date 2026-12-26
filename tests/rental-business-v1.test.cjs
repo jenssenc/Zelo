@@ -1,9 +1,13 @@
 const assert = require("node:assert/strict");
+const test = require("node:test");
 
 const { RentalCoreService } = require("../packages/rental-core/dist/postgres-core-runtime.js");
 const { RentalBusinessService } = require("../packages/rental-core/dist/postgres-business-runtime.js");
 const { createAbsorbingConfigStore, createAbsorbingFactStore, createAbsorbingBusinessConfigStore, createAbsorbingBusinessFactStore } = require("./helpers/absorbing-config-store.cjs");
 
+test("租赁计价、年度日历、订单快照和经营准备", async t => {
+// 普通租期和未来的营业日均落在首发年度。跨年报价另用 12 月 31 日至次年 1 月 2 日。
+t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T12:00:00+08:00") });
 // 不连库用例：注入吸收式 store 让配置写穿落空，配置读取仍由服务内存缓存提供。
 const core = new RentalCoreService(createAbsorbingConfigStore(), createAbsorbingFactStore());
 const businessConfigStore = createAbsorbingBusinessConfigStore();
@@ -25,9 +29,6 @@ async function context(id = tenantId) {
     operators: core.listOperators(id)
   };
 }
-
-// 核心服务的配置写方法已随「配置落库」转为异步，.cjs 无顶层 await，故包一层异步 IIFE。
-void (async () => {
 
 const ok2 = (message) => console.log(`  PASS  ${message}`);
 
@@ -119,6 +120,7 @@ const savedRule = await business.saveRuleVersion(tenantId, (await context()), {
   changeReason: "测试露营取消规则"
 }, "test");
 assert.equal(savedRule.status, "draft", "保存只产出草稿，不直接生效");
+t.mock.timers.tick(1000); // 每次立即发布须占用独立生效时点，包括初始版本。
 const publishedRule = await business.publishRuleVersion(tenantId, (await context()), savedRule.version, { reason: "发布天气取消规则" }, "test");
 assert.equal(publishedRule.status, "published", "立即发布即已生效");
 assert.equal(business.currentRule(tenantId, (await context())).version, "1.1", "按当前时间匹配到新发布的 1.1");
@@ -718,6 +720,7 @@ const saveSecurityPolicy = async (policy) => {
     },
     changeReason: "MEMBER-BENEFIT-RISK-01 报价门禁专项"
   }, "test");
+  t.mock.timers.tick(1000);
   await business.publishRuleVersion(tenantId, (await context()), draft.version, { reason: "MEMBER-BENEFIT-RISK-01 报价门禁专项" }, "test");
 };
 scopedMembership.corporatePlan.snapshot.benefits = [
@@ -884,7 +887,4 @@ assert.equal(
 ok2("TENANT-READY-01：取还地点配置后履约项转绿并移出报价闸门，storage-only 地点不计入");
 
 console.log("Rental business v1 test passed: generic pricing, official calendar publication, rule snapshots, discounts, coupon lifecycle, quote/order snapshots, rewards and notifications verified.");
-})().catch((error) => {
-  console.error(error);
-  process.exit(1);
 });
