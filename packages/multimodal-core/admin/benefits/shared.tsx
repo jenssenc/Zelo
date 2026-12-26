@@ -31,6 +31,7 @@ function BenefitsReferenceOptions({ enterpriseId, kind, value, onChange, disable
   const permission = kind === "customer" ? "parties:read" : kind === "charge" ? "billing:read" : kind === "route" ? "transport:read" : "benefits:read";
   const allowed = can(permission);
   const query = useQuery({ queryKey: [...queryKey, "benefits-reference", enterpriseId, kind, search, offset], enabled: allowed,
+    meta: { liveRefresh: false }, staleTime: 0,
     queryFn: async ({ signal }) => {
       const path = kind === "customer" ? `/enterprises/${enterpriseId}/party-pages` : kind === "charge" ? `/enterprises/${enterpriseId}/billing/charges`
         : kind === "route" ? "/transport-resource-pages" : benefitPath(enterpriseId, "rules");

@@ -15,6 +15,7 @@ export const actionPermission = (kind: BenefitsAction["kind"]) => kind === "rule
 function BeneficiarySelect({ enterpriseId, customerId, value, onChange, disabled }: { enterpriseId: string; customerId?: string; value?: string | null; onChange?: (value: string | null) => void; disabled: boolean }) {
   const { request, queryKey } = useCoreRequest(), { can } = useBenefitsNavigation(), allowed = can("customer-members:read");
   const query = useQuery({ queryKey: [...queryKey, "benefits-customer-member", enterpriseId, customerId], enabled: Boolean(customerId) && allowed,
+    meta: { liveRefresh: false }, staleTime: 0,
     queryFn: async ({ signal }) => {
       const members = z.array(CustomerMemberSchema).parse(await request(`/enterprises/${enterpriseId}/parties/${customerId}/members`, { signal }));
       if (members.some(member => member.enterpriseId !== enterpriseId || member.partyId !== customerId))
@@ -39,6 +40,8 @@ function RewardSuggestionField({ enterpriseId, kind, disabled }: { enterpriseId:
   const [search, setSearch] = useState(""), [offset, setOffset] = useState(0), limit = 20;
   const allowed = can("benefits:read") && can("benefits:reward");
   const query = useQuery({ queryKey: [...queryKey, "reward-candidates", enterpriseId, kind, search, offset], enabled: allowed,
+    // 定时刷新会在选择中途禁用并关闭下拉框。重开、切换类别或搜索时重新查，提交仍核原修订。
+    meta: { liveRefresh: false }, staleTime: 0,
     queryFn: async ({ signal }) => {
       const page = RewardCandidatePage.parse(await request(benefitPath(enterpriseId, "reward-candidates"), {
         signal, params: { kind, search, offset, limit }
