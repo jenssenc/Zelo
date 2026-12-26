@@ -208,10 +208,14 @@ jobs:
           const emitted = new Map(outputs.map(file => [file, fs.readFileSync(root + 'dist/' + file)]));
           const assets = assemblePublicAiPackage('server', project, emitted, ts);
           assert.deepEqual(JSON.parse(assets.get('package.json')), require('./' + root + 'package.json'));
-          const internal = /cross-core-candidate-link|goal-delivery-coordinator|plan-graph-replan|event-wakeup-bridge|prisma-delegation-wakeup|prisma-commit-operation/;
+          const internal = /cross-core-candidate-link|goal-delivery-coordinator|plan-graph-replan|prisma-commit-operation/;
           for (const files of [project, assets]) assert.deepEqual([...files.keys()].filter(file => internal.test(file)), []);
           const delegation = require('@rental-os/ai-native-server/delegation');
-          assert.deepEqual(Object.keys(delegation).sort(), ['createDelegationMandateService', 'createPrismaDelegationMandateStore']);
+          // 只检查既有宿主依赖的合同。导出事件桥不会自动启用巡检。
+          for (const name of ['createDelegationMandateService', 'createPrismaDelegationMandateStore',
+            'createAiEventWakeupBridge', 'createPrismaDelegationWakeupStore']) assert.equal(typeof delegation[name], 'function', name);
+          assert.ok(project.has('src/delegation/event-wakeup-bridge.ts'));
+          assert.ok(assets.has('dist/delegation/event-wakeup-bridge.js'));
           console.log('公共 AI 源码及独立组包核验通过', project.size, assets.size);
           NODE
           node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
