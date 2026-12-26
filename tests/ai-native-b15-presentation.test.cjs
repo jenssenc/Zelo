@@ -6,6 +6,7 @@ const path = require('node:path');
 const ts = require('typescript');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
+const workbenchFile = path.join(root, 'packages/rental-legacy-ai-admin/src/ai-native/AiTaskWorkbench.tsx');
 
 function loadTs(relative) {
   const file = path.join(root, relative);
@@ -60,7 +61,7 @@ test('native action children keep callbacks in instance host bindings', () => {
 });
 
 test('admin and native status views expose pending/error announcements', () => {
-  const workbench = fs.readFileSync(path.join(root, 'packages/ai-native-admin/src/ai-native/AiTaskWorkbench.tsx'), 'utf8');
+  const workbench = fs.readFileSync(workbenchFile, 'utf8');
   assert.match(workbench, /aria-busy=\{detailState === "loading"\}/);
   for (const app of ['apps/miniprogram', 'apps/staff-miniprogram']) {
     const input = fs.readFileSync(path.join(root, app, 'src/components/ai-native/ai-supplement-input/index.wxml'), 'utf8');
@@ -70,7 +71,7 @@ test('admin and native status views expose pending/error announcements', () => {
 });
 
 test('resync-required workbench output suppresses stale detail children', () => {
-  const source = fs.readFileSync(path.join(root, 'packages/ai-native-admin/src/ai-native/AiTaskWorkbench.tsx'), 'utf8');
+  const source = fs.readFileSync(workbenchFile, 'utf8');
   assert.match(source, /detailSynchronized/);
   const ast = ts.createSourceFile('AiTaskWorkbench.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let gatedTimeline = false;
