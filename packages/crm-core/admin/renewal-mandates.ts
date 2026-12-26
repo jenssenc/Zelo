@@ -21,7 +21,12 @@ export function createCrmRenewalMandatesSource(runtime: AdminRuntime): AgentCont
   const query = async (input: ReturnType<typeof CrmRenewalMandateQuerySchema.parse>, signal: AbortSignal) => {
     const data = CrmRenewalMandateQuerySchema.parse(input);
     const response = await runtime.request(base + "/query", { method: "post", data, signal });
-    return CrmRenewalMandatePageSchema.parse(response);
+    const { watchPolicy, ...page } = CrmRenewalMandatePageSchema.parse(response);
+    if (!watchPolicy) return page;
+    const { schedule, settlement, periodCalls } = watchPolicy.limits;
+    const triggerKinds = CRM_RENEWAL_WATCH_TRIGGERS.filter(item => item.kind === "schedule" ? schedule : settlement)
+      .map(item => item.kind);
+    return { ...page, watchLimits: { triggerKinds, periodCalls } };
   };
   return {
     readWatch: {

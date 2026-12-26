@@ -60,6 +60,9 @@ export interface CrmHttpApplication { service: CrmSettingsService; customers: Cr
     shareOperation(request: IncomingMessage, principal: CorePrincipal, query: z.infer<typeof CRM_HTTP.renewalShareOperation.body>["query"]):
       Promise<z.infer<typeof CRM_HTTP.renewalShareOperation.response>>;
     policy(request: IncomingMessage, principal: CorePrincipal): Promise<z.infer<typeof CRM_HTTP.renewalPolicy.response>>;
+    watchPolicy(request: IncomingMessage, principal: CorePrincipal): Promise<z.infer<typeof CRM_HTTP.renewalWatchPolicy.response>>;
+    changeWatchPolicy(request: IncomingMessage, principal: CorePrincipal, command: z.infer<typeof CRM_HTTP.renewalWatchPolicyChange.body>):
+      Promise<z.infer<typeof CRM_HTTP.renewalWatchPolicyChange.response>>;
     operations(request: IncomingMessage, principal: CorePrincipal): Promise<z.infer<typeof CRM_HTTP.renewalOperations.response>>;
     changePolicy(request: IncomingMessage, principal: CorePrincipal, command: z.infer<typeof CRM_HTTP.renewalPolicyChange.body>):
       Promise<z.infer<typeof CRM_HTTP.renewalPolicyChange.response>>;
@@ -219,6 +222,24 @@ export class CrmController {
     return this.invoke(async who => {
       const result = CRM_HTTP.renewalPolicy.response.safeParse(await this.renewalRuntime().policy(request, who));
       if (!result.success) throw new ServiceUnavailableException("协作模板暂不可用");
+      return result.data;
+    });
+  }
+  @Get(CRM_HTTP.renewalWatchPolicy.path)
+  renewalWatchPolicy(@Req() request: IncomingMessage) {
+    return this.invoke(async who => {
+      const result = CRM_HTTP.renewalWatchPolicy.response.safeParse(await this.renewalRuntime().watchPolicy(request, who));
+      if (!result.success) throw new ServiceUnavailableException("无法核对企业巡检限制");
+      return result.data;
+    });
+  }
+  @Post(CRM_HTTP.renewalWatchPolicyChange.path) @HttpCode(200)
+  renewalWatchPolicyChange(@Req() request: IncomingMessage, @Body() body: unknown) {
+    return this.invoke(async who => {
+      const route = CRM_HTTP.renewalWatchPolicyChange, command = route.body.parse(body);
+      const result = route.response.safeParse(await this.renewalRuntime().changeWatchPolicy(request, who, command));
+      if (!result.success || result.data.revision !== command.expectedRevision + 1)
+        throw new ServiceUnavailableException("请重新核对企业巡检限制");
       return result.data;
     });
   }

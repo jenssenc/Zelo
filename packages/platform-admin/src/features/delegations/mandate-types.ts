@@ -18,6 +18,8 @@ export type AgentMandateWaitState =
   | 'stopped';
 
 export interface AgentMandateBudgetUsageView {
+  /** 企业收紧后的同周期上限。旧来源省略，无法核对时显式为 null。 */
+  effectivePeriodCalls?: number | null;
   /** Original ledger window, with an exclusive upper bound. */
   period?: { start: string; end: string };
   /** Missing/null means ledger not observed — NEVER display as zero. */
@@ -107,6 +109,11 @@ export type AgentMandateCreateOutcome =
   | { status: 'ok'; mandateId: string; operationId: string; revision: number; replayed: boolean }
   | { status: 'rejected'; reason: string };
 
+export interface AgentMandateWatchLimits {
+  triggerKinds: readonly AgentMandateCreateInput['trigger']['kind'][];
+  periodCalls: Record<AgentMandateCreateInput['periodWindow'], number>;
+}
+
 export interface AgentContinuousMandatesSource {
   /** The Core supplies bounded lookups and registered triggers. Choices carry no execution rights. */
   readWatch?: {
@@ -132,6 +139,7 @@ export interface AgentContinuousMandatesSource {
     nextCursor: string | null;
     hostReady: boolean;
     watchEnabled?: boolean;
+    watchLimits?: AgentMandateWatchLimits;
   }>;
   readMandate?(input: { mandateId: string; signal: AbortSignal }): ReturnType<AgentContinuousMandatesSource['list']>;
   listWakeups?(input: { mandateId: string; revision: number; beforeEventKey?: string; signal: AbortSignal }): Promise<{

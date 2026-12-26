@@ -12,6 +12,7 @@ import { createAiEventWakeupBridge, createPrismaDelegationMandateStore, createPr
 import type { AiTaskTransactionBoundary } from '@rental-os/ai-native-server/task-transactions';
 import { CRM_RENEWAL_PRESET, CRM_RENEWAL_READ, CRM_RENEWAL_WATCH_TRIGGERS } from '@rental-os/crm-core/contracts';
 import { createCrmAgentGoalAuthority, type createCrmRenewalMappingReader } from '@rental-os/crm-core/collaboration';
+import { readWatchPolicyOn, watchCallLimit } from './renewal-watch-policy';
 
 type Tx = Prisma.TransactionClient;
 type Actor = PlatformPrincipalLease['principal'];
@@ -386,7 +387,7 @@ export async function watchReceipt(tx: Tx, m: Mandate, eventKey: string, observa
 export function createRenewalWatch(input: {
   db: PrismaClient; clock(): Date; host: RenewalWatchHost; transactions: AiTaskTransactionBoundary<Tx>;
   access: Parameters<typeof createCrmAgentGoalAuthority<Tx>>[0]['access'];
-  service(tenantId: string, tx: Tx, verify: (m: Mandate) => Promise<void>): DelegationMandateService<Tx>;
+  service(tenantId: string, tx: Tx, verify: (m: Mandate) => Promise<void>, effectivePeriodCalls: number): DelegationMandateService<Tx>;
 }) {
   const { db, clock, host, transactions } = input;
   let after = '', stopped = false, timer: ReturnType<typeof setInterval> | undefined, active: Promise<void> | undefined;
@@ -401,6 +402,9 @@ export function createRenewalWatch(input: {
         || now.getTime() >= Date.parse(mandate.expiresAt) || Date.parse(mandate.validFrom) > now.getTime()) return;
       const scheduled = schedule(mandate, now);
       if (mandate.triggerAllowlist[0].kind === 'schedule' && !scheduled) return;
+      // 在读取客户和订单前先核企业开关。派发门禁仍需在原事务内核算实际用量。
+      const effectivePeriodCalls = watchCallLimit(await readWatchPolicyOn(tx, tenantId), mandate);
+      if (!effectivePeriodCalls) return;
       const principals: Pick<PlatformPrincipalAuthority<Tx>, 'lock'> = { async lock(native, actor, tenant, member) {
         if (native !== tx || tenant !== tenantId || member || actor.subjectId !== principal.subjectId
           || actor.tenantId !== tenantId || actor.audience !== 'operator') throw denied();
@@ -415,7 +419,7 @@ export function createRenewalWatch(input: {
         const access = await createCrmAgentGoalAuthority({ principals, access: input.access }).human(tx, principal, 'run');
         await access.revalidate();
       };
-      const mandates = input.service(tenantId, tx, verify);
+      const mandates = input.service(tenantId, tx, verify, effectivePeriodCalls);
       const mapping = host.mapping(principals);
       const confirmed = new Map<string, Envelope>();
       const deadlines = new Map<string, Date>();

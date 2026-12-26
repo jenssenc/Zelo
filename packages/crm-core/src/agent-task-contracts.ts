@@ -429,6 +429,17 @@ export const CrmRenewalMandateTriggerSchema = z.discriminatedUnion("kind", [
     eventType: z.literal(settlement.eventType), eventVersion: z.literal(settlement.eventVersion) }).strict(),
 ]);
 export type CrmRenewalMandateTrigger = z.infer<typeof CrmRenewalMandateTriggerSchema>;
+// 一个周期只核该周期的原调用。0 关闭该周期，不能按天数在不同周期之间换算。
+const watchCalls = z.number().int().min(0).max(200);
+export const CrmRenewalWatchLimitsSchema = z.object({
+  schedule: z.boolean(), settlement: z.boolean(),
+  periodCalls: z.object({ hourly: watchCalls, daily: watchCalls, weekly: watchCalls, monthly: watchCalls }).strict(),
+}).strict();
+export const CrmRenewalWatchPolicySchema = z.object({ revision: policyVersion, limits: CrmRenewalWatchLimitsSchema }).strict();
+export const CrmRenewalWatchPolicyChangeSchema = z.object({ expectedRevision: policyVersion.max(2147483645),
+  limits: CrmRenewalWatchLimitsSchema }).strict();
+export type CrmRenewalWatchPolicy = z.infer<typeof CrmRenewalWatchPolicySchema>;
+export type CrmRenewalWatchPolicyChange = z.infer<typeof CrmRenewalWatchPolicyChangeSchema>;
 const mandateQuotaSchema = z.object({
   maxCalls: z.number().int().min(1).max(1000000),
   maxInputTokens: z.number().int().nonnegative().max(100000000),
@@ -498,6 +509,7 @@ export const CrmRenewalMandateItemSchema = z.object({
   lastRound: mandateRound.nullable(),
   hasMoreWakeups: z.boolean().optional(),
   budgetUsage: z.object({ observed: z.boolean(),
+    effectivePeriodCalls: watchCalls.nullable().optional(),
     period: z.object({ start: timestamp, end: timestamp }).strict().optional(),
     periodCallsUsed: z.number().int().nonnegative().nullable(),
     periodInputTokensUsed: z.number().int().nonnegative().nullable(),
@@ -527,6 +539,7 @@ export const CrmRenewalMandatePageSchema = z.object({
   nextCursor: z.string().min(1).max(512).nullable(),
   hostReady: z.boolean(),
   watchEnabled: z.boolean().optional(),
+  watchPolicy: CrmRenewalWatchPolicySchema.optional(),
 }).strict();
 export const CrmCreateRenewalMandateSchema = z.object({
   operationId: mandateIdSchema,

@@ -5,6 +5,7 @@ import { CorePage, ORIGINAL_TASK_DETAIL_READ_WINDOW_MS, UnsavedChangesGuard, use
   useOriginalTaskReadExpiry } from "@rental-os/platform-admin/core";
 import { ActionButton, Alert, Checkbox, ConfirmAction, Form, FormSection, Input, QueryState, RecordFacts } from "@rental-os/platform-admin/ui";
 import { CrmRenewalOperationsSchema, CrmRenewalPolicyChangeSchema, CrmRenewalPolicyReceiptSchema, CrmRenewalPolicySchema,
+  CrmRenewalWatchPolicySchema, CrmRenewalWatchPolicyChangeSchema, type CrmRenewalWatchPolicy, type CrmRenewalWatchPolicyChange,
   type CrmRenewalPolicy, type CrmRenewalPolicyChange } from "@rental-os/crm-core/contracts";
 import { taskTimeFromZone, taskWallTime } from "./task-schedule-time";
 
@@ -18,6 +19,11 @@ function sameLimits(actual: Limits | null, expected: Limits) {
     && (Object.keys(limits) as (keyof typeof limits)[]).every(key => actual[key] === limits[key]);
 }
 const path = "/settings/renewal-policy";
+const watchPath = path + "/watch";
+const watchPeriods = [
+  ["hourly", "每小时", "Hourly"], ["daily", "每天", "Daily"],
+  ["weekly", "每周", "Weekly"], ["monthly", "每月", "Monthly"],
+] as const;
 const numeric = [
   ["wallMinutes", "交办总时限（分钟）", "Assignment duration (min)", 1440],
   ["queueSeconds", "排队上限（秒）", "Queue limit (s)", 3600],
@@ -33,10 +39,37 @@ export function RenewalPolicySettings({ timeZone, close }: { timeZone: string; c
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<"verified" | "check">();
+  const [watchDirty, setWatchDirty] = useState(false);
+  const [watchFeedback, setWatchFeedback] = useState<"verified" | "check">();
   const pending = useRef(false);
   const query = useQuery({ queryKey: [...queryKey, "renewal-policy"], retry: false, gcTime: 0,
     refetchOnWindowFocus: false, refetchOnReconnect: false, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => CrmRenewalPolicySchema.parse(await request(path, { signal })) });
+  const watch = useQuery({ queryKey: [...queryKey, "renewal-watch-policy"], retry: false, gcTime: 0,
+    refetchOnWindowFocus: false, refetchOnReconnect: false, meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => CrmRenewalWatchPolicySchema.parse(await request(watchPath, { signal })) });
+  const reloadWatch = () => {
+    setWatchDirty(false);
+    setWatchFeedback(undefined);
+    return watch.refetch();
+  };
+  async function changeWatch(command: CrmRenewalWatchPolicyChange) {
+    if (document.hidden || pending.current || watch.isFetching || command.expectedRevision !== watch.data?.revision)
+      throw Error("AI_SCOPE_CHANGED");
+    pending.current = true;
+    setBusy(true);
+    setWatchFeedback(undefined);
+    try {
+      const receipt = CrmRenewalPolicyReceiptSchema.parse(await request(watchPath, { method: "post", data: command, retryAuthentication: false }));
+      const { data, error } = await reloadWatch();
+      if (error || !data || receipt.revision !== command.expectedRevision + 1 || data.revision !== receipt.revision
+        || data.limits.schedule !== command.limits.schedule || data.limits.settlement !== command.limits.settlement
+        || watchPeriods.some(([window]) => data.limits.periodCalls[window] !== command.limits.periodCalls[window]))
+        throw Error("AI_RESULT_UNKNOWN");
+      setWatchFeedback("verified");
+    } catch (error) { setWatchFeedback("check"); throw error; }
+    finally { pending.current = false; setBusy(false); }
+  }
   const reload = async () => {
     setDirty(false);
     setFeedback(undefined);
@@ -59,22 +92,90 @@ export function RenewalPolicySettings({ timeZone, close }: { timeZone: string; c
     } catch (error) { setFeedback("check"); throw error; }
     finally { pending.current = false; setBusy(false); }
   }
-  const discard = dirty ? text("放弃未保存的策略修改？", "Discard unsaved policy edits?") : undefined;
+  const discard = dirty || watchDirty ? text("放弃未保存的策略修改？", "Discard unsaved policy edits?") : undefined;
   const value = query.data;
   return <CorePage actions={[
     { id: "back", kind: "command", intent: "review", label: text("返回 CRM 设置", "Back to CRM settings"),
       disabled: busy, confirmation: discard, execute: async () => close() },
     { id: "refresh", kind: "command", intent: "review", label: text("重新核对", "Check current policy"),
-      disabled: busy || query.isFetching, confirmation: discard, execute: reload },
+      disabled: busy || query.isFetching || watch.isFetching, confirmation: discard,
+      execute: async () => { await Promise.all([reload(), reloadWatch()]); } },
   ]}>
-    <UnsavedChangesGuard busy={busy} dirty={dirty} />
+    <UnsavedChangesGuard busy={busy} dirty={dirty || watchDirty} />
     {feedback === "verified" && <Alert type="success" title={text("已核对保存后的企业策略", "Saved policy verified")} />}
     {feedback === "check" && <Alert type="warning" title={text("保存结果尚未核实，请先重新核对原策略。", "Check the original policy before saving again.")} />}
     <QueryState loading={query.isFetching} error={query.error} onRetry={reload}>
       {value && !query.isFetching && !query.error && <PolicyForm key={query.dataUpdatedAt} value={value} timeZone={timeZone}
         disabled={busy || feedback === "check"} change={change} markDirty={() => setDirty(true)} />}
     </QueryState>
+    {watchFeedback === "verified" && <Alert type="success" title={text("已核对保存后的巡检限制", "Watch limits verified")} />}
+    {watchFeedback === "check" && <Alert type="warning" title={text("巡检限制保存结果待核对，请重新读取。", "Reload to verify the saved watch limits.")} />}
+    <QueryState loading={watch.isFetching} error={watch.error} onRetry={reloadWatch}>
+      {watch.data && !watch.isFetching && !watch.error && <WatchPolicyForm key={watch.dataUpdatedAt} policy={watch.data}
+        disabled={busy || watchFeedback === "check"} change={changeWatch} markDirty={() => setWatchDirty(true)} />}
+    </QueryState>
   </CorePage>;
+}
+
+function usePolicyConfirmation<T extends object>(form: { getFieldsValue(): T; validateFields(): Promise<T> }) {
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const reviewed = useRef<string | null>(null);
+  const withdraw = () => {
+    reviewed.current = null;
+    setReviewRevision(previous => previous + 1);
+  };
+  useLayoutEffect(() => {
+    document.addEventListener("visibilitychange", withdraw);
+    return () => { reviewed.current = null; document.removeEventListener("visibilitychange", withdraw); };
+  }, []);
+  const onStateChange = (state: string) => {
+    if (state === "confirming") reviewed.current = JSON.stringify(form.getFieldsValue());
+    if (state === "idle") reviewed.current = null;
+    if (state === "error") withdraw();
+  };
+  const confirmed = async () => {
+    const snapshot = reviewed.current;
+    const values = await form.validateFields();
+    if (!snapshot || snapshot !== reviewed.current || snapshot !== JSON.stringify(values)
+      || snapshot !== JSON.stringify(form.getFieldsValue())) throw Error("AI_SCOPE_CHANGED");
+    reviewed.current = null;
+    return values;
+  };
+  return { reviewRevision, confirmed, withdraw, onStateChange };
+}
+
+function WatchPolicyForm({ policy, change, disabled, markDirty }: { policy: CrmRenewalWatchPolicy; disabled: boolean;
+  change(command: CrmRenewalWatchPolicyChange): Promise<void>; markDirty(): void }) {
+  const { locale } = useLocale(), [form] = Form.useForm<CrmRenewalWatchPolicy["limits"]>();
+  const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
+  const { confirmed, reviewRevision, withdraw, onStateChange } = usePolicyConfirmation(form);
+  const submit = async () => {
+    if (disabled) throw Error("AI_SCOPE_CHANGED");
+    await change(CrmRenewalWatchPolicyChangeSchema.parse({ expectedRevision: policy.revision, limits: await confirmed() }));
+  };
+  return <Form form={form} layout="vertical" initialValues={policy.limits} onValuesChange={() => { withdraw(); markDirty(); }}>
+    <FormSection title={text("持续委托 · 只读巡检", "Continuous mandates · Read-only checks")
+      + (policy.revision ? " · v" + policy.revision : text(" · 模板上限", " · Template limits"))}
+      description={text("每份委托只使用所选周期的上限。填 0 停用该周期，取消两项触发可停止全部新巡检。实际派发还需宿主启用和成员授权。",
+        "Each mandate uses one period. Set its limit to zero to disable it, or clear both triggers to stop all new checks. Host activation and member access are required.")}>
+      <div className="crm-uxd-form-grid">
+        <Form.Item name="schedule" valuePropName="checked"><Checkbox disabled={disabled}>
+          {text("周一至周五 09:00（北京时间）", "Mon–Fri at 09:00 (China time)")}</Checkbox></Form.Item>
+        <Form.Item name="settlement" valuePropName="checked"><Checkbox disabled={disabled}>
+          {text("关联订单结算后", "When a linked order settles")}</Checkbox></Form.Item>
+        {watchPeriods.map(([period, zh, en]) => <Form.Item key={period} name={["periodCalls", period]}
+          label={text(zh + "巡检次数上限", en + " check limit")}
+          getValueFromEvent={(event: ChangeEvent<HTMLInputElement>) => event.target.value === "" ? undefined : Number(event.target.value)}
+          rules={[{ required: true, type: "integer", min: 0, max: 200 }]}>
+          <Input type="number" min={0} max={200} step={1} disabled={disabled} />
+        </Form.Item>)}
+      </div>
+      <ConfirmAction key={reviewRevision} label={text("保存巡检限制", "Save watch limits")} disabled={disabled}
+        onStateChange={onStateChange}
+        prompt={text("对已有和新委托应用这些限制？已有用量继续计入本期。", "Apply to existing and new mandates? Usage this period still counts.")}
+        onConfirm={submit} />
+    </FormSection>
+  </Form>;
 }
 
 /** 单独读取短时统计。编辑策略和停新时无需等待诊断成功。 */
@@ -148,26 +249,13 @@ function PolicyForm({ value, timeZone, disabled, change, markDirty }: { value: C
   const { locale } = useLocale(), [form] = Form.useForm<Draft>();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const { route, revision, enabled, limits, expiresAt } = value;
-  const [reviewRevision, setReviewRevision] = useState(0);
-  const reviewed = useRef<string | null>(null);
-  const withdraw = () => {
-    reviewed.current = null;
-    setReviewRevision(previous => previous + 1);
-  };
-  useLayoutEffect(() => {
-    document.addEventListener("visibilitychange", withdraw);
-    return () => { reviewed.current = null; document.removeEventListener("visibilitychange", withdraw); };
-  }, []);
+  const { confirmed, reviewRevision, withdraw, onStateChange } = usePolicyConfirmation(form);
   const expired = !!expiresAt && Date.parse(expiresAt) <= Date.parse(value.currentTime);
   const state = !enabled ? text("已关闭", "Disabled") : expired ? text("已到期", "Expired")
     : !value.routeCurrent ? text("模型待核对", "Review model") : text("已启用", "Enabled");
   const submit = async () => {
-    const snapshot = reviewed.current;
-    const values = await form.validateFields();
-    if (disabled || !snapshot || snapshot !== reviewed.current || snapshot !== JSON.stringify(values)
-      || snapshot !== JSON.stringify(form.getFieldsValue())) throw Error("AI_SCOPE_CHANGED");
-    reviewed.current = null;
-    const { expiry, ...limits } = values;
+    if (disabled) throw Error("AI_SCOPE_CHANGED");
+    const { expiry, ...limits } = await confirmed();
     const date = taskTimeFromZone(expiry, timeZone, expiresAt ?? undefined);
     await change(CrmRenewalPolicyChangeSchema.parse({ action: "enable", expectedRevision: revision, expiresAt: date, route, limits }));
   };
@@ -221,11 +309,7 @@ function PolicyForm({ value, timeZone, disabled, change, markDirty }: { value: C
               } }]}><Input disabled={disabled} type="number" min={1} max={max} step={1} /></Form.Item>)}
           </div>
           <ConfirmAction key={reviewRevision} label={text("核对并启用", "Review and enable")} disabled={disabled}
-            onStateChange={state => {
-              if (state === "confirming") reviewed.current = JSON.stringify(form.getFieldsValue());
-              if (state === "idle") reviewed.current = null;
-              if (state === "error") withdraw();
-            }}
+            onStateChange={onStateChange}
             prompt={text("启用此版本？旧版本任务将停止新派发，请核对在途结果。", "Enable this version? Earlier versions will stop dispatching new work.")}
             onConfirm={submit} />
         </FormSection>

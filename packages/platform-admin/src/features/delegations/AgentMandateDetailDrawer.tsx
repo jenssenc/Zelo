@@ -117,6 +117,7 @@ export function AgentMandateDetailDrawer({
     draft: label('准备草稿', 'Draft'), commit: label('按授权办理', 'Perform authorized actions') };
   const period = { hourly: label('每小时', 'Hourly'), daily: label('每天', 'Daily'),
     weekly: label('每周', 'Weekly'), monthly: label('每月', 'Monthly') };
+  const ceiling = item?.budgetUsage.effectivePeriodCalls;
   const limits = (limit: AgentContinuousMandateItem['mandate']['budget']['perWakeup']) => [
     label('调用', 'Calls') + ' ' + limit.maxCalls,
     label('输入', 'Input') + ' ' + limit.maxInputTokens + ' token',
@@ -202,12 +203,14 @@ export function AgentMandateDetailDrawer({
               .map(date => new Date(date).toLocaleString(locale, { timeZoneName: 'short' })).join(' → '), wide: true },
             { key: 'single', label: label('每次执行上限', 'Per-run limits'), value: limits(mandate.budget.perWakeup), wide: true },
             { key: 'period', label: period[mandate.budget.periodWindow] + label('上限', ' limits'), value: limits(mandate.budget.period), wide: true },
+            ...(ceiling !== undefined ? [{ key: 'ceiling', label: label('本期生效次数上限', 'Effective call limit'),
+              value: ceiling ?? label('待核对', 'Unverified') }] : []),
             ...(item.budgetUsage.period && item.budgetUsage.observed ? [
               { key: 'window', label: label('本期统计区间', 'Current budget period'), wide: true,
                 value: [item.budgetUsage.period.start, item.budgetUsage.period.end]
                   .map(date => new Date(date).toLocaleString(locale, { timeZoneName: 'short' })).join(' → ') },
-              ...(item.budgetUsage.periodCallsUsed !== null ? [{ key: 'calls', label: label('本期剩余次数', 'Calls remaining'),
-                value: Math.max(0, mandate.budget.period.maxCalls - item.budgetUsage.periodCallsUsed) }] : [])
+              ...(ceiling !== null && item.budgetUsage.periodCallsUsed !== null ? [{ key: 'calls', label: label('本期剩余次数', 'Calls remaining'),
+                value: Math.max(0, (ceiling ?? mandate.budget.period.maxCalls) - item.budgetUsage.periodCallsUsed) }] : [])
             ] : []),
             { key: 'slots', label: label('执行中 / 全部未结束', 'Running / all open'), value: `${item.activeRunningCount}/${mandate.concurrency.maxActiveRuns} · ${item.activeRunningCount + item.waitingCount}/${mandate.concurrency.maxTotalPendingTasks}` },
             { key: 'coalesce', label: label('合并限流窗口', 'Coalesce window'), value: `${mandate.concurrency.coalesceWindowMs} ms (${label('单批最多', 'max')} ${mandate.concurrency.maxCoalescedEventsPerBatch})` }

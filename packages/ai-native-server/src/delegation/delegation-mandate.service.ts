@@ -68,6 +68,8 @@ export interface DelegationBudgetUsageSnapshot {
   readWithoutModel?: true;
   /** Missing fields or `available: false` MUST fail closed, never coerce to zero. */
   available: boolean;
+  /** A host may narrow the original period limit in this transaction. Used calls stay on the original ledger. */
+  effectivePeriodCalls?: number;
   periodCallsUsed?: number;
   periodInputTokensUsed?: number;
   periodOutputTokensUsed?: number;
@@ -271,6 +273,7 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
       if (existingMandate) return { status: 'rejected', reason: 'already_exists' };
 
       const now = ports.clock();
+      if (!(Date.parse(now) < Date.parse(cmd.expiresAt))) return { status: 'rejected', reason: 'invalid_command' };
       const mandate: AiDelegationMandateDraft = {
         contractVersion: AI_DELEGATION_MANDATE_VERSION,
         mandateId: cmd.mandateId,
@@ -289,7 +292,7 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
         concurrency: structuredClone(cmd.concurrency),
         validFrom: cmd.validFrom,
         expiresAt: cmd.expiresAt,
-        status: Date.parse(now) >= Date.parse(cmd.expiresAt) ? 'expired' : 'active',
+        status: 'active',
         pauseReason: null,
         revokedAt: null,
         createdAt: now,
@@ -299,6 +302,7 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
       if (!validateAiDelegationMandateDraft(mandate)) return { status: 'rejected', reason: 'invalid_command' };
       const live = await ports.authority.verifyLivePrincipalIn(tx, { mandate, requiredCapabilities: mandate.allowedCapabilities, now });
       if (!live.allowed || !live.tenantActive) return { status: 'rejected', reason: 'unauthorized' };
+      if (!(Date.parse(ports.clock()) < Date.parse(mandate.expiresAt))) return { status: 'rejected', reason: 'invalid_command' };
       await ports.store.insertMandateIn(tx, mandate);
       await ports.store.saveOperationIn(tx, { tenantId: actor.tenantId, subjectId: actor.subjectId, audience: actor.audience,
         action: 'create', operationId: cmd.operationId, requestHash, mandate });
@@ -338,9 +342,9 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
       };
       if (current.revision !== cmd.expectedRevision) return refuse('revision_conflict');
 
-      const now = ports.clock();
-      const isExpiredNow = Date.parse(now) >= Date.parse(current.expiresAt);
-      if (current.status === 'revoked' || current.status === 'expired' || (isExpiredNow && cmd.action === 'resume')) {
+      let now = ports.clock();
+      if (current.status === 'revoked' || current.status === 'expired'
+        || cmd.action === 'resume' && !(Date.parse(now) < Date.parse(current.expiresAt))) {
         return refuse('terminal_mandate_immutable');
       }
 
@@ -357,6 +361,9 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
         const live = await ports.authority.verifyLivePrincipalIn(tx, { mandate: current,
           requiredCapabilities: current.allowedCapabilities, now });
         if (!live.allowed || !live.tenantActive) return { status: 'rejected', reason: 'unauthorized' };
+        // 等待复权期间发生的事件仍属于暂停区间。恢复从核准时刻起生效。
+        now = ports.clock();
+        if (!(Date.parse(now) < Date.parse(current.expiresAt))) return refuse('terminal_mandate_immutable');
         nextStatus = 'active';
         nextPauseReason = null;
       } else {
@@ -424,8 +431,10 @@ export function createDelegationMandateService<Tx>(ports: DelegationMandateServi
       return { allowed: false, reason: 'budget_unavailable' };
     }
     const { period, perWakeup } = mandate.budget;
-    if (usage.periodCallsUsed >= period.maxCalls) return { allowed: false, reason: 'budget_calls_exhausted' };
-    const remainingPeriodCalls = period.maxCalls - usage.periodCallsUsed;
+    const ceiling = usage.effectivePeriodCalls === undefined ? period.maxCalls : usage.effectivePeriodCalls;
+    if (!observedUsage(ceiling)) return { allowed: false, reason: 'budget_unavailable' };
+    const remainingPeriodCalls = Math.min(period.maxCalls, ceiling) - usage.periodCallsUsed;
+    if (remainingPeriodCalls <= 0) return { allowed: false, reason: 'budget_calls_exhausted' };
     // The last round of a period may have only a fraction of the normal allowance.
     // Preserve the original mandate for audit and pass the narrower bounds separately.
     const wakeupLimit: AiDelegationQuotaSliceDraft = {

@@ -30,6 +30,7 @@ import type {
   AgentContinuousMandateItem,
   AgentContinuousMandatesSource,
   AgentMandateCreateInput,
+  AgentMandateWatchLimits,
   AgentMandateWaitState,
   MandateLocator
 } from './mandate-types';
@@ -156,6 +157,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
   const [visibleUntil, setVisibleUntil] = useState(Infinity);
   const [hostReady, setHostReady] = useState(true);
   const [watchEnabled, setWatchEnabled] = useState(false);
+  const [watchLimits, setWatchLimits] = useState<AgentMandateWatchLimits>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -184,6 +186,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
     setItems([]);
     setSelectedId(null);
     setWatchEnabled(false);
+    setWatchLimits(undefined);
     setCreateOpen(false);
   });
 
@@ -294,6 +297,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
         });
         if (!valid()) return;
         if (!Number.isFinite(until) || until <= performance.now()) throw Error('AI_SCOPE_CHANGED');
+        setWatchLimits(result.watchLimits);
         setWatchEnabled(result.watchEnabled === true);
         setVisibleUntil(until);
         live.current = rows;
@@ -536,7 +540,9 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
       </div>
 
       {source.readWatch && !watchEnabled && !loading && !error && hostReady && (
-        <Alert type="info" title={label('当前无法新建巡检，请核对后台开关、岗位授权和企业权益。已有委托仍可查看、暂停或撤销。', 'Check the background service, role and subscription. You can still review, pause or revoke existing mandates.')} />
+        <Alert type="info" title={watchLimits
+          ? label('企业已停用可选的触发方式或预算周期。已有委托仍可查看、暂停或撤销。', 'No trigger or budget period is enabled. You can still review, pause or revoke mandates.')
+          : label('当前无法新建巡检，请核对后台开关、岗位授权和企业权益。已有委托仍可查看、暂停或撤销。', 'Check the background service, role and subscription. You can still review, pause or revoke existing mandates.')} />
       )}
       {source.create && creation.blocked && <Alert type="warning" title={label('无法读取原操作，请检查浏览器存储。', 'Check browser storage to recover the original operation.')} />}
       {source.create && creation.pending && <Alert type="warning" title={label('创建结果待核对', 'Creation unconfirmed')}
@@ -571,6 +577,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                 const status = mandateStatusBadge(item.mandate.status, label);
                 const wait = waitStateBadge(item.waitState, label);
                 const { coverage } = item;
+                const ceiling = item.budgetUsage.effectivePeriodCalls;
                 const controlLocked = Boolean(item.pendingUnknownOperation) || busy || item.controlBlocked;
                 return (
                   <article key={JSON.stringify([item.mandate.mandateId, item.mandate.revision])} className={styles.mandateCard}>
@@ -627,18 +634,22 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
 
                       <div className={styles.budgetPanel}>
                         <span className={styles.budgetHeading}>{label('本期用量与上限', 'Usage and limits this period')}</span>
+                        {ceiling === null && <p className={styles.meta}>{label('企业上限待核对，以下为委托原额度。', 'Tenant limit unavailable. Showing original limits.')}</p>}
+                        {ceiling != null && ceiling < item.mandate.budget.period.maxCalls && <p className={styles.meta}>
+                          {label('企业限制生效，本期原上限为 ', 'Tenant limit applied. Original period limit was ')}{item.mandate.budget.period.maxCalls}
+                        </p>}
                         {!item.budgetUsage.observed ? (
                           <p className={styles.meta}>{formatBudgetSummary(item, label)}</p>
                         ) : (
                           <div className={styles.meterList}>
                             {[
-                              { key: 'calls', label: label('调用次数', 'Calls'), used: item.budgetUsage.periodCallsUsed, max: item.mandate.budget.period.maxCalls, unit: label('次', ''), tone: 'accent' as const },
+                              { key: 'calls', label: label('调用次数', 'Calls'), used: item.budgetUsage.periodCallsUsed, max: ceiling ?? item.mandate.budget.period.maxCalls, unit: label('次', ''), tone: 'accent' as const },
                               { key: 'in', label: label('输入', 'Input'), used: item.budgetUsage.periodInputTokensUsed, max: item.mandate.budget.period.maxInputTokens, unit: 'tokens', tone: 'violet' as const },
                               { key: 'out', label: label('输出', 'Output'), used: item.budgetUsage.periodOutputTokensUsed, max: item.mandate.budget.period.maxOutputTokens, unit: 'tokens', tone: 'success' as const },
                               ...(item.mandate.budget.period.maxMoneyMinorUnits !== undefined && item.mandate.budget.period.currencyCode && item.budgetUsage.currencyCode === item.mandate.budget.period.currencyCode
                                 ? [{ key: 'money', label: label('费用', 'Money'), used: item.budgetUsage.periodMoneyMinorUnitsUsed, max: item.mandate.budget.period.maxMoneyMinorUnits, unit: item.mandate.budget.period.currencyCode, tone: 'warning' as const }]
                                 : []),
-                            ].filter(meter => meter.max > 0 || meter.used !== 0).map(meter => {
+                            ].filter(meter => meter.key === 'calls' || meter.max > 0 || meter.used !== 0).map(meter => {
                               const pct = budgetBar(meter.used, meter.max);
                               return (
                                 <div key={meter.key} className={styles.meterRow}>
@@ -752,6 +763,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
           busy={busy}
           error={createError}
           watch={source.readWatch}
+          limits={watchLimits}
           sessionSignal={sessionSignal}
           onClose={() => { if (!busy) setCreateOpen(false); }}
           onSubmit={createOrCheck}
@@ -821,6 +833,7 @@ function CreateMandateDrawer({
   busy,
   error,
   watch,
+  limits,
   sessionSignal,
   onClose,
   onSubmit
@@ -830,6 +843,7 @@ function CreateMandateDrawer({
   busy: boolean;
   error: string | null;
   watch: AgentContinuousMandatesSource['readWatch'];
+  limits?: AgentMandateWatchLimits;
   sessionSignal: AbortSignal;
   onClose(): void;
   onSubmit(input: AgentMandateCreateInput): Promise<void>;
@@ -837,6 +851,17 @@ function CreateMandateDrawer({
   const { locale } = useLocale();
   const label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
   const [form] = Form.useForm<CreateDraft>();
+  const triggers = (watch?.triggers ?? []).filter(item => !limits || limits.triggerKinds.includes(item.value.kind));
+  const periods = [
+    { value: 'hourly', label: label('每小时', 'Hourly') },
+    { value: 'daily', label: label('每天', 'Daily') },
+    { value: 'weekly', label: label('每周', 'Weekly') },
+    { value: 'monthly', label: label('每月', 'Monthly') },
+  ] as const;
+  const choices = periods.filter(item => !limits || limits.periodCalls[item.value] > 0);
+  const initialPeriod = choices.find(item => item.value === 'daily')?.value ?? choices[0]?.value;
+  const period = Form.useWatch('periodWindow', form) ?? initialPeriod;
+  const maxCalls = limits ? limits.periodCalls[period] : 200;
   const [term, setTerm] = useState('');
   const [validUntil, setValidUntil] = useState(Infinity);
   const [page, setPage] = useState<Awaited<ReturnType<NonNullable<typeof watch>['targets']>>>();
@@ -899,8 +924,9 @@ function CreateMandateDrawer({
       throw new Error(label('请选择有效的未来到期时间', 'Choose a valid future expiry time'));
     }
     const target = page?.items.find(item => item.objectId === values.objectId);
-    const trigger = watch?.triggers[values.triggerIndex]?.value;
+    const trigger = triggers[values.triggerIndex]?.value;
     if (!lookup || lookup !== flight.current || lookup.signal.aborted || !target || !trigger || searching
+      || !choices.some(item => item.value === values.periodWindow) || values.periodCalls > (limits?.periodCalls[values.periodWindow] ?? 200)
       || validUntil <= performance.now() || sessionSignal.aborted || !open || document.hidden)
       throw Error('AI_SCOPE_CHANGED');
     // 同一确认只消费一次。明确拒绝后重新核对，失联时由原操作号恢复。
@@ -946,8 +972,8 @@ function CreateMandateDrawer({
             title: watch && label(...watch.title),
             purpose: watch && label(...watch.purpose),
             triggerIndex: 0,
-            periodWindow: 'daily',
-            periodCalls: 10,
+            periodWindow: initialPeriod,
+            periodCalls: Math.min(10, limits?.periodCalls[initialPeriod] ?? 200),
             expiresLocal: defaultExpiryLocal(),
           }}
         >
@@ -971,24 +997,17 @@ function CreateMandateDrawer({
               options={page?.items.map(item => ({ value: item.objectId, label: item.label })) ?? []} />
           </Form.Item>
           <Form.Item name="triggerIndex" label={label('触发条件', 'Trigger')} rules={[{ required: true }]}>
-            <Select<number> disabled={busy} options={watch?.triggers.map((item, value) => ({ value, label: label(...item.label) })) ?? []} />
+            <Select<number> disabled={busy} options={triggers.map((item, value) => ({ value, label: label(...item.label) }))} />
           </Form.Item>
           <Form.Item name="expiresLocal" label={label('委托到期时间', 'Expires at') + ' · ' + Intl.DateTimeFormat().resolvedOptions().timeZone} rules={[{ required: true }]}>
             <Input type="datetime-local" disabled={busy} />
           </Form.Item>
           <Form.Item name="periodWindow" label={label('预算统计周期', 'Budget window')} rules={[{ required: true }]}>
-            <Select<AgentMandateCreateInput['periodWindow']>
-              disabled={busy}
-              options={[
-                { value: 'hourly', label: label('每小时', 'Hourly') },
-                { value: 'daily', label: label('每天', 'Daily') },
-                { value: 'weekly', label: label('每周', 'Weekly') },
-                { value: 'monthly', label: label('每月', 'Monthly') },
-              ]}
-            />
+            <Select<AgentMandateCreateInput['periodWindow']> disabled={busy} options={choices} />
           </Form.Item>
-          <Form.Item name="periodCalls" label={label('周期调用上限', 'Period calls')} getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: 200 }]}>
-            <Input type="number" min={1} max={200} step={1} disabled={busy} />
+          <Form.Item name="periodCalls" label={label('周期调用上限', 'Period calls') + ' · 1–' + maxCalls} dependencies={['periodWindow']}
+            getValueFromEvent={numEvent} rules={[{ required: true, type: 'integer', min: 1, max: maxCalls }]}>
+            <Input type="number" min={1} max={maxCalls} step={1} disabled={busy} />
           </Form.Item>
           <p className={styles.meta}>{label('按北京时间统计次数。同一批次最多合并 10 条业务事件。', 'Limits use China time. Up to 10 events per batch.')}</p>
           <div className={styles.actions}>
