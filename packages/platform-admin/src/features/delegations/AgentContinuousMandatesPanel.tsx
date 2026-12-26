@@ -30,7 +30,8 @@ import type {
   AgentContinuousMandateItem,
   AgentContinuousMandatesSource,
   AgentMandateCreateInput,
-  AgentMandateWaitState
+  AgentMandateWaitState,
+  MandateLocator
 } from './mandate-types';
 import { validateAiDelegationMandateDraft } from '@rental-os/platform-contracts';
 import { mandateNotice, mandateStatusBucket } from './mandate-types';
@@ -94,6 +95,7 @@ function formatBudgetSummary(item: AgentContinuousMandateItem, label: (zh: strin
 }
 
 type Pending = NonNullable<AgentContinuousMandateItem['pendingUnknownOperation']>;
+type ListedMandate = AgentContinuousMandateItem & { controlBlocked?: boolean };
 type Page = { filter: StatusFilter; cursors: readonly string[]; originalId?: string };
 
 // 只持久化本人原操作的定位。刷新、跨页及重新登录后仍须经服务端读权核对。
@@ -112,16 +114,17 @@ function operationReference(key: string) {
     return value as Pending;
   });
 }
-function pendingControl(key: string) {
+function controlReference(key: string) {
   const { pending, blocked } = operationReference(key);
-  if (blocked || pending && !('action' in pending)) throw Error('AI_SETTINGS_REFERENCE_UNAVAILABLE');
-  return pending as Pending | null;
+  if (blocked || pending && !('action' in pending)) return { blocked: true, pending: null };
+  return { blocked: false, pending: pending as Pending | null };
 }
 
 export interface AgentContinuousMandatesPanelProps {
   role?: import('../workbench/agent-capabilities').AssistantProfile;
   /** 消息中心只显示本页提醒摘要。打开原委托后才重新读取并提供操作。 */
-  onOpenUpdates?: () => void;
+  onOpenUpdates?(target?: MandateLocator): void;
+  initial?: MandateLocator;
   identityKey: string;
   subjectId: string;
   sessionSignal: AbortSignal;
@@ -142,14 +145,14 @@ export function AgentContinuousMandatesPanel(props: AgentContinuousMandatesPanel
 }
 
 function MandateList({ role, identityKey, source, sessionSignal, tenantId, subjectId, coreId, container, current,
-  onOpenUpdates }: AgentContinuousMandatesPanelProps) {
+  onOpenUpdates, initial }: AgentContinuousMandatesPanelProps) {
   const { locale } = useLocale();
   const label = (zh: string, en: string) => locale === 'en-US' ? en : zh;
-  const [page, setPage] = useState<Page>({ filter: 'all', cursors: [] });
+  const [page, setPage] = useState<Page>(() => ({ filter: 'all', cursors: [], originalId: source.readMandate ? initial?.mandateId : undefined }));
   const { filter, cursors, originalId } = page;
-  const openAfterCreation = useRef<string | null>(null);
+  const openAfterRead = useRef<MandateLocator | undefined>(initial);
   const [next, setNext] = useState<string | null>(null);
-  const [items, setItems] = useState<readonly AgentContinuousMandateItem[]>([]);
+  const [items, setItems] = useState<readonly ListedMandate[]>([]);
   const [visibleUntil, setVisibleUntil] = useState(Infinity);
   const [hostReady, setHostReady] = useState(true);
   const [watchEnabled, setWatchEnabled] = useState(false);
@@ -173,7 +176,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
       setPage({ filter: created ? 'all' : filter, cursors: [] });
       return;
     }
-    openAfterCreation.current = created ? mandateId : null;
+    openAfterRead.current = created ? { mandateId, revision: 1 } : undefined;
     setPage({ filter: 'all', cursors: [], originalId: mandateId });
   };
   useAgentTaskReadExpiry(visibleUntil, () => {
@@ -279,7 +282,11 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
             if (mandate.status === 'active' || mandate.status === 'paused')
               until = Math.min(until, started + (Date.parse(mandate.expiresAt) - checked));
           }
-          const original = pendingControl(keyFor(mandate.mandateId)) ?? item.pendingUnknownOperation;
+          // A damaged local reference blocks only this mandate's controls. The
+          // server still owns the read permission and the original receipts.
+          const local = controlReference(keyFor(mandate.mandateId));
+          if (local.blocked) return { ...item, controlBlocked: true };
+          const original = local.pending ?? item.pendingUnknownOperation;
           if (!original) return item;
           if (!original.operationId || !Number.isSafeInteger(original.expectedRevision) || original.expectedRevision < 1
             || !['pause', 'resume', 'revoke'].includes(original.action)) throw new Error('Invalid mandate operation');
@@ -292,8 +299,11 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
         live.current = rows;
         setItems(rows);
         setNext(result.nextCursor);
-        if (originalId && openAfterCreation.current === originalId) setSelectedId(originalId);
-        openAfterCreation.current = null;
+        if (originalId && openAfterRead.current?.mandateId === originalId) {
+          if (openAfterRead.current.revision === rows[0].mandate.revision) setSelectedId(originalId);
+          else setNotice(label('委托版本已变化，请核对当前状态。', 'The mandate changed. Review the current status.'));
+        }
+        openAfterRead.current = undefined;
       } catch (cause) {
         if (valid()) setError(cause ?? new Error('Mandate list unavailable'));
       } finally {
@@ -332,13 +342,15 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
     }
   }
 
-  async function control(item: AgentContinuousMandateItem, action?: Pending['action']) {
+  async function control(item: ListedMandate, action?: Pending['action']) {
     const { mandateId, status, revision } = item.mandate;
     const key = keyFor(mandateId);
     try {
       await operate(key, async signal => {
         if (!live.current.includes(item) || performance.now() >= visibleUntil) throw Error('AI_SCOPE_CHANGED');
-        const previous = pendingControl(key) ?? item.pendingUnknownOperation;
+        const local = controlReference(key);
+        if (local.blocked || item.controlBlocked) throw Error('AI_SETTINGS_REFERENCE_UNAVAILABLE');
+        const previous = local.pending ?? item.pendingUnknownOperation;
         if (action && (previous || action === 'resume' && (item.canResume === false || item.waitState === 'unknown_reconcile_required')
           || (status !== 'active' && status !== 'paused') || action === 'pause' && status !== 'active'
           || action === 'resume' && status !== 'paused')) throw Error('AI_REVISION_CONFLICT');
@@ -417,16 +429,43 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
     && skill.configuration?.templateVersion === presetRef.templateVersion
     && skill.configuration.templateDigest === presetRef.templateDigest)) : items;
   const selectedItem = expired ? null : visible.find(entry => entry.mandate.mandateId === selectedId) ?? null;
+  const pager = (next || cursors.length > 0) && !expired && <div className={styles.actions}>
+    <ActionButton variant="secondary" disabled={busy || loading || !cursors.length}
+      label={label('上一页', 'Previous')} onAction={async () => {
+        if (!flight.current && current() && live.current === items && performance.now() < visibleUntil)
+          setPage({ filter, cursors: cursors.slice(0, -1) });
+      }} />
+    <span className={styles.meta}>{label('第 ' + (cursors.length + 1) + ' 页', 'Page ' + (cursors.length + 1))}</span>
+    <ActionButton variant="secondary" disabled={busy || loading || !next}
+      label={label('下一页', 'Next')} onAction={async () => {
+        if (!flight.current && next && current() && live.current === items && performance.now() < visibleUntil)
+          setPage({ filter, cursors: [...cursors, next] });
+      }} />
+  </div>;
 
   if (onOpenUpdates) {
-    if (loading || expired) return null;
-    const action = <Button onClick={() => {
-      if (!sessionSignal.aborted && !document.hidden && current() && performance.now() < visibleUntil) onOpenUpdates();
-    }}>{label('查看委托动态', 'View mandate updates')}</Button>;
-    if (error || !hostReady) return <Alert type="warning" title={label('暂时无法核对持续委托', 'Mandates could not be verified')} action={action} />;
-    const notices = visible.flatMap(item => mandateNotice(item) ?? []);
-    if (!notices.length && !creation.pending) return null;
+    if (loading) return null;
+    const open = (item?: ListedMandate) => {
+      if (sessionSignal.aborted || document.hidden || !current()) return;
+      if (!item) return onOpenUpdates();
+      if (source.readMandate && live.current.includes(item) && performance.now() < visibleUntil) {
+        const { mandateId, revision } = item.mandate;
+        onOpenUpdates({ mandateId, revision });
+      }
+    };
+    const showAll = <Button onClick={() => open()}>{label('查看委托动态', 'View mandate updates')}</Button>;
+    if (error || !hostReady) return <Alert type="warning" title={label('暂时无法核对持续委托', 'Mandates could not be verified')} action={showAll} />;
+    if (expired) return <Button onClick={() => {
+      if (!sessionSignal.aborted && !document.hidden && current()) setPage({ ...page });
+    }}>{label('重新核对委托动态', 'Refresh mandate updates')}</Button>;
+    const notices = visible.flatMap(item => {
+      const reason = item.controlBlocked ? 'storage' as const : mandateNotice(item);
+      return reason ? [{ reason, item } as const] : [];
+    });
+    const needsAttention = notices.length > 0 || !!creation.pending || creation.blocked;
+    if (!needsAttention && !pager) return null;
     const reasons = {
+      storage: label('请检查浏览器存储后核对原操作', 'Check browser storage for the original operation'),
       reconcile: label('原操作或结果待核对', 'Check original operations or results'),
       approval: label('等待审批', 'Approval needed'),
       coverage: label('触发记录或来源待核对', 'Check triggers or sources'),
@@ -434,11 +473,17 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
       stopped: label('新派发已停止', 'Dispatch stopped'),
       result: label('上轮检查有跟进事项', 'Follow-up from the last check'),
     };
-    const description = [...new Set(notices.map(reason => reasons[reason]))];
-    if (creation.pending) description.unshift(label('创建结果待核对', 'Check original creation'));
-    if (next) description.push(label('仅汇总委托首页', 'First page only'));
-    return <Alert type="warning" title={label('持续委托需要核对', 'Mandates need attention')}
-      description={description.join(' · ')} action={action} />;
+    const description = new Set(notices.map(({ reason }) => reasons[reason]));
+    if (creation.pending) description.add(label('创建结果待核对', 'Check original creation'));
+    if (creation.blocked) description.add(reasons.storage);
+    return <Alert type={needsAttention ? 'warning' : 'info'} title={needsAttention
+      ? label('本页有持续委托需要核对', 'Mandates on this page need attention')
+      : label('本页暂无委托提醒', 'No mandate alerts on this page')}
+      description={[...description].join(' · ')} action={<div className={styles.actions}>
+        {source.readMandate && notices.length > 0 && <Button onClick={() => open(notices[0].item)}>{notices.length === 1
+          ? label('核对原委托', 'Review mandate') : label('核对本页首项', 'Review first item')}</Button>}
+        {showAll}{pager}
+      </div>} />;
   }
 
   return (
@@ -526,7 +571,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                 const status = mandateStatusBadge(item.mandate.status, label);
                 const wait = waitStateBadge(item.waitState, label);
                 const { coverage } = item;
-                const controlLocked = Boolean(item.pendingUnknownOperation) || busy;
+                const controlLocked = Boolean(item.pendingUnknownOperation) || busy || item.controlBlocked;
                 return (
                   <article key={JSON.stringify([item.mandate.mandateId, item.mandate.revision])} className={styles.mandateCard}>
                     <div className={styles.rowBetween}>
@@ -612,6 +657,8 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                       </div>
                     </div>
 
+                    {item.controlBlocked && <Alert type="warning" title={label('本条委托的原操作定位不可读，请检查浏览器存储后刷新。',
+                      'The original operation reference is unavailable. Check browser storage and refresh.')} />}
                     {coverage && (coverage.missed > 0 || coverage.unverified > 0 || coverage.partial || coverage.historyTruncated) && (
                       <Alert type="warning" title={label('巡检覆盖有缺口', 'Incomplete watch coverage')}
                         description={[
@@ -660,7 +707,7 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
                         <ActionButton
                           variant="secondary"
                           label={label('核对原操作键', 'Reconcile key')}
-                          disabled={busy}
+                          disabled={busy || item.controlBlocked}
                           onAction={() => control(item)}
                         />
                       )}
@@ -670,17 +717,13 @@ function MandateList({ role, identityKey, source, sessionSignal, tenantId, subje
               })}
             </div>
           )}
-          {(next || cursors.length > 0) && <div className={styles.actions}>
-            <ActionButton variant="secondary" disabled={busy || loading || !cursors.length}
-              label={label('上一页', 'Previous')} onAction={async () => { if (!flight.current) setPage({ filter, cursors: cursors.slice(0, -1) }); }} />
-            <ActionButton variant="secondary" disabled={busy || loading || !next}
-              label={label('下一页', 'Next')} onAction={async () => { if (!flight.current && next) setPage({ filter, cursors: [...cursors, next] }); }} />
-          </div>}
+          {pager}
         </QueryState>
       )}
 
       <AgentMandateDetailDrawer
         busy={busy}
+        controlBlocked={selectedItem?.controlBlocked}
         targetAction={selectedItem?.mandate.target && source.readWatch?.targetPage && <MandateTargetAction
           item={selectedItem} source={source} sessionSignal={sessionSignal} busy={busy}
           current={() => current() && live.current.includes(selectedItem) && performance.now() < visibleUntil}

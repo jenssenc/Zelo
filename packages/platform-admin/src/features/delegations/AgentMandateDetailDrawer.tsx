@@ -29,6 +29,7 @@ export function AgentMandateDetailDrawer({
   sessionSignal,
   onClose,
   busy = false,
+  controlBlocked = false,
   onTransition,
   onReconcile
 }: {
@@ -40,6 +41,7 @@ export function AgentMandateDetailDrawer({
   sessionSignal?: AbortSignal;
   current?(): boolean;
   busy?: boolean;
+  controlBlocked?: boolean;
   onClose(): void;
   onTransition(action: 'pause' | 'resume' | 'revoke'): Promise<void>;
   onReconcile?(operationId: string): Promise<void>;
@@ -141,6 +143,8 @@ export function AgentMandateDetailDrawer({
               'Access and budget are checked before each run. Pausing or revoking stops new runs. Check any work already in progress.'
             )}
           />
+          {controlBlocked && <Alert type="warning" title={label('请检查浏览器存储后刷新，再核对原操作。',
+            'Check browser storage and refresh to verify the original operation.')} />}
           {item.pendingUnknownOperation && (
             <Alert
               type="warning"
@@ -152,7 +156,7 @@ export function AgentMandateDetailDrawer({
                 <ActionButton
                   variant="secondary"
                   label={label('按原键核对', 'Reconcile key')}
-                  disabled={busy}
+                  disabled={busy || controlBlocked}
                   onAction={() => onReconcile(item.pendingUnknownOperation!.operationId)}
                 />
               )}
@@ -272,7 +276,7 @@ export function AgentMandateDetailDrawer({
             {mandate.status === 'active' && (
               <ActionButton
                 variant="secondary"
-                disabled={busy || Boolean(item.pendingUnknownOperation)}
+                disabled={busy || controlBlocked || Boolean(item.pendingUnknownOperation)}
                 label={label('暂停后续唤醒', 'Pause wakeups')}
                 onAction={() => onTransition('pause')}
               />
@@ -280,7 +284,7 @@ export function AgentMandateDetailDrawer({
             {mandate.status === 'paused' && (
               <ActionButton
                 variant="primary"
-                disabled={busy || item.canResume === false || Boolean(item.pendingUnknownOperation) || item.waitState === 'unknown_reconcile_required'}
+                disabled={busy || controlBlocked || item.canResume === false || Boolean(item.pendingUnknownOperation) || item.waitState === 'unknown_reconcile_required'}
                 label={label('恢复委托', 'Resume mandate')}
                 onAction={() => onTransition('resume')}
               />
@@ -291,7 +295,7 @@ export function AgentMandateDetailDrawer({
                 label={label('永久撤销委托', 'Revoke mandate')}
                 confirmLabel={label('确认撤销', 'Confirm revoke')}
                 tone="danger"
-                disabled={busy || Boolean(item.pendingUnknownOperation)}
+                disabled={busy || controlBlocked || Boolean(item.pendingUnknownOperation)}
                 onConfirm={() => onTransition('revoke')}
               />
             )}

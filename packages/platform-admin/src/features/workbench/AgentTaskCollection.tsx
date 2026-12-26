@@ -16,6 +16,7 @@ import { agentTaskContainerKeyForCore, canReadAgentTaskSource, type PlatformAgen
 import { agentTaskSourcesForView, type AgentTaskCollectionView, type AgentTaskSourceBinding } from './agent-task-collection-scope';
 import { agentTaskCollectionLocationScope, useAgentTaskCollectionLocation, useAgentTaskCollectionViewLink, type AgentTaskCollectionLocation } from './agent-task-collection-location';
 import { supportsAgentTaskAttention } from './agent-task-attention-source';
+import type { MandateLocator } from '../delegations/mandate-types';
 import { useAdminRuntime, useAdminSession } from '../../runtime';
 import { WorkspaceHeaderActiveContext } from '../../components/workspace/WorkspaceHeaderContext';
 const Tasks = lazy(() => import('./AgentTasks').then(module => ({ default: module.AgentTasks })));
@@ -28,8 +29,15 @@ export function supportsTaskDelivery(source: PlatformAgentTaskSource) {
   return "readDeliveries" in source && typeof source.readDeliveries === "function";
 }
 
-export function AgentTaskCollection(props: { view?: AgentTaskCollectionView; chosen?: string; summary?: boolean; section?: 'deliveries' | 'mandates';
-  onOpenMandateUpdates?: () => void }) {
+export type MandateAttentionTarget = MandateLocator & { sourceKey: string; containerKey: string };
+type MandateNavigation = {
+  mandateTarget?: MandateAttentionTarget;
+  onOpenMandateUpdates?(target?: MandateAttentionTarget): void;
+};
+
+export function AgentTaskCollection(props: MandateNavigation & {
+  view?: AgentTaskCollectionView; chosen?: string; summary?: boolean; section?: 'deliveries' | 'mandates';
+}) {
   const options = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
   const runtime = useAdminRuntime(), session = useAdminSession(), location = useLocation(), active = useContext(WorkspaceHeaderActiveContext);
   const lifetime = useOriginalTaskReadLifetime(runtime);
@@ -65,7 +73,7 @@ export function AgentTaskCollection(props: { view?: AgentTaskCollectionView; cho
         onAction={() => cores.refetch({ throwOnError: true })} />} />}
     {sources.length ? <Suspense fallback={<p className="agent-source-empty" role="status">{locale === 'en-US' ? 'Reading task entry…' : '正在读取任务入口…'}</p>}>
       <CollectionReaders key={owner} section={props.section} chosen={chosen} scopeKey={owner} view={view} sources={sources} directory={cores.data}
-        onOpenMandateUpdates={props.onOpenMandateUpdates}
+        onOpenMandateUpdates={props.onOpenMandateUpdates} mandateTarget={props.mandateTarget}
         current={readCurrent} canReadSource={canReadSource} subscribeDirectory={cores.subscribeDirectory} presentation={presentation} />
     </Suspense> : cores.data && !unknown && <Empty description={requested.length ? (english
       ? 'No original task source is available to this member in this scope' : '当前成员在此范围内没有可读取的原任务来源')
@@ -79,10 +87,9 @@ type SourceBinding = AgentTaskSourceBinding & { grant: string | undefined;
 const sourceKey = (source: PlatformAgentTaskSource) => corePageKey(source.coreId, source.id);
 
 function CollectionReaders({ view, section, chosen, scopeKey, sources, directory, current, canReadSource, subscribeDirectory, presentation,
-  onOpenMandateUpdates }: {
+  onOpenMandateUpdates, mandateTarget }: MandateNavigation & {
   chosen: string;
   section?: 'deliveries' | 'mandates';
-  onOpenMandateUpdates?: () => void;
   view: AgentTaskCollectionView; scopeKey: string; sources: readonly PlatformAgentTaskSource[]; directory?: CoreSessionContext;
   current(): boolean; canReadSource(source: PlatformAgentTaskSource): boolean; subscribeDirectory(listener: () => void): () => void;
   presentation?: AgentTaskCollectionLocation;
@@ -199,9 +206,13 @@ function CollectionReaders({ view, section, chosen, scopeKey, sources, directory
           const source = binding.source.mandates, session = runtime.getSession();
           const tenantId = session.tenant?.tenantId, subjectId = session.user?.id;
           if (!source || !tenantId || !subjectId || !session.sessionVerified) return null;
+          const key = sourceKey(binding.source);
+          const initial = mandateTarget?.sourceKey === key && mandateTarget.containerKey === binding.containerKey ? mandateTarget : undefined;
           return <Suspense key={binding.generation} fallback={null}>
             <Mandates role={role} source={source} identityKey={scopeKey} subjectId={subjectId} sessionSignal={runtime.currentSessionSignal()}
-              onOpenUpdates={onOpenMandateUpdates}
+              initial={initial} onOpenUpdates={onOpenMandateUpdates && (target => onOpenMandateUpdates(target && {
+                ...target, sourceKey: key, containerKey: binding.containerKey,
+              }))}
               tenantId={tenantId} coreId={binding.source.coreId} container={binding.container} current={binding.scopeCurrent} />
           </Suspense>;
         })}

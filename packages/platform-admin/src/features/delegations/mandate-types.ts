@@ -47,6 +47,8 @@ export interface AgentMandateWakeupLogItem {
   summary: string;
 }
 
+export type MandateLocator = { mandateId: string; revision: number };
+
 export interface AgentContinuousMandateItem {
   /** Current authorized name, independent of the stored title and target revision. */
   targetLabel?: string;
