@@ -44,7 +44,7 @@
 
 [物流材料子域](src/waybills/event-drafts/services.ts)提供本人材料列表、详情、准备及人工整趟提交，后台入口沿[原运单贡献](admin/waybills/index.tsx)。保存和撤回仅登记材料；核实后发运／到达沿原运单门槛、货量账和同一事务，材料关联与原运单收据一起提交。原号读取重核作者、当前企业权限及准确历史版本，未知结果只观察完整原命令。九个普通HTTP入口共用原Guard；044仅登记三张材料表，实际SQL、页面及Task／Runner批准链仍须单独核验。
 
-[货主账务导航](src/customer-center.ts)与[官网](../../apps/multimodal-web/README.md)消费正式客户端出口，提供费用、账单、付款凭证、优惠及开票申请。数据与动作仍由原服务复权；文件下载能力未装配时不提供下载执行。
+[货主账务导航](src/customer-center.ts)与[官网](../../apps/multimodal-web/README.md)消费正式客户端出口，提供费用、账单、付款凭证、优惠及开票申请。客户可沿[原账单](src/settlements/statement-disputes/client.ts)逐行认可或提出异议，按原操作号回查收据，并读取[本人积分流水](src/benefits/customer-ledger-client.ts)与[建议奖励结果](src/benefits/customer-rewards/client.ts)。各项均由原服务复核当前权限。文件下载须有正式下载接点。
 
 客户[付款准备](src/settlements/payment-orders/client.ts)可从本次获权账单费用行保存原 `statementId`，改选账户时继续保留该来源；普通合同费用入口仍不要求账单。原[付款服务](src/settlements/payment-orders/service.ts)在准备和确认时复核同租户、本企业、本客户、有效待确认或已确认账单及所选行金额，再沿原债务余额和待付占额裁定。来源关联不产生第二份债权，也不把方案、付款核实和核销合成一个状态。
 

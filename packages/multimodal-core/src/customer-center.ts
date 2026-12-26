@@ -102,12 +102,15 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
   const portal = method === "get" ? ["content", `content/${id}`, `content/${id}/comments`, `content/${id}/versions/(?:0|[1-9][0-9]*)/target`, "categories", "preferences", `records/(?:comment|report|cooperation)(?:/${id})?`, `cooperation/${id}/progress`, `operations/${id}`]
     : ["preferences", "reads", "comments", `comments/${id}/withdraw`, "reports", "cooperation", `cooperation/${id}`];
   if (portal.some(suffix => new RegExp(`^/my/portal/${suffix}$`, "u").test(path))) return true;
-  const reads = ["finance", `finance/statements/${id}(?:/export)?`, `finance/movements/${id}`, `finance/operations/${id}`, `finance/payments/${id}`,
+  const reads = ["finance", `finance/statements/${id}(?:/export|/line-review)?`, `finance/statement-reviews/operations/${id}`,
+    `finance/movements/${id}`, `finance/operations/${id}`, `finance/payments/${id}`,
     "finance/prepaid-balances", "finance/prepaid-balances/surplus", `finance/prepaid-balances/operations/${id}`, `finance/prepaid-balances/records/${id}(?:/history)?`,
     "finance/refund-applications", `finance/refund-applications/drafts/${id}`, `finance/refund-applications/operations/${id}`, `finance/refund-applications/${id}`,
     "invoices", "invoices/options", `invoices/(?:requests|books)/${id}`, `invoices/requests/${id}/split`, `invoices/books/${id}/files/[A-Za-z0-9._~%-]+`, `invoices/operations/${id}`,
-    "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`, `benefits/reservations/${id}/returns`];
+    "benefits/(?:offers|coupons|points|points-ledger)", `benefits/suggestions/${id}/rewards`,
+    `benefits/operations/${id}`, `benefits/reservations/${id}/returns`];
   const writes = ["finance/(?:transfers|refund-drafts|payments)", `finance/payments/${id}/confirmation`, `finance/statements/${id}/(?:confirmation|dispute)`,
+    `finance/statements/${id}/line-review/decisions`,
     "finance/prepaid-balances", "finance/prepaid-balances/refund-drafts", `finance/prepaid-balances/${id}/(?:confirm|cancel)`,
     "finance/refund-applications", "finance/refund-applications/preview", `finance/refund-applications/${id}/withdraw`,
     "invoices/requests", `invoices/requests/${id}/(?:revision|decision)`, `invoices/books/${id}/downloads`];
