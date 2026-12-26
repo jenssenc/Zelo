@@ -5,7 +5,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { AI_PROPOSAL_DRAFT_VERSION } from "@rental-os/platform-contracts";
 import { MultimodalError } from "../../contracts";
-import { parseReportCalendarWindow, parseReportVersionPage, ReportVersionQuery, type ReportCalendarSlot, type ReportCalendarWindow } from "./contracts";
+import { parseReportCalendarWindow, parseReportVersionPage, ReportScheduleCheck, ReportScheduleQuery, ReportVersionQuery, type ReportCalendarSlot, type ReportCalendarWindow } from "./contracts";
 import { ChangeReportSubscription, GeneratedReport, ReportCalendar, type ReportCalendarEntry, reportSummaryText, NotificationDraft, NotificationControlQuery, NotificationPage, NotificationPreview, NotificationVersionQuery, NotificationReview,
   NotificationSourceSnapshot, NoticeCategoryCatalog, NoticeCategoryQuery, NoticeRecipientQuery, NotificationRecipient, PreviewView, PublishedMessage, PublishingCatalog, PublishingEvent, PublishingReceipt,
   ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionControl, ReportSubscriptionCriteria, ReviewNotification, SubmitNotificationReview, ReturnNotificationReview, SaveReportSubscription, SendNotification, WithdrawNotification,
@@ -616,6 +616,38 @@ export class MultimodalPublishingService {
       return { rows, total: rows.length };
     });
   }
+  /** 原设置和实际计划分开核对。调用方已核生成范围，作业领取和交付时仍各自复权。 */
+  private async subscriptionSchedule(context: PublishingContext, subscription: ReportSubscription, now: Date, range?: ReportCalendarWindow) {
+    if (!context.access.communicationPermissions.includes("messages:manage"))
+      return { issue: "permission_required", next: null, occurrences: [] } as const;
+    if (!this.jobs) return { issue: "not_connected", next: null, occurrences: [] } as const;
+    const repository = context.store.publishing;
+    await this.readOriginalReportSubscription(context, subscription);
+    await assertRecordedReportConfirmation(repository, subscription);
+    return repository.reportSchedule(subscription, now, range);
+  }
+  reportScheduleCheck(principal: CorePrincipal, id: string, input: unknown) {
+    const { currentRevision } = ReportScheduleQuery.parse(input);
+    return this.read(principal, "messages:read", async context => {
+      if (principal.audience !== "operator") denied();
+      const subscription = await this.ownSubscription(context, id);
+      expected(subscription.revision, currentRevision);
+      const now = this.clock();
+      const checked = { id, currentRevision, checkedAt: now.toISOString() };
+      const result = (status: Exclude<ReportScheduleCheck["status"], "scheduled">) => ReportScheduleCheck.parse({ ...checked, status });
+      if (subscription.state !== "active") return result(subscription.state);
+      if (!this.reporting) return result("not_connected");
+      // 失去企业权限后仍能核对本人设置并自行暂停。拒绝时不回显来源、规则或受限数据。
+      try { await this.reportAuthority(context, subscription.criteria); }
+      catch (error) {
+        if (error instanceof MultimodalError && ["denied", "not_found"].includes(error.code)) return result("permission_required");
+        throw error;
+      }
+      const plan = await this.subscriptionSchedule(context, subscription, now);
+      if (plan.issue) return result(plan.issue);
+      return ReportScheduleCheck.parse({ ...checked, status: "scheduled", nextScheduledFor: plan.next });
+    });
+  }
   reportCalendar(principal: CorePrincipal, input: unknown = {}) {
     const range = parseReportCalendarWindow(input);
     return this.read(principal, "messages:read", async context => {
@@ -625,11 +657,7 @@ export class MultimodalPublishingService {
       const latest = await repository.latestReportDeliveries(context.access.userId, audience(context));
       const rows: ReportCalendarEntry[] = [], now = this.clock();
       for (const subscription of subscriptions) {
-        let schedule = null;
-        if (subscription.state === "active") {
-          await assertRecordedReportConfirmation(repository, subscription);
-          schedule = await repository.reportSchedule(subscription, now, range);
-        }
+        const schedule = subscription.state === "active" ? await this.subscriptionSchedule(context, subscription, now, range) : null;
         const candidate = latest.get(subscription.id);
         let lastDelivery: ReportCalendarEntry["lastDelivery"] = null;
         if (candidate) {
@@ -646,7 +674,7 @@ export class MultimodalPublishingService {
     });
   }
   private async calendarSlots(context: PublishingContext, subscription: ReportSubscription, range: ReportCalendarWindow,
-    planned: string[], now: Date) {
+    planned: readonly string[], now: Date) {
     const slots = new Map<string, ReportCalendarSlot>();
     for (const cutoff of planned) slots.set(cutoff, { cutoff, due: Date.parse(cutoff) <= now.getTime(), delivery: null });
     if (Date.parse(range.from) > now.getTime()) return [...slots.values()];

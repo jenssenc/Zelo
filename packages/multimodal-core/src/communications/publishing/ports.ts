@@ -15,6 +15,8 @@ export interface PublishingExecution {
   run<T>(request: Omit<ExecutionRequest, "permission"> & { permission: PublishingPermission }, work: (store: PublishingStore, access: PublishingAccess) => Promise<T>): Promise<T>;
 }
 export interface StoredPublishingReceipt extends PublishingReceipt { actorId: string; fingerprint: string }
+export type ReportSchedule = { next: string; occurrences: string[]; issue?: never }
+  | { next: null; occurrences: []; issue: "rule_unverified" | "rule_disabled" | "tenant_paused" | "no_next_time" };
 export interface PublishingOperationPort {
   operation(operationId: string): Promise<{ status: "absent" | "other" } | { status: "recorded"; receipt: StoredPublishingReceipt }>;
   /** 中心以 PublishingReceipt 扩原 communications_result 解码和原审计，不能另外插入操作账。 */
@@ -73,7 +75,7 @@ export interface PublishingRepository extends PublishingOperationPort {
   saveNewsSubscription(userId: string, audience: "operator" | "client", value: NewsSubscription, expectedRevision: number): Promise<void>;
   newsSubscribers(categoryId: string): Promise<NotificationRecipient[]>;
   reportPeriodOperation(subscriptionId: string, from: string, until: string): Promise<string | undefined>;
-  reportSchedule(subscription: ReportSubscription, now: Date, range?: ReportCalendarWindow): Promise<{ next: string | null; occurrences: string[] } | null>;
+  reportSchedule(subscription: ReportSubscription, now: Date, range?: ReportCalendarWindow): Promise<ReportSchedule>;
   latestReportDeliveries(userId: string, audience: CommunicationAudience): Promise<Map<string, { operationId: string; generatedAt: string }>>;
   /** 只从唯一操作账读取本人周期报告候选；原收据、当前报告权和实际收件由同一服务逐份核对。 */
   reportDeliveryOperations(subscriptionId: string, userId: string, audience: CommunicationAudience, query: ReportDeliveryQuery): Promise<string[]>;

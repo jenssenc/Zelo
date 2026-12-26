@@ -12,7 +12,7 @@ import type { MultimodalSqlTransaction } from "../../postgres";
 import { confirmationFromDefinition, reportConfirmation, reportPeriodOperationId, reportRuleDefinition } from "../report-jobs/plan";
 import { NewsSubscription, NotificationDraft, NotificationRecipient, NotificationVersionQuery, PublishingReceipt, ReportSubscription, assertNotificationReviewLifecycle, parsePublishingReceipt, parseReportDeliveryQuery, parseNotificationQuery, parseNotificationSelection,
   type PublishingEvent, type ReportCalendarWindow, type ReportDeliveryQuery, type NotificationQuery, type NotificationSourceSnapshot } from "./contracts";
-import type { NotificationDeliveryMatch, PublishingApprovalEffect, PublishingApprovedCall, PublishingOperationPort, PublishingRepository, StoredPublishingReceipt } from "./ports";
+import type { NotificationDeliveryMatch, PublishingApprovalEffect, PublishingApprovedCall, PublishingOperationPort, PublishingRepository, ReportSchedule, StoredPublishingReceipt } from "./ports";
 import { registerPublishingApprovedCall } from "./approved-call";
 import { readPublishingEvent, readRecordedPublishingEvent, readRecordedReportSubscription } from "./events";
 import { assertLegacyMultimodalOperation } from "../../operation-index";
@@ -262,19 +262,24 @@ export class PostgresPublishingRepository implements PublishingRepository {
       throw new MultimodalError("operation_conflict", "此前周期报告的原操作尚不能完整核对，请保留原操作号");
     }
   }
-  async reportSchedule(subscription: ReportSubscription, now: Date, range?: ReportCalendarWindow) {
+  async reportSchedule(subscription: ReportSubscription, now: Date, range?: ReportCalendarWindow): Promise<ReportSchedule> {
     const { job } = subscription;
-    if (!job || subscription.state !== "active" || subscription.tenantId !== this.tenantId) return null;
+    const unverified: ReportSchedule = { issue: "rule_unverified", next: null, occurrences: [] };
+    if (!job || subscription.state !== "active" || subscription.tenantId !== this.tenantId) return unverified;
     const rows = await readMultimodalPlatformFact<Array<{ enabled: boolean; paused: boolean; definitionHash: string }>>(
       this.tx, "communications.report_jobs.schedule", [this.tenantId, job.ruleId, job.revision, subscription.userId]);
-    if (rows.length !== 1 || rows[0].enabled !== true || rows[0].paused !== false) return null;
+    if (rows.length !== 1) return unverified;
     const definition = reportRuleDefinition(reportConfirmation(subscription));
-    if (definition.trigger.kind !== "schedule" || requestFingerprint(definition) !== rows[0].definitionHash) return null;
+    if (definition.trigger.kind !== "schedule" || requestFingerprint(definition) !== rows[0].definitionHash) return unverified;
+    if (rows[0].paused === true) return { issue: "tenant_paused", next: null, occurrences: [] };
+    if (rows[0].enabled === false) return { issue: "rule_disabled", next: null, occurrences: [] };
+    if (rows[0].enabled !== true || rows[0].paused !== false) return unverified;
     // 沿原发布日历预览下一次，月报覆盖最长自然月。计划时刻不代表宿主已经领取。
     const days = { daily: 2, weekly: 8, monthly: 32 }[subscription.criteria.period];
     const through = new Date(now.getTime() + days * 86_400_000).toISOString();
     const schedule = definition.trigger.schedule;
     const next = previewAutomationSchedule(schedule, now.toISOString(), through, 1).occurrences[0]?.at ?? null;
+    if (!next) return { issue: "no_next_time", next: null, occurrences: [] };
     // 底座取 (after, through]，页面取 [from, until)。只预览当前仍有效的发布版本。
     const before = (at: string) => new Date(Date.parse(at) - 1).toISOString();
     const occurrences = range ? previewAutomationSchedule(schedule, before(range.from), before(range.until), 42).occurrences.map(row => row.at) : [];

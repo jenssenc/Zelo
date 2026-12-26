@@ -85,7 +85,7 @@ function ReportInboxActions({ deliveryId, reportId, onPending }: {
       finally { await query.refetch(); }
     }} />}
     {current && can("messages:manage") && !operation.unknown && !receipt && <ConfirmAction key={current.revision} tone="neutral"
-      label="重送原件" prompt="移回收件箱并标为未读？" doneLabel="已重送至本人站内消息"
+      label="重送原件" prompt="重送并标未读？" doneLabel="已重送至本人站内消息"
       disabled={!operation.ready || operation.busy || Boolean(operation.failure)} onConfirm={resend} />}
   </>}>
     {pending && <UnsavedChangesGuard dirty busy={operation.busy} />}

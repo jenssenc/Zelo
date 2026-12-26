@@ -242,6 +242,15 @@ export const ReportSubscription = z.object({ id, tenantId: key, userId: key, aud
   operationId: id, createdAt: timestamp, updatedAt: timestamp }).strict();
 export type ReportSubscription = z.infer<typeof ReportSubscription>;
 export const ReportSubscriptionPage = z.object({ rows: z.array(ReportSubscription), total: z.number().int().min(0) }).strict();
+/** 本人核对当前生成条件。失权时不返回报告范围、原作业标识或计划时刻。 */
+export const ReportScheduleQuery = z.object({ currentRevision: revision }).strict();
+const scheduleIdentity = ReportScheduleQuery.extend({ id, checkedAt: timestamp });
+export const ReportScheduleCheck = z.discriminatedUnion("status", [
+  scheduleIdentity.extend({ status: z.literal("scheduled"), nextScheduledFor: timestamp }),
+  scheduleIdentity.extend({ status: z.enum(["draft", "paused", "permission_required", "not_connected", "rule_unverified",
+    "rule_disabled", "tenant_paused", "no_next_time"]) })
+]);
+export type ReportScheduleCheck = z.infer<typeof ReportScheduleCheck>;
 export const ReportVersionQuery = NotificationVersionQuery;
 export const ReportVersionPage = ReportSubscriptionPage.extend({ id, currentRevision: revision, rows: z.array(ReportSubscription).max(100) });
 export function parseReportVersionPage(subscription: ReportSubscription, input: unknown, query: z.infer<typeof ReportVersionQuery>) {

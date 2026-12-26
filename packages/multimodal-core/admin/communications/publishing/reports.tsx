@@ -11,7 +11,7 @@ import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, Multi
 import { ReportSubscription, ReportSubscriptionCatalog, ReportSubscriptionControl, ReportCalendar, type ReportCalendarEntry, ReportSubscriptionPreview,
   parseReportSubscriptionControlPage, parseReportSubscriptionCriteria, parseReportSubscriptionOriginalReceipt, reportSubscriptionModeIssue } from "../../../src/communications/publishing/contracts";
 import { at, destination, options, periods, permit, PublishingFeedback, reportKinds, usePublishingDraftForm, usePublishingNavigation, usePublishingOperation } from "./shared";
-import { ReportSubscriptionPlan } from "./plan";
+import { ReportScheduleStatus, ReportSubscriptionPlan } from "./plan";
 import { ReportSubscriptionOriginalReceipt, ReportSubscriptionPauseReceipt, useReportSubscriptionOriginalReceipt } from "./receipt";
 import { ReportSubscriptionDeliveries } from "./deliveries";
 const states = { draft: "待确认", active: "已启用", paused: "已暂停" };
@@ -201,10 +201,11 @@ export function ReportSubscriptionControlDetailPage() {
     <QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{value && <RecordFacts items={[
       { key: "enterprise", label: "原订阅企业", value: value.enterpriseId }, { key: "report", label: "报告设置", value: `${reportKinds[value.kind]} · ${periods[value.period]}` },
       { key: "state", label: "订阅状态", value: states[value.state] }, { key: "updated", label: "最近更新", value: at(value.updatedAt) },
-      { key: "rule", label: "周期计划关联", value: value.hasRule ? "原订阅保留计划关联；实际运行状态须核对原作业" : "尚无周期计划关联" },
+      { key: "rule", label: "周期计划关联", value: value.hasRule ? "已关联" : "尚未关联" },
       { key: "operation", label: "原订阅操作", value: value.operationId },
       { key: "scope", label: "报告读取", value: "打开报告、调整或重新启用订阅，均按当前报告权限办理" }
     ]} />}</QueryState>
+    {value && !query.isFetching && !operation.busy && !operation.unknown && !operation.receipt && <ReportScheduleStatus subscription={value} />}
     {value?.state === "paused" && <ReportSubscriptionPauseReceipt control={value} disabled={query.isFetching || checkingDeliveries || operation.busy} onBusyChange={setCheckingOriginal} />}
     {value && <ReportSubscriptionDeliveries key={`${value.id}:${value.revision}`} subscription={value}
       disabled={query.isFetching || checkingOriginal || operation.busy || operation.unknown} onBusyChange={setCheckingDeliveries} />}
@@ -330,6 +331,7 @@ export function ReportSubscriptionDetailPage() {
       { key: "channel", label: "渠道", value: "本人站内消息；短信、邮件和App推送未接入" }
     ]} /></>}</QueryState>
     {value && <><ReportSubscriptionPlan period={value.criteria.period} job={value.job} />
+      {!query.isFetching && !operation.busy && !operation.unknown && !operation.receipt && <ReportScheduleStatus subscription={value} />}
       <ReportSubscriptionOriginalReceipt subscription={value} autoCheck disabled={query.isFetching || operation.busy || operation.unknown}
         lookupDisabled={checkingDeliveries} onBusyChange={setCheckingOriginal} />
       <ReportVersionHistory key={value.id + ":" + value.revision} subscription={value} disabled={query.isFetching || operation.busy || operation.unknown} />
