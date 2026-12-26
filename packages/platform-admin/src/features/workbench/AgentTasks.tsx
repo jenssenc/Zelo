@@ -181,7 +181,7 @@ function TaskResults({ source, bindingGeneration, scopeKey, summary, filter, fil
     } });
   const readyWindow = () => {
     const cached = client.getQueryState<TaskPageRead>(queryKey);
-    return pageCurrent() && cached?.status === 'success' && cached.fetchStatus === 'idle' && !cached.error
+    return pageCurrent() && anchorCurrent() && cached?.status === 'success' && cached.fetchStatus === 'idle' && !cached.error
       && cached.data?.generation === rejection.current ? cached.data.window : undefined;
   };
   const changePage = (cursors: AgentTaskPageAnchor[], restarted = false) => {
@@ -219,7 +219,7 @@ function TaskResults({ source, bindingGeneration, scopeKey, summary, filter, fil
     [source, bindingGeneration, scopeKey, epoch, identity]);
   useLayoutEffect(() => { if (opening.current && !opening.current.current()) cancelOpening(); });
   const withdrawn = requiredGeneration > 0 && query.data?.generation !== requiredGeneration;
-  const observed = pageCurrent() && !withdrawn && !query.error && !query.isFetching ? query.data : undefined;
+  const observed = pageCurrent() && !anchorExpired && !withdrawn && !query.error && !query.isFetching ? query.data : undefined;
   const view = observed ? projectAiTaskMetadataWindow(observed.window, performance.now()) : undefined;
   const assistant = useAssistantWork();
   const rows = (view?.items ?? []).filter(row => assistant.includes(source.coreId, row));

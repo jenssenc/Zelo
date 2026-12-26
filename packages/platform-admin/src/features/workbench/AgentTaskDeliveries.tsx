@@ -4,6 +4,7 @@ import { useAssistantWork } from "./AgentResultWorkspace";
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
+import { firstAgentTaskPage, useAgentTaskCollectionViewLink, type AgentTaskCollectionLocation, type AgentTaskPageAnchor } from './agent-task-collection-location';
 import { coreOriginalReadPage, corePageKey, corePageText } from '@rental-os/core-contracts';
 import { bindAiTaskPreviewWindow, isAiTaskDeliveryPage, type AiTaskDeliveryItem, type AiTaskDeliveryKind, type AiTaskDeliveryPage,
   type AiTaskDeliverySource } from '@rental-os/platform-contracts';
@@ -24,7 +25,6 @@ type DeliveryNavigation = NonNullable<DeliverySource['deliveryNavigation']>;
 type DeliveryLocation = Parameters<DeliveryNavigation['recheck']>[1];
 type DeliveryRead = Awaited<ReturnType<DeliveryNavigation['readPreview']>> & ReturnType<typeof bindAiTaskPreviewWindow<AiTaskDeliveryItem>>
   & { nextCursor?: string | null };
-type Position = { cursor: string; until: number };
 const supportsDeliveries = (source: PlatformAgentTaskSource & Partial<AiTaskDeliverySource>): source is DeliverySource =>
   typeof source.readDeliveries === 'function';
 const label: Record<AiTaskDeliveryKind, [string, string]> = {
@@ -49,11 +49,12 @@ function deliveryLocationsMatch(page: AiTaskDeliveryPage, locations: readonly De
     const key = JSON.stringify([location.taskId, location.kind]);
     if (seen.has(key)) return false;
     seen.add(key);
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(), keys = new Set(['taskid', 'originaltaskattention']);
     for (const pair of location.query) {
       if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string'
-        || !/^[A-Za-z][A-Za-z0-9]{0,63}$(?![\s\S])/u.test(pair[0]) || pair[0].toLowerCase() === 'taskid' || params.has(pair[0])
+        || !/^[A-Za-z][A-Za-z0-9]{0,63}$(?![\s\S])/u.test(pair[0]) || keys.has(pair[0].toLowerCase())
         || typeof pair[1] !== 'string' || !pair[1] || pair[1].length > 2048 || /[\u0000-\u001f\u007f]/u.test(pair[1])) return false;
+      keys.add(pair[0].toLowerCase());
       params.set(pair[0], pair[1]);
     }
     if (params.toString().length > 4096) return false;
@@ -61,26 +62,31 @@ function deliveryLocationsMatch(page: AiTaskDeliveryPage, locations: readonly De
   return true;
 }
 
-export function AgentTaskDeliveries({ readers, scopeKey, paged = false }: { readers: readonly AgentTaskSourceBinding[]; scopeKey: string; paged?: boolean }) {
+export function AgentTaskDeliveries({ readers, scopeKey, paged = false, chosen = '*', presentation }: {
+  readers: readonly AgentTaskSourceBinding[]; scopeKey: string; paged?: boolean; chosen?: string; presentation?: AgentTaskCollectionLocation;
+}) {
   const { locale } = useLocale(), english = locale === 'en-US';
   const available = readers.flatMap(({ source, ...binding }) => supportsDeliveries(source) ? [{ source, ...binding }] : []);
   const title = paged ? english ? 'Delivery records' : '交付记录' : english ? 'Recent results' : '最近成果';
   const { role } = useAssistantWork();
+  const viewLink = useAgentTaskCollectionViewLink(chosen);
   return <section aria-label={title} className={paged ? undefined : 'home-deliveries'}>
     <div className="agent-section-heading"><h3>{title}</h3>
-      {!paged && available.length > 0 && <Link to={'/agent?view=deliveries' + (role ? '&role=' + encodeURIComponent(role.id) : '')}>
+      {!paged && available.length > 0 && <Link {...viewLink('deliveries', role?.id)}>
         {english ? 'All deliveries' : '查看全部成果'}</Link>}</div>
-    {available.map(({ source, generation, scopeCurrent }) => <DeliveryList key={generation} paged={paged} source={source} bindingGeneration={generation}
-      scopeCurrent={scopeCurrent} scopeKey={scopeKey} />)}
+    {available.map(({ source, generation, scopeCurrent, restoredPage, containerKey }) => <DeliveryList key={generation} paged={paged}
+      source={source} bindingGeneration={generation} scopeCurrent={scopeCurrent} scopeKey={scopeKey} restoredPage={paged ? restoredPage : undefined}
+      savePage={cursors => presentation?.savePage(corePageKey(source.coreId, source.id), source.pageId, containerKey, cursors)} />)}
     {available.length !== readers.length && <p className="agent-subtitle">{available.length
       ? (english ? 'Some sources only provide task records.' : '部分来源仅提供任务记录。')
       : (english ? 'Open an original task to check its results.' : '当前可进入原任务核对成果。')}</p>}
   </section>;
 }
 
-function DeliveryList({ source, bindingGeneration, scopeKey, scopeCurrent, paged }: {
+function DeliveryList({ source, bindingGeneration, scopeKey, scopeCurrent, paged, restoredPage, savePage }: {
   paged: boolean;
   source: DeliverySource; bindingGeneration: number; scopeKey: string; scopeCurrent(): boolean;
+  restoredPage?: AgentTaskSourceBinding['restoredPage']; savePage(cursors: readonly AgentTaskPageAnchor[]): void;
 }) {
   const options = usePlatformApplication(), cores = useCoreSession(), capabilities = useAgentCapabilityDirectory();
   const runtime = useAdminRuntime(), session = useAdminSession(), client = useQueryClient(), navigate = useNavigate();
@@ -95,8 +101,8 @@ function DeliveryList({ source, bindingGeneration, scopeKey, scopeCurrent, paged
   const active = useRef(false), opening = useRef<{ controller: AbortController; current(): boolean } | null>(null), generation = useRef(0);
   const rereadSource = useRef<() => void>(() => {});
   const [version, setVersion] = useState(0), [openingId, setOpeningId] = useState<string | null>(null);
-  const [positions, setPositions] = useState<readonly Position[]>([]);
-  const [restarted, setRestarted] = useState(false);
+  const [positions, setPositions] = useState<readonly AgentTaskPageAnchor[]>(() => restoredPage?.cursors.slice(1) ?? []);
+  const [restarted, setRestarted] = useState(() => restoredPage?.restarted ?? false);
   const anchor = positions.at(-1);
   const stopOpening = () => {
     const flight = opening.current;
@@ -129,7 +135,7 @@ function DeliveryList({ source, bindingGeneration, scopeKey, scopeCurrent, paged
   const pageCurrent = () => current() && (!anchor || anchor.until > performance.now() && !!pageReader && canOpenOriginal());
   const queryKey = ['agent-original-delivery', scoped, reader, scopeKey, source.coreId, source.id, bindingGeneration, version, !!pageReader];
   const query = useQuery<DeliveryRead>({ queryKey, enabled: !anchor || !!pageReader && anchor.until > performance.now(),
-    retry: false, gcTime: 0, networkMode: 'always', refetchOnWindowFocus: 'always',
+    retry: false, gcTime: 0, networkMode: 'always', refetchOnWindowFocus: 'always', structuralSharing: false,
     refetchOnReconnect: 'always', meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const readSignal = AbortSignal.any([signal, runtime.currentSessionSignal()]);
       if (readSignal.aborted || !pageCurrent()) throw Error('AI_SCOPE_CHANGED');
@@ -149,14 +155,16 @@ function DeliveryList({ source, bindingGeneration, scopeKey, scopeCurrent, paged
       if (observed.until <= performance.now()) throw Error('AI_RESOURCE_UNAVAILABLE');
       return { page, locations, ...observed, nextCursor };
     } });
-  const move = (next: readonly Position[], reset = false) => {
+  const move = (next: readonly AgentTaskPageAnchor[], reset = false) => {
     if (!active.current || generation.current !== version || (!reset && !current())) return;
     stopOpening();
     setPositions(next);
     setRestarted(reset);
     setVersion(++generation.current);
+    savePage([firstAgentTaskPage, ...next]);
     void client.cancelQueries({ queryKey, exact: true });
   };
+  useLayoutEffect(() => { if (restoredPage?.restarted) savePage([firstAgentTaskPage]); }, []);
   const failure = query.error as { code?: string; message?: string; response?: {data?: {code?: string}} } | null;
   const code = failure?.response?.data?.code ?? failure?.code ?? failure?.message;
   useLayoutEffect(() => {
@@ -169,10 +177,7 @@ function DeliveryList({ source, bindingGeneration, scopeKey, scopeCurrent, paged
       if (!current()) return;
       // An original receipt or policy change invalidates this observation
       // and any in-flight navigation before the replacement read starts.
-      stopOpening();
-      setPositions([]);
-      setVersion(++generation.current);
-      void client.cancelQueries({ queryKey, exact: true });
+      move([]);
     };
   });
   useLayoutEffect(() => subscribeAgentTaskAttentionChanges(source, () => rereadSource.current()),
@@ -230,7 +235,11 @@ function DeliveryList({ source, bindingGeneration, scopeKey, scopeCurrent, paged
       if (!valid()) throw Error('AI_SCOPE_CHANGED');
       navigate(destination());
     } catch (error) {
-      if (current() && !signal.aborted) setVersion(++generation.current);
+      if (current() && !signal.aborted) {
+        const reason = error as { code?: string; message?: string; response?: { data?: { code?: string } } } | null;
+        if (anchor && (reason?.response?.data?.code ?? reason?.code ?? reason?.message) === 'AI_REVISION_CONFLICT') move([], true);
+        else setVersion(++generation.current);
+      }
       throw error;
     } finally {
       if (opening.current?.controller === controller) {

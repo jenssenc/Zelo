@@ -20,8 +20,10 @@ export interface AgentTaskSourceBinding {
   readonly generation: number;
 }
 
-export function agentTaskSourcesForView(sources: readonly PlatformAgentTaskSource[], view: AgentTaskCollectionView) {
-  return view === 'home' || view === 'tasks' ? sources.filter(agentTaskSourceIsMine) : sources;
+export function agentTaskSourcesForView(sources: readonly PlatformAgentTaskSource[], _view: AgentTaskCollectionView) {
+  // Decisions and recent visits are personal task views too. Organizational
+  // supervision keeps its own registered read page and field projection.
+  return sources.filter(agentTaskSourceIsMine);
 }
 
 export function agentWorkbenchScopeCoreIds(menuCoreIds: readonly string[], sources: readonly PlatformAgentTaskSource[],

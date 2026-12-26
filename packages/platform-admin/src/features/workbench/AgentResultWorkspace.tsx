@@ -194,11 +194,9 @@ export function useAssistantWork() {
       }));
       return codes.size === 1 ? [...codes][0] : undefined;
     },
-    includes: (coreId: string, task: Task) => !filter.role || filter.role.skills.some(skill => {
-      if (skill.coreId !== coreId) return false;
-      const scene = taskScene(skill);
-      return scene?.code === task.sceneCode && scene.version === task.sceneVersion;
-    }),
+    // Ambiguous scenes remain accessible in the full list without being
+    // attributed to either role in its personal view.
+    includes: (coreId: string, task: Task) => !filter.role || profile(coreId, task)?.id === filter.role.id,
     roleId: (...args: Parameters<typeof profile>) => profile(...args)?.id,
     label: (...args: Parameters<typeof profile>) => profile(...args)?.name,
   };

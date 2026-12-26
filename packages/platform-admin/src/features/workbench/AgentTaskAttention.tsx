@@ -183,7 +183,7 @@ function AttentionResults({ source, bindingGeneration, scopeKey, preview, contai
   const cursorExpired = !cursorCurrent();
   const queryKey = ['agent-task-attention', reader, scopeKey, source.coreId, source.id, bindingGeneration, filter, cursor, generation];
   const query = useQuery<AttentionPageRead>({ queryKey, enabled: !cursorExpired, retry: false, gcTime: 0, networkMode: 'always',
-    refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
+    refetchOnWindowFocus: 'always', refetchOnReconnect: 'always', structuralSharing: false,
     meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
       // A request started just before expiry also has to return under the
@@ -248,9 +248,9 @@ function AttentionResults({ source, bindingGeneration, scopeKey, preview, contai
   const matched = freshRows.filter(item => assistant.includes(source.coreId, item.task));
   const rows = preview ? matched.slice(0, 3) : matched;
   const { reportDecisions } = useAgentWorkspaceControls();
-  const decisions = rows.flatMap(row => {
+  const decisions = matched.flatMap(row => {
     const role = assistant.roleId(source.coreId, row.task);
-    return role ? [{ role, key: JSON.stringify([source.coreId, row.task.taskId]) }] : [];
+    return role ? [{ role, key: JSON.stringify([source.coreId, container, row.task.taskId]) }] : [];
   });
   const decisionKey = JSON.stringify(decisions);
   useLayoutEffect(() => {

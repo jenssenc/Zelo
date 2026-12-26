@@ -5,7 +5,7 @@
 import { useAssistantWork } from "./AgentResultWorkspace";
 import { lazy, Suspense, useCallback, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { corePageKey, corePageText, type CoreSessionContext } from '@rental-os/core-contracts';
+import { coreOriginalReadPage, corePageKey, corePageText, type CoreSessionContext } from '@rental-os/core-contracts';
 import { usePlatformApplication, type PlatformAdminApplicationOptions } from '../../application-context';
 import { useCoreSession } from '../../core/useCoreSession';
 import { useOriginalTaskReadLifetime } from '../../core/useOriginalTaskReadLifetime';
@@ -36,7 +36,7 @@ type MandateNavigation = {
 };
 
 export function AgentTaskCollection(props: MandateNavigation & {
-  view?: AgentTaskCollectionView; chosen?: string; summary?: boolean; section?: 'deliveries' | 'mandates';
+  view?: AgentTaskCollectionView; chosen?: string; summary?: boolean; section?: 'deliveries' | 'mandates'; inbox?: boolean;
 }) {
   const options = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
   const runtime = useAdminRuntime(), session = useAdminSession(), location = useLocation(), active = useContext(WorkspaceHeaderActiveContext);
@@ -44,33 +44,44 @@ export function AgentTaskCollection(props: MandateNavigation & {
   const chosen = props.chosen ?? '*', view = props.view ?? (props.summary ? 'home' : 'tasks');
   const home = view === 'home', mine = home || view === 'tasks';
   const {role} = useAssistantWork();
-  const requested = agentTaskSourcesForView(options.agentTaskSources ?? [], view)
+  const candidates = agentTaskSourcesForView(options.agentTaskSources ?? [], view)
     .filter(source => !role || role.skills.some(skill => skill.configuration && skill.coreId === source.coreId))
-    .filter(source => props.section === 'mandates' ? Boolean(source.mandates) : props.section === 'deliveries'
-      ? supportsTaskDelivery(source) : view !== 'attention' || supportsAgentTaskAttention(source))
     .filter(source => chosen === '*' || source.coreId === chosen);
+  const requested = candidates
+    .filter(source => props.section === 'mandates' ? Boolean(source.mandates) : props.section === 'deliveries'
+      ? supportsTaskDelivery(source) : view !== 'attention' || supportsAgentTaskAttention(source));
   const pages = options.pages ?? new Map();
   const canReadSource = (source: PlatformAgentTaskSource) => canReadAgentTaskSource(source, pages, cores.canAccess, cores.canReadPage);
   const sources = requested.filter(canReadSource);
-  const requestedCores = new Set(requested.map(source => source.coreId));
+  const partial = props.section !== 'mandates' && sources.length > 0
+    && candidates.some(source => !requested.includes(source) && canReadSource(source));
+  const requestedCores = new Set(candidates.map(source => source.coreId));
   const unknown = cores.data?.cores.some(entry => requestedCores.has(entry.core.id) && entry.admission.state === 'unknown') === true;
   const english = locale === 'en-US';
   // A real workspace change advances the host's session epoch. The directory's
   // individual Core grants must not reset filters or unrelated source readers.
   const epoch = runtime.currentSessionEpoch(), tenantId = session.tenant?.tenantId, subjectId = session.user?.id;
-  const list = role ? undefined : agentTaskCollectionLocationScope(view, location, epoch, session), member = JSON.stringify(session.user);
+  const list = agentTaskCollectionLocationScope(props.section ?? view, location, epoch, session, props.inbox);
+  const member = JSON.stringify(session.user);
+  // A different role or skill revision cannot reuse the previous query's
+  // cursors. Catalogue order alone must not reset a continuing visit.
+  const roleScope = role && JSON.stringify([role.id, role.skills.map(item =>
+    JSON.stringify([item.coreId, item.id, item.configuration, item.conversationScene])).sort()]);
   const { readerKey, presentation, readCurrent } = useAgentTaskCollectionLocation(list, chosen, () => {
     const now = runtime.getSession();
     return active && lifetime.current() && runtime.currentSessionEpoch() === epoch && now.tenant?.tenantId === tenantId
       && now.user?.id === subjectId && !now.user?.isSaasAdmin && !now.user?.mustChangePassword && JSON.stringify(now.user) === member;
-  });
-  const owner = JSON.stringify([epoch, tenantId, session.user, readerKey, view, chosen, props.section, role?.id, role?.skills.map(item => [item.coreId, item.id, item.configuration]), lifetime.revision]);
+  }, roleScope);
+  const owner = JSON.stringify([epoch, tenantId, session.user, readerKey, view, chosen, props.section, roleScope, lifetime.revision]);
   if (!active || !lifetime.visible || !lifetime.current() || !session.sessionVerified || !session.tenant?.tenantId || !session.user?.id
     || session.user.isSaasAdmin || session.user.mustChangePassword) return null;
   return <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>
     {unknown && <Alert type="warning" title={english ? 'Access to some original task sources could not be confirmed.' : '部分原任务来源的读取权限暂无法确认。'}
       action={<ActionButton variant="secondary" label={english ? 'Retry' : '重试'} disabled={cores.isFetching}
         onAction={() => cores.refetch({ throwOnError: true })} />} />}
+    {partial && <p role="status" className="agent-subtitle">{props.section === 'deliveries'
+      ? english ? 'Some sources only provide task records.' : '部分来源仅提供任务记录，需在原任务中核对成果。'
+      : english ? 'Some sources do not provide work items. Check their original tasks.' : '部分来源未接入待处理事项，请到原任务核对。'}</p>}
     {sources.length ? <Suspense fallback={<p className="agent-source-empty" role="status">{locale === 'en-US' ? 'Reading task entry…' : '正在读取任务入口…'}</p>}>
       <CollectionReaders key={owner} section={props.section} chosen={chosen} scopeKey={owner} view={view} sources={sources} directory={cores.data}
         onOpenMandateUpdates={props.onOpenMandateUpdates} mandateTarget={props.mandateTarget}
@@ -98,8 +109,7 @@ function CollectionReaders({ view, section, chosen, scopeKey, sources, directory
   const {role} = useAssistantWork();
   const english = locale === 'en-US';
   const viewLink = useAgentTaskCollectionViewLink(chosen);
-  const target = (view: 'tasks' | 'attention') => role
-    ? { to: '/agent?view=' + view + '&role=' + encodeURIComponent(role.id) } : viewLink(view);
+  const target = (view: 'tasks' | 'attention') => viewLink(view, role?.id);
   const [, retryScopes] = useState(0);
   const mounted = useRef(false), activeBindings = useRef<ReadonlySet<SourceBinding>>(new Set());
   // Keep a failed source retired across descriptor refreshes. Only explicit
@@ -129,14 +139,23 @@ function CollectionReaders({ view, section, chosen, scopeKey, sources, directory
     const stopSession = runtime.subscribe(listener), stopDirectory = subscribeDirectory(listener);
     return () => { stopSession(); stopDirectory(); };
   }, [runtime, subscribeDirectory]);
+  // List and record may be different registered pages. A record URL carries
+  // no grant and must never switch the source's business container.
+  const readContainer = (source: PlatformAgentTaskSource) => {
+    const pages = options.pages, page = pages?.get(corePageKey(source.coreId, source.pageId));
+    const scope = directory?.cores.find(entry => entry.core.id === source.coreId)?.core.scope;
+    if (!page || !pages || !scope) return null;
+    const keyFor = (id: string) => agentTaskContainerKeyForCore(scope, options.getCoreContainer?.(source.coreId, id));
+    const key = keyFor(source.pageId), original = coreOriginalReadPage(pages, page);
+    return original && original !== page && keyFor(original.definition.id) !== key ? null : key;
+  };
   const containers = useSyncExternalStore(subscribe, () => {
     const keys = sources.map(source => {
       if (!current() || failedScopes.current.has(sourceKey(source))) return null;
       const bound = [...activeBindings.current].find(binding => binding.source === source);
       if (!canReadSource(source)) { retireGrant(bound); return null; }
       try {
-        const coreScope = directory?.cores.find(entry => entry.core.id === source.coreId)?.core.scope;
-        const key = agentTaskContainerKeyForCore(coreScope, options.getCoreContainer?.(source.coreId, source.pageId));
+        const key = readContainer(source);
         if (key === null) throw new Error('Core container does not match its registered scope');
         if (!bound || bound.containerKey === key && bound.getter === options.getCoreContainer) return key;
       } catch { /* A transient failed sample also ends the previous lifetime. */ }
@@ -173,8 +192,7 @@ function CollectionReaders({ view, section, chosen, scopeKey, sources, directory
           return false;
         }
         try {
-          const coreScope = directory?.cores.find(entry => entry.core.id === source.coreId)?.core.scope;
-          if (agentTaskContainerKeyForCore(coreScope, getter?.(source.coreId, source.pageId)) === containerKey && coreScope) return true;
+          if (readContainer(source) === containerKey) return true;
         }
         catch { /* Unavailable is never the legitimate tenant-level empty scope. */ }
         // Mark synchronously so concurrent replies fail closed. Notify after
@@ -197,7 +215,7 @@ function CollectionReaders({ view, section, chosen, scopeKey, sources, directory
       title={`${directory?.cores.find(entry => entry.core.id === source.coreId)?.core.name ?? source.coreId} · ${corePageText(source.label, locale)}`}
       description={english ? 'The business scope for this source changed or could not be read.' : '此任务来源的业务范围已变化或暂无法读取。'}
       action={<Button onClick={() => { failedScopes.current.delete(sourceKey(source)); retryScopes(value => value + 1); }}>{english ? 'Retry' : '重试'}</Button>} />)}
-    {readers.length > 0 && (section === 'deliveries' ? <Deliveries paged scopeKey={scopeKey} readers={readers} />
+    {readers.length > 0 && (section === 'deliveries' ? <Deliveries paged scopeKey={scopeKey} readers={readers} presentation={presentation} />
       : view === 'attention' ? <Attention scopeKey={scopeKey} readers={readers} presentation={presentation} />
       : view === 'recent' ? <Recent scopeKey={scopeKey} readers={readers} presentation={presentation} />
       : view === 'tasks' ? <>
@@ -231,7 +249,7 @@ function CollectionReaders({ view, section, chosen, scopeKey, sources, directory
       <div className="home-work-card"><Tasks scopeKey={scopeKey} readers={readers} summary /></div>
     </section>
     </div>
-    <Deliveries scopeKey={scopeKey} readers={readers} />
+    <Deliveries scopeKey={scopeKey} readers={readers} chosen={chosen} />
     <Suspense fallback={null}>
       <Recent scopeKey={scopeKey} readers={readers} preview chosen={chosen} />
     </Suspense>

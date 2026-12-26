@@ -50,14 +50,17 @@ function subjectKey(session: AdminSessionSnapshot, epoch: number) {
 }
 
 export function agentTaskCollectionLocationScope(view: string, location: Pick<Location, 'pathname' | 'search'>,
-  epoch: number, session: AdminSessionSnapshot) {
-  if (location.pathname !== '/agent' || !['tasks', 'attention', 'recent'].includes(view)) return;
+  epoch: number, session: AdminSessionSnapshot, inbox = false) {
   const values = new URLSearchParams(location.search).getAll('view'), subject = subjectKey(session, epoch);
-  if (subject && values.length === 1 && values[0] === view) return [...subject, view] as const;
+  if (!subject || values.length !== 1) return;
+  if (inbox && view === 'attention' && values[0] === 'agent-task-attention')
+    return [...subject, view, location.pathname] as const;
+  if (location.pathname === '/agent' && ['tasks', 'attention', 'recent', 'deliveries'].includes(view) && values[0] === view)
+    return [...subject, view] as const;
 }
 
-type AgentTaskCollectionTarget = 'tasks' | 'attention' | 'recent';
-type TaskView = AgentTaskCollectionTarget;
+type TaskView = 'tasks' | 'attention' | 'recent';
+type AgentTaskCollectionTarget = TaskView | 'deliveries';
 type TaskViewState = { view: TaskView; chosen: string; collection?: Retained };
 type TaskViewJournal = { subject: string; timeOrigin: number; views: TaskViewState[] };
 export type AgentTaskCollectionViewLink = { to: string; state?: object };
@@ -94,14 +97,14 @@ function coreSelectionScope(view: string, location: Pick<Location, 'pathname' | 
 export function useAgentTaskCollectionViewLink(chosen: string) {
   const runtime = useAdminRuntime(), session = useAdminSession(), location = useLocation();
   const epoch = runtime.currentSessionEpoch();
-  return (view: AgentTaskCollectionTarget): AgentTaskCollectionViewLink => {
-    const pathname = '/agent', search = `?view=${view}`;
+  return (view: AgentTaskCollectionTarget, role?: string): AgentTaskCollectionViewLink => {
+    const pathname = '/agent', search = '?view=' + view + (role ? '&role=' + encodeURIComponent(role) : '');
     const scope = coreSelectionScope(view, { pathname, search }, epoch, session);
     if (!scope || !validCoreSelection(chosen)) return { to: pathname + search };
     const values = new URLSearchParams(location.search).getAll('view'), previous = values.length === 1 ? values[0] : undefined;
     const subject = subjectKey(session, epoch);
     const currentSubject = subjectKey(runtime.getSession(), runtime.currentSessionEpoch());
-    if (!subject || JSON.stringify(subject) !== JSON.stringify(currentSubject) || routeUrl(location) !== routeUrl(window.location)
+    if (role || !subject || JSON.stringify(subject) !== JSON.stringify(currentSubject) || routeUrl(location) !== routeUrl(window.location)
       || location.pathname !== '/agent' || !taskView(previous) || !taskView(view))
       return { to: pathname + search, state: { [chosenField]: { scope, value: chosen, timeOrigin: performance.timeOrigin } } };
     const views = readTaskViewJournal(location.state, subject);
@@ -207,9 +210,10 @@ export type AgentTaskCollectionLocation = {
 
 /** A filter/page replace updates this history entry without restarting other
  * sources. A real Router visit always gets a new read key, including Back. */
-export function useAgentTaskCollectionLocation(list: ReturnType<typeof agentTaskCollectionLocationScope>, chosen: string, current: () => boolean) {
+export function useAgentTaskCollectionLocation(list: ReturnType<typeof agentTaskCollectionLocationScope>, chosen: string, current: () => boolean,
+  roleScope?: string) {
   const location = useLocation(), navigate = useNavigate(), navigationType = useNavigationType();
-  const scope = list && JSON.stringify([...list, chosen]);
+  const scope = list && JSON.stringify([...list, chosen, ...(roleScope ? [roleScope] : [])]);
   const instance = useId(), sequence = useRef(0), pending = useRef<{ visit: Visit; stored: Retained } | undefined>(undefined);
   const retained = readRetained(location.state, scope), url = routeUrl(location);
   const visit = useRef<Visit>({ scope, url, locationKey: location.key, readerKey: location.key });

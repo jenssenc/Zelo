@@ -232,8 +232,8 @@ export function AgentTaskViewSwitch({ view, chosen = "*" }: { view: PersonalView
       { value: "recent", label: en ? "Recent" : "最近打开" }]}
     onChange={next => {
       if (next === view) return;
-      const target = viewLink(next);
-      navigate(target.to + (role ? "&role=" + encodeURIComponent(role) : ""), { state: target.state });
+      const target = viewLink(next, role);
+      navigate(target.to, { state: target.state });
     }} />;
 }
 
@@ -877,7 +877,8 @@ export function PersonalWork({ section }: { section: "deliveries" | "mandates" }
   const options = usePlatformApplication(), en = useLocale().locale === "en-US", navigate = useNavigate();
   const cores = useCoreSession(), { businessNames } = useAgentWorkspaceControls();
   const [params] = useSearchParams(), roleId = workRole(params);
-  const [chosen, choose] = useState("*");
+  const [chosen, choose] = useAgentTaskCollectionCoreSelection(section);
+  const viewLink = useAgentTaskCollectionViewLink(chosen);
   const outputs = section === "deliveries";
   const sources = agentTaskSourcesForView(options.agentTaskSources ?? [], "tasks")
     .filter(source => outputs ? supportsTaskDelivery(source) : !!source.mandates);
@@ -889,7 +890,10 @@ export function PersonalWork({ section }: { section: "deliveries" | "mandates" }
     <header className="agent-role-heading"><div><h1>{outputs ? en ? "Deliverables" : "工作成果" : en ? "Standing instructions" : "持续委托"}</h1>
       {connected && <p>{outputs ? en ? "Review recent work and check the original records." : "查看近期交付的分析、方案、草稿和业务收据。"
         : en ? "Review ongoing work, its limits and the next trigger." : "管理已授权的长期工作，查看上次结果、下次触发条件和执行范围。"}</p>}</div>
-      <Button onClick={() => navigate("/agent?view=tasks" + (roleId ? "&role=" + encodeURIComponent(roleId) : ""))}>{en ? "My tasks" : "我的任务"}</Button></header>
+      <Button onClick={() => {
+        const target = viewLink("tasks", roleId);
+        navigate(target.to, { state: target.state });
+      }}>{en ? "My tasks" : "我的任务"}</Button></header>
     {connected && (ids.length > 1 || chosen !== "*") && <div className="agent-work-scope">
       <Select<string> aria-label={en ? "Business" : "业务范围"} value={chosen} onChange={next => {
         if (next === "*" || ids.includes(next)) choose(next);
@@ -1103,7 +1107,9 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
         <div className="agent-section-heading"><AgentTaskViewSwitch view={view} chosen={chosen} />{connected && scope}</div>
         {connected && view === "tasks" && !scopeUnavailable && <UnsentWork chosen={chosen} />}
         {scopeUnavailable && connected ? <Empty description={unavailableLabel} /> : connected ?
-          <WorkFilters><AgentTaskCollection view={view} chosen={chosen} /></WorkFilters> :
+          <WorkFilters><AgentTaskCollection view={view} chosen={chosen} />
+            {!requestedRole && view === "attention" && reviews && <WorkEntries chosen={chosen} kinds={["approvals"]} />}
+          </WorkFilters> :
           <WorkFilters local>
             {view === "tasks" && <UnsentWork chosen={chosen} />}
             <section className="agent-offline-work">
