@@ -1,5 +1,5 @@
 /** 原 AI Native OpenAPI 单源贡献。实际宿主只发布已挂载且审定的处理器；文档不授予调用或执行权限。 */
-import { ref, objectOf, clientOperation, RENTAL_HTTP_COMPONENT_SCHEMAS,
+import { ref, objectOf, clientOperation, RENTAL_HTTP_COMPONENT_SCHEMAS, aiLeafToOpenApi30,
   type SchemaObject, type ContractOperation } from "@rental-os/rental-core/http-openapi";
 import { AI_TASK_OPENING_PROPOSAL_HTTP_DRAFT, AI_TASK_OPENING_PROPOSAL_HTTP_CONTRACTS } from '@rental-os/shared';
 import { AI_TASK_READ_POLICY_HTTP, AI_TASK_READ_POLICY_SCHEMAS } from '@rental-os/shared';
@@ -913,14 +913,15 @@ export const AI_HTTP_OPERATIONS: ContractOperation[] = [
     summary: 'Current owner, scope, original resource and action policy are rechecked. Financial observations include exact integer-atom amounts for the visible page only: reserved, pending, settled, released reservation and settled excess, separated by unit and currency. Missing records are not zero consumption, and page amounts are neither whole-task totals nor supplier invoices. Performance observations include original recorded budget-gate rejections in a bounded invocation window: absence is not admission success and rejection is not release evidence. Fixed scene aggregation can consume original selected-quote approval/Core receipts or notification-settings preparation and waiting/receipt readers even while new execution is closed. Read-only observation without a model, runner start, execution grant or budget reservation. Missing result policy/ACL remains unavailable.' }))
 ];
 
+// 任务输入沿用 JSON Schema。发布到 OpenAPI 3.0 时也要转换嵌套的纯 null 分支，
+// 后面的组件已由各自装配器转换，不能二次转换。
+const taskComponents = Object.entries({
+  ...AI_MEMBER_NAME_SCHEMAS, ...AI_TASK_RULE_DRAFT_SCHEMAS, ...AI_TASK_RULE_SOURCE_ENTRY_SCHEMAS,
+  ...AI_TASK_CALENDAR_DRAFT_SCHEMAS, ...AI_TASK_CALENDAR_DRAFT_PREPARATION_SCHEMAS,
+  ...AI_TASK_ORDER_HANDOFF_SCHEMAS, ...AI_TASK_READ_POLICY_SCHEMAS
+});
 export const AI_HTTP_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
-...AI_MEMBER_NAME_SCHEMAS,
-...AI_TASK_RULE_DRAFT_SCHEMAS,
-...AI_TASK_RULE_SOURCE_ENTRY_SCHEMAS,
-...AI_TASK_CALENDAR_DRAFT_SCHEMAS,
-...AI_TASK_CALENDAR_DRAFT_PREPARATION_SCHEMAS,
-...AI_TASK_ORDER_HANDOFF_SCHEMAS,
-...AI_TASK_READ_POLICY_SCHEMAS,
+...Object.fromEntries(taskComponents.map(([name, schema]) => [name, aiLeafToOpenApi30(schema, name)])),
 ...AI_NATIVE_COMPONENT_SCHEMAS,
 ...AI_TASK_DRAFT_COMPONENT_SCHEMAS,
 ...AI_LEAF_COMPONENT_SCHEMAS,

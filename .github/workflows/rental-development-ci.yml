@@ -46,7 +46,17 @@ jobs:
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$HOME/.npm"
           npm run build -w @rental-os/core-contracts
           npm run build -w @rental-os/shared
-      - name: 核原 Run 恢复、计时与当前 Rental 入口
+      - name: 仅取固定 C01 与 C02 合同原件
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 96f8cbbd3a5cd43163f08226b9a9fa70fe9d3f74
+          path: output/.tmp/ai-contract-history
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /packages/shared/src/ai-native.ts
+            /apps/api/src/contracts/ai-native-schemas.ts
+      - name: 核原 Run 恢复、计时、OpenAPI 与客户入口
         shell: bash
         run: |
           set -euo pipefail
@@ -61,8 +71,22 @@ jobs:
           export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/denied.log"
           trap cleanup_ai_recovery EXIT
           export TEMP="$task" TMP="$task" TMPDIR="$task" XDG_CACHE_HOME="$task"
-          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test tests/ai-native-plan-input-source.test.cjs
+          export AI_CONTRACT_HISTORY_ROOT="$GITHUB_WORKSPACE/output/.tmp/ai-contract-history"
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=1 \
+            tests/ai-native-contract-consumer.test.cjs tests/ai-native-leaf-publication.test.cjs \
+            tests/ai-native-plan-input-source.test.cjs
           test ! -e "$AI_OFFLINE_AUDIT"
+      - name: 清理本次固定合同检出
+        if: always()
+        shell: bash
+        run: |
+          dir="$GITHUB_WORKSPACE/output/.tmp/ai-contract-history"
+          if [[ -d "$dir" ]]; then
+            test "$(realpath "$dir")" = "$dir"
+            test "$(git -C "$dir" rev-parse HEAD)" = 96f8cbbd3a5cd43163f08226b9a9fa70fe9d3f74
+            rm -rf -- "$dir"
+            test ! -e "$dir"
+          fi
 
   workspace-evidence:
     name: 同仓三 Core PG17 迁移与真实宿主

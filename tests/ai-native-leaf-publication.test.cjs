@@ -2,23 +2,32 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const h = require("./fixtures/ai-native/contract-consumer.cjs"); h.blockNetwork(test);
 const path = require("node:path"), fs = require("node:fs"), { createRequire } = require("node:module");
-const root = path.resolve(__dirname, ".."), apiRequire = createRequire(path.join(root, "apps/api/package.json"));
+const root = path.resolve(__dirname, ".."), apiRequire = createRequire(path.join(root, "apps/rental-api/package.json"));
 assert.ok(fs.realpathSync(apiRequire.resolve("@rental-os/shared")).startsWith(fs.realpathSync(path.join(root, "packages/shared")) + path.sep));
-require("ts-node").register({ transpileOnly: false, compilerOptions: { module: "commonjs", moduleResolution: "node" } });
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
 const shared = apiRequire("@rental-os/shared");
-const { AI_NATIVE_COMPONENT_SCHEMAS: base } = require("../apps/api/src/contracts/ai-native-schemas");
-const { AI_LEAF_COMPONENT_SCHEMAS: published } = require("../apps/api/src/contracts/ai-leaf-components");
-const { aiLeafToOpenApi30: convert } = require("../apps/api/src/contracts/ai-leaf-openapi");
-const { OPENAPI_DOCUMENT, API_CONTRACT_OPERATIONS } = require("../apps/api/src/contracts/openapi-document");
-// Scope and task-observation schemas publish through their original component
-// assemblers, not the leaf assembler. Every other exported AI schema family is
-// covered here; embedded families may overlap only with identical definitions.
-const otherAssemblers = new Set(['AI_SCOPE_DRAFT_SCHEMAS', 'AI_TASK_OBSERVATION_DRAFT_SCHEMAS']);
+const contracts = name => loadRental('@rental-os/rental-legacy-ai-server/runtime/contracts/' + name);
+const { AI_NATIVE_COMPONENT_SCHEMAS: base } = contracts('ai-native-schemas');
+const { AI_LEAF_COMPONENT_SCHEMAS: published } = contracts('ai-leaf-components');
+const { aiLeafToOpenApi30: convert, buildPaths } = loadRental('@rental-os/rental-core/http-openapi');
+// 原贡献含兼容操作。真实宿主仅选择已装配的控制器，不能把整个目录当作可调用路径。
+const { AI_HTTP_COMPONENT_SCHEMAS: components, AI_HTTP_OPERATIONS: operations } = contracts('http-openapi');
+const paths = buildPaths(operations);
+const otherAssemblers = new Set([
+  'AI_SCOPE_DRAFT_SCHEMAS', 'AI_TASK_OBSERVATION_DRAFT_SCHEMAS', 'AI_EXECUTION_CONTEXT_SCHEMAS',
+  'AI_TASK_PLAN_OBSERVATION_SCHEMAS', 'AI_GOAL_PLAN_SCHEMAS', 'AI_GOAL_VERIFICATION_SCHEMAS',
+  'AI_TASK_METADATA_SCHEMAS', 'AI_MEMBER_NAME_SCHEMAS', 'AI_TASK_RULE_DRAFT_SCHEMAS',
+  'AI_TASK_RULE_SOURCE_ENTRY_SCHEMAS', 'AI_TASK_CALENDAR_DRAFT_SCHEMAS', 'AI_TASK_CALENDAR_DRAFT_PREPARATION_SCHEMAS',
+  'AI_TASK_ORDER_HANDOFF_SCHEMAS', 'AI_TASK_READ_POLICY_SCHEMAS'
+]);
+// 这三组由 apps/rental-api/src/ai-openapi.ts 直接按需贡献，非兼容包所有。
+const hostOnly = new Set(['AI_TASK_PARTICIPANT_SCHEMAS', 'AI_TASK_GUI_CONTROL_SCHEMAS', 'AI_ASSISTANT_HOST_SCHEMAS']);
 const normalizeRefs = value => Array.isArray(value) ? value.map(normalizeRefs)
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, child]) =>
     [key, key === '$ref' && typeof child === 'string' ? child.replace(/^urn:rental:counting:/u, '#/components/schemas/') : normalizeRefs(child)])) : value;
-const families = Object.entries(shared).filter(([name, value]) => name.startsWith('AI_') && name.endsWith('SCHEMAS')
-  && value && typeof value === 'object' && !otherAssemblers.has(name));
+const families = Object.entries(shared).filter(([name, value]) => ((name.startsWith('AI_') && name.endsWith('SCHEMAS'))
+  || name === 'STAFF_FULFILLMENT_RECEIPT_SCHEMAS' || name === 'AI_ORDER_EXPLANATION_HTTP_SCHEMAS_V2')
+  && value && typeof value === 'object' && !otherAssemblers.has(name) && !hostOnly.has(name));
 const leaves = families.map(([, value]) => normalizeRefs(value));
 const original = {};
 for (const leaf of leaves) for (const [name, schema] of Object.entries(leaf)) {
@@ -38,9 +47,9 @@ function forAjv(value) {
   }
   return result;
 }
-const dependencies = forAjv(OPENAPI_DOCUMENT.components.schemas);
+const dependencies = forAjv(components);
 const rawDependencies = { ...dependencies, ...forAjv(base),
-  ...forAjv(require('../apps/api/src/contracts/ai-task-draft-schemas').AI_TASK_DRAFT_COMPONENT_SCHEMAS),
+  ...forAjv(contracts('ai-task-draft-schemas').AI_TASK_DRAFT_COMPONENT_SCHEMAS),
   ...Object.assign({}, ...Object.entries(shared).filter(([name, value]) => name.startsWith('AI_') && name.endsWith('SCHEMAS')
     && value && typeof value === 'object').map(([, value]) => normalizeRefs(value))) };
 const comparedRaw = { ...original, ...Object.assign({}, ...[...otherAssemblers].map(name => shared[name])) };
@@ -48,28 +57,34 @@ const comparedPublished = Object.fromEntries(Object.keys(comparedRaw).map(name =
 const rawValidators = h.validatorsFor(comparedRaw, rawDependencies), publishedValidators = h.validatorsFor(comparedPublished, dependencies);
 
 test("all leaf types/schemas are available through the unique shared entry and OpenAPI components only", () => {
+  const host = fs.readFileSync(path.join(root, 'apps/rental-api/src/ai-openapi.ts'), 'utf8');
+  for (const family of hostOnly) {
+    assert.ok(Object.keys(shared[family]).length);
+    assert.ok(host.includes('Object.entries(' + family + ')'), family);
+    for (const name of Object.keys(shared[family])) assert.equal(Object.hasOwn(components, name), false, name);
+  }
   assert.ok(families.length > 30, 'all current shared contract families must participate');
   assert.deepEqual(Object.keys(published).sort(), Object.keys(original).sort());
   for (const family of otherAssemblers) for (const [name, schema] of Object.entries(shared[family])) {
-    assert.deepEqual(OPENAPI_DOCUMENT.components.schemas[name], convert(schema, name), `${family}/${name}`);
+    assert.deepEqual(components[name], convert(schema, name), `${family}/${name}`);
   }
   for (const [name, schema] of Object.entries(published)) {
-    assert.deepEqual(OPENAPI_DOCUMENT.components.schemas[name], schema);
+    assert.deepEqual(components[name], schema);
     assert.ok(!Object.hasOwn(base, name), `collision with C01/C02: ${name}`);
   }
   const inspectRefs = value => {
     if (!value || typeof value !== 'object') return;
     if (value.$ref) {
       const match = /^#\/components\/schemas\/([A-Za-z][A-Za-z0-9_]*)$/u.exec(value.$ref);
-      assert.ok(match && Object.hasOwn(OPENAPI_DOCUMENT.components.schemas, match[1]), `unresolved published reference ${value.$ref}`);
+      assert.ok(match && Object.hasOwn(components, match[1]), `unresolved published reference ${value.$ref}`);
     }
     Object.values(value).forEach(inspectRefs);
   };
   Object.values(published).forEach(inspectRefs);
-  const aiOperations = API_CONTRACT_OPERATIONS.filter(row => row.path.includes('/ai-native/') || row.path.startsWith('/api/platform/ai/'));
+  const aiOperations = operations.filter(row => row.path.includes('/ai-native/') || row.path.startsWith('/api/platform/ai/'));
   assert.ok(aiOperations.length > 0, 'existing AI routes remain explicitly published');
   for (const row of aiOperations) {
-    const operation = OPENAPI_DOCUMENT.paths[row.path][row.method];
+    const operation = paths[row.path][row.method];
     assert.ok(operation, `${row.method} ${row.path}`);
     assert.deepEqual(operation['x-requiredPermissions'], row.permissions);
     const schemaRef = schema => typeof schema === 'string' ? { $ref: `#/components/schemas/${schema}` } : schema ?? { type: 'object', additionalProperties: true };
@@ -77,17 +92,17 @@ test("all leaf types/schemas are available through the unique shared entry and O
     const response = operation.responses[String(row.successStatus ?? 200)].content[row.rawResponseContentType ?? 'application/json'].schema;
     assert.deepEqual(row.rawResponseContentType ? response : response.properties.data, schemaRef(row.responseSchema), `response ${row.path}`);
     for (const schema of [row.requestSchema, row.responseSchema]) {
-      if (typeof schema === 'string') assert.ok(Object.hasOwn(OPENAPI_DOCUMENT.components.schemas, schema), schema);
+      if (typeof schema === 'string') assert.ok(Object.hasOwn(components, schema), schema);
       else inspectRefs(schema);
     }
   }
-  assert.equal(OPENAPI_DOCUMENT.openapi, "3.0.3");
+  assert.equal(loadRental('@rental-os/platform-server').createPlatformOpenApi().openapi, "3.0.3");
   const types = `import type { AiGatewayCallDraft, AiKnowledgeSourceDraft, AiUsageRecordDraft, AiBusinessEventDraft, AiInspectionExtractDraft } from "../packages/shared/src";
   const source: AiKnowledgeSourceDraft = { kind: "business_fact", fact: ${JSON.stringify(h.fact)} };`;
   assert.deepEqual(h.compileConsumer(types), []);
 });
 
-test('both mounted customer surfaces publish every inherited method with exact request and response schemas', () => {
+test('both customer adapters match the registered subset of original contracts and their request and response schemas', () => {
   const http = shared.AI_CLIENT_ENTRY_HTTP_DRAFT;
   const expected = {
     readHostCapabilities: ['AiClientHostCapabilitiesRequest', 'AiClientHostCapabilities'],
@@ -148,7 +163,7 @@ test('both mounted customer surfaces publish every inherited method with exact r
   // This proves registration/decorator coverage, not live HTTP authorization.
   const ts = require('typescript');
   const readAst = file => ts.createSourceFile(file, fs.readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true);
-  const source = readAst('apps/api/src/modules/ai-native/scenes/client-entry.controller.ts');
+  const source = readAst('packages/rental-legacy-ai-server/src/runtime/scenes/client-entry.controller.ts');
   const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'AiClientEntryController');
   const methods = {};
   for (const member of controller.members) for (const decorator of ts.getDecorators(member) ?? []) {
@@ -159,16 +174,30 @@ test('both mounted customer surfaces publish every inherited method with exact r
     methods[member.name.getText(source)] = http[argument.name.text];
   }
   assert.deepEqual(Object.keys(methods).sort(), Object.keys(expected).sort());
-  const mounted = readAst('apps/api/src/modules/ai-native/scenes/standard-client-entry.application.ts');
-  const app = fs.readFileSync(path.join(root, 'apps/api/src/app.module.ts'), 'utf8');
-  const registered = /controllers:\s*\[([\s\S]*?)\],\s*providers:/u.exec(app)[1].split(',').map(name => name.trim());
-  for (const [className, prefix] of [['WebsiteClientEntryController', http.authenticatedBasePath], ['WechatClientEntryController', http.authenticatedWechatBasePath]]) {
+  const mounted = readAst('apps/rental-api/src/ai-client-http.ts');
+  const adapter = mounted.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'RentalClientMaterialHttp');
+  const forwarded = [];
+  for (const member of adapter.members) for (const decorator of ts.getDecorators(member) ?? []) {
+    const expression = decorator.expression;
+    if (!ts.isCallExpression(expression) || expression.expression.getText(mounted) !== 'Post') continue;
+    const name = member.name.getText(mounted);
+    assert.equal(expression.arguments[0].getText(mounted), 'AI_CLIENT_ENTRY_HTTP_DRAFT.' + name);
+    assert.ok(member.body.getText(mounted).includes('this.original.' + name + '('), name);
+    forwarded.push(name);
+  }
+  // 原控制器保留两项核账合同，选装客户宿主没有挂载它们。
+  assert.deepEqual(forwarded.sort(), Object.keys(expected).filter(name => !['readTaskAccounting', 'reconcileTaskAccounting'].includes(name)).sort());
+  const app = fs.readFileSync(path.join(root, 'apps/rental-api/src/ai-app.module.ts'), 'utf8');
+  assert.match(app, /controllers:\s*\[\.\.\.RENTAL_AI_CONTROLLERS\]/u);
+  const policy = fs.readFileSync(path.join(root, 'apps/rental-api/src/ai-http-policy.ts'), 'utf8');
+  const registered = /const RENTAL_AI_CONTROLLERS = Object\.freeze\(\[([\s\S]*?)\]\)/u.exec(policy)[1].split(',').map(name => name.trim());
+  for (const [className, prefix] of [['RentalWebsiteClientEntryController', http.authenticatedBasePath], ['RentalWechatClientEntryController', http.authenticatedWechatBasePath]]) {
     assert.ok(registered.includes(className));
     const child = mounted.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === className);
-    assert.equal(child.heritageClauses.find(node => node.token === ts.SyntaxKind.ExtendsKeyword).types[0].expression.getText(mounted), 'AiClientEntryController');
+    assert.equal(child.heritageClauses.find(node => node.token === ts.SyntaxKind.ExtendsKeyword).types[0].expression.getText(mounted), 'RentalClientMaterialHttp');
     const decorator = ts.getDecorators(child).find(node => ts.isCallExpression(node.expression) && node.expression.expression.getText(mounted) === 'Controller');
     assert.equal(http[decorator.expression.arguments[0].name.text], prefix);
-    const allRows = API_CONTRACT_OPERATIONS.filter(row => row.path.startsWith(`/api/${prefix}/`));
+    const allRows = operations.filter(row => row.path.startsWith(`/api/${prefix}/`));
     const publicPaths = Object.keys(shared.AI_CLIENT_PUBLIC_CONTRACTS).map(action => `/api/${prefix}/public/${shared.AI_CLIENT_PUBLIC_HTTP[action]}`);
     const rows = allRows.filter(row => !publicPaths.includes(row.path));
     assert.deepEqual(allRows.filter(row => publicPaths.includes(row.path)).map(row => row.path).sort(), publicPaths.sort());
@@ -179,7 +208,7 @@ test('both mounted customer surfaces publish every inherited method with exact r
       assert.deepEqual([row.requestSchema, row.responseSchema], schemas, route);
       assert.equal(row.authRequired, true);
       assert.deepEqual(row.permissions, [], 'Client identity must not become operator RBAC');
-      const published = OPENAPI_DOCUMENT.paths[route].post;
+      const published = paths[route].post;
       assert.deepEqual(published.security, [{ bearerAuth: [] }]);
       assert.deepEqual(published.requestBody.content['application/json'].schema, { $ref: `#/components/schemas/${schemas[0]}` });
       assert.deepEqual(published.responses['200'].content['application/json'].schema.properties.data, { $ref: `#/components/schemas/${schemas[1]}` });

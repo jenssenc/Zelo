@@ -3,27 +3,29 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const f = require("./fixtures/ai-native/contract-consumer.cjs"); f.blockNetwork(test);
 const fs = require("node:fs"), path = require("node:path"), { createRequire } = require("node:module"), { execFileSync } = require("node:child_process"), ts = require("typescript"), vm = require("node:vm");
 const root = path.resolve(__dirname, ".."), dependency = "96f8cbbd3a5cd43163f08226b9a9fa70fe9d3f74";
-const apiRequire = createRequire(path.join(root, "apps/api/package.json"));
+const owner = 'packages/rental-legacy-ai-server';
+const apiRequire = createRequire(path.join(root, owner, 'package.json'));
 assert.ok(fs.realpathSync(apiRequire.resolve("@rental-os/shared")).startsWith(fs.realpathSync(path.join(root, "packages/shared")) + path.sep));
-require("ts-node").register({ transpileOnly: false, compilerOptions: { module: "commonjs", moduleResolution: "node" } });
-const shared = require("../packages/shared/src/ai-native");
-const { AI_NATIVE_COMPONENT_SCHEMAS: schemas } = require("../apps/api/src/contracts/ai-native-schemas");
-const { OPENAPI_DOCUMENT } = require("../apps/api/src/contracts/openapi-document");
+const { loadRental } = require('./fixtures/ai-native/rental-workspace-source.cjs');
+const shared = apiRequire('@rental-os/shared');
+const contracts = name => loadRental('@rental-os/rental-legacy-ai-server/runtime/contracts/' + name);
+const { AI_NATIVE_COMPONENT_SCHEMAS: schemas } = contracts('ai-native-schemas');
+const { AI_HTTP_COMPONENT_SCHEMAS: components, AI_HTTP_OPERATIONS: operations } = contracts('http-openapi');
+const { aiLeafToOpenApi30, buildPaths } = loadRental('@rental-os/rental-core/http-openapi');
 const validators = f.validatorsFor(schemas, {}), clone = x => structuredClone(x);
 const valid = (name, value) => assert.equal(validators[name](value), true, JSON.stringify(validators[name].errors));
 const invalid = (name, value) => assert.equal(validators[name](value), false, `${name} accepted ${JSON.stringify(value)}`);
 
 test("workbench display protocol keeps code inert and sandbox candidates distinct from trusted human actions", () => {
-  const shared = require('@rental-os/shared'), { createHash } = require('node:crypto');
+  const { createHash } = require('node:crypto');
   const { inspectAiWorkbenchPresentation, inspectAiWorkbenchMessage, inspectAiWorkbenchContext,
-    inspectAiWorkbenchFieldMaterial, inspectAiWorkbenchHostDraft, inspectAiWorkbenchControl } = require('../apps/api/src/modules/ai-native/workbench-display.contract');
-  const { aiLeafToOpenApi30 } = require('../apps/api/src/contracts/ai-leaf-openapi');
+    inspectAiWorkbenchFieldMaterial, inspectAiWorkbenchHostDraft, inspectAiWorkbenchControl } = loadRental('@rental-os/rental-legacy-ai-server/runtime/workbench-display.contract');
   const { AI_WORKBENCH_DISPLAY_SCHEMAS: leaf, AI_WORKBENCH_DISPLAY_DRAFT_VERSION: version, AI_WORKBENCH_DISPLAY_LIMITS: limits } = shared;
   const deps = { AiSceneRequestReadDraft: shared.AI_SCENE_REQUEST_DRAFT_SCHEMAS.AiSceneRequestReadDraft,
     AiApprovalApplicationReferenceDraft: shared.AI_APPROVAL_APPLICATION_DRAFT_SCHEMAS.AiApprovalApplicationReferenceDraft };
   f.checkClosed(leaf, { ...deps, ...leaf });
   const validators = f.validatorsFor(leaf, deps);
-  for (const [name, schema] of Object.entries(leaf)) assert.deepEqual(OPENAPI_DOCUMENT.components.schemas[name], aiLeafToOpenApi30(schema, name));
+  for (const [name, schema] of Object.entries(leaf)) assert.deepEqual(components[name], aiLeafToOpenApi30(schema, name));
   const binding = { conversationId: 'conversation-a', turnId: 'turn-a', capabilityCode: 'order_explanation', capabilityVersion: '1',
     original: { draftVersion: shared.AI_SCENE_REQUEST_DRAFT_VERSION, inputRef: '00000000-0000-4000-8000-000000000001' },
     taskId: 'task-a', inputFingerprint: 'a'.repeat(64), materialRevision: 1, materialHash: 'b'.repeat(64), presentationRevision: 1 };
@@ -108,13 +110,13 @@ test("workbench display protocol keeps code inert and sandbox candidates distinc
   }
   const contextSchemas = shared.AI_WORKBENCH_CONTEXT_SCHEMAS;
   const contextDependencies = { ...leaf, ...deps, ...shared.AI_SCOPE_DRAFT_SCHEMAS, ...shared.AI_TASK_INPUT_DRAFT_SCHEMAS,
-    AiFactReference: OPENAPI_DOCUMENT.components.schemas.AiFactReference };
+    AiFactReference: components.AiFactReference };
   f.checkClosed(contextSchemas, { ...contextDependencies, ...contextSchemas });
   const contextValidators = f.validatorsFor(contextSchemas, contextDependencies);
   assert.equal(contextValidators.AiWorkbenchContextDraft(context), true);
   assert.equal(contextValidators.AiWorkbenchHostDraft({ ...draft, actor: 'forged' }), false);
   assert.equal(contextValidators.AiWorkbenchControlIntentDraft({ draftVersion: 'old', binding, kind: 'stop_reply', operationKey: 'stop' }), false);
-  for (const [name, schema] of Object.entries(contextSchemas)) assert.deepEqual(OPENAPI_DOCUMENT.components.schemas[name], aiLeafToOpenApi30(schema, name));
+  for (const [name, schema] of Object.entries(contextSchemas)) assert.deepEqual(components[name], aiLeafToOpenApi30(schema, name));
   assert.deepEqual(f.compileConsumer(`import type { AiWorkbenchSandboxMessageDraft, AiWorkbenchMessageObservationDraft } from '../packages/shared/src';
     declare const message: AiWorkbenchSandboxMessageDraft;
     // @ts-expect-error sandbox does not carry an approval decision
@@ -128,11 +130,11 @@ test("workbench display protocol keeps code inert and sandbox candidates distinc
 });
 
 test("API schema validators and their transitive packages are production dependencies", () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'apps/api/package.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, owner, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   const semver = require('semver');
   const visited = new Set();
-  function check(name, range, from = 'apps/api') {
+  function check(name, range, from = owner) {
     let at = from, key;
     while (true) {
       const candidate = path.posix.join(at, 'node_modules', name);
@@ -151,22 +153,20 @@ test("API schema validators and their transitive packages are production depende
   }
   for (const name of ['ajv', 'ajv-formats']) {
     assert.ok(manifest.dependencies[name], `${name} must belong to the API runtime`);
-    assert.equal(lock.packages['apps/api'].dependencies[name], manifest.dependencies[name]);
+    assert.equal(lock.packages[owner].dependencies[name], manifest.dependencies[name]);
     check(name, manifest.dependencies[name]);
   }
   assert.ok(visited.size >= 2);
 });
 
 test("scene, selection and approval applications publish closed contracts through the shared barrel", () => {
-  const shared = require("../packages/shared/src/index");
-  const { aiLeafToOpenApi30 } = require("../apps/api/src/contracts/ai-leaf-openapi");
   const leaves = [shared.AI_SCENE_REQUEST_DRAFT_SCHEMAS, shared.AI_QUOTE_SELECTION_DRAFT_SCHEMAS, shared.AI_APPROVAL_APPLICATION_DRAFT_SCHEMAS];
   for (const leaf of leaves) {
     assert.ok(leaf);
-    for (const [name, schema] of Object.entries(leaf)) assert.deepEqual(OPENAPI_DOCUMENT.components.schemas[name], aiLeafToOpenApi30(schema, name));
+    for (const [name, schema] of Object.entries(leaf)) assert.deepEqual(components[name], aiLeafToOpenApi30(schema, name));
   }
   const published = Object.assign({}, ...leaves), available = { ...schemas,
-    ...require('../apps/api/src/contracts/ai-task-draft-schemas').AI_TASK_DRAFT_COMPONENT_SCHEMAS,
+    ...contracts('ai-task-draft-schemas').AI_TASK_DRAFT_COMPONENT_SCHEMAS,
     ...Object.assign({}, ...Object.entries(shared).filter(([name, value]) => name.endsWith('SCHEMAS') && value && typeof value === 'object').map(([, value]) => value)),
     ...published };
   // Follow the actual transitive closure, not a hand-maintained dependency list
@@ -215,14 +215,16 @@ function evaluateContract(source, imports) {
   vm.runInNewContext(code, context, { timeout: 1000 });
   return JSON.parse(JSON.stringify(context.exports));
 }
-test("C01/C02 wire compatibility survives the approved additive tool and shared scope extraction", () => {
-  const historical = file => execFileSync('git', ['show', `${dependency}:${file}`], { cwd: root, encoding: 'utf8' });
+test("C01/C02 wire compatibility preserves the original tools and explicitly accounts for both additions", () => {
+  // CI 仅检出固定基准的两份合同。本地从原 Git 对象读取，不依赖旧宿主目录。
+  const cwd = process.env.AI_CONTRACT_HISTORY_ROOT || root;
+  const historical = file => execFileSync('git', ['show', `${dependency}:${file}`], { cwd, encoding: 'utf8' });
   const oldShared = evaluateContract(historical('packages/shared/src/ai-native.ts'), {});
   const oldSchemas = evaluateContract(historical('apps/api/src/contracts/ai-native-schemas.ts'), { '@rental-os/shared': oldShared }).AI_NATIVE_COMPONENT_SCHEMAS;
   assert.equal(shared.AI_CONTRACT_DRAFT_VERSION, oldShared.AI_CONTRACT_DRAFT_VERSION);
   assert.equal(shared.AI_TOOL_DRAFT_VERSION, oldShared.AI_TOOL_DRAFT_VERSION);
   const additions = shared.AI_TOOL_CODES.filter(code => !oldShared.AI_TOOL_CODES.includes(code));
-  assert.deepEqual(additions, ['tenant.notifications.commit']);
+  assert.deepEqual(additions, ['tenant.notifications.commit', 'membership.profile.commit']);
   assert.deepEqual(shared.AI_TOOL_CODES.filter(code => !additions.includes(code)), oldShared.AI_TOOL_CODES);
   const normalize = value => {
     if (Array.isArray(value)) return value.map(normalize);
@@ -232,35 +234,50 @@ test("C01/C02 wire compatibility survives the approved additive tool and shared 
   };
   const current = normalize(clone(schemas)), previous = normalize(oldSchemas);
   current.AiToolContractDraft.properties.code.enum = current.AiToolContractDraft.properties.code.enum.filter(code => !additions.includes(code));
-  // Same-version additions retain the old shape; no unknown tool or executable
-  // maturity is accepted. Scope extraction must preserve the schema exactly.
+  // 逐项核对新增分支，再把全部旧字段与原提交比较。客户账号只读本人的租户范围。
+  const [client] = current.AiExecutionContext.oneOf.splice(3, 1);
+  assert.deepEqual(client, normalize(shared.AI_EXECUTION_CONTEXT_SCHEMAS.AiExecutionContext.oneOf[3]));
+  assert.deepEqual(client.properties.audience.enum, ['client']);
+  assert.deepEqual(client.properties.actor.properties.kind.enum, ['user']);
+  assert.equal(client.properties.scope.$ref, '#/components/schemas/AiTenantScope');
+  assert.equal(client.properties.access.$ref, '#/components/schemas/AiClientAccountAccess');
+  assert.deepEqual(current.AiClientAccountAccess, normalize(shared.AI_EXECUTION_CONTEXT_SCHEMAS.AiClientAccountAccess));
+  const access = current.AiClientAccountAccess.properties;
+  assert.deepEqual(access.dataScope.enum, ['own']);
+  assert.deepEqual(access.locationScope.properties.mode.enum, ['selected']);
+  assert.equal(access.locationScope.properties.locationIds.maxItems, 0);
+  delete current.AiClientAccountAccess;
+  const resource = current.AiFactReference.properties.resourceType;
+  const { AI_CORE_FACT_RESOURCE_TYPE_PATTERN } = loadRental('@rental-os/platform-contracts/ai-task');
+  assert.deepEqual(resource.oneOf, [previous.AiFactReference.properties.resourceType,
+    { type: 'string', pattern: AI_CORE_FACT_RESOURCE_TYPE_PATTERN }]);
+  current.AiFactReference.properties.resourceType = resource.oneOf[0];
   assert.deepEqual(current, previous);
   f.checkClosed(schemas, schemas);
 });
 test("schema publication cannot register handlers or change independently declared HTTP paths", () => {
-  const source = fs.readFileSync(path.join(root, 'apps/api/src/contracts/openapi-document.ts'), 'utf8');
-  const ownedRequire = createRequire(path.join(root, 'apps/api/src/contracts/openapi-document.ts'));
-  const sourceFile = ts.createSourceFile('openapi.ts', source, ts.ScriptTarget.Latest, true);
-  const schemaImports = new Set(['./ai-native-schemas', './ai-task-draft-schemas', './ai-leaf-components']);
-  const imported = {};
-  for (const statement of sourceFile.statements) if (ts.isImportDeclaration(statement)) {
-    const name = statement.moduleSpecifier.text;
-    imported[name] = schemaImports.has(name) ? Object.fromEntries(Object.keys(ownedRequire(name)).map(key => [key, {}])) : ownedRequire(name);
-  }
-  const withoutComponents = evaluateContract(source, imported).OPENAPI_DOCUMENT;
-  assert.deepEqual(JSON.parse(JSON.stringify(OPENAPI_DOCUMENT.paths)), withoutComponents.paths);
+  // 独立装入原路径渲染器。它只能读公共常量，不能靠加载组件注册额外路由。
+  const source = fs.readFileSync(path.join(root, 'packages/rental-core/src/http-openapi-contract.ts'), 'utf8');
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const context = { exports: {}, require: name => { assert.equal(name, '@rental-os/shared'); return shared; } };
+  vm.runInNewContext(code, context, { timeout: 1000 });
+  const withoutComponents = context.exports.buildPaths(clone(operations));
+  assert.deepEqual(JSON.parse(JSON.stringify(buildPaths(operations))), JSON.parse(JSON.stringify(withoutComponents)));
   // Contract modules have no Nest registration, timers or filesystem/network
   // imports. Runtime entrypoint opt-in behaviour has its own host tests.
-  for (const file of ['apps/api/src/contracts/ai-native-schemas.ts', 'apps/api/src/contracts/ai-task-draft-schemas.ts',
-    'apps/api/src/contracts/ai-leaf-components.ts', 'packages/shared/src/ai-workbench-display-draft.ts']) {
+  for (const file of [owner + '/src/runtime/contracts/ai-native-schemas.ts', owner + '/src/runtime/contracts/ai-task-draft-schemas.ts',
+    owner + '/src/runtime/contracts/ai-leaf-components.ts', 'packages/shared/src/ai-workbench-display-draft.ts']) {
     const ast = ts.createSourceFile(file, fs.readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true);
     const imports = ast.statements.filter(ts.isImportDeclaration).map(node => node.moduleSpecifier.text);
-    assert.ok(imports.every(name => name === '@rental-os/shared' || name.startsWith('./')), `${file} imports executable runtime`);
+    const allowed = new Set(['@rental-os/shared', '@rental-os/rental-core/http-openapi', '@rental-os/platform-contracts',
+      '@rental-os/platform-contracts/ai-gateway', '@rental-os/platform-contracts/ai-task',
+      '@rental-os/platform-contracts/ai-task-plan', '@rental-os/platform-contracts/ai-goal-verification']);
+    assert.ok(imports.every(name => allowed.has(name) || name.startsWith('./')), `${file} imports executable runtime`);
     const forbidden = new Set(['Controller', 'Module', 'Injectable', 'setTimeout', 'setInterval', 'fetch', 'eval', 'Function']);
     const walk = node => { if (ts.isIdentifier(node)) assert.equal(forbidden.has(node.text), false, `${file}: ${node.text}`); ts.forEachChild(node, walk); };
     walk(ast);
   }
-  for (const name of Object.keys(schemas)) assert.deepEqual(OPENAPI_DOCUMENT.components.schemas[name], schemas[name]);
+  for (const name of Object.keys(schemas)) assert.deepEqual(components[name], schemas[name]);
 });
 for (const context of f.contexts) test(`valid shape for ${context.actor.kind}/${context.audience}, not authentication`, () => valid("AiExecutionContext", context));
 test("identity discriminants reject audience/actor/platform mismatches and extra authority", () => {
