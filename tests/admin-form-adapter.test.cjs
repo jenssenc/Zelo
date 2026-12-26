@@ -3,15 +3,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-const form = read('apps/admin/src/components/ui/Form.tsx');
-const input = read('apps/admin/src/components/ui/Input.tsx');
-const search = read('apps/admin/src/components/ui/SearchField.tsx');
-const select = read('apps/admin/src/components/ui/Select.tsx');
-const css = read('apps/admin/src/components/ui/arc-bridge.css');
-const designTokens = read('apps/admin/src/app/designTokens.ts');
-const theme = read('apps/admin/src/app/theme.tsx');
+const form = read('packages/platform-admin/src/components/ui/Form.tsx');
+const input = read('packages/platform-admin/src/components/ui/Input.tsx');
+const search = read('packages/platform-admin/src/components/ui/SearchField.tsx');
+const select = read('packages/platform-admin/src/components/ui/Select.tsx');
+const css = read('packages/platform-admin/src/components/ui/arc-bridge.css');
+const designTokens = read('packages/platform-admin/src/app/designTokens.ts');
+const theme = read('packages/platform-admin/src/app/theme.tsx');
 const foundation = read('packages/ui-arc/vendor/registry/foundation.css');
-const orders = read('apps/admin/src/features/rental-core/RentalOrdersPage.tsx');
+const orders = read('packages/rental-core/admin/orders/RentalOrdersPage.tsx');
 
 assert.match(form, /export const Form = Object\.assign/);
 assert.match(form, /List: AntForm\.List/);
@@ -30,7 +30,7 @@ assert.match(select, /registry\/components\/select\/select/);
 assert.match(select, /if \(unsupported\) return <AntSelect/);
 assert.match(select, /sourceOptions\.length === 0/);
 // All field families share one token boundary, including portaled panels.
-const radiusCss = read('apps/admin/src/components/ui/input-radius.css');
+const radiusCss = read('packages/platform-admin/src/components/ui/input-radius.css');
 const postcss = require('postcss');
 const rules = postcss.parse(radiusCss);
 const family = rules.nodes.find(node => node.type === 'rule' && node.selector.includes('.arc-search-field') && node.selector.includes('.arc-form-field'));
@@ -47,9 +47,9 @@ rules.walkDecls(decl => {
   if (/^border.*radius$/.test(decl.prop)) assert.ok(decl.value === '0' || /^var\(--(?:radius-field|rental-ui-radius-input-sm)\)$/.test(decl.value), 'no per-field hardcoded radius: ' + decl.toString());
 });
 assert.doesNotMatch(css, /--radius-control: var\(--rental-ui-radius-input|\.arc-form-field input[^}]*border-radius|\.arc-password-field \[class\*="shell"\]/, 'field radius rules must not remain scattered in the old bridge');
-assert.match(read('apps/admin/src/main.tsx'), /import "\.\/components\/ui\/input-radius\.css"/);
+assert.match(read('packages/platform-admin/src/styles.css'), /@import "\.\/components\/ui\/input-radius\.css"/);
 // Idle borders share the date/select edge without changing upstream state rules.
-const inputColorsCss = read('apps/admin/src/components/ui/input-colors.css');
+const inputColorsCss = read('packages/platform-admin/src/components/ui/input-colors.css');
 const inputColorRules = postcss.parse(inputColorsCss);
 const idleBorderRule = inputColorRules.nodes.find(node => node.type === 'rule');
 assert.ok(idleBorderRule.selector.includes('.arc-search-field'));
@@ -70,8 +70,8 @@ for (const component of ['input', 'textarea', 'search-field']) {
   assert.match(sourceCss, /:(?:focus-visible|focus-within) \{ border-color: var\(--foreground\)/);
   assert.match(sourceCss, /:hover:not\([^}]+border-color: var\(--foreground\)/, 'source hover has higher specificity than the idle-only host rule');
 }
-assert.match(read('apps/admin/src/main.tsx'), /input-radius\.css";\s*import "\.\/components\/ui\/input-colors\.css"/);
-const authPreview = read('apps/admin/src/features/auth/AuthCodePreview.tsx');
+assert.match(read('packages/platform-admin/src/styles.css'), /input-radius\.css";\s*@import "\.\/components\/ui\/input-colors\.css"/);
+const authPreview = read('packages/platform-admin/src/features/auth/AuthCodePreview.tsx');
 assert.match(authPreview, /<OtpInput className="arc-otp-field"/);
 assert.equal((authPreview.match(/<ArcInput className="arc-input-control"/g) ?? []).length, (authPreview.match(/<ArcInput\b/g) ?? []).length, 'all direct labeled Arc inputs register at the shared boundary');
 
@@ -82,38 +82,44 @@ function load(relative, overrides = {}) {
   new Function('require', 'module', 'exports', code)(id => Object.hasOwn(overrides, id) ? overrides[id] : require(id), mod, mod.exports);
   return mod.exports;
 }
-const tokens = load('apps/admin/src/app/designTokens.ts');
+const tokens = load('packages/platform-admin/src/app/designTokens.ts');
 const inputColorTokens = new Map();
 tokens.applyAdminTypographyTokens({ style: { setProperty: (key, value) => inputColorTokens.set(key, value) } });
 assert.equal(tokens.ADMIN_INPUT_COLORS.borderDefault, 'var(--border)');
 assert.equal(inputColorTokens.get('--rental-color-input-border-default'), 'var(--border)', 'both themes reuse their real border token; no fixed light-mode hex');
-const palette = load('apps/admin/src/app/arcTokens.ts', { './designTokens': tokens });
-const { createThemeConfig } = load('apps/admin/src/app/theme.tsx', {
-  '@/app/designTokens': tokens, './arcTokens': palette,
-  './motionPreferences': load('apps/admin/src/app/motionPreferences.ts'),
+const palette = load('packages/platform-admin/src/app/arcTokens.ts', { './designTokens': tokens });
+const { createThemeConfig } = load('packages/platform-admin/src/app/theme.tsx', {
+  './designTokens': tokens, './arcTokens': palette,
+  './motionPreferences': load('packages/platform-admin/src/app/motionPreferences.ts'),
   antd: { theme: { defaultAlgorithm: 'default', darkAlgorithm: 'dark', compactAlgorithm: 'compact' } },
 });
 assert.deepEqual(tokens.resolveAdminRadii(undefined), { container: 12, button: 8, input: 8 });
 assert.deepEqual(tokens.resolveAdminRadii({ container: null, button: null, input: null }), { container: 12, button: 8, input: 8 });
 assert.deepEqual(tokens.resolveAdminRadii({ legacy: 12 }), { container: 16, button: 12, input: 12 });
+// 旧客户端合同仍限 16px，管理后台三组使用公共外观合同的 20px 上限。
+assert.equal(require('@rental-os/platform-contracts').ADMIN_UI_CORNER_RADIUS_CONTROL_MAX, 16);
+assert.equal(require('@rental-os/platform-contracts').ADMIN_UI_CORNER_RADIUS_MAX, 20);
 for (const legacy of [24, 40, 999]) {
-  assert.deepEqual(tokens.resolveAdminRadii({ legacy }), { container: 20, button: 16, input: 16 });
-  assert.deepEqual(tokens.resolveAdminRadii({ legacy, button: 8 }), { container: 20, button: 8, input: 16 });
+  assert.deepEqual(tokens.resolveAdminRadii({ legacy }), { container: 20, button: 20, input: 20 });
+  assert.deepEqual(tokens.resolveAdminRadii({ legacy, button: 8 }), { container: 20, button: 8, input: 20 });
 }
-for (const inputRadius of [4, 8, 40]) for (const button of [8, 999]) for (const mode of ['default', 'dark', 'compact']) {
+for (const inputRadius of [4, 8, 16, 20, 40]) for (const button of [8, 999]) for (const mode of ['default', 'dark', 'compact']) {
   const groups = { input: inputRadius, button, container: 24 };
-  const effectiveInput = Math.min(inputRadius, 16), effectiveButton = Math.min(button, 16);
+  const effectiveInput = Math.min(inputRadius, 20), effectiveButton = Math.min(button, 20);
   const vars = new Map();
   tokens.applyAdminRadiusTokens({ style: { setProperty: (key, value) => vars.set(key, value) } }, groups);
   assert.equal(vars.get('--rental-ui-radius-input'), effectiveInput + 'px');
   assert.equal(vars.get('--rental-ui-radius-input-sm'), tokens.resolveAdminInputRadii(effectiveInput).borderRadiusSM + 'px');
   const config = createThemeConfig(mode, undefined, groups);
   const expected = tokens.resolveAdminInputRadii(effectiveInput);
-  for (const name of ['Input', 'InputNumber', 'Select', 'DatePicker', 'Cascader', 'TreeSelect', 'Mentions']) assert.deepEqual(config.components[name], expected, name);
+  for (const name of ['Input', 'InputNumber', 'DatePicker', 'Cascader', 'TreeSelect', 'Mentions']) assert.deepEqual(config.components[name], expected, name);
+  const colors = palette.getArcPalette(mode === 'dark');
+  assert.deepEqual(config.components.Select, { ...expected, optionSelectedBg: colors.selected,
+    optionSelectedColor: colors.foreground, optionActiveBg: colors.hover });
   assert.equal(config.components.Button.borderRadius, effectiveButton);
   assert.equal(config.token.borderRadiusLG, 20);
 }
-const { inputRadiusClip, useInputRadiusClip } = load('apps/admin/src/components/ui/useInputRadiusClip.ts');
+const { inputRadiusClip, useInputRadiusClip } = load('packages/platform-admin/src/components/ui/useInputRadiusClip.ts');
 for (const clip of ['inset(0px 140px 376px 0px round 22px)', 'inset(0px 0px 0px 0px round 26px)']) {
   const result = inputRadiusClip(clip);
   assert.equal(result.split(' round ')[0], clip.split(' round ')[0], 'retain animated crop geometry');
@@ -121,8 +127,8 @@ for (const clip of ['inset(0px 140px 376px 0px round 22px)', 'inset(0px 0px 0px 
   assert.equal(inputRadiusClip(result), result, 'idempotence prevents observer feedback loops');
 }
 assert.equal(inputRadiusClip('circle(40%)'), 'circle(40%)');
-assert.match(read('apps/admin/src/components/ui/ColorPicker.tsx'), /useInputRadiusClip\(root\)/);
-assert.match(read('apps/admin/src/components/ui/useInputRadiusClip.ts'), /return \(\) => observer.disconnect\(\)/);
+assert.match(read('packages/platform-admin/src/components/ui/ColorPicker.tsx'), /useInputRadiusClip\(root\)/);
+assert.match(read('packages/platform-admin/src/components/ui/useInputRadiusClip.ts'), /return \(\) => observer.disconnect\(\)/);
 // Exercise the clip adapter's live mutation boundary and cleanup without a browser.
 const originalHTMLElement = global.HTMLElement, originalObserver = global.MutationObserver;
 let observed, disconnected = false, cleanup;
@@ -135,7 +141,7 @@ try {
     disconnect() { disconnected = true; }
   };
   const initial = new Element('inset(0px 100px 200px 0px round 22px)');
-  const module = load('apps/admin/src/components/ui/useInputRadiusClip.ts', { react: { useEffect: effect => { cleanup = effect(); } } });
+  const module = load('packages/platform-admin/src/components/ui/useInputRadiusClip.ts', { react: { useEffect: effect => { cleanup = effect(); } } });
   module.useInputRadiusClip({ current: { querySelectorAll: () => [initial] } });
   assert.equal(initial.style.clipPath, 'inset(0px 100px 200px 0px round var(--radius-field))');
   initial.style.clipPath = 'inset(0px 50px 90px 0px round 25px)';
@@ -212,7 +218,7 @@ for (const [role, value] of Object.entries(tokens.ADMIN_LIST_CONTROL_WIDTH)) {
   const cssRole = role.replace(/[A-Z]/g, part => '-' + part.toLowerCase());
   assert.equal(inputColorTokens.get('--rental-list-control-width-' + cssRole), value + 'px');
 }
-const metrics = read('apps/admin/src/components/ui/control-metrics.css');
+const metrics = read('packages/platform-admin/src/components/ui/control-metrics.css');
 const metricsRules = postcss.parse(metrics);
 metricsRules.walkDecls(decl => {
   assert.doesNotMatch(decl.prop, /animation|transition|transform|radius|color|shadow|font|line-height/, 'geometry changes cannot replace original component effects');
@@ -231,7 +237,7 @@ metricsRules.walkDecls(decl => {
 assert.match(metrics, /\.arc-form-field, \.arc-search-field, \.arc-date-field, \.arc-date-range/);
 assert.match(metrics, /\.ant-form-item[^}]*width: 100%/);
 assert.doesNotMatch(metrics, /\[class\*="(?:surface|panel|viewport)"\][^}]*height/, 'calendar animation dimensions must remain vendor-owned');
-assert.match(read('apps/admin/src/main.tsx'), /input-colors\.css";\s*import "\.\/components\/ui\/control-metrics\.css"/);
+assert.match(read('packages/platform-admin/src/styles.css'), /input-colors\.css";\s*@import "\.\/components\/ui\/control-metrics\.css"/);
 assert.doesNotMatch(css, /data-size="(?:small|large)"[^}]*min-height: \d+px/);
 
 function visit(dir, files = []) {
@@ -242,17 +248,18 @@ function visit(dir, files = []) {
   }
   return files;
 }
-const directForms = visit(path.join(root, 'apps/admin/src'))
+const sources = ['packages/platform-admin/src', 'packages/rental-core/admin'].flatMap(entry => visit(path.join(root, entry)));
+const directForms = sources
   .filter(file => !file.includes(`${path.sep}components${path.sep}ui${path.sep}`))
   .filter(file => /import\s*\{[^}]*\bForm\b[^}]*\}\s*from\s*["']antd["']/.test(fs.readFileSync(file, 'utf8')));
 assert.deepEqual(directForms, []);
 
-const directSelects = visit(path.join(root, 'apps/admin/src'))
+const directSelects = sources
   .filter(file => !file.includes(`${path.sep}components${path.sep}ui${path.sep}`))
   .filter(file => /import .*\bSelect\b.* from ["']antd["']/.test(fs.readFileSync(file, 'utf8')));
 assert.deepEqual(directSelects, []);
 
-const directSearches = visit(path.join(root, 'apps/admin/src'))
+const directSearches = sources
   .filter(file => !file.includes(`${path.sep}components${path.sep}ui${path.sep}`))
   .filter(file => /Input\.Search/.test(fs.readFileSync(file, 'utf8')));
 assert.deepEqual(directSearches, []);

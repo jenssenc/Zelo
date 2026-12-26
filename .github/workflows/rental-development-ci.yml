@@ -158,6 +158,7 @@ jobs:
             tests/ai-native-b16-governance.test.cjs \
             tests/ai-native-b16-readiness.test.cjs \
             tests/ai-native-b10-workbench.test.cjs \
+            tests/admin-form-adapter.test.cjs tests/admin-rich-pagination.test.cjs tests/admin-theme-switch-motion.test.cjs \
             tests/admin-appearance-settings.test.cjs \
             tests/ai-native-b04-display-models.test.mjs \
             tests/ai-native-b04-event-reducer.test.mjs \
