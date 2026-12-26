@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { QRCodeCanvas } from "@rc-component/qrcode";
 import {
   Building2,
+  CalendarClock,
   ClipboardCheck,
   Globe,
   Handshake,
@@ -383,7 +384,8 @@ function WebsiteBody({
         { label: "空运航班查询", description: "货运航班时刻、起降机场与可用舱位", icon: <Plane size={28} strokeWidth={1.6} /> },
         { label: "水运船期查询", description: "船公司航次、挂靠港与截港时间", icon: <Ship size={28} strokeWidth={1.6} /> },
         { label: "铁运班列查询", description: "国内与跨境货运班列及车皮箱位", icon: <Train size={28} strokeWidth={1.6} /> },
-        { label: "全部公开班期", description: "公路、铁路、水运与空运班期查询", icon: <Truck size={28} strokeWidth={1.6} /> },
+        { label: "公路班次查询", description: "公路干线班次与企业线路", icon: <Truck size={28} strokeWidth={1.6} /> },
+        { label: "全部公开班期", description: "公路、铁路、水运与空运班期查询", icon: <CalendarClock size={28} strokeWidth={1.6} /> },
       ],
     },
     {
@@ -417,6 +419,7 @@ function WebsiteBody({
         { label: "空运航班查询" },
         { label: "水运船期查询" },
         { label: "铁运班列查询" },
+        { label: "公路班次查询" },
       ],
     },
     {
@@ -447,6 +450,7 @@ function WebsiteBody({
     if (dest.label.includes("空运航班")) return navigateSection({ section: "schedules", mode: "air" });
     if (dest.label.includes("水运船期")) return navigateSection({ section: "schedules", mode: "water" });
     if (dest.label.includes("铁运班列")) return navigateSection({ section: "schedules", mode: "rail" });
+    if (dest.label.includes("公路班次")) return navigateSection({ section: "schedules", mode: "road" });
     if (dest.label.includes("公开班期") || dest.section === "schedules") return navigateSection({ section: "schedules" });
     if (dest.label.includes("业务服务")) return navigateSection({ section: "service" });
     if (dest.label.includes("合作企业")) return navigateSection({ section: "enterprise" });
@@ -509,6 +513,7 @@ function WebsiteBody({
               if (target) enterClient({routeId:target.id,params:{}});
             }}
             clientAuthenticated={snapshot.session.status === "authenticated"}
+            clientName={snapshot.session.status === "authenticated" && !snapshot.sessionBusy ? snapshot.session.displayName : undefined}
           />
         ) : route?.kind === "tracking" ? (
           <PortalTrackingPage

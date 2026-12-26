@@ -830,6 +830,20 @@ body {
 .mm-portal-root .mm-mega-icon, .mm-mobile-drawer-icon { color: var(--mm-link); background: var(--surface-muted); }
 
 /* 码头的船艏固定在双栏留白中央，仅对照片加黑色遮罩，避免影响表单。 */
+.mm-home-announcement {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 10px;
+}
+.mm-home-announcement .mm-text-link {
+  min-width: 0;
+  display: block;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .mm-hero-wrap {
   position: relative;
   isolation: isolate;
