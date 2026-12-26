@@ -5,7 +5,7 @@ import { AI_TEXT_MODEL_STEP_CODE } from "@rental-os/platform-contracts/ai-task";
 import { bindAiTaskMetadataWindow, isAiTaskMetadataPage } from "@rental-os/platform-contracts";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { useQuery } from "@tanstack/react-query";
-import { CRM_CORE_ID, CrmIdSchema, CrmRenewalTaskRecordSchema, CrmRenewalApprovalReviewSchema, CrmRenewalBasisSchema,
+import { CRM_CORE_ID, CrmIdSchema, CrmCustomerTaskCurrentSchema, CrmRenewalTaskRecordSchema, CrmRenewalApprovalReviewSchema, CrmRenewalBasisSchema,
   CRM_RENEWAL_SCENE, CRM_FOLLOWUP_TOOL, CrmRenewalPlanSchema, CrmRenewalVerificationSchema, CrmRenewalApprovalSnapshotSchema,
   CrmRenewalStopReceiptSchema, CrmRenewalControlReceiptSchema, CrmRenewalParticipantResultSchema, canPrepareCrmRenewalTakeover,
   CrmRenewalApprovalSnapshotQuerySchema, CrmRenewalDecisionReceiptSchema, CrmRenewalDecisionSchema,
@@ -491,6 +491,22 @@ function SharedSummary({ taskId, current }: { taskId: string; current(): boolean
   </CorePage>;
 }
 
+/** 创建回执只证明当时建立的待办。每次回到原任务都按现行 CRM 权限读取当前版本。 */
+function FollowupStatus({ task }: { task: ReturnType<typeof CrmCustomerTaskCurrentSchema.parse>["current"] }) {
+  const { locale } = useLocale(), en = locale === "en-US";
+  const zone = useCrmTaskSchedule().data?.timeZone ?? "UTC";
+  const states = { pending: en ? "Pending" : "待跟进", completed: en ? "Completed" : "已完成", cancelled: en ? "Cancelled" : "已取消" };
+  return <RecordFacts items={[
+    { key: "state", label: en ? "Current follow-up" : "待办现状", value: states[task.state] + " · v" + task.revision },
+    { key: "updated", label: en ? "Updated" : "待办更新于", value: renewalScheduleTime(task.updatedAt, locale, zone) },
+    { key: "title", label: en ? "Follow-up" : "跟进内容", value: task.title, wide: true },
+    ...(task.state === "pending" ? [
+      { key: "due", label: en ? "Due" : "当前截止时间", value: renewalScheduleTime(task.dueAt, locale, zone) },
+      { key: "remind", label: en ? "Reminder" : "当前提醒时间", value: renewalScheduleTime(task.remindAt ?? task.dueAt, locale, zone) },
+    ] : []),
+  ]} />;
+}
+
 function Original({ taskId, route, current }: { taskId: string; route: ReturnType<typeof useOriginalTaskRoute>; current(): boolean }) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), { locale } = useLocale();
   const index = locale === "en-US" ? 1 : 0;
@@ -548,7 +564,20 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
       if (result.taskId !== taskId || result.revision <= task.collaborationRevision) throw Error("AI_RESULT_UNKNOWN");
     } finally { if (current()) await refresh(); }
   };
-  const canOpen = !readOnly && host.canAccess(CRM_CORE_ID, [{ resource: "task", action: "read" }, { resource: "customer", action: "read" }]);
+  const canReadTask = host.canAccess(CRM_CORE_ID, [{ resource: "task", action: "read" }, { resource: "customer", action: "read" }]);
+  const canOpen = !readOnly && canReadTask;
+  const followup = useQuery({ queryKey: [...queryKey, "renewal-current", taskId, receipt?.operationId, task?.checkedAt],
+    enabled: !!receipt && canReadTask, retry: false, gcTime: 0, refetchOnWindowFocus: false, meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      if (!receipt || !available()) throw Error("AI_SCOPE_CHANGED");
+      const path = "/customers/" + encodeURIComponent(receipt.customerId) + "/tasks/operations/" + encodeURIComponent(receipt.operationId);
+      const { receipt: original, current } = CrmCustomerTaskCurrentSchema.parse(await request(path + "/current", { signal }));
+      if (!available() || original.customerId !== receipt.customerId || original.operationId !== receipt.operationId
+        || original.taskId !== receipt.taskId || original.revision !== receipt.revision || current.id !== receipt.taskId
+        || current.revision < receipt.revision) throw Error("AI_SCOPE_CHANGED");
+      return current;
+    } });
+  const latestTask = canReadTask && followup.isSuccess && !followup.isFetching ? followup.data : undefined;
   const human = task?.control.state === "taken_over_by_human", paused = task?.control.state === "paused";
   const canTakeOver = canOpen && host.canAccess(CRM_CORE_ID, [{ resource: "task", action: "create" }, { resource: "task", action: "process" }])
     && task?.business.state === "unconfirmed" && approval?.state !== "approved";
@@ -586,12 +615,12 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
             route.openManagement();
           }} />}
         {receipt ? <Alert type="success" title={text("已核实创建 1 条本人跟进待办", "One follow-up task verified")}
-          description={text("请按待办联系客户，续租意向仍需向客户确认。", "Follow up with the customer to confirm their renewal plans.")}
+          description={text("续租意向以客户确认为准。", "Renewal intent requires customer confirmation.")}
           action={canOpen ? <ActionButton label={text("打开原待办", "Open original task")} onAction={async () => {
             const latest = await refresh();
             if (latest.business.state !== "recorded" || latest.business.receipt.operationId !== receipt.operationId
               || latest.business.receipt.taskId !== receipt.taskId || latest.business.receipt.customerId !== receipt.customerId
-              || !route.openReceipt("customer-tasks", { customerId: receipt.customerId }, receipt.operationId)) throw Error("AI_SCOPE_CHANGED");
+              || !route.openReceipt("customer-tasks", { customerId: latestTask?.customerId ?? receipt.customerId }, receipt.operationId)) throw Error("AI_SCOPE_CHANGED");
           }} /> : undefined} />
           : task.business.state === "unknown" ? <Alert type="warning" title={task.business.reason === "receipt_unavailable"
             ? text("暂时无法读取 CRM 原收据，请核对客户和待办权限。", "Check customer and task access to read the original CRM receipt.")
@@ -602,6 +631,10 @@ function Original({ taskId, route, current }: { taskId: string; route: ReturnTyp
             && (task.status === "waiting_confirmation" || task.status === "running")
             ? text("已批准，请核对安排后执行创建待办。", "Approved. Check the details before creating the follow-up.")
             : text("提案已批准，待核实 CRM 待办收据。", "Approved. Check the original CRM receipt.")} />}
+        {receipt && canReadTask && (latestTask ? <FollowupStatus task={latestTask} /> : followup.isError
+          ? <Alert type="warning" title={text("暂时无法核对待办当前版本。", "The current follow-up could not be verified.")}
+            action={<ActionButton label={text("重新核对", "Check again")} onAction={refresh} />} />
+          : <span role="status">{text("正在核对待办当前版本…", "Checking the current follow-up…")}</span>)}
         {progress.busy && <span role="status">{text("正在办理，请等待原任务更新…", "Processing the original task…")}</span>}
         {progress.failed && <Alert type="warning" title={text("本次办理尚未核实，请核对原任务、交办授权和模型预算。",
           "Check the original task, authorization and model budget.")} />}

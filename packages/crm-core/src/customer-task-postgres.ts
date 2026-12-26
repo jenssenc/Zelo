@@ -121,7 +121,8 @@ async function runCustomerTaskOn<Tx extends PlatformCoreTransaction, T>(input: C
       throw new CrmError("denied", "客户待办必须加入原Native事务");
     request = structuredClone(request);
     const lease = await input.authorize(tx, request), mutation = request.action !== "read";
-    const currentId = request.purpose === "original_receipt" ? await resolveCrmCustomerId(tx, lease.tenantId, request.customerId) : request.customerId;
+    const followOrigin = !mutation && (request.purpose === "original_receipt" || request.resolveCreationCustomer);
+    const currentId = followOrigin ? await resolveCrmCustomerId(tx, lease.tenantId, request.customerId) : request.customerId;
     if (!currentId) throw new CrmError("not_found", "原待办关联的最终客户不可读");
     if (lease.userId !== request.principal.subjectId || lease.tenantId !== request.principal.tenantId)
       throw new CrmError("denied", "待办当前主体不一致");

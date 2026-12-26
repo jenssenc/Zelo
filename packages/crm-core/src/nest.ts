@@ -1549,6 +1549,13 @@ export class CrmController {
       return this.customerTaskRuntime().history(who, customerId, taskId, body);
     });
   }
+  @Get(CRM_HTTP.customerTaskCurrent.path)
+  customerTaskCurrent(@Param() params: unknown) {
+    return this.invoke(who => {
+      const { customerId, operationId } = CRM_HTTP.customerTaskCurrent.params.parse(params);
+      return this.customerTaskRuntime().currentForCreation(who, customerId, operationId);
+    });
+  }
   @Get(CRM_HTTP.customerTaskReceipt.path)
   customerTaskReceipt(@Param() params: unknown) {
     return this.invoke(who => {

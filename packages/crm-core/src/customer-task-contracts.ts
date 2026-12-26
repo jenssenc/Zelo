@@ -40,6 +40,12 @@ export const CrmCustomerTaskReceiptSchema = z.object({
   operationId: CrmIdSchema, customerId: CrmIdSchema, taskId: CrmIdSchema, revision: CrmRevisionSchema, action
 }).strict();
 export type CrmCustomerTaskReceipt = z.infer<typeof CrmCustomerTaskReceiptSchema>;
+/** 原收据保留创建时的客户和修订。当前跟进按业务读取权单独投影，客户合并后可指向新主档。 */
+export const CrmCustomerTaskCurrentSchema = z.object({
+  receipt: CrmCustomerTaskReceiptSchema.extend({ action: z.literal("created"), revision: z.literal(1) }),
+  current: CrmCustomerTaskSchema.pick({ id: true, customerId: true, revision: true, state: true, title: true,
+    dueAt: true, remindAt: true, updatedAt: true }),
+}).strict();
 export const CrmCustomerTaskReceiptLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: CrmCustomerTaskReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()

@@ -11,7 +11,7 @@ import { clearSettingsReference, readSettingsReference, retainSettingsReference 
 import { CRM_CORE_ID, CRM_RENEWAL_PRESET, CrmIdSchema, CrmCustomerSchema, CreateCrmCustomerTaskSchema, ChangeCrmCustomerTaskSchema,
   CrmRenewalBasisSchema, CrmRenewalTaskRecordSchema, CrmRenewalManualSchema, canPrepareCrmRenewalTakeover,
   CreateCrmManualCustomerTaskSchema, CrmRenewalReferenceSchema, type CrmRenewalCheck,
-  CrmCustomerTaskPageSchema, CrmCustomerTaskHistorySchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskReceiptLookupSchema,
+  CrmCustomerTaskPageSchema, CrmCustomerTaskHistorySchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskReceiptLookupSchema, CrmCustomerTaskCurrentSchema,
   CrmLeadSchema, CrmLeadTaskPageSchema, CrmLeadTaskHistorySchema, CrmLeadTaskReceiptSchema, CrmLeadTaskReceiptLookupSchema,
   type CrmCustomerTask, type CrmCustomerTaskVersion, type CrmCustomerTaskReceipt,
   type CrmLeadTask, type CrmLeadTaskVersion, type CrmLeadTaskReceipt } from "@rental-os/crm-core/contracts";
@@ -204,11 +204,21 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
         expectedRevision: task.collaborationRevision, expectedControlRevision: task.control.revision } }, text("续租回访", "Renewal follow-up"));
   });
   const reload = async () => { setJournal(readJournal()); await schedule.refetch(); await parent.refetch(); await query.refetch(); if (selected) await history.refetch(); };
-  const readReceipt = async (reference: Reference, signal?: AbortSignal) => {
+  const readReceipt = async (reference: Reference, signal?: AbortSignal, fromAssistant = false) => {
     const value = await request(`${base}/operations/${encodeURIComponent(reference.operationId)}`, { signal, retryAuthentication: false });
     const result = isLead ? CrmLeadTaskReceiptLookupSchema.parse(value) : CrmCustomerTaskReceiptLookupSchema.parse(value);
-    if (result.status !== "recorded" || result.receipt.operationId !== reference.operationId || !inScope(result.receipt))
+    if (result.status !== "recorded" || result.receipt.operationId !== reference.operationId)
       throw Error("CRM original task result unavailable");
+    if (!inScope(result.receipt)) {
+      // 合并后的主档保留创建时的客户编号。只在 CRM 同时核实归属和原键时打开新主档中的待办。
+      if (!fromAssistant || isLead || !("customerId" in result.receipt) || result.receipt.action !== "created")
+        throw Error("CRM original task scope changed");
+      const path = base + "/operations/" + encodeURIComponent(reference.operationId) + "/current";
+      const { receipt, current } = CrmCustomerTaskCurrentSchema.parse(await request(path, { signal }));
+      if (receipt.operationId !== reference.operationId || receipt.customerId !== result.receipt.customerId
+        || receipt.taskId !== result.receipt.taskId || receipt.revision !== result.receipt.revision
+        || current.id !== receipt.taskId || current.customerId !== parentId) throw Error("CRM current task unavailable");
+    }
     return result.receipt;
   };
   const reconcile = () => withLock(async () => {
@@ -222,7 +232,7 @@ function DirectTasks({ objectType, parentId, tenantId, userId }: { objectType: "
   const originalReceipt = useQuery({ queryKey: [...pageKey, "renewal-receipt", originalOperation],
     enabled: !!originalOperation && parent.isSuccess, retry: false, gcTime: 0, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
-      const receipt = await readReceipt({ operationId: CrmIdSchema.parse(originalOperation) }, signal);
+      const receipt = await readReceipt({ operationId: CrmIdSchema.parse(originalOperation) }, signal, taskRoute.operationId === originalOperation);
       if (receipt.action !== "created") throw Error("CRM task creation unavailable");
       return receipt;
     } });

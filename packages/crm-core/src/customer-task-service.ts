@@ -5,11 +5,12 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { CrmError, CrmIdSchema, type CrmRenewalCheck } from "./contracts";
 import { resolveCrmTaskReminderTime } from "./task-reminder-schedule";
 import { CRM_MAX_PENDING_CUSTOMER_TASKS, ChangeCrmCustomerTaskSchema, CreateCrmCustomerTaskSchema, CreateCrmManualCustomerTaskSchema,
-  CrmCustomerTaskSchema, CrmCustomerTaskQuerySchema, CrmCustomerTaskHistoryQuerySchema,
+  CrmCustomerTaskSchema, CrmCustomerTaskQuerySchema, CrmCustomerTaskHistoryQuerySchema, CrmCustomerTaskCurrentSchema,
   type CrmCustomerTask, type CrmCustomerTaskQuery, type CrmCustomerTaskVersion,
   type CrmCustomerTaskReceipt } from "./customer-task-contracts";
 
 export type CrmCustomerTaskRequest = { principal: CorePrincipal; customerId: string;
+  resolveCreationCustomer?: boolean;
   action: "read" | "create" | "update" | "process"; purpose: "business" | "original_receipt"; includeArchived: boolean };
 export type CrmOriginalCustomerTask = { actorId: string; fingerprint: string; receipt: CrmCustomerTaskReceipt };
 export interface CrmCustomerTaskUnit {
@@ -38,7 +39,7 @@ export class CrmCustomerTaskService {
     return this.run(principal, customerId, "read", async unit => {
       const found = await unit.list(query, query.limit + 1), rows = found.slice(0, query.limit), last = rows.at(-1);
       return { rows, asOf: this.clock().toISOString(), next: found.length > query.limit && last ? { dueAt: last.dueAt, id: last.id } : undefined };
-    }, "business", query.includeArchived);
+    }, { includeArchived: query.includeArchived });
   }
 
   history(principal: CorePrincipal, customerId: string, id: string, input: unknown) {
@@ -47,7 +48,7 @@ export class CrmCustomerTaskService {
       await this.current(unit, id);
       const found = await unit.history(id, before, limit + 1), entries = found.slice(0, limit);
       return { entries, next: found.length > limit ? entries.at(-1)?.task.revision : undefined };
-    }, "business", true);
+    }, { includeArchived: true });
   }
 
   /** 交办只核对当前客户的办理资格。待办写入仍须按实际内容重核。 */
@@ -114,11 +115,33 @@ export class CrmCustomerTaskService {
 
   receipt(principal: CorePrincipal, customerId: string, operationId: string) {
     return this.run(principal, customerId, "read", async unit => {
-      const original = await unit.original(CrmIdSchema.parse(operationId));
-      if (!original || original.actorId !== principal.subjectId || !(original.receipt.customerId === customerId || await unit.acceptsReceiptCustomer?.(original.receipt.customerId))
-        || !await unit.read(original.receipt.taskId)) return { status: "unavailable" as const };
-      return { status: "recorded" as const, receipt: original.receipt };
-    }, "original_receipt", true);
+      const found = await this.readOriginal(unit, principal, customerId, operationId);
+      return found ? { status: "recorded" as const, receipt: found.receipt } : { status: "unavailable" as const };
+    }, { purpose: "original_receipt", includeArchived: true });
+  }
+
+  /** 从原创建操作进入当前待办。先核本人、最终客户和现行版本，单纯的收据读取权不能取得正文。 */
+  currentForCreation(principal: CorePrincipal, customerId: string, operationId: string) {
+    return this.run(principal, customerId, "read", async unit => {
+      const found = await this.readOriginal(unit, principal, customerId, operationId);
+      if (!found || found.receipt.action !== "created" || found.receipt.revision !== 1 || found.task.createdBy !== principal.subjectId)
+        throw new CrmError("not_found", "原创建操作无法核对");
+      const { task, receipt } = found;
+      const [latest] = await unit.history(task.id, undefined, 1);
+      if (!latest || requestFingerprint(latest.task) !== requestFingerprint(task))
+        throw new CrmError("state_conflict", "当前待办与最新修订不一致");
+      const { id, revision, state, title, dueAt, remindAt, updatedAt } = task;
+      return CrmCustomerTaskCurrentSchema.parse({ receipt,
+        current: { id, customerId: task.customerId, revision, state, title, dueAt, remindAt, updatedAt } });
+    }, { includeArchived: true, resolveCreationCustomer: true });
+  }
+
+  private async readOriginal(unit: CrmCustomerTaskUnit, principal: CorePrincipal, customerId: string, operationId: string) {
+    const original = await unit.original(CrmIdSchema.parse(operationId));
+    if (!original || original.actorId !== principal.subjectId || original.receipt.operationId !== operationId
+      || !(original.receipt.customerId === customerId || await unit.acceptsReceiptCustomer?.(original.receipt.customerId))) return;
+    const task = await unit.read(original.receipt.taskId);
+    if (task?.id === original.receipt.taskId) return { task, receipt: original.receipt };
   }
 
   /** 核对原创建输入，不要求业务仍启用，也不把未找到收据当成允许重发的证明。 */
@@ -128,13 +151,15 @@ export class CrmCustomerTaskService {
       const receipt = await this.previous(unit, principal, customerId, command.operationId,
         this.fingerprint(principal, customerId, "created", command));
       return receipt ? { status: "recorded" as const, receipt } : { status: "unavailable" as const };
-    }, "original_receipt", true);
+    }, { purpose: "original_receipt", includeArchived: true });
   }
 
   private run<T>(principal: CorePrincipal, customerId: string, action: CrmCustomerTaskRequest["action"],
-    work: (unit: CrmCustomerTaskUnit) => Promise<T>, purpose: CrmCustomerTaskRequest["purpose"] = "business", includeArchived = false) {
+    work: (unit: CrmCustomerTaskUnit) => Promise<T>,
+    options: Partial<Pick<CrmCustomerTaskRequest, "purpose" | "includeArchived" | "resolveCreationCustomer">> = {}) {
     if (principal.audience !== "operator") throw new CrmError("denied", "待办只接受租户后台身份");
-    return this.execution.run({ principal, customerId: CrmIdSchema.parse(customerId), action, purpose, includeArchived }, work);
+    return this.execution.run({ principal, customerId: CrmIdSchema.parse(customerId), action,
+      purpose: "business", includeArchived: false, ...options }, work);
   }
   private instant(input: string) {
     const date = new Date(input);

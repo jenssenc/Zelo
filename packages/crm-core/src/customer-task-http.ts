@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CrmIdSchema } from "./contract-values";
 import { RescheduleCrmCustomerTaskSchema, ResolveCrmCustomerTaskSchema, CreateCrmManualCustomerTaskSchema, CrmCustomerTaskQuerySchema,
   CrmCustomerTaskPageSchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskReceiptLookupSchema,
-  CrmCustomerTaskHistoryQuerySchema, CrmCustomerTaskHistorySchema } from "./customer-task-contracts";
+  CrmCustomerTaskHistoryQuerySchema, CrmCustomerTaskHistorySchema, CrmCustomerTaskCurrentSchema } from "./customer-task-contracts";
 const customer = z.object({ customerId: CrmIdSchema }).strict();
 const record = customer.extend({ taskId: CrmIdSchema });
 const root = "customers/:customerId/tasks";
@@ -19,6 +19,8 @@ export const CRM_CUSTOMER_TASK_HTTP = {
     summary: "记录客户待办的实际完成或取消", body: ResolveCrmCustomerTaskSchema, response: CrmCustomerTaskReceiptSchema },
   customerTaskHistory: { ...route, permission: "read", path: `${root}/records/:taskId/history`, params: record,
     summary: "读取待办改期和处置历史", body: CrmCustomerTaskHistoryQuerySchema, response: CrmCustomerTaskHistorySchema },
+  customerTaskCurrent: { ...route, method: "GET", permission: "read", path: `${root}/operations/:operationId/current`,
+    params: customer.extend({ operationId: CrmIdSchema }), summary: "按本人原创建操作核对待办当前修订和状态", response: CrmCustomerTaskCurrentSchema },
   customerTaskReceipt: { ...route, method: "GET", purpose: "original_receipt", permission: "read", path: `${root}/operations/:operationId`,
     params: customer.extend({ operationId: CrmIdSchema }), summary: "核对本人客户待办原操作", response: CrmCustomerTaskReceiptLookupSchema }
 } as const;
