@@ -1,7 +1,7 @@
 /**
  * PG v1.4 数据库架构不变量与反回归总门禁（§3.6、§7.2、§7.3）。
  * 覆盖：
- * 1. 全仓 10 模块 PG 17 基线及增量：771 表 / 1,249 外键 100% 前导覆盖索引 / 0 超 63B 标识符 / 0 硬编码 public.；
+ * 1. 所列 10 模块 PG 17 基线及增量：777 表 / 1,258 外键 100% 前导覆盖索引 / 0 超 63B 标识符 / 0 硬编码 public.；
  * 2. 四大独立 Core（CRM/MM/Tickets/Records）零跨平台物理外键；
  * 3. v1.4 §7.2.1 L1 专属双边桥接精确外键台账（rental-core 107、ai-extension 1+9+16、rental-legacy-ai 5+16、平台 0 反向外键）；
  * 4. PgBouncer 事务池友好与反 2PC 门禁（零会话级建议锁、零 PREPARE TRANSACTION、零 TEMP TABLE、零运行期 SET search_path）；
@@ -27,14 +27,18 @@ function walk(dir, filter, out = []) {
   return out;
 }
 
+// 零 Core 导出前尚未安装依赖或生成 manifest。直接读入库的纯数据清单。
+const { MULTIMODAL_MIGRATIONS } = require("../packages/multimodal-core/src/migrations.ts");
+const publicAiFiles = require("../packages/ai-native-data/public-source-files.json").files;
 const MODULES = [
   { name: "platform", files: ["apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql"], expectedTables: 75 },
-  { name: "ai-native-public", files: ["packages/ai-native-data/prisma-public/20261219000000-pg-initial.sql"], expectedTables: 75 },
+  { name: "ai-native-public", files: publicAiFiles.filter(file => file.startsWith("prisma-public/") && file.endsWith(".sql"))
+    .map(file => "packages/ai-native-data/" + file), expectedTables: 81 },
   { name: "rental-core", files: ["packages/rental-core/prisma/migrations/20261219000000_pg_rental_initial/migration.sql"], expectedTables: 159 },
   { name: "rental-ai-ext", files: ["apps/rental-api/prisma/ai-extension/20261219000000-pg-initial.sql"], expectedTables: 12 },
   { name: "rental-legacy-ai", files: ["packages/rental-legacy-ai-data/prisma/migrations/20261219000000_pg_ai_legacy_initial/migration.sql"], expectedTables: 86 },
   { name: "crm-core", files: ["packages/crm-core/migrations/001-crm-pg17.sql"], expectedTables: 120 },
-  { name: "multimodal-core", files: require("../packages/multimodal-core/core.manifest.json").data.migrations
+  { name: "multimodal-core", files: MULTIMODAL_MIGRATIONS
     .map(migration => "packages/multimodal-core/" + migration.file), expectedTables: 200 },
   { name: "example-tickets", files: [
     "packages/example-tickets-core/migrations/001-tickets.sql",
@@ -54,27 +58,16 @@ const MODULES = [
   ], expectedTables: 30 }
 ];
 
-function findSqlFiles(relDir) {
-  return walk(path.join(ROOT, relDir), f => f.endsWith(".sql")).sort();
-}
-
 function readModuleSql(mod) {
-  // 允许 ai-native-public 目录名按真实文件解析
-  return mod.files.map(rel => {
-    const abs = path.join(ROOT, rel);
-    if (fs.existsSync(abs)) return fs.readFileSync(abs, "utf8");
-    const parent = path.dirname(path.dirname(abs));
-    const found = findSqlFiles(path.relative(ROOT, parent));
-    assert.ok(found.length > 0, `未找到迁移 SQL: ${rel}`);
-    return found.map(f => fs.readFileSync(f, "utf8")).join("\n");
-  }).join("\n");
+  // 缺件直接失败，避免用父目录下另一版本的迁移顶替。
+  return mod.files.map(rel => fs.readFileSync(path.join(ROOT, rel), "utf8")).join("\n");
 }
 
 function parseCols(raw) {
   return raw.split(",").map(part => part.trim().replace(/^"|"$/g, "").split(/\s+/)[0].replace(/^"|"$/g, ""));
 }
 
-test("§7.2 静态总审：10 模块 771 表、1,249 外键 100% 覆盖索引、0 超 63B 标识符、0 public. 前缀", () => {
+test("§7.2 静态总审：10 模块 777 表、1,258 外键 100% 覆盖索引、0 超 63B 标识符、0 public. 前缀", () => {
   let totalTables = 0;
   let totalFks = 0;
   const over63 = [];
@@ -142,8 +135,8 @@ test("§7.2 静态总审：10 模块 771 表、1,249 外键 100% 覆盖索引、
     }
   }
 
-  assert.equal(totalTables, 771);
-  assert.equal(totalFks, 1249);
+  assert.equal(totalTables, 777);
+  assert.equal(totalFks, 1258);
   assert.deepEqual(over63, []);
   assert.deepEqual(missingFkIdx, []);
   assert.deepEqual(publicDotHits, []);

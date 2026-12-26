@@ -43,6 +43,8 @@ function wrapCoreOnlyClient(client) {
 // 仅连接本次创建的套接字集群。CI 必须实际执行，缺 PG17 工具即失败。
 test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort、故障隔离与恢复对账", async () => {
   const { migrations } = require("../packages/multimodal-core/core.manifest.json").data;
+  assert.deepEqual(migrations, require("../packages/multimodal-core/src/migrations.ts").MULTIMODAL_MIGRATIONS,
+    "多式联运发行清单须与导出前核验的迁移顺序和摘要一致");
   const { readMultimodalPhysicalData } = require("../packages/multimodal-core/dist/data.js");
   const { PrismaClient } = require(path.join(ROOT, "apps/platform-api/generated/client"));
   const { createCrmAttachmentRuntime } = require(path.join(ROOT, "packages/crm-core/dist/attachment-runtime.js"));
