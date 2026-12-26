@@ -81,13 +81,21 @@ export const SuggestionRewardSchema = z.object({ ...stamp, suggestionId: Id, cus
   kind: z.enum(["coupon", "points"]), assetId: Id, state: z.enum(["awarded", "revoked"]), recoverablePoints: Points, recoverableAmount: BillingMoney,
   evidence: BillingEvidence }).strict();
 export type SuggestionReward = z.infer<typeof SuggestionRewardSchema>;
-export const AwardSuggestion = z.object({ operationId: Id, suggestionId: Id, ruleId: Id, evidence: BillingEvidence }).strict();
+export const AwardSuggestion = z.object({ operationId: Id, suggestionId: Id, expectedSuggestionRevision: Revision.optional(),
+  ruleId: Id, evidence: BillingEvidence }).strict();
 export const RevokeSuggestionReward = z.object({ operationId: Id, expectedRevision: Revision, evidence: BillingEvidence }).strict();
 export const ExchangePoints = z.object({ operationId: Id, customerId: Id, pointsRuleId: Id, couponRuleId: Id }).strict();
 export const ExpireBenefits = z.object({ operationId: Id, limit: z.number().int().min(1).max(200).default(100) }).strict();
 export const BenefitsQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(160).optional(), kind: z.enum(["coupon", "points"]).optional(), customerId: Id.optional() }).strict();
 export type BenefitsQuery = z.infer<typeof BenefitsQuery>;
+export const RewardCandidateQuery = BenefitsQuery.pick({ offset: true, limit: true, search: true })
+  .extend({ kind: SuggestionRewardSchema.shape.kind }).strict();
+export type RewardCandidateQuery = z.infer<typeof RewardCandidateQuery>;
+export const RewardCandidate = z.object({ suggestionId: Id, revision: Revision, customerId: Id, createdAt: z.string().datetime() }).strict();
+export type RewardCandidate = z.infer<typeof RewardCandidate>;
+export const RewardCandidatePage = z.object({ tenantId: UserId, enterpriseId: Id, kind: SuggestionRewardSchema.shape.kind,
+  rows: z.array(RewardCandidate).max(100), total: z.number().int().min(0) }).strict();
 export const BenefitRulePage = z.object({ rows: z.array(BenefitRuleSchema), total: z.number().int().min(0) }).strict();
 export const CouponIssuePage = z.object({ rows: z.array(CouponIssueSchema), total: z.number().int().min(0) }).strict();
 export const PointsLedgerPage = z.object({ rows: z.array(PointsLedgerSchema), total: z.number().int().min(0) }).strict();

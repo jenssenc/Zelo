@@ -4,7 +4,7 @@ import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest, StoredRe
 import type { BillingCalculation } from "../billing/contracts";
 import type { BillingRepository } from "../billing/ports";
 import type { BenefitReservation, BenefitReturn, BenefitRule, BenefitsPermission, BenefitsQuery, BenefitsResult,
-  CouponIssue, PointsGrant, PointsLedger, SuggestionReward } from "./contracts";
+  CouponIssue, PointsGrant, PointsLedger, RewardCandidate, RewardCandidateQuery, SuggestionReward } from "./contracts";
 
 export interface BenefitsRepository {
   rules(enterpriseId: string, query: BenefitsQuery): Promise<{ rows: BenefitRule[]; total: number }>;
@@ -31,6 +31,7 @@ export interface BenefitsRepository {
   reward(enterpriseId: string, id: string): Promise<SuggestionReward | undefined>;
   suggestionReward(enterpriseId: string, suggestionId: string, kind: SuggestionReward["kind"]): Promise<SuggestionReward | undefined>;
   rewards(enterpriseId: string, query: BenefitsQuery): Promise<{ rows: SuggestionReward[]; total: number }>;
+  rewardCandidates(enterpriseId: string, query: RewardCandidateQuery): Promise<{ rows: RewardCandidate[]; total: number }>;
   saveReward(value: SuggestionReward, expectedRevision: number): Promise<void>;
   expiredCoupons(enterpriseId: string, at: string, limit: number): Promise<CouponIssue[]>;
   expiredReservations(enterpriseId: string, at: string, limit: number): Promise<BenefitReservation[]>;
@@ -64,7 +65,7 @@ export interface BenefitCancellationFacts {
 }
 export interface BenefitSuggestionFacts {
   tenantId: string; enterpriseId: string; suggestionId: string; customerId: string; userId: string;
-  state: "approved" | "revoked"; evidence: string;
+  state: "approved" | "revoked"; evidence: string; revision: number;
 }
 export interface BenefitsSources {
   /** 原报价和已成交订单的当前读取权威；只核原身份关联，不重算历史金额或要求仍可新增业务。 */

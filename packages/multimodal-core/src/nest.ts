@@ -525,6 +525,11 @@ export class MultimodalController {
   benefitRewards(params: unknown, query: Record<string, unknown>): ReturnType<MultimodalService["benefits"]["rewards"]>;
   @Get(HTTP.benefitRewards.path) @Header("Cache-Control", "no-store")
   benefitRewards(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => this.service.benefits.rewards(who, HTTP.benefitRewards.params.parse(params).enterpriseId, this.paging(query))); }
+  benefitRewardCandidates(params: unknown, query: Record<string, unknown>): ReturnType<MultimodalService["benefits"]["rewardCandidates"]>;
+  @Get(HTTP.benefitRewardCandidates.path) @Header("Cache-Control", "no-store")
+  benefitRewardCandidates(@Param() params: unknown, @Query() query: Record<string, unknown>) {
+    return this.invoke(who => this.service.benefits.rewardCandidates(who, HTTP.benefitRewardCandidates.params.parse(params).enterpriseId, this.paging(query)));
+  }
   awardBenefitSuggestion(params: unknown, body: unknown): ReturnType<MultimodalService["benefits"]["awardSuggestion"]>;
   @Post(HTTP.awardBenefitSuggestion.path) @HttpCode(200)
   awardBenefitSuggestion(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.awardSuggestion(who, HTTP.awardBenefitSuggestion.params.parse(params).enterpriseId, body)); }

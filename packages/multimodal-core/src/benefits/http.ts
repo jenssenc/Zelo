@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { AwardSuggestion, BenefitPreviewSchema, BenefitReservationViewSchema, BenefitRulePage, BenefitRuleSchema, BenefitsQuery, ChangeBenefitRule, ClaimCoupon,
   CouponIssuePage, ExchangePoints, ExpireBenefits, IssueCoupon, PointsLedgerPage, PreviewBenefits, RevokeCoupon, RevokeSuggestionReward,
-  SaveBenefitRule, SuggestionRewardPage } from "./contracts";
+  RewardCandidatePage, RewardCandidateQuery, SaveBenefitRule, SuggestionRewardPage } from "./contracts";
 import { BenefitsReceiptSchema, CustomerBenefitsReceiptSchema, CustomerCouponPage, CustomerPointsBalanceSchema } from "./receipts";
 import { CustomerBenefitOffers, CustomerBenefitsReceiptLookup } from "./customer-contracts";
 const scope = z.object({ enterpriseId: z.string().uuid() }).strict(), record = scope.extend({ recordId: z.string().uuid() });
@@ -19,6 +19,8 @@ export const MULTIMODAL_BENEFITS_HTTP = {
   revokeBenefitCoupon: { ...business, method: "POST", path: "enterprises/:enterpriseId/benefits/coupons/:recordId/revoke", permission: "benefits:issue", summary: "撤回尚未占用的券", params: record, body: RevokeCoupon, response: BenefitsReceiptSchema },
   benefitPointsLedger: { ...business, method: "GET", path: "enterprises/:enterpriseId/benefits/points-ledger", permission: "benefits:read", summary: "读取原积分获得使用到期及撤回流水", params: scope, query: BenefitsQuery, response: PointsLedgerPage },
   benefitRewards: { ...business, method: "GET", path: "enterprises/:enterpriseId/benefits/rewards", permission: "benefits:read", summary: "读取已审核建议奖励及待追回差额", params: scope, query: BenefitsQuery, response: SuggestionRewardPage },
+  benefitRewardCandidates: { ...business, method: "GET", path: "enterprises/:enterpriseId/benefits/reward-candidates", permission: "benefits:reward",
+    summary: "按奖励形式选择本企业已采纳且未办理同类奖励的客户建议", params: scope, query: RewardCandidateQuery, response: RewardCandidatePage },
   awardBenefitSuggestion: { ...business, startsNewBusiness: true, method: "POST", path: "enterprises/:enterpriseId/benefits/rewards", permission: "benefits:reward", summary: "按原建议审核事实发放本企业奖励", params: scope, body: AwardSuggestion, response: BenefitsReceiptSchema },
   revokeBenefitReward: { ...business, method: "POST", path: "enterprises/:enterpriseId/benefits/rewards/:recordId/revoke", permission: "benefits:reward", summary: "撤回建议奖励并保留已消费待追回差额", params: record, body: RevokeSuggestionReward, response: BenefitsReceiptSchema },
   expireBenefits: { ...business, method: "POST", path: "enterprises/:enterpriseId/benefits/expire", permission: "benefits:manage", summary: "登记一批已到期券积分并释放未成交占用", params: scope, body: ExpireBenefits, response: BenefitsReceiptSchema },

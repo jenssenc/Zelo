@@ -22,7 +22,7 @@ export function createMultimodalBenefitSources(getOrders: () => MultimodalOrders
       if (value.requesterAudience !== "client" || !value.customerId || !value.decisionEvidence) throw new MultimodalError("state_conflict", "该建议缺少原客户及明确采纳依据，不能发放客户奖励");
       // 奖励权限只取得已经采纳的最少事实，不读取客服正文及内部答复。
       return { tenantId: access.tenantId, enterpriseId, suggestionId, customerId: value.customerId, userId: value.requesterUserId,
-        state: value.suggestionDecision, evidence: value.decisionEvidence };
+        state: value.suggestionDecision, evidence: value.decisionEvidence, revision: value.revision };
     }
   };
 }

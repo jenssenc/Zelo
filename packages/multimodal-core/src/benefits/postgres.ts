@@ -5,7 +5,8 @@ import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { BenefitReservationSchema, BenefitReturnSchema, BenefitRuleSchema, CouponIssueSchema, PointsGrantSchema, PointsLedgerSchema, SuggestionRewardSchema,
-  type BenefitReservation, type BenefitReturn, type BenefitRule, type BenefitsQuery, type CouponIssue, type PointsGrant, type PointsLedger, type SuggestionReward } from "./contracts";
+  type BenefitReservation, type BenefitReturn, type BenefitRule, type BenefitsQuery, type CouponIssue, type PointsGrant, type PointsLedger,
+  type RewardCandidate, type RewardCandidateQuery, type SuggestionReward } from "./contracts";
 import type { BenefitsRepository } from "./ports";
 
 const tables = { rule: sql`"multimodal_benefit_rules"`, coupon: sql`"multimodal_coupon_issues"`, reservation: sql`"multimodal_benefit_reservations"`,
@@ -149,6 +150,32 @@ export class PostgresBenefitsRepository implements BenefitsRepository {
   }
   reward(enterpriseId: string, id: string) { return this.find("reward", SuggestionRewardSchema, enterpriseId, sql`id=${id}`); }
   suggestionReward(enterpriseId: string, suggestionId: string, kind: SuggestionReward["kind"]) { return this.find("reward", SuggestionRewardSchema, enterpriseId, sql`suggestion_id=${suggestionId} AND kind=${kind}`); }
+  async rewardCandidates(enterpriseId: string, query: RewardCandidateQuery) {
+    // 同类奖励的唯一约束也覆盖已撤回记录。先核成员和发行记录再分页，避免空页或错误总数。
+    const search = query.search?.toLowerCase();
+    const rows = await this.tx.$queryRaw<Array<(RewardCandidate & { total: number }) | { suggestionId: null; total: number }>>(sql`
+      WITH eligible AS (
+        SELECT s."id" AS "suggestionId", s."revision", s."updated_at", p."id" AS "customerId", s."body" ->> 'createdAt' AS "createdAt"
+        FROM "multimodal_support_cases" s
+        JOIN "multimodal_parties" p ON p."tenant_id" = s."tenant_id" AND p."enterprise_id" = s."enterprise_id"
+          AND p."id" = s."body" ->> 'customerId' AND p."kind" = 'customer' AND p."state" = 'active'
+        JOIN "multimodal_customer_members" m ON m."tenant_id" = p."tenant_id" AND m."enterprise_id" = p."enterprise_id"
+          AND m."party_id" = p."id" AND m."user_id" = s."requester_user_id" AND m."body" -> 'active' = 'true'::jsonb
+        WHERE s."tenant_id" = ${this.tenantId} AND s."enterprise_id" = ${enterpriseId}
+          AND s."category" = 'suggestion' AND s."requester_audience" = 'client'
+          AND s."body" ->> 'suggestionDecision' = 'approved' AND length(trim(s."body" ->> 'decisionEvidence')) > 0
+          AND NOT EXISTS (SELECT 1 FROM "multimodal_suggestion_rewards" r
+            WHERE r."tenant_id" = s."tenant_id" AND r."enterprise_id" = s."enterprise_id"
+              AND r."suggestion_id" = s."id" AND r."kind" = ${query.kind})
+          ${search ? sql`AND (strpos(lower(s."id"), ${search}) > 0 OR strpos(lower(p."id"), ${search}) > 0)` : empty}
+      )
+      SELECT page."suggestionId", page."revision", page."customerId", page."createdAt", totals.total
+      FROM (SELECT COUNT(*)::int AS total FROM eligible) totals
+      LEFT JOIN (SELECT * FROM eligible ORDER BY "updated_at" DESC, "suggestionId" DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE
+      ORDER BY page."updated_at" DESC, page."suggestionId" DESC`);
+    return { total: rows[0].total, rows: rows.flatMap(row => row.suggestionId === null ? [] : [{ suggestionId: row.suggestionId,
+      customerId: row.customerId, revision: Number(row.revision), createdAt: row.createdAt }]) };
+  }
   rewards(enterpriseId: string, query: BenefitsQuery) {
     return this.page("reward", SuggestionRewardSchema, enterpriseId, query, sql`${query.customerId ? sql`AND customer_id=${query.customerId}` : empty} ${query.kind ? sql`AND kind=${query.kind}` : empty}`);
   }
