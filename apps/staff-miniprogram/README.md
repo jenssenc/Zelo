@@ -74,9 +74,12 @@ apps/staff-miniprogram
 ## 本地开发与预览
 
 ```bash
-npm run build:staff-miniprogram          # 本机联调构建（允许 http://localhost:3000，产物不可上传）
-npm run test:staff-miniprogram           # 构建 + 静态/沙箱测试
+npm run dev:prepare
+npm run build -w @rental-os/staff-miniprogram          # 本机联调构建（允许 http://localhost:3000，产物不可上传）
+npm test -w @rental-os/staff-miniprogram           # 构建 + 静态/沙箱测试
 ```
+
+测试使用本次开发归档和组合锁，在独立临时目录验证联调与发布模式。测试结束后自动清理，不上传、不覆盖开发者工具的 dist。
 
 用微信开发者工具导入 `apps/staff-miniprogram/dist`（构建脚本已把 `project.config.json` 复制进 dist、代码根设为当前目录，`libVersion 3.4.0`）。本机联调构建会关闭开发者工具的合法域名校验，仅供模拟器访问本机 `localhost`（真机上 `localhost` 指手机自身，连不到电脑 API）。修改 API 地址改 `src/config/public.ts` 的 `apiOrigin`，或构建时设 `STAFF_MINIPROGRAM_API_ORIGIN`。
 

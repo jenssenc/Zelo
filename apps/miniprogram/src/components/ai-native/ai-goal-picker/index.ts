@@ -23,7 +23,7 @@ import { boundedText } from '../display-format';
 
 type Session = ReturnType<typeof createClientGoalSession>;
 type Choice = { id: string; label: string };
-type FormLine = { item: string; quantity: string; unit: string; usage: string; options: Choice[]; units: Choice[] };
+type FormLine = { lineKey: string; item: string; quantity: string; unit: string; usage: string; options: Choice[]; units: Choice[] };
 type Form = { lines: FormLine[]; mode: string; location: string; returnLocation: string; identity: string;
   address: string; payer: string; notice: boolean; startDate: string; startTime: string; endDate: string; endTime: string };
 const form = (): Form => ({ lines: [], mode: '', location: '', returnLocation: '', identity: '', address: '', payer: '', notice: false,
@@ -66,7 +66,7 @@ Component({
     booking: null as ClientQuoteBookingView | null, bookingReview: null as BookingDraftReview | null,
     bookingSubmitted: false, bookingNotSubmitted: false, originalQuote: null as ReturnType<typeof projectClientOriginalQuoteFacts>,
     cancellation: null as ClientTaskCancellationView | null, parameterReview: null as ReturnType<typeof projectQuoteParameterReview>,
-    answerMaxLength: 2048, canCancel: false, selectedRows: [] as { label: string; quantity: number; pricingUnit: string; usage: string }[],
+    answerMaxLength: 2048, canCancel: false, selectedRows: [] as { lineKey: string; label: string; quantity: number; pricingUnit: string; usage: string }[],
     modes: [] as Choice[], locations: [] as Choice[], returns: [] as Choice[], identities: [] as Choice[], addresses: [] as Choice[],
     timeZone: '', startAt: '', endAt: '', delivery: false, policyNotice: '', canPersonalPay: false, canEnterprisePay: false },
   lifetimes: {
@@ -89,6 +89,8 @@ Component({
     accept(view: ClientGoalView) {
       if (!shown.has(this)) return;
       const projection = view.projection, changed = projection?.projectionHash !== this.data.projectionHash;
+      // 同一版候选按原行核选择，切换报价材料时不复用上一版的输入控件。
+      const proposalLineKey = (index: number) => String(projection?.projectionHash ?? 'empty') + ':' + index;
       const questionId = view.question ? `${view.question.requestId}:${view.question.revision}` : '';
       const field = view.question?.contract.fields.length === 1 && view.question.contract.fields[0].kind === 'text'
         && view.question.contract.fields[0].fieldId === 'clarification_text' ? view.question.contract.fields[0] : null;
@@ -100,9 +102,9 @@ Component({
         originalQuote: projectClientOriginalQuoteFacts(view.quote, view.quoteObservedAt),
         parameterReview: view.status === 'prepared' ? projectQuoteParameterReview(view.parameterReview ?? null) : null,
         answerMaxLength: field?.maxLength ?? 2048, canCancel: Boolean(sessions.get(this)?.cancellationOrigin()),
-        selectedRows: view.selection?.lines.map((line, index) => ({ label: namedChoices(options(projection, `items.${index}.itemGroupId`)).find(row => row.id === line.itemGroupId)?.label ?? line.itemGroupId ?? '未提供商品',
+        selectedRows: view.selection?.lines.map((line, index) => ({ lineKey: proposalLineKey(index), label: namedChoices(options(projection, `items.${index}.itemGroupId`)).find(row => row.id === line.itemGroupId)?.label ?? line.itemGroupId ?? '未提供商品',
           quantity: line.quantity, pricingUnit: unitName(line.pricingUnit ?? ''), usage: line.usageQuantity === undefined ? '' : String(line.usageQuantity) })) ?? [],
-        ...(changed ? { form: { ...form(), lines: (projection?.candidates?.conditions.items ?? []).map((_item, index) => ({ item: '', quantity: '', unit: '', usage: '',
+        ...(changed ? { form: { ...form(), lines: (projection?.candidates?.conditions.items ?? []).map((_item, index) => ({ lineKey: proposalLineKey(index), item: '', quantity: '', unit: '', usage: '',
           options: namedChoices(options(projection, `items.${index}.itemGroupId`)), units: options(projection, `items.${index}.pricingUnit`).map(choice => ({ ...choice, label: unitName(choice.id) })) })) }, startAt: '', endAt: '' } : {}),
         projectionHash: projection?.projectionHash ?? '', timeZone: projection?.context.timeZone ?? '',
         modes: options(projection, 'fulfillmentMode').map(choice => ({ ...choice, label: modeName(choice.id) })),

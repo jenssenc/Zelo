@@ -6,7 +6,7 @@
     <label for="goal-input">使用目标</label>
     <textarea id="goal-input" class="goal-picker__input" value="{{goal}}" maxlength="4096" disabled="{{working || !loggedIn}}" bindinput="onGoal"></textarea>
   </view>
-  <button wx:if="{{!view.hasLocator || view.canExtract}}" class="btn btn--primary btn--block mt-16" bindtap="onExtract" disabled="{{working || !loggedIn || (!view.hasLocator && !goal)}}">{{view.hasLocator ? '继续提取原目标' : '提取建议条件'}}</button>
+  <button wx:if="{{!view.hasLocator || view.canExtract}}" class="btn btn--primary btn--block mt-16" bindtap="onExtract" disabled="{{working || !loggedIn || !view.hasLocator && !goal}}">{{view.hasLocator ? '继续提取原目标' : '提取建议条件'}}</button>
   <button class="btn btn--block mt-16" bindtap="onRead" disabled="{{working || !loggedIn}}">核对原结果</button>
   <button wx:if="{{!loggedIn}}" class="btn btn--block mt-16" bindtap="onLogin">登录后提取目标</button>
   <view wx:if="{{!bookingSubmitted && view.status === 'unknown'}}" class="notice mt-8" role="status">原结果待核对，不能重复派发。</view>
@@ -19,7 +19,7 @@
   <button wx:if="{{view.canContinue}}" class="btn btn--primary btn--block mt-16" bindtap="onContinueAnswer" disabled="{{working}}">使用原回答继续提取</button>
   <view wx:if="{{view.canPrepareQuote}}">
     <view class="body mt-16">候选均未选择，请核对商户时区 {{timeZone}} 和租赁安排。</view>
-    <view wx:for="{{form.lines}}" wx:key="index" wx:for-item="line" wx:for-index="row" class="goal-picker__field">
+    <view wx:for="{{form.lines}}" wx:key="lineKey" wx:for-item="line" wx:for-index="row" class="goal-picker__field">
       <view>选择商品</view><view class="goal-picker__choices">
         <button wx:for="{{line.options}}" wx:key="id" class="goal-picker__choice {{line.item === item.id ? 'goal-picker__choice--selected' : ''}}" data-field="item" data-row="{{row}}" data-id="{{item.id}}" bindtap="onChoice">{{item.label}}</button>
       </view><view wx:if="{{!line.options.length}}" class="notice">没有匹配的公开商品，可继续普通选品。</view>
@@ -50,7 +50,7 @@
     <button class="btn btn--primary btn--block mt-16" bindtap="onPrepareQuote" disabled="{{working}}">确认所选条件并准备报价参数</button>
   </view>
   <view wx:if="{{view.selection}}" class="body mt-16">已选 {{view.selection.lines.length}} 项，{{view.selection.startAt}} 至 {{view.selection.endAt}}；所选条件不代表提交或业务成功。
-    <view wx:for="{{selectedRows}}" wx:key="index">{{item.label}} · {{item.quantity}} · {{item.pricingUnit}}{{item.usage ? ' · 用量 ' + item.usage : ''}}</view>
+    <view wx:for="{{selectedRows}}" wx:key="lineKey">{{item.label}} · {{item.quantity}} · {{item.pricingUnit}}{{item.usage ? ' · 用量 ' + item.usage : ''}}</view>
     <view>领取地点：{{view.selection.fulfillmentLocationId}}；归还地点：{{view.selection.returnLocationId}}</view>
     <view wx:if="{{view.selection.deliveryAddressId}}">本人地址引用：{{view.selection.deliveryAddressId}}</view>
     <view>预约身份：{{view.selection.bookingIdentity.bookingIdentity === 'personal' ? '个人' : view.selection.bookingIdentity.corporateCustomerId}}；{{view.selection.bookingIdentity.enterpriseContractAndPayer ? '企业付款' : '个人付款'}}</view>
@@ -86,7 +86,9 @@
     </view>
     <view class="mt-16">{{originalQuote.note}}</view>
   </view>
-  <button wx:if="{{!bookingSubmitted && view.canSelect && (!booking || booking.canPrepare || booking.canSave)}}" class="btn btn--primary btn--block mt-16" bindtap="onGenerateDraft" disabled="{{working}}">使用原报价生成预约草稿</button>
+  <block wx:if="{{!bookingSubmitted && view.canSelect}}">
+    <button wx:if="{{!booking || booking.canPrepare || booking.canSave}}" class="btn btn--primary btn--block mt-16" bindtap="onGenerateDraft" disabled="{{working}}">使用原报价生成预约草稿</button>
+  </block>
   <view wx:if="{{bookingSubmitted}}" class="notice mt-16" role="status" aria-live="polite">原预约请求已提交，业务结果待核对；付款、履约和资源状态以原业务收据为准。</view>
   <view wx:if="{{bookingNotSubmitted}}" class="body mt-16" role="status">原预约草稿尚未提交预约请求；订单和资源状态以原业务收据为准。</view>
   <view wx:if="{{booking.draft && !bookingSubmitted && !bookingNotSubmitted && booking.status !== 'unknown' && booking.status !== 'checking'}}" class="notice mt-16" role="status">原草稿当前不可用于提交，请核对原记录或联系商户。</view>
@@ -113,11 +115,17 @@
       <view class="mt-8">服务地点：{{item.location.value}} · {{item.location.source}}</view>
     </view>
   </view>
-  <button wx:if="{{!bookingSubmitted && booking && (booking.canChoose || booking.canHandoff || booking.status === 'handoff_ready')}}" class="btn btn--primary btn--block mt-16" bindtap="onSelect" disabled="{{working}}">明确继续到原预约页</button>
-  <view wx:if="{{!bookingSubmitted && booking && (booking.status === 'unknown' || booking.status === 'checking')}}" class="notice mt-16" role="status" aria-live="polite">草稿或交接结果待核对，请读取原结果，不重新派发。</view>
-  <button wx:if="{{view.canStartNew && (!booking || (booking.status !== 'unknown' && booking.status !== 'checking'))}}" class="btn btn--block mt-16" bindtap="onBeginNew" disabled="{{working}}">保留原记录并开始新的选品目标</button>
+  <block wx:if="{{!bookingSubmitted && booking}}">
+    <button wx:if="{{booking.canChoose || booking.canHandoff || booking.status === 'handoff_ready'}}" class="btn btn--primary btn--block mt-16" bindtap="onSelect" disabled="{{working}}">明确继续到原预约页</button>
+  </block>
+  <block wx:if="{{!bookingSubmitted && booking}}">
+    <view wx:if="{{booking.status === 'unknown' || booking.status === 'checking'}}" class="notice mt-16" role="status" aria-live="polite">草稿或交接结果待核对，请读取原结果，不重新派发。</view>
+  </block>
+  <block wx:if="{{view.canStartNew}}">
+    <button wx:if="{{!booking || booking.status !== 'unknown' && booking.status !== 'checking'}}" class="btn btn--block mt-16" bindtap="onBeginNew" disabled="{{working}}">保留原记录并开始新的选品目标</button>
+  </block>
   <view wx:if="{{canCancel}}" class="goal-picker__field" aria-label="停止本次选品任务">
-    <button wx:if="{{!cancellation || (cancellation.status !== 'settled' && cancellation.status !== 'finished')}}" class="btn btn--block mt-16" bindtap="onCancelRequest" disabled="{{working || (cancellation && !cancellation.canRequest)}}">申请停止本次任务</button>
+    <button wx:if="{{!cancellation || cancellation.status !== 'settled' && cancellation.status !== 'finished'}}" class="btn btn--block mt-16" bindtap="onCancelRequest" disabled="{{working || cancellation && !cancellation.canRequest}}">申请停止本次任务</button>
     <button class="btn btn--block mt-16" bindtap="onCancelRead" disabled="{{working}}">核对原停止结果</button>
     <button wx:if="{{cancellation.canSettle}}" class="btn btn--block mt-16" bindtap="onCancelFinish" disabled="{{working}}">核对并完成停止</button>
     <view wx:if="{{cancellation.status === 'unknown'}}" class="notice mt-8" role="status">停止结果待核对，原操作及已发生的结果保留。</view>

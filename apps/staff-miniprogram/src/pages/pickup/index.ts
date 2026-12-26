@@ -231,7 +231,7 @@ Page({
     wx.chooseImage({ count: 5 - field.photos.length, sourceType: ['camera', 'album'], sizeType: ['compressed'], success: result => {
       if (!work.current() || this.data.sharedFields[index]?.code !== fieldCode) return;
       void this.uploadInspectionPhotos(index, result.tempFiles.map(file => ({ path: file.path, size: file.size })), work);
-    }, fail: () => { if (work.current()) this.setData({ error: '相机或相册不可用，可继续原人工检查' }); } });
+    }, fail: () => { if (work.current()) this.setData({ error: '暂时无法拍照或选择照片，可继续手动检查' }); } });
   },
   async uploadInspectionPhotos(index: number, files: Array<{ path: string; size: number }>, original?: InspectionPageWorkContext) {
     let work: InspectionPageWorkContext;

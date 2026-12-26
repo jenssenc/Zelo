@@ -80,7 +80,7 @@ jobs:
             tests/access-data-scope-regression.test.cjs tests/admin-session-recovery-review.test.cjs tests/admin-authorization-review.test.cjs \
             tests/saas-subscription-calendar.test.cjs tests/saas-subscription-service.test.cjs \
             tests/saas-subscription-admin.test.cjs tests/saas-subscription-framework.test.cjs
-      - name: 核 Rental 兼容运行时授权、人工检查点与原单恢复
+      - name: 核 Rental 兼容运行时授权、原单恢复及小程序发布模式
         shell: bash
         run: |
           set -euo pipefail
@@ -156,6 +156,8 @@ jobs:
             tests/ai-native-outbound-differential.test.cjs \
             tests/ai-native-response-memory.test.cjs \
             tests/ai-native-stream-backpressure.test.cjs
+          node --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs --test --test-concurrency=2 \
+            tests/miniprogram-static.test.cjs tests/staff-miniprogram-static.test.cjs
           test ! -e "$AI_OFFLINE_AUDIT"
       - name: 核 CRM、多式联运包与独占 PG17 并发读取
         env:

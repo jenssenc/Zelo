@@ -61,17 +61,12 @@ apps/miniprogram
 
 ## 本地开发与预览
 
-1. 起后端并灌入演示数据（仓库根目录）：
-
-```bash
-npm run dev            # 起 API（:3000）与管理端
-npm run db:seed:demo   # 造演示租户 demo
-```
+1. 从仓库根目录按[同仓开发说明](../../README.zh-CN.md#同仓开发-rental-与-crm)准备当前组合。联调使用获准的测试租户和已配置的 API，离线测试无需启动服务。
 
 2. 构建小程序（本机联调）：
 
 ```bash
-npm run build:miniprogram
+npm run build -w @rental-os/miniprogram
 ```
 
 默认按 `src/config/public.ts` 常量打包（演示租户 `demo` + `http://localhost:3000`），产物在 `apps/miniprogram/dist`，并写入 `allowLocalApi: true` 放宽回环地址（仅供开发者工具本地预览）。
@@ -111,10 +106,11 @@ Shared 的公共 AI 合同沿 `@rental-os/platform-contracts/ai-gateway` 与 `ai
 宿主继续供给公开渠道配置、客户会话、页面寿命及原操作键。六个原 AI 预约请求通过 orders 工厂消费原运输，能力观察、接受、提交和结果读取保留原请求选项；原预约宿主负责绑定及读取寿命。微信支付沿原支付宿主消费。[订单入口](src/api/orders.ts) · [原预约宿主](src/components/ai-native/booking-host.factory.ts)
 
 ```bash
-npm run test:miniprogram
+npm run dev:prepare
+npm test -w @rental-os/miniprogram
 ```
 
-先构建再运行静态与宿主替身测试：页面、Tab 与组件结构，WXML/WXSS 语法，数据绑定与组件属性 AST 核对，无密钥，构建模式，401 刷新，切换丢弃，清单幂等，支付单复用与 JSAPI 校验，时区，状态分组，以及已交付契约与 OpenAPI 对账。
+测试在本树临时目录构建，发布模式复用本次开发归档和组合锁，不上传、不覆盖开发者工具的 dist。检查范围包括页面、Tab 与组件结构，WXML/WXSS 语法，数据绑定与组件属性 AST 核对，无密钥，构建模式，401 刷新，切换丢弃，清单幂等，支付单复用与 JSAPI 校验，时区，状态分组，以及已交付契约与 OpenAPI 对账。
 
 ## 相关文档
 

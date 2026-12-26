@@ -1,5 +1,6 @@
 import { themeBehavior } from "../../core/theme-behavior";
-import { enterpriseExtensionServiceRequests, enterpriseExtensionServiceSelectionKey, type ClientCatalogResponse, type ClientOrderView, type ClientQuoteServiceRequest, type RentalOrderExtension, type RentalOrderExtensionPreview, type EnterpriseExtensionApprovalView } from "@rental-os/shared";
+import type { ClientCatalogResponse, ClientOrderView, ClientQuoteServiceRequest, RentalOrderExtension, RentalOrderExtensionPreview, EnterpriseExtensionApprovalView } from "@rental-os/shared";
+import { enterpriseExtensionServiceRequests, enterpriseExtensionServiceSelectionKey } from "../../vendor/shared-enterprise-expense/enterprise-expense";
 import { fetchCatalog } from "../../api/catalog";
 import { PUBLIC_CONFIG } from "../../config/public";
 import { fetchEnterpriseExtensionEligibility } from "../../api/enterprise";
@@ -53,7 +54,7 @@ interface ExtendData {
   enterpriseResult: string;
   serviceChoices: Array<{ id: string; name: string }>;
   serviceLocations: Array<{ id: string; name: string }>;
-  serviceRows: Array<{ serviceId: string; quantity: number; startDate: string; startTime: string; endDate: string; endTime: string; locationId: string; name: string; locationName: string }>;
+  serviceRows: Array<{ rowKey: number; serviceId: string; quantity: number; startDate: string; startTime: string; endDate: string; endTime: string; locationId: string; name: string; locationName: string }>;
   serviceError: string;
 }
 
@@ -228,7 +229,7 @@ Page({
   onAddService() {
     if (this.data.submitting || this.data.enterprisePending || !this.serviceCatalog || this.data.serviceRows.length >= 100) return;
     this.serviceVersion++; this.previewServiceKey = "";
-    this.setData({ preview: undefined, previewLoading: false, previewError: "", serviceRows: [...this.data.serviceRows, { serviceId: "", quantity: 1, startDate: "", startTime: "", endDate: "", endTime: "", locationId: "", name: "选择服务", locationName: "原规则默认地点" }] });
+    this.setData({ preview: undefined, previewLoading: false, previewError: "", serviceRows: [...this.data.serviceRows, { rowKey: this.serviceVersion, serviceId: "", quantity: 1, startDate: "", startTime: "", endDate: "", endTime: "", locationId: "", name: "选择服务", locationName: "原规则默认地点" }] });
   },
   onRemoveService(event: WechatMiniprogram.CustomEvent) {
     if (this.data.submitting || this.data.enterprisePending) return;
